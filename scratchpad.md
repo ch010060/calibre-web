@@ -1,6 +1,7 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ✅ 2026-05-13 00:37:53：完成最大 CBZ 實機測試與小幅 streaming reader 修正；確認 `/show/759/cbz` 全程 `206` Range，TOC 全量縮圖完成後可跳第 120／240 頁，無 console error。
 - ✅ 2026-05-13 00:08:34：完成 comic reader 效能改善第三段：保留 TOC 全量貪心，但避免閱讀預取已產生縮圖的頁面被背景 TOC 再次讀取與解碼。
 - ✅ 2026-05-13 00:05:42：完成 comic reader 效能改善第二段：導入 `createImageBitmap` decode path，降低 ZIP STORE AVIF bytes 轉成 object URL 後再用 DOM `Image` 解碼的主執行緒與生命週期壓力。
 - ✅ 2026-05-12 23:56:37：完成 ZIP extraction flow 效能修正：先不更換 zip library，改讓 `zipstream.js` 對 ZIP STORE AVIF entries 走無 inflate streaming path，只有 deflated entries 才要求 `DecompressionStream` 或回退。
@@ -18,6 +19,13 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-13 00:37:53：最大 CBZ Chrome 回歸通過：120 秒內 TOC 縮圖完成 `240/240`，archive requests `484`、archive bytes 約 `2.016 GB`、`archive_206=484`、`archive_200=0`、`archive_failures=0`；跳第 120／240 頁正確顯示且進度文字已清空。Chrome 總 RSS 約 `726,960 KiB`，JS heap 約 `4.2 MB`。
+- ✅ 2026-05-13 00:31:44：修正 streaming path：刪除重複 TOC placeholder 建立，並在全量 TOC 縮圖完成後避免後續跳頁預取把載入文字重新設為 `Decoding…`。
+- ✅ 2026-05-13 00:28:31：最大 CBZ 初始 Chrome 長跑完成：TOC 縮圖 `240/240`，所有 archive request 均為 `206`，無 console error；觀察到舊版進度文字會在完成後殘留 `Decoding…`。
+- ✅ 2026-05-13 00:22:03：已驗證最大 CBZ `/show/759/cbz` 支援 `Range: bytes=0-0` 與 `Range: bytes=-66000`，皆回 `206 PARTIAL CONTENT`，Content-Range 總長 `2013636026`。
+- ⏳ 2026-05-13 00:21:13：重新確認 `test` 使用者角色為 `258`，已包含 Viewer bit；登入後 `/read/759/cbz` 回 `200`，可開始最大 CBZ reader 實測。
+- ⏳ 2026-05-13 00:17:22：使用者已提供測試帳號 `test/123` 並表示 Calibre-Web 正在 `http://192.168.1.108:8083/`；shell 端 `curl` 連線被拒，改走 in-app Browser 進行實測。
+- ⏳ 2026-05-13 00:14:01：開始瀏覽器效能驗證；先確認最大 CBZ 的 book id、Calibre-Web URL 與本機服務狀態，再收集載入時間、console error、Range requests 與可見 UI 結果。
 - ✅ 2026-05-13 00:08:34：已加入 `thumbnailReady` 狀態；streaming path 的背景全量 TOC 會跳過已由閱讀預取完成縮圖的頁面，不降低 TOC 最終完整度。
 - ✅ 2026-05-13 00:05:42：已修改並驗證 `kthoom.js` decode pipeline；範圍限定 archive-sourced image rendering／thumbnail helper，不改 TOC 全量貪心策略、不改 CBR server fallback 的 base64 行為。
 - ✅ 2026-05-12 23:56:37：已實作並驗證 `zipstream.js` 的 `requiresDecompressionStream` 判斷與 entry 壓縮法 metadata；`kthoom.js` streaming gate 改為 ZIP stream 可用即先嘗試，遇到 deflated entries 且缺少 `DecompressionStream` 時才回退完整載入；補上 streaming path 的 `archiveEntries = entries`，讓旋轉／重繪可重新讀取 entry。
@@ -48,6 +56,7 @@
 - 依新證據設計並實作：當 Meilisearch 嵌入覆蓋不足時，自動觸發缺失向量補齊，並在 hybrid semanticRatio=80% 時恢復預期命中 id。
 
 ## [Technical Notes]
+- Max-size CBZ browser probe（2026-05-13 00:37:53）：最大書本為 book id `759`，檔案大小 `2,013,636,026` bytes、`240` 個 AVIF entries、全部 ZIP STORE。實測符合目前設計：TOC 全量貪心會在背景讀完整本，因此內網流量約等同整本 CBZ；但不是 full-download fallback，所有 `/show/759/cbz` request 都是 `206` Range。
 - CreateImageBitmap direction（2026-05-13 00:01:03）：優先做 reader 端 decode path，而不是換 zip.js；設計上 `ImageFile` 可保留 `Blob` 給 `createImageBitmap`，`setImage` 直接 draw `ImageBitmap` 到 canvas，失敗才建立 object URL 回退。縮圖仍可全量貪心產生，但應避免永久保留 full-size blob／object URL。
 - ZIP extraction optimization（2026-05-12 23:52:43）：目前策略符合「產生端 AVIF 改 ZIP STORE 優先」：stored entries 可直接 Range 讀取 compressed bytes 作為原始影像 bytes，不需要 `DecompressionStream`；deflated entries 保持原解壓需求與 fallback，避免為舊／混合 archive 犧牲相容性。下一層效能改善才是 `createImageBitmap` decode pipeline 與必要時評估 zip.js `HttpRangeReader`。
 - Post-repack ZIP verification（2026-05-12 23:37:52）：`avif_method_counts={'stored': 951327}`，`method_counts={'stored': 951327, 'deflated': 500}`；剩餘 deflated entries 皆非 AVIF（多半為非 AVIF 圖片或 metadata），符合「AVIF 改 ZIP STORE、非 AVIF 保留原策略」的腳本設計。

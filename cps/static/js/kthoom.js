@@ -1428,21 +1428,6 @@ async function init(filename) {
                 imageFiles = new Array(totalImages);
                 imageFilenames = new Array(totalImages);
                 thumbnailReady = new Array(totalImages);
-                // Pre-populate thumbnails for all pages
-                try {
-                    var $thumbs = $("#thumbnails");
-                    $thumbs.empty();
-                    for (let i = 0; i < totalImages; i++) {
-                        $thumbs.append(
-                            "<li>"+
-                            "<a data-page='"+(i+1)+"'>"+
-                            "<img src='' alt='thumb'/>"+
-                            "<span>"+(i+1)+"</span>"+
-                            "</a>"+
-                            "</li>"
-                        );
-                    }
-                } catch(popErr) { console.warn('Populate thumbnails failed', popErr); }
                 // Pre-populate thumbnails list for all pages so TOC always shows full range
                 try {
                     var $thumbs = $("#thumbnails");
@@ -1459,6 +1444,8 @@ async function init(filename) {
                     }
                 } catch(popErr) { console.warn('Populate thumbnails failed', popErr); }
                 for (let i = 0; i < totalImages; i++) drawCanvas(i);
+
+                let allThumbnailsReady = false;
 
                 // Use same queueing logic as full-download path
                 (function setupQueue() {
@@ -1506,7 +1493,9 @@ async function init(filename) {
 	                                });
 	                                // Thumbnails already pre-populated; no need to insert placeholders here
 	                                loadedCount++;
-	                                updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
+	                                if (!allThumbnailsReady) {
+	                                    updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
+	                                }
 	                                if (index === 0 && currentImage === 0) updatePage();
                             } catch (err) {
                                 console.error('Failed to decode image #' + (index + 1), err);
@@ -1541,7 +1530,11 @@ async function init(filename) {
                 // Generate ALL thumbnails eagerly (sequential to limit memory)
                 try {
 	                    (function generateAllThumbs(i){
-	                        if (!entries || i >= entries.length) return;
+	                        if (!entries || i >= entries.length) {
+	                            allThumbnailsReady = true;
+	                            updateProgress(100);
+	                            return;
+	                        }
 	                        if (thumbnailReady[i]) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); return; }
 	                        entries[i].readData(function(d){
 	                            try {
