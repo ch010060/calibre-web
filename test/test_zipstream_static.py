@@ -37,6 +37,8 @@ class ZipStreamingStaticTest(unittest.TestCase):
         self.assertIn("createImageBitmap(imageFile.blob)", source)
         self.assertIn("setImage(imgFile,", source)
         self.assertIn("renderThumbnailFromImageFile(tmp, i", source)
+        self.assertIn("var thumbnailReady = []", source)
+        self.assertIn("if (thumbnailReady[i])", source)
 
     def test_stored_zipstream_reads_without_decompression_stream(self):
         with tempfile.TemporaryDirectory(prefix="zipstream-stored-") as tmpdir:

@@ -65,6 +65,7 @@ var totalImages = 0;
 var prevScrollPosition = 0;
 // Keep reference to archive entries for on-demand re-decompression
 var archiveEntries = null;
+var thumbnailReady = [];
 
 var settings = {
     hflip: false,
@@ -277,6 +278,7 @@ function loadFromArrayBuffer(ab) {
                         totalImages = (data.last|0) + 1;
                         imageFiles = new Array(totalImages);
                         imageFilenames = new Array(totalImages);
+                        thumbnailReady = new Array(totalImages);
 
                         // Pre-populate thumbnails placeholders
                         var $thumbs = $("#thumbnails");
@@ -319,6 +321,7 @@ function loadFromArrayBuffer(ab) {
                                                     var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
                                                     var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
                                                     if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
+                                                    thumbnailReady[index] = true;
                                                 }
                                             } catch(_) {}
                                         });
@@ -381,6 +384,7 @@ function loadFromArrayBuffer(ab) {
             // Prepare arrays sized to total pages
             imageFiles = new Array(totalImages);
             imageFilenames = new Array(totalImages);
+            thumbnailReady = new Array(totalImages);
 
             // Pre-populate the TOC thumbnails with placeholders for all pages
             try {
@@ -451,6 +455,7 @@ function loadFromArrayBuffer(ab) {
                                     var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
                                     var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
                                     if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
+                                    thumbnailReady[index] = true;
                                 }
                             } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
 
@@ -888,6 +893,7 @@ function setThumbnailFromDecodedImage(pageIndex, img, cleanupImage) {
         var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
         var $thumbImg = $("#thumbnails a[data-page='" + (pageIndex + 1) + "'] img");
         if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
+        thumbnailReady[pageIndex] = true;
     } finally {
         if (typeof cleanupImage === 'function') {
             try { cleanupImage(); } catch(_) {}
@@ -1421,6 +1427,7 @@ async function init(filename) {
                 // Prepare arrays
                 imageFiles = new Array(totalImages);
                 imageFilenames = new Array(totalImages);
+                thumbnailReady = new Array(totalImages);
                 // Pre-populate thumbnails for all pages
                 try {
                     var $thumbs = $("#thumbnails");
@@ -1492,14 +1499,15 @@ async function init(filename) {
                                             var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
                                             var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
                                             if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
+                                            thumbnailReady[index] = true;
                                         }
                                     } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
                                     releaseImageFileData(imgFile);
-                                });
-                                // Thumbnails already pre-populated; no need to insert placeholders here
-                                loadedCount++;
-                        updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
-                                if (index === 0 && currentImage === 0) updatePage();
+	                                });
+	                                // Thumbnails already pre-populated; no need to insert placeholders here
+	                                loadedCount++;
+	                                updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
+	                                if (index === 0 && currentImage === 0) updatePage();
                             } catch (err) {
                                 console.error('Failed to decode image #' + (index + 1), err);
                                 setImage('error', $(".mainImage")[index]);
@@ -1534,6 +1542,7 @@ async function init(filename) {
                 try {
 	                    (function generateAllThumbs(i){
 	                        if (!entries || i >= entries.length) return;
+	                        if (thumbnailReady[i]) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); return; }
 	                        entries[i].readData(function(d){
 	                            try {
 	                                var tmp = new kthoom.ImageFile({ filename: entries[i].name, fileData: d });

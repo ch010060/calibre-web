@@ -1,6 +1,7 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ✅ 2026-05-13 00:08:34：完成 comic reader 效能改善第三段：保留 TOC 全量貪心，但避免閱讀預取已產生縮圖的頁面被背景 TOC 再次讀取與解碼。
 - ✅ 2026-05-13 00:05:42：完成 comic reader 效能改善第二段：導入 `createImageBitmap` decode path，降低 ZIP STORE AVIF bytes 轉成 object URL 後再用 DOM `Image` 解碼的主執行緒與生命週期壓力。
 - ✅ 2026-05-12 23:56:37：完成 ZIP extraction flow 效能修正：先不更換 zip library，改讓 `zipstream.js` 對 ZIP STORE AVIF entries 走無 inflate streaming path，只有 deflated entries 才要求 `DecompressionStream` 或回退。
 - ⏳ 2026-05-12 23:37:52：使用者已完成全書庫轉換；重新唯讀檢查 `/Volumes/GM7000/calibreNew` 的 CBZ/ZIP 格式，確認 AVIF entries 是否已改為 ZIP STORE。
@@ -17,6 +18,7 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-13 00:08:34：已加入 `thumbnailReady` 狀態；streaming path 的背景全量 TOC 會跳過已由閱讀預取完成縮圖的頁面，不降低 TOC 最終完整度。
 - ✅ 2026-05-13 00:05:42：已修改並驗證 `kthoom.js` decode pipeline；範圍限定 archive-sourced image rendering／thumbnail helper，不改 TOC 全量貪心策略、不改 CBR server fallback 的 base64 行為。
 - ✅ 2026-05-12 23:56:37：已實作並驗證 `zipstream.js` 的 `requiresDecompressionStream` 判斷與 entry 壓縮法 metadata；`kthoom.js` streaming gate 改為 ZIP stream 可用即先嘗試，遇到 deflated entries 且缺少 `DecompressionStream` 時才回退完整載入；補上 streaming path 的 `archiveEntries = entries`，讓旋轉／重繪可重新讀取 entry。
 - ✅ 2026-05-12 23:37:52：完成轉換後書庫檢查：6,610 個 archive 全部可讀；951,327 個 AVIF entries 全部為 ZIP STORE；`archives_with_deflated_avif=0`；`scripts/repack_cbz_store_avif.py /Volumes/GM7000/calibreNew --dry-run` 回報 `already_ok=6610`。
