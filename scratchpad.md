@@ -1,0 +1,55 @@
+# Project Scratchpad
+
+## [Current Focus]
+- ✅ 2026-05-12 23:56:37：完成 ZIP extraction flow 效能修正：先不更換 zip library，改讓 `zipstream.js` 對 ZIP STORE AVIF entries 走無 inflate streaming path，只有 deflated entries 才要求 `DecompressionStream` 或回退。
+- ⏳ 2026-05-12 23:37:52：使用者已完成全書庫轉換；重新唯讀檢查 `/Volumes/GM7000/calibreNew` 的 CBZ/ZIP 格式，確認 AVIF entries 是否已改為 ZIP STORE。
+- ⏳ 2026-05-12 23:05:08：建立書庫 CBZ/ZIP 轉換腳本，將 AVIF entries 改為 ZIP STORE；需支援傳入書庫根路徑遞迴處理、預設備份、原子替換、dry-run 與驗證測試。
+- ⏳ 2026-05-12 22:54:14：評估 comic reader 效能改善方向：保留 TOC 全量貪心策略，釐清舊 zip library、zip stream、AVIF-only 圖片與主執行緒解碼／縮圖流程的效能上限。
+- ⏳ 2026-05-12 22:45:38：依使用者補充需求修正 comic reader review 判斷：TOC 全量貪心預載與 ZIP stream 背景慢跑是刻意設計，內網流量成本低於閱讀體驗。
+- ⏳ 2026-05-12 22:39:54：靜態檢查 comic reader `cps/static/js/kthoom.js` 的 zip streaming、記憶體釋放與 TOC 設計是否仍有問題；本回合預設不修改應用程式碼。
+- ⏳ 2026-05-12 22:37:07：處理使用者 `/approve auto` 指令；目前介面無法由 Agent 持久切換核准模式，後續將在既有權限內自動執行低風險步驟，遇到升權或破壞性動作時依系統核准流程處理。
+- ✅ 修正 AI search 結果 tag match 順序（全命中優先於部分命中），並避免 Meilisearch embedder URL 過度改寫導致可達性問題。
+- ⏳ 2026-04-15 17:01:08：Meilisearch 重啟後仍出現 hybrid（semanticRatio=80%）命中缺失（預期 id：833/755/981；實際 981 於語意權重高時不在 hits）。確認為 `numberOfEmbeddedDocuments` 未達 `numberOfDocuments`（6200/6326）所致，需設計「缺向量覆蓋度檢查 + force re-embed／觸發」策略。
+- ✅ 2026-04-15：核對 Meilisearch Compose 與 index 主鍵對應：
+  - `meilisearch-compose.yaml` 使用 `network_mode: "host"` 與持久化 volume（`/meili_data`）。
+  - Meilisearch index `books` 的 `primaryKey` 為 `id`。
+  - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
+
+## [Progress]
+- ✅ 2026-05-12 23:56:37：已實作並驗證 `zipstream.js` 的 `requiresDecompressionStream` 判斷與 entry 壓縮法 metadata；`kthoom.js` streaming gate 改為 ZIP stream 可用即先嘗試，遇到 deflated entries 且缺少 `DecompressionStream` 時才回退完整載入；補上 streaming path 的 `archiveEntries = entries`，讓旋轉／重繪可重新讀取 entry。
+- ✅ 2026-05-12 23:37:52：完成轉換後書庫檢查：6,610 個 archive 全部可讀；951,327 個 AVIF entries 全部為 ZIP STORE；`archives_with_deflated_avif=0`；`scripts/repack_cbz_store_avif.py /Volumes/GM7000/calibreNew --dry-run` 回報 `already_ok=6610`。
+- ⏳ 2026-05-12 23:37:52：開始轉換後 ZIP central directory 檢查；不解壓影像、不修改書庫。
+- ✅ 2026-05-12 23:05:08：完成 `scripts/repack_cbz_store_avif.py` 與 `test/test_repack_cbz_store_avif.py`：腳本可遞迴處理書庫 `.cbz/.zip`，將 `.avif` entries 改為 ZIP STORE，預設建立 `.bak` 備份，支援 `--dry-run`、`--no-backup`、`--workers`、`--overwrite-backup`；已用臨時 CBZ 驗證實際可運作。
+- ⏳ 2026-05-12 23:05:08：開始 test-first 實作 `scripts/repack_cbz_store_avif.py`；本回合只在專案內新增腳本與測試，實際驗證使用臨時 CBZ，不直接修改 `/Volumes/GM7000/calibreNew`。
+- ✅ 2026-05-12 22:58:45：完成 `/Volumes/GM7000/calibreNew` ZIP/CBZ central directory 唯讀評估：6,610 個 archive 全部可讀；951,810 個 image entries，其中 951,327 個為 AVIF（99.95%）；所有 entries 皆為 deflated，AVIF stored entries 為 0。
+- ✅ 2026-05-12 22:54:14：確認前端壓縮依賴現況：`cps/static/js/compress/jszip.js` 為 2009-2014 版 JSZip vendor，`uncompress.js` 來自 2017 uncompress.js；目前自製 `zipstream.js` 已用 HTTP Range + `DecompressionStream`，但沒有 worker／robust library 管理。
+- ⏳ 2026-05-12 22:54:14：開始 brainstorming／讀碼評估，不修改應用程式碼；目標是提出 ZIP／AVIF reader 效能改善設計取捨。
+- ✅ 2026-05-12 22:45:38：重新分類 comic reader 風險：TOC 全量縮圖不視為缺陷；仍需關注 streaming path 未設定 `archiveEntries`、blob URL 釋放後重繪來源不足、CBR fallback 保留完整 base64 的記憶體風險。
+- ✅ 2026-05-12 22:39:54：完成 `kthoom.js`／`zipstream.js` 靜態 code-review：`node --check cps/static/js/kthoom.js` 與 `node --check cps/static/js/compress/zipstream.js` 通過；`eslint` 因 ESLint 10 與專案 `.eslintrc` 不相容而無法執行。
+- ⏳ 2026-05-12 22:39:54：開始 code-review 檢查；範圍限定 `kthoom.js`、相關 template／route／靜態資源引用，先讀碼再判斷是否需要後續修補。
+- ✅ 2026-05-12 22:37:07：已依 `.cursor/rules` 讀取專案規範並同步本回合 `scratchpad.md` 狀態；確認不執行任何破壞性動作。
+- ✅ 2026-04-14 16:29:55：已建立根目錄 `AGENTS.md` contributor guide。
+- ✅ 2026-04-14 16:30:21：完成 `python3 -m compileall cps` 驗證。
+- ✅ 2026-04-14 16:35:02：確認 `gitleaks` 可執行；`eslint 10.x` 與現有 `.eslintrc` 不相容。
+- ⏳ 2026-04-14 16:39:20：進入 `$deep-interview`，分析 AI search 自然語言搜尋問題與改進計畫。
+- ✅ 2026-04-15：實作並驗證：
+  - `cps/search.py`：AI 模式下依查詢 token 與 tags 的命中數進行穩定重排序（中文/漢語做同群處理），確保全命中優先；同分用原始 AI/Meili 順序 tie-break。
+  - `cps/search_meilisearch.py`：限制 embedder URL 只在 localhost/loopback 時改寫到 `host.docker.internal`（不再改寫 private IP），降低破壞既有 LAN 私網設定風險。
+  - 驗證：`python3 -m compileall -q cps` 通過。
+- ✅ 2026-04-15 17:38:32：執行 `ai-slop-cleaner`（變更範圍限定於 `.gitignore`、`cps/search.py`、`cps/search_meilisearch.py`）：
+  - `cps/search_meilisearch.py`：刪除未使用的 `_embed` 與 `vector_search`，避免死碼累積。
+  - `cps/search.py`：精簡 `/ajax/suggest` 產生建議項的重複邏輯、補齊必要換行以提升可讀性。
+
+## [Remaining Tasks]
+- 依新證據設計並實作：當 Meilisearch 嵌入覆蓋不足時，自動觸發缺失向量補齊，並在 hybrid semanticRatio=80% 時恢復預期命中 id。
+
+## [Technical Notes]
+- ZIP extraction optimization（2026-05-12 23:52:43）：目前策略符合「產生端 AVIF 改 ZIP STORE 優先」：stored entries 可直接 Range 讀取 compressed bytes 作為原始影像 bytes，不需要 `DecompressionStream`；deflated entries 保持原解壓需求與 fallback，避免為舊／混合 archive 犧牲相容性。下一層效能改善才是 `createImageBitmap` decode pipeline 與必要時評估 zip.js `HttpRangeReader`。
+- Post-repack ZIP verification（2026-05-12 23:37:52）：`avif_method_counts={'stored': 951327}`，`method_counts={'stored': 951327, 'deflated': 500}`；剩餘 deflated entries 皆非 AVIF（多半為非 AVIF 圖片或 metadata），符合「AVIF 改 ZIP STORE、非 AVIF 保留原策略」的腳本設計。
+- Repack script usage（2026-05-12 23:05:08）：建議先跑 `scripts/repack_cbz_store_avif.py /Volumes/GM7000/calibreNew --dry-run`；確認後若磁碟空間足夠可直接跑預設備份模式，若不想保留 `.bak` 則使用 `--no-backup`。大量外接碟 I/O 建議先用 `--workers 1` 或小量測試，再依磁碟吞吐調整。
+- Calibre library ZIP evaluation（2026-05-12 22:58:45）：書庫 AVIF entries 全部使用 ZIP deflate，總 AVIF compressed/uncompressed ratio 為 1.0003，代表 deflate 後反而增加約 156.53 MiB；若可控制 CBZ 產生流程，AVIF entries 改成 ZIP store 是明確優先方向，可省去 reader 端 inflate 與略減檔案大小。
+- Comic reader performance direction（2026-05-12 22:54:14）：若內容幾乎都是 AVIF，ZIP 層最佳化重點不是單純換 unzip library，而是避免 AVIF 再被 ZIP deflate 重複壓縮、保留 Range random access、把 AVIF decode／縮圖生成移出主執行緒或改成瀏覽器原生 `createImageBitmap` pipeline。候選方向：1. 保留自製 `zipstream.js` 並修補 worker／重繪來源；2. 換 `@zip.js/zip.js` 的 `HttpRangeReader`／worker pool；3. 若可控制 CBZ 產生流程，AVIF entries 改用 ZIP store method。
+- Comic reader requirement update（2026-05-12 22:45:38）：使用者明確要求 TOC 採全量貪心策略，ZIP stream 可背景慢慢跑；內網環境不在意流量，閱讀體驗優先。因此後續不可把全量 TOC 預載本身視為 bug，應改為「保留全量 TOC，但避免 full-size page buffer/base64 洩漏；確保旋轉／翻轉／DIP 可重新解壓重繪」。
+- Comic reader review（2026-05-12 22:39:54）：仍有問題。重點風險為 streaming path 未設定 `archiveEntries`，導致已釋放 blob URL 後旋轉／翻轉／影像處理無法重新解壓已載入頁；streaming path 的 `generateAllThumbs()` 會逐頁解壓全部 ZIP 內容，抵消 lazy streaming；TOC 目前預載全頁 DOM 並保留所有縮圖 data URL，對大本 CBZ 仍有記憶體／網路壓力。
+- 預期關鍵模組可能位於 `cps/search*.py`、`cps/admin.py`、前端搜尋 UI 與 Meilisearch 設定相關頁面。
+- deep-interview 模式只做需求澄清與規劃，不直接實作。

@@ -1,7 +1,7 @@
 "use strict";
 
-// Minimal ZIP streaming reader using HTTP Range and DecompressionStream (no workers)
-// Supports non-ZIP64 archives; falls back if ZIP64 detected or features missing.
+// Minimal ZIP streaming reader using HTTP Range.
+// Stored entries do not need DecompressionStream; deflated entries use it when available.
 
 (function () {
   const SIG_EOCD = 0x06054b50;      // End of Central Directory
@@ -281,11 +281,13 @@
     const cd = await fetchRange(url, cdOffset, cdOffset + cdSize);
     const allEntries = parseCentralDirectory(cd, cdOffset);
     const entries = allEntries.filter(e => isImageName(e.name));
+    const requiresDecompressionStream = entries.some(e => e.compMethod === DEF_COMP);
 
     // Wrap entries with async readData(cb)
     const wrapped = entries.map((e) => ({
       name: e.name,
       is_file: true,
+      comp_method: e.compMethod,
       size_compressed: e.compSize >>> 0,
       size_uncompressed: e.uncompSize >>> 0,
       _raw: e,
@@ -298,7 +300,7 @@
       }
     }));
 
-    return { entries: wrapped };
+    return { entries: wrapped, requiresDecompressionStream };
   }
 
   // Export

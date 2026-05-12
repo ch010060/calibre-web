@@ -1242,11 +1242,12 @@ async function init(filename) {
         }
         lastFlipAt = now;
     }
-    // Try streaming open first for large CBZ when range + DecompressionStream are available
+    // Try streaming open first. Stored AVIF entries do not require browser-side inflate.
     try {
-        if (typeof ZipStream !== 'undefined' && typeof DecompressionStream !== 'undefined') {
+        if (typeof ZipStream !== 'undefined') {
             // Wire network progress into load bar before decoding starts
             let netFetched = 0;
+            var adaptivePrefetch = null;
             ZipStream.onProgress(function(delta, total) {
                 try {
                     netFetched += (typeof delta === 'number' ? delta : 0);
@@ -1271,7 +1272,9 @@ async function init(filename) {
             });
             const startTimeMs = performance.now();
             const streamed = await ZipStream.open(filename);
-            if (streamed && streamed.entries && streamed.entries.length) {
+            if (streamed && streamed.requiresDecompressionStream && typeof DecompressionStream === 'undefined') {
+                console.warn('Streaming archive has compressed entries but DecompressionStream is unavailable; falling back.');
+            } else if (streamed && streamed.entries && streamed.entries.length) {
                 // Initialize settings and UI first
                 kthoom.loadSettings();
                 setTheme();
@@ -1282,6 +1285,7 @@ async function init(filename) {
                 // Start with streaming entries (reuse existing pipeline)
                 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
                 const entries = streamed.entries.sort((a,b) => collator.compare(a.name, b.name));
+                archiveEntries = entries;
                 totalImages = entries.length;
 
                 // Prepare arrays
@@ -1328,6 +1332,7 @@ async function init(filename) {
                     function getPrefetchAhead() {
                         var n = parseInt(settings.prefetch, 10);
                         if (isNaN(n) || n < 0) return 5;
+                        if (adaptivePrefetch != null) return Math.max(0, Math.min(n, adaptivePrefetch|0));
                         return n;
                     }
                     function processQueue() {
