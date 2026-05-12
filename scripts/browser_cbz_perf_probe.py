@@ -293,6 +293,11 @@ def main() -> int:
     parser.add_argument("--observe-seconds", type=float, default=45.0)
     parser.add_argument("--jump-pages", default="120,240")
     parser.add_argument("--keep-profile", action="store_true")
+    parser.add_argument(
+        "--allow-read-status",
+        action="store_true",
+        help="Allow jump tests to trigger the reader's read-status POST when landing on the last page.",
+    )
     args = parser.parse_args()
 
     port = find_free_port()
@@ -349,6 +354,22 @@ def main() -> int:
             for item in args.jump_pages.split(",")
             if item.strip().isdigit()
         ]
+        if jump_pages and not args.allow_read_status:
+            runtime_eval(
+                client,
+                """
+                (() => {
+                  window.__kthoomProbeSuppressedReadStatus = 0;
+                  if (typeof window.setRead === 'function' && !window.__kthoomProbeOriginalSetRead) {
+                    window.__kthoomProbeOriginalSetRead = window.setRead;
+                    window.setRead = function() {
+                      window.__kthoomProbeSuppressedReadStatus += 1;
+                    };
+                  }
+                  return true;
+                })()
+                """,
+            )
         for page in jump_pages:
             runtime_eval(
                 client,
@@ -380,6 +401,7 @@ def main() -> int:
                     canvasWidth: canvas ? canvas.width : null,
                     canvasHeight: canvas ? canvas.height : null,
                     canvasVisible: canvas ? (canvas.offsetWidth > 0 && canvas.offsetHeight > 0) : false,
+                    suppressedReadStatusPosts: window.__kthoomProbeSuppressedReadStatus || 0,
                     bodyTextStart: document.body.innerText.slice(0, 200)
                   };
                 })()
@@ -417,6 +439,7 @@ def main() -> int:
                 loadedImageFiles: images.filter(Boolean).length,
                 thumbnailReadyLength: thumbs.length,
                 readyThumbnails: thumbs.filter(Boolean).length,
+                suppressedReadStatusPosts: window.__kthoomProbeSuppressedReadStatus || 0,
                 bodyTextStart: document.body.innerText.slice(0, 500)
               };
             })()

@@ -19,6 +19,8 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-13 00:49:10：修正最大 CBZ probe 的副作用風險：預設跳頁前攔截 `setRead()`，避免測試最後一頁時送出閱讀狀態 POST；fresh probe 顯示第 240 頁 `suppressedReadStatusPosts=1`、archive `206=484`、`200=0`、failures `0`、TOC `240/240`、console error 為空。補跑 `node --check cps/static/js/compress/zipstream.js` 與 `python3 test/test_repack_cbz_store_avif.py` 通過。
+- ✅ 2026-05-13 00:43:17：Ralph stop hook 要求 fresh verification；提交 `ea672c94` 後重新通過 `node --check cps/static/js/kthoom.js`、`node --check cps/static/js/compress/zipstream.js`、`python3 -m py_compile scripts/browser_cbz_perf_probe.py`、`python3 test/test_zipstream_static.py`、`python3 test/test_repack_cbz_store_avif.py`，並重新跑最大 CBZ Chrome probe：`archive_206=484`、`archive_200=0`、`archive_failures=0`、TOC `240/240`、跳第 120／240 頁正常、console error 為空、Chrome 總 RSS 約 `850,784 KiB`。
 - ✅ 2026-05-13 00:37:53：最大 CBZ Chrome 回歸通過：120 秒內 TOC 縮圖完成 `240/240`，archive requests `484`、archive bytes 約 `2.016 GB`、`archive_206=484`、`archive_200=0`、`archive_failures=0`；跳第 120／240 頁正確顯示且進度文字已清空。Chrome 總 RSS 約 `726,960 KiB`，JS heap 約 `4.2 MB`。
 - ✅ 2026-05-13 00:31:44：修正 streaming path：刪除重複 TOC placeholder 建立，並在全量 TOC 縮圖完成後避免後續跳頁預取把載入文字重新設為 `Decoding…`。
 - ✅ 2026-05-13 00:28:31：最大 CBZ 初始 Chrome 長跑完成：TOC 縮圖 `240/240`，所有 archive request 均為 `206`，無 console error；觀察到舊版進度文字會在完成後殘留 `Decoding…`。
