@@ -1,6 +1,7 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ✅ 2026-05-13 00:05:42：完成 comic reader 效能改善第二段：導入 `createImageBitmap` decode path，降低 ZIP STORE AVIF bytes 轉成 object URL 後再用 DOM `Image` 解碼的主執行緒與生命週期壓力。
 - ✅ 2026-05-12 23:56:37：完成 ZIP extraction flow 效能修正：先不更換 zip library，改讓 `zipstream.js` 對 ZIP STORE AVIF entries 走無 inflate streaming path，只有 deflated entries 才要求 `DecompressionStream` 或回退。
 - ⏳ 2026-05-12 23:37:52：使用者已完成全書庫轉換；重新唯讀檢查 `/Volumes/GM7000/calibreNew` 的 CBZ/ZIP 格式，確認 AVIF entries 是否已改為 ZIP STORE。
 - ⏳ 2026-05-12 23:05:08：建立書庫 CBZ/ZIP 轉換腳本，將 AVIF entries 改為 ZIP STORE；需支援傳入書庫根路徑遞迴處理、預設備份、原子替換、dry-run 與驗證測試。
@@ -16,6 +17,7 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-13 00:05:42：已修改並驗證 `kthoom.js` decode pipeline；範圍限定 archive-sourced image rendering／thumbnail helper，不改 TOC 全量貪心策略、不改 CBR server fallback 的 base64 行為。
 - ✅ 2026-05-12 23:56:37：已實作並驗證 `zipstream.js` 的 `requiresDecompressionStream` 判斷與 entry 壓縮法 metadata；`kthoom.js` streaming gate 改為 ZIP stream 可用即先嘗試，遇到 deflated entries 且缺少 `DecompressionStream` 時才回退完整載入；補上 streaming path 的 `archiveEntries = entries`，讓旋轉／重繪可重新讀取 entry。
 - ✅ 2026-05-12 23:37:52：完成轉換後書庫檢查：6,610 個 archive 全部可讀；951,327 個 AVIF entries 全部為 ZIP STORE；`archives_with_deflated_avif=0`；`scripts/repack_cbz_store_avif.py /Volumes/GM7000/calibreNew --dry-run` 回報 `already_ok=6610`。
 - ⏳ 2026-05-12 23:37:52：開始轉換後 ZIP central directory 檢查；不解壓影像、不修改書庫。
@@ -44,6 +46,7 @@
 - 依新證據設計並實作：當 Meilisearch 嵌入覆蓋不足時，自動觸發缺失向量補齊，並在 hybrid semanticRatio=80% 時恢復預期命中 id。
 
 ## [Technical Notes]
+- CreateImageBitmap direction（2026-05-13 00:01:03）：優先做 reader 端 decode path，而不是換 zip.js；設計上 `ImageFile` 可保留 `Blob` 給 `createImageBitmap`，`setImage` 直接 draw `ImageBitmap` 到 canvas，失敗才建立 object URL 回退。縮圖仍可全量貪心產生，但應避免永久保留 full-size blob／object URL。
 - ZIP extraction optimization（2026-05-12 23:52:43）：目前策略符合「產生端 AVIF 改 ZIP STORE 優先」：stored entries 可直接 Range 讀取 compressed bytes 作為原始影像 bytes，不需要 `DecompressionStream`；deflated entries 保持原解壓需求與 fallback，避免為舊／混合 archive 犧牲相容性。下一層效能改善才是 `createImageBitmap` decode pipeline 與必要時評估 zip.js `HttpRangeReader`。
 - Post-repack ZIP verification（2026-05-12 23:37:52）：`avif_method_counts={'stored': 951327}`，`method_counts={'stored': 951327, 'deflated': 500}`；剩餘 deflated entries 皆非 AVIF（多半為非 AVIF 圖片或 metadata），符合「AVIF 改 ZIP STORE、非 AVIF 保留原策略」的腳本設計。
 - Repack script usage（2026-05-12 23:05:08）：建議先跑 `scripts/repack_cbz_store_avif.py /Volumes/GM7000/calibreNew --dry-run`；確認後若磁碟空間足夠可直接跑預設備份模式，若不想保留 `.bak` 則使用 `--no-backup`。大量外接碟 I/O 建議先用 `--workers 1` 或小量測試，再依磁碟吞吐調整。

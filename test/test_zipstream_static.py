@@ -30,6 +30,14 @@ class ZipStreamingStaticTest(unittest.TestCase):
         )
         self.assertIn("streamed.requiresDecompressionStream", source)
 
+    def test_kthoom_uses_imagebitmap_for_archive_image_decode(self):
+        source = KTHOOM.read_text(encoding="utf-8")
+
+        self.assertIn("function canUseImageBitmap", source)
+        self.assertIn("createImageBitmap(imageFile.blob)", source)
+        self.assertIn("setImage(imgFile,", source)
+        self.assertIn("renderThumbnailFromImageFile(tmp, i", source)
+
     def test_stored_zipstream_reads_without_decompression_stream(self):
         with tempfile.TemporaryDirectory(prefix="zipstream-stored-") as tmpdir:
             archive = Path(tmpdir) / "stored.cbz"

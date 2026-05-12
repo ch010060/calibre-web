@@ -113,18 +113,10 @@ kthoom.setSettings = function() {
     });
 };
 
-var createURLFromArray = function(array, mimeType) {
+function createBlobFromArray(array, mimeType) {
     var offset = 0; // array.byteOffset;
     var len = array.byteLength;
     var blob;
-
-    if (mimeType === "image/xml+svg") {
-        var xmlStr = new TextDecoder("utf-8").decode(array);
-        return "data:image/svg+xml;UTF-8," + encodeURIComponent(xmlStr);
-    }
-
-    // TODO: Move all this browser support testing to a common place
-    //     and do it just once.
 
     // Blob constructor, see http://dev.w3.org/2006/webapi/FileAPI/#dfn-Blob.
     if (typeof Blob === "function") {
@@ -134,10 +126,50 @@ var createURLFromArray = function(array, mimeType) {
     }
 
     if (blob.slice) {
-        blob = blob.slice(offset, offset + len, mimeType);
+        return blob.slice(offset, offset + len, mimeType);
     } else {
         throw "Browser support for Blobs is missing.";
     }
+}
+
+function canUseImageBitmap(mimeType) {
+    return typeof createImageBitmap === "function" && mimeType !== "image/svg+xml";
+}
+
+function ensureImageFileURL(imageFile) {
+    if (!imageFile) return null;
+    if (imageFile.dataURI) return imageFile.dataURI;
+    if (!imageFile.blob) return null;
+
+    if ((typeof URL !== "function" && typeof URL !== "object") ||
+        typeof URL.createObjectURL !== "function") {
+        throw "Browser support for Object URLs is missing";
+    }
+
+    imageFile.dataURI = URL.createObjectURL(imageFile.blob);
+    return imageFile.dataURI;
+}
+
+function releaseImageFileData(imageFile) {
+    if (!imageFile) return;
+    try {
+        if (typeof imageFile.dataURI === 'string' && imageFile.dataURI.indexOf('blob:') === 0) {
+            URL.revokeObjectURL(imageFile.dataURI);
+        }
+    } catch (e) {}
+    imageFile.dataURI = null;
+    imageFile.blob = null;
+}
+
+var createURLFromArray = function(array, mimeType) {
+    var blob;
+
+    if (mimeType === "image/xml+svg") {
+        var xmlStr = new TextDecoder("utf-8").decode(array);
+        return "data:image/svg+xml;UTF-8," + encodeURIComponent(xmlStr);
+    }
+
+    blob = createBlobFromArray(array, mimeType);
 
     if ((typeof URL !== "function" && typeof URL !== "object") ||
         typeof URL.createObjectURL !== "function") {
@@ -148,7 +180,7 @@ var createURLFromArray = function(array, mimeType) {
 };
 
 
-// Stores an image filename and its data: URI.
+// Stores an image filename plus a Blob or object URL for deferred decoding.
 kthoom.ImageFile = function(file) {
     this.filename = file.filename;
     var fileExtension = file.filename.split(".").pop().toLowerCase();
@@ -185,7 +217,13 @@ kthoom.ImageFile = function(file) {
     }
 
     if ( this.mimeType !== undefined) {
-        this.dataURI = createURLFromArray(file.fileData, this.mimeType);
+        if (canUseImageBitmap(this.mimeType)) {
+            this.blob = createBlobFromArray(file.fileData, this.mimeType);
+            this.dataURI = null;
+        } else {
+            this.blob = null;
+            this.dataURI = createURLFromArray(file.fileData, this.mimeType);
+        }
     }
     // Release original ArrayBuffer reference to allow GC
     try { file.fileData = null; } catch (e) {}
@@ -397,8 +435,8 @@ function loadFromArrayBuffer(ab) {
 
                         imageFiles[index] = imgFile;
                         imageFilenames[index] = e.name;
-                        setImage(imgFile.dataURI, $(".mainImage")[index], function() {
-                            // After rendering, generate a lightweight thumbnail and revoke blob URL
+                        setImage(imgFile, $(".mainImage")[index], function() {
+                            // After rendering, generate a lightweight thumbnail and release full-size bytes
                             try {
                                 var mainCanvas = $(".mainImage")[index];
                                 if (mainCanvas) {
@@ -416,13 +454,7 @@ function loadFromArrayBuffer(ab) {
                                 }
                             } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
 
-                            // Revoke blob URL and drop reference to allow GC
-                            try {
-                                if (typeof imgFile.dataURI === 'string' && imgFile.dataURI.indexOf('blob:') === 0) {
-                                    URL.revokeObjectURL(imgFile.dataURI);
-                                }
-                                imgFile.dataURI = null;
-                            } catch(revokeErr) { console.warn('Revoke failed', revokeErr); }
+                            releaseImageFileData(imgFile);
                         });
 
                         // Thumbnails list is pre-populated; just update this page's image when ready
@@ -623,8 +655,10 @@ function setImage(url, _canvas, onRendered) {
             $("body").css("overflowY", "scroll");
         }
 
-        var img = new Image();
-        img.onerror = function() {
+        var imageFile = (url && typeof url === "object") ? url : null;
+        var sourceUrl = imageFile ? imageFile.dataURI : url;
+
+        function renderLoadError() {
             var dprErr = Math.min(window.devicePixelRatio || 1, 2.0);
             canvas.width = Math.max(1, Math.floor((innerWidth - 100) * dprErr));
             canvas.height = Math.max(1, Math.floor(300 * dprErr));
@@ -636,29 +670,31 @@ function setImage(url, _canvas, onRendered) {
             x.fillStyle = "black";
             x.font = "50px sans-serif";
             x.strokeStyle = "black";
+            var failedImage = imageFiles[currentImage] || imageFile || {};
             x.fillText("Page #" + (currentImage + 1) + " (" +
-                imageFiles[currentImage].filename + ")", innerWidth / 2, 100);
+                (failedImage.filename || "unknown") + ")", innerWidth / 2, 100);
             x.fillStyle = "black";
             x.fillText("Is corrupt or not an image", innerWidth / 2, 200);
 
             var xhr = new XMLHttpRequest();
-            if (/(html|htm)$/.test(imageFiles[currentImage].filename)) {
-                xhr.open("GET", url, true);
+            if (sourceUrl && /(html|htm)$/.test(failedImage.filename || "")) {
+                xhr.open("GET", sourceUrl, true);
                 xhr.onload = function() {
                     $("#mainText").css("display", "");
                     $("#mainText").innerHTML("<iframe style=\"width:100%;height:700px;border:0\" src=\"data:text/html," + escape(xhr.responseText) + "\"></iframe>");
                 };
                 xhr.send(null);
-            } else if (!/(jpg|jpeg|png|gif|webp|avif)$/.test(imageFiles[currentImage].filename) && imageFiles[currentImage].data.uncompressedSize < 10 * 1024) {
-                xhr.open("GET", url, true);
+            } else if (sourceUrl && !/(jpg|jpeg|png|gif|webp|avif)$/.test(failedImage.filename || "") && failedImage.data && failedImage.data.uncompressedSize < 10 * 1024) {
+                xhr.open("GET", sourceUrl, true);
                 xhr.onload = function() {
                     $("#mainText").css("display", "");
                     $("#mainText").innerText(xhr.responseText);
                 };
                 xhr.send(null);
             }
-        };
-        img.onload = function() {
+        }
+
+        function renderDecodedImage(img, cleanupImage) {
             var imgW = img.width,
                 imgH = img.height;
 
@@ -767,6 +803,10 @@ function setImage(url, _canvas, onRendered) {
 
             x.restore();
 
+            if (typeof cleanupImage === 'function') {
+                try { cleanupImage(); } catch(cleanupErr) { console.warn('image cleanup failed', cleanupErr); }
+            }
+
             // Optional DIP for pale scans
             if (settings.dipMode === 'autocontrast') {
                 try { applyAutoContrast(canvas); } catch(e) { console.warn('contrast failed', e); }
@@ -798,8 +838,98 @@ function setImage(url, _canvas, onRendered) {
                     }
                 }
             } catch(_e) {}
+        }
+
+        function loadViaObjectURL() {
+            try {
+                sourceUrl = imageFile ? ensureImageFileURL(imageFile) : sourceUrl;
+            } catch (e) {
+                console.warn('Object URL fallback failed', e);
+                renderLoadError();
+                return;
+            }
+            if (!sourceUrl) {
+                renderLoadError();
+                return;
+            }
+            var img = new Image();
+            img.onerror = renderLoadError;
+            img.onload = function() {
+                renderDecodedImage(img);
+            };
+            img.src = sourceUrl;
+        }
+
+        if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
+            createImageBitmap(imageFile.blob).then(function(bitmap) {
+                renderDecodedImage(bitmap, function() {
+                    if (typeof bitmap.close === 'function') bitmap.close();
+                });
+            }).catch(function(err) {
+                console.warn('ImageBitmap decode failed, falling back to object URL', err);
+                loadViaObjectURL();
+            });
+        } else {
+            loadViaObjectURL();
+        }
+    }
+}
+
+function setThumbnailFromDecodedImage(pageIndex, img, cleanupImage) {
+    try {
+        var tw = 160;
+        var th = Math.max(1, Math.round(img.height * (tw / Math.max(1, img.width))));
+        var tcanvas = document.createElement('canvas');
+        tcanvas.width = tw;
+        tcanvas.height = th;
+        var tx = tcanvas.getContext('2d');
+        try { tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high'; } catch(_) {}
+        tx.drawImage(img, 0, 0, tw, th);
+        var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
+        var $thumbImg = $("#thumbnails a[data-page='" + (pageIndex + 1) + "'] img");
+        if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
+    } finally {
+        if (typeof cleanupImage === 'function') {
+            try { cleanupImage(); } catch(_) {}
+        }
+    }
+}
+
+function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
+    function finish() {
+        releaseImageFileData(imageFile);
+        if (typeof done === 'function') done();
+    }
+    function loadViaImage() {
+        var src;
+        try {
+            src = ensureImageFileURL(imageFile);
+        } catch(_) {
+            finish();
+            return;
+        }
+        if (!src) {
+            finish();
+            return;
+        }
+        var img = new Image();
+        img.onload = function() {
+            setThumbnailFromDecodedImage(pageIndex, img);
+            finish();
         };
-        img.src = url;
+        img.onerror = finish;
+        img.src = src;
+    }
+
+    if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
+        createImageBitmap(imageFile.blob).then(function(bitmap) {
+            setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
+                if (typeof bitmap.close === 'function') bitmap.close();
+            });
+            finish();
+        }).catch(loadViaImage);
+    } else {
+        loadViaImage();
     }
 }
 
@@ -908,16 +1038,16 @@ function applyAutoLevels(canvas) {
 function reloadImages() {
     for (var i = 0; i < imageFiles.length; i++) {
         if (!imageFiles[i]) continue; // Skip not-yet-loaded placeholders
-        if (imageFiles[i].dataURI) {
-            setImage(imageFiles[i].dataURI, $(".mainImage")[i]);
+        if (imageFiles[i].dataURI || imageFiles[i].blob) {
+            setImage(imageFiles[i], $(".mainImage")[i]);
         } else if (archiveEntries && archiveEntries[i]) {
             // Re-decompress on demand, then draw (setImage will revoke after render)
             (function(idx){
                 archiveEntries[idx].readData(function(d){
                     try {
                         var tmp = new kthoom.ImageFile({ filename: imageFilenames[idx], fileData: d });
-                        imageFiles[idx].dataURI = tmp.dataURI;
-                        setImage(imageFiles[idx].dataURI, $(".mainImage")[idx], function(){ /* revoked inside setImage callback path */});
+                        imageFiles[idx] = tmp;
+                        setImage(tmp, $(".mainImage")[idx], function(){ releaseImageFileData(tmp); });
                     } catch(e) { console.error('Failed to reload image', e); }
                 });
             })(i);
@@ -1349,7 +1479,7 @@ async function init(filename) {
                                 const imgFile = new kthoom.ImageFile(data);
                                 imageFiles[index] = imgFile;
                                 imageFilenames[index] = e.name;
-                                setImage(imgFile.dataURI, $(".mainImage")[index], function() {
+                                setImage(imgFile, $(".mainImage")[index], function() {
                                     try {
                                         var mainCanvas = $(".mainImage")[index];
                                         if (mainCanvas) {
@@ -1364,7 +1494,7 @@ async function init(filename) {
                                             if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
                                         }
                                     } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
-                                    try { if (imgFile.dataURI && imgFile.dataURI.indexOf('blob:') === 0) URL.revokeObjectURL(imgFile.dataURI); imgFile.dataURI = null; } catch(e) {}
+                                    releaseImageFileData(imgFile);
                                 });
                                 // Thumbnails already pre-populated; no need to insert placeholders here
                                 loadedCount++;
@@ -1402,36 +1532,16 @@ async function init(filename) {
 
                 // Generate ALL thumbnails eagerly (sequential to limit memory)
                 try {
-                    (function generateAllThumbs(i){
-                        if (!entries || i >= entries.length) return;
-                        entries[i].readData(function(d){
-                            try {
-                                var tmp = new kthoom.ImageFile({ filename: entries[i].name, fileData: d });
-                                if (tmp.dataURI) {
-                                    var img = new Image();
-                                    img.onload = function(){
-                                        try {
-                                            var tw = 160;
-                                            var th = Math.max(1, Math.round(img.height * (tw / Math.max(1, img.width))));
-                                            var tcanvas = document.createElement('canvas');
-                                            tcanvas.width = tw; tcanvas.height = th;
-                                            var tx = tcanvas.getContext('2d');
-                                            try { tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high'; } catch(_) {}
-                                            tx.drawImage(img, 0, 0, tw, th);
-                                            var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
-                                            var $thumbImg = $("#thumbnails a[data-page='" + (i + 1) + "'] img");
-                                            if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
-                                        } catch(_){}
-                                        try { if (tmp.dataURI && tmp.dataURI.indexOf('blob:') === 0) URL.revokeObjectURL(tmp.dataURI); } catch(_){}
-                                        setTimeout(function(){ generateAllThumbs(i+1); }, 0);
-                                    };
-                                    img.onerror = function(){ setTimeout(function(){ generateAllThumbs(i+1); }, 0); };
-                                    img.src = tmp.dataURI;
-                                } else {
-                                    setTimeout(function(){ generateAllThumbs(i+1); }, 0);
-                                }
-                            } catch(_) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); }
-                        });
+	                    (function generateAllThumbs(i){
+	                        if (!entries || i >= entries.length) return;
+	                        entries[i].readData(function(d){
+	                            try {
+	                                var tmp = new kthoom.ImageFile({ filename: entries[i].name, fileData: d });
+	                                renderThumbnailFromImageFile(tmp, i, function(){
+	                                    setTimeout(function(){ generateAllThumbs(i+1); }, 0);
+	                                });
+	                            } catch(_) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); }
+	                        });
                     })(0);
                 } catch(_) {}
 
