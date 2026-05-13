@@ -28,7 +28,7 @@ from tempfile import gettempdir
 import requests
 import unidecode
 
-from flask import send_from_directory, make_response, redirect, abort, url_for
+from flask import send_from_directory, make_response, redirect, abort, url_for, request
 from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
 from flask_babel import get_locale
@@ -53,14 +53,24 @@ from . import calibre_db, cli_param
 from .tasks.convert import TaskConvert
 from . import logger, config, db, ub, fs
 from . import gdriveutils as gd
-from .constants import STATIC_DIR as _STATIC_DIR, CACHE_TYPE_THUMBNAILS, THUMBNAIL_TYPE_COVER, THUMBNAIL_TYPE_SERIES
+from .constants import STATIC_DIR as _STATIC_DIR, CACHE_TYPE_THUMBNAILS, THUMBNAIL_TYPE_COVER, \
+    THUMBNAIL_TYPE_SERIES, COVER_THUMBNAIL_ORIGINAL
 from .subproc_wrapper import process_wait
 from .services.worker import WorkerThread
 from .tasks.mail import TaskEmail
-from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails
+from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails, use_IM
 from .tasks.metadata_backup import TaskBackupMetadata
 
 log = logger.create()
+
+IMAGE_CACHE_CONTROL = 'private, max-age=2592000, immutable'
+
+
+def send_cached_image_from_directory(directory, filename, cacheable=True, **kwargs):
+    response = send_from_directory(directory, filename, **kwargs)
+    if cacheable:
+        response.headers['Cache-Control'] = IMAGE_CACHE_CONTROL
+    return response
 
 try:
     from wand.image import Image
@@ -724,8 +734,19 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
             if thumbnail:
                 cache = fs.FileSystem()
                 if cache.get_cache_file_exists(thumbnail.filename, CACHE_TYPE_THUMBNAILS):
-                    return send_from_directory(cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                                               thumbnail.filename)
+                    return send_cached_image_from_directory(
+                        cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
+                        thumbnail.filename
+                    )
+
+            thumbnail = create_missing_book_cover_thumbnail(book, resolution, thumbnail)
+            if thumbnail:
+                cache = fs.FileSystem()
+                if cache.get_cache_file_exists(thumbnail.filename, CACHE_TYPE_THUMBNAILS):
+                    return send_cached_image_from_directory(
+                        cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
+                        thumbnail.filename
+                    )
 
         # Send the book cover from Google Drive if configured
         if config.config_use_google_drive:
@@ -746,7 +767,11 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
         else:
             cover_file_path = os.path.join(config.config_calibre_dir, book.path)
             if os.path.isfile(os.path.join(cover_file_path, "cover.jpg")):
-                return send_from_directory(cover_file_path, "cover.jpg")
+                return send_cached_image_from_directory(
+                    cover_file_path,
+                    "cover.jpg",
+                    cacheable=bool(request.args.get('c'))
+                )
             else:
                 return get_cover_on_failure(use_generic_cover_on_failure)
     else:
@@ -762,6 +787,28 @@ def get_book_cover_thumbnail(book, resolution):
             .filter(ub.Thumbnail.resolution == resolution) \
             .filter(or_(ub.Thumbnail.expiration.is_(None), ub.Thumbnail.expiration > datetime.utcnow())) \
             .first()
+
+
+def create_missing_book_cover_thumbnail(book, resolution, thumbnail=None):
+    if not config.schedule_generate_book_covers or not use_IM:
+        return None
+    if resolution == COVER_THUMBNAIL_ORIGINAL:
+        return None
+    task = TaskGenerateCoverThumbnails(book.id)
+    try:
+        if thumbnail:
+            task.update_book_cover_thumbnail(book, thumbnail)
+        else:
+            task.create_book_cover_single_thumbnail(book, resolution)
+        return get_book_cover_thumbnail(book, resolution)
+    except Exception as ex:
+        log.debug('Error generating cover thumbnail on demand: %s', ex)
+        return None
+    finally:
+        try:
+            task.app_db_session.remove()
+        except Exception:
+            pass
 
 
 def get_series_thumbnail_on_failure(series_id, resolution):
@@ -787,8 +834,10 @@ def get_series_cover_internal(series_id, resolution=None):
         if thumbnail:
             cache = fs.FileSystem()
             if cache.get_cache_file_exists(thumbnail.filename, CACHE_TYPE_THUMBNAILS):
-                return send_from_directory(cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                                           thumbnail.filename)
+                return send_cached_image_from_directory(
+                    cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
+                    thumbnail.filename
+                )
 
     return get_series_thumbnail_on_failure(series_id, resolution)
 

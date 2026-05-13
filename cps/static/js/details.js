@@ -118,7 +118,7 @@ $("#archived_cb").on("change", function() {
 
     var isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
     var win = null, img = null;
-    var src = cover.getAttribute('src');
+    var src = cover.getAttribute('data-original-src') || cover.getAttribute('src');
     var offset = 16; // px from cursor
 
     function ensureWindow(){

@@ -47,7 +47,7 @@ from .gdriveutils import getFileFromEbooksFolder, do_gdrive_download
 from .helper import check_valid_domain, check_email, check_username, \
     get_book_cover, get_series_cover_thumbnail, get_download_link, send_mail, generate_random_password, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
-    edit_book_read_status
+    edit_book_read_status, send_cached_image_from_directory
 from .pagination import Pagination
 from .redirect import redirect_back
 from .babel import get_available_locale
@@ -412,13 +412,50 @@ def page_thumb(book_id, page):
     names = [n for n in names if n.rpartition('.')[-1].lower() in ("png","gif","jpg","jpeg","webp","avif")]
     if page < 1 or page > len(names):
         abort(404)
+    filename = names[page-1]
+    ext = filename.rpartition('.')[-1].lower()
+    try:
+        thumb_width = int(request.args.get('w', 160))
+    except Exception:
+        thumb_width = 160
+    thumb_width = max(40, min(512, thumb_width))
+    from .fs import FileSystem
+    from .constants import CACHE_TYPE_CONTENT_THUMBS
+    fs = FileSystem()
+
+    if ext == 'avif':
+        key = f"content_b{book_id}_p{page}.avif"
+        path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
+        if os.path.isfile(path):
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                key,
+                mimetype='image/avif'
+            )
+    else:
+        key = f"content_b{book_id}_p{page}_w{thumb_width}.jpg"
+        path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
+        if os.path.isfile(path):
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                key,
+                mimetype='image/jpeg'
+            )
+        fallback_key = f"content_b{book_id}_p{page}.{ext}"
+        fallback_path = fs.get_cache_file_path(fallback_key, CACHE_TYPE_CONTENT_THUMBS)
+        if os.path.isfile(fallback_path):
+            mime = 'image/jpeg'
+            if ext == 'png': mime = 'image/png'
+            elif ext == 'webp': mime = 'image/webp'
+            elif ext == 'gif': mime = 'image/gif'
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(fallback_key, CACHE_TYPE_CONTENT_THUMBS),
+                fallback_key,
+                mimetype=mime
+            )
+
     try:
         raw = extract(page-1)
-        filename = names[page-1]
-        ext = filename.rpartition('.')[-1].lower()
-        from .fs import FileSystem
-        from .constants import CACHE_TYPE_CONTENT_THUMBS
-        fs = FileSystem()
         # Serve original for AVIF (often unsupported by Pillow)
         if ext == 'avif':
             key = f"content_b{book_id}_p{page}.avif"
@@ -426,26 +463,27 @@ def page_thumb(book_id, page):
             if not os.path.isfile(path):
                 with open(path, 'wb') as f:
                     f.write(raw)
-            return send_from_directory(fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS), key,
-                                       mimetype='image/avif')
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                key,
+                mimetype='image/avif'
+            )
         # Try to resize with Pillow; fallback to original bytes if decode fails
         try:
             im = Image.open(BytesIO(raw))
             im = im.convert('RGB')
-            try:
-                w = int(request.args.get('w', 160))
-            except Exception:
-                w = 160
-            w = max(40, min(512, w))
-            ratio = w / float(im.width or 1)
+            ratio = thumb_width / float(im.width or 1)
             h = max(1, int((im.height or 1) * ratio))
-            im = im.resize((w, h), Image.LANCZOS)
-            key = f"content_b{book_id}_p{page}_w{w}.jpg"
+            im = im.resize((thumb_width, h), Image.LANCZOS)
+            key = f"content_b{book_id}_p{page}_w{thumb_width}.jpg"
             path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
             if not os.path.isfile(path):
                 im.save(path, format='JPEG', quality=80, optimize=True)
-            return send_from_directory(fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS), key,
-                                       mimetype='image/jpeg')
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                key,
+                mimetype='image/jpeg'
+            )
         except Exception:
             mime = 'image/jpeg'
             if ext == 'png': mime = 'image/png'
@@ -456,8 +494,11 @@ def page_thumb(book_id, page):
             if not os.path.isfile(path):
                 with open(path, 'wb') as f:
                     f.write(raw)
-            return send_from_directory(fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS), key,
-                                       mimetype=mime)
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                key,
+                mimetype=mime
+            )
     except Exception:
         abort(404)
 
