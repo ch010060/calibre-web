@@ -23,6 +23,9 @@ import json
 import mimetypes
 import chardet  # dependency of requests
 import copy
+import shutil
+import subprocess
+import uuid
 
 from flask import Blueprint, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
@@ -381,6 +384,40 @@ def _first_reader_format(entry):
     return None
 
 
+def _create_avif_content_thumbnail(source_path, target_path, width):
+    magick = shutil.which('magick')
+    if not magick:
+        return False
+    tmp_target = '{}.{}.tmp.webp'.format(target_path, uuid.uuid4().hex)
+    try:
+        subprocess.run(
+            [
+                magick,
+                source_path,
+                '-auto-orient',
+                '-resize',
+                f'{width}x',
+                '-quality',
+                '75',
+                tmp_target,
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+        )
+        os.replace(tmp_target, target_path)
+        return True
+    except Exception as ex:
+        log.debug('Error generating AVIF content thumbnail: %s', ex)
+        try:
+            if os.path.isfile(tmp_target):
+                os.remove(tmp_target)
+        except Exception:
+            pass
+        return False
+
+
 @web.route("/ajax/page_count/<int:book_id>")
 @login_required_if_no_ano
 def page_count(book_id):
@@ -424,9 +461,23 @@ def page_thumb(book_id, page):
     fs = FileSystem()
 
     if ext == 'avif':
+        thumb_key = f"content_b{book_id}_p{page}_w{thumb_width}.webp"
+        thumb_path = fs.get_cache_file_path(thumb_key, CACHE_TYPE_CONTENT_THUMBS)
+        if os.path.isfile(thumb_path):
+            return send_cached_image_from_directory(
+                fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
+                thumb_key,
+                mimetype='image/webp'
+            )
         key = f"content_b{book_id}_p{page}.avif"
         path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
         if os.path.isfile(path):
+            if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
+                return send_cached_image_from_directory(
+                    fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
+                    thumb_key,
+                    mimetype='image/webp'
+                )
             return send_cached_image_from_directory(
                 fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
                 key,
@@ -463,6 +514,14 @@ def page_thumb(book_id, page):
             if not os.path.isfile(path):
                 with open(path, 'wb') as f:
                     f.write(raw)
+            thumb_key = f"content_b{book_id}_p{page}_w{thumb_width}.webp"
+            thumb_path = fs.get_cache_file_path(thumb_key, CACHE_TYPE_CONTENT_THUMBS)
+            if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
+                return send_cached_image_from_directory(
+                    fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
+                    thumb_key,
+                    mimetype='image/webp'
+                )
             return send_cached_image_from_directory(
                 fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
                 key,

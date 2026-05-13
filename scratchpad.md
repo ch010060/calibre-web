@@ -20,6 +20,8 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ⏳ 2026-05-13 16:34:44：使用者補充正式啟動方式為 `/Volumes/KioxiaG2/script/run_calibre-web.sh`，使用 `conda activate calibre-web` 後執行 `python cps.py`；已授權 kill/restart 目前 Calibre-Web process 進行 live 驗證。
+- ✅ 2026-05-13 17:01:30：依使用者提醒修正 AVIF 處理邊界：Pillow 只用於 Calibre `cover.jpg` 封面縮圖補洞；CBZ 內容頁 AVIF 縮圖改用 `magick` CLI 產生寬度限定的 WebP cache。live 驗證 book `8481`：封面 `sm/md/lg` 從原本 `867447` bytes 原圖改為 `14730/50946/102248` bytes；內容頁縮圖 `/ajax/page_thumb/8481/1?w=160` 從原始 AVIF `1070873` bytes 改為 WebP `18368` bytes，後續命中約 `0.007590s`。
 - ✅ 2026-05-13 16:29:57：實測目前執行中的服務尚未命中首頁新書封面 cache：`/cover/8481/sm|md|lg` 都回原圖 `cover.jpg`，`Content-Length=867447`、`Cache-Control: no-cache`；`thumbnail` DB 只有 `6542` 本書的 3 種解析度，書庫最新 id 到 `8481`，首頁新書區缺縮圖 cache。
 - ✅ 2026-05-13 16:26:10：完成第一輪介面載入修正：內容縮圖 cache hit 先回檔案、不再先解壓頁面；圖片快取回應加 `private, max-age=2592000, immutable`；detail page 首屏封面改載 `lg` thumbnail，hover zoom 才使用原圖；封面縮圖缺失時在既有封面快取設定開啟下補單張 cache。
 - ⏳ 2026-05-13 16:17:47：開始讀取歷史 commit 與目前 route/template；已定位候選 commit `1407cea0`（封面 lazy/srcset）與 `6895abe7`（書本介紹頁內容縮圖 disk cache）。
@@ -63,6 +65,7 @@
 
 ## [Technical Notes]
 - Interface image cache（2026-05-13 16:29:57）：既有封面 lazy/srcset 機制只有在 `thumbnail` DB row 與 `cps/cache/thumbnails` 檔案存在時才有效；新書缺 row 時 `/cover/<id>/sm|md|lg` 會落回原始 `cover.jpg`。內容縮圖 `page_thumb` 舊流程會在檢查 disk cache 前先 `extract(page-1)`，因此 cache hit 仍有 archive I/O，已列為優先修正。
+- Interface AVIF thumbnail boundary（2026-05-13 17:01:30）：不要把 Pillow 當作 AVIF 方案；目前 Pillow fallback 僅補 Calibre 封面 `cover.jpg`，CBZ 內容 AVIF 預覽使用 Homebrew/ImageMagick `magick` 轉小張 WebP，`magick` 不存在或轉換失敗時才退回原始 AVIF cache。
 - Max-size CBZ browser probe（2026-05-13 00:37:53）：最大書本為 book id `759`，檔案大小 `2,013,636,026` bytes、`240` 個 AVIF entries、全部 ZIP STORE。實測符合目前設計：TOC 全量貪心會在背景讀完整本，因此內網流量約等同整本 CBZ；但不是 full-download fallback，所有 `/show/759/cbz` request 都是 `206` Range。
 - CreateImageBitmap direction（2026-05-13 00:01:03）：優先做 reader 端 decode path，而不是換 zip.js；設計上 `ImageFile` 可保留 `Blob` 給 `createImageBitmap`，`setImage` 直接 draw `ImageBitmap` 到 canvas，失敗才建立 object URL 回退。縮圖仍可全量貪心產生，但應避免永久保留 full-size blob／object URL。
 - ZIP extraction optimization（2026-05-12 23:52:43）：目前策略符合「產生端 AVIF 改 ZIP STORE 優先」：stored entries 可直接 Range 讀取 compressed bytes 作為原始影像 bytes，不需要 `DecompressionStream`；deflated entries 保持原解壓需求與 fallback，避免為舊／混合 archive 犧牲相容性。下一層效能改善才是 `createImageBitmap` decode pipeline 與必要時評估 zip.js `HttpRangeReader`。

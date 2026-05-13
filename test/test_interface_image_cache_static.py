@@ -19,6 +19,14 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         self.assertLess(cache_hit, raw_extract)
         self.assertIn("send_cached_image_from_directory", source[route_start:raw_extract])
 
+    def test_avif_content_thumbnails_prefer_resized_webp_cache(self):
+        source = WEB.read_text(encoding="utf-8")
+
+        self.assertIn("def _create_avif_content_thumbnail", source)
+        self.assertIn("shutil.which('magick')", source)
+        self.assertIn("content_b{book_id}_p{page}_w{thumb_width}.webp", source)
+        self.assertIn("mimetype='image/webp'", source)
+
     def test_cached_image_responses_use_private_immutable_cache_header(self):
         source = HELPER.read_text(encoding="utf-8")
 

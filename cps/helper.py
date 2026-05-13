@@ -81,6 +81,11 @@ except (ImportError, RuntimeError) as e:
     use_IM = False
     MissingDelegateError = BaseException
 
+try:
+    from PIL import Image as PillowImage
+except ImportError:
+    PillowImage = None
+
 
 # Convert existing book entry to new format
 def convert_book_format(book_id, calibre_path, old_book_format, new_book_format, user_id, ereader_mail=None):
@@ -790,25 +795,64 @@ def get_book_cover_thumbnail(book, resolution):
 
 
 def create_missing_book_cover_thumbnail(book, resolution, thumbnail=None):
-    if not config.schedule_generate_book_covers or not use_IM:
+    if not config.schedule_generate_book_covers:
         return None
     if resolution == COVER_THUMBNAIL_ORIGINAL:
         return None
-    task = TaskGenerateCoverThumbnails(book.id)
-    try:
-        if thumbnail:
-            task.update_book_cover_thumbnail(book, thumbnail)
-        else:
-            task.create_book_cover_single_thumbnail(book, resolution)
-        return get_book_cover_thumbnail(book, resolution)
-    except Exception as ex:
-        log.debug('Error generating cover thumbnail on demand: %s', ex)
-        return None
-    finally:
+    if PillowImage:
+        generated = create_book_cover_thumbnail_with_pillow(book, resolution, thumbnail)
+        if generated:
+            return generated
+    if use_IM:
+        task = TaskGenerateCoverThumbnails(book.id)
         try:
-            task.app_db_session.remove()
-        except Exception:
-            pass
+            if thumbnail:
+                task.update_book_cover_thumbnail(book, thumbnail)
+            else:
+                task.create_book_cover_single_thumbnail(book, resolution)
+            return get_book_cover_thumbnail(book, resolution)
+        except Exception as ex:
+            log.debug('Error generating cover thumbnail on demand: %s', ex)
+            return None
+        finally:
+            try:
+                task.app_db_session.remove()
+            except Exception:
+                pass
+    return None
+
+
+def create_book_cover_thumbnail_with_pillow(book, resolution, thumbnail=None):
+    if config.config_use_google_drive:
+        return None
+    cover_path = os.path.join(config.config_calibre_dir, book.path, 'cover.jpg')
+    if not os.path.isfile(cover_path):
+        return None
+    if not thumbnail:
+        thumbnail = ub.Thumbnail()
+        thumbnail.type = THUMBNAIL_TYPE_COVER
+        thumbnail.entity_id = book.id
+        thumbnail.format = 'jpeg'
+        thumbnail.resolution = resolution
+        ub.session.add(thumbnail)
+    thumbnail.generated_at = datetime.utcnow()
+    try:
+        ub.session.flush()
+        target_height = int(225 * resolution)
+        cache = fs.FileSystem()
+        target = cache.get_cache_file_path(thumbnail.filename, CACHE_TYPE_THUMBNAILS)
+        with PillowImage.open(cover_path) as img:
+            img = img.convert('RGB')
+            if img.height > target_height:
+                target_width = max(1, int(round(float(img.width) * (float(target_height) / float(img.height)))))
+                img = img.resize((target_width, target_height), PillowImage.LANCZOS)
+            img.save(target, format='JPEG', quality=85, optimize=True)
+        ub.session.commit()
+        return thumbnail
+    except Exception as ex:
+        ub.session.rollback()
+        log.debug('Error generating Pillow cover thumbnail on demand: %s', ex)
+        return None
 
 
 def get_series_thumbnail_on_failure(series_id, resolution):
