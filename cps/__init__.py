@@ -151,8 +151,7 @@ def create_app():
                  .format(res['name'], res['target'], res['found']))
     app.wsgi_app = ReverseProxied(app.wsgi_app)
 
-    if os.environ.get('FLASK_DEBUG'):
-        cache_buster.init_cache_busting(app)
+    cache_buster.init_cache_busting(app)
     log.info('Starting Calibre Web...')
 
     Principal(app)
@@ -178,5 +177,4 @@ def create_app():
     register_startup_tasks()
 
     return app
-
 

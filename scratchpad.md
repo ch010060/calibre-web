@@ -1,6 +1,7 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ⏳ 2026-05-13 17:21:45：繼續評估不使用 nginx／反向代理時，Calibre-Web 本身是否還能改善瀏覽器或伺服器端快取策略；範圍包含 Flask static、封面／內容縮圖、HTML 頁面與動態 API 的 cache header。
 - ⏳ 2026-05-13 16:17:47：開始評估一般介面載入效能（非 comic reader）：首頁、書本介紹頁、大量圖片列表；需核對既有封面／內容縮圖 cache 是否真的命中，並找出可繼續改善的載入瓶頸。
 - ✅ 2026-05-13 00:37:53：完成最大 CBZ 實機測試與小幅 streaming reader 修正；確認 `/show/759/cbz` 全程 `206` Range，TOC 全量縮圖完成後可跳第 120／240 頁，無 console error。
 - ✅ 2026-05-13 00:08:34：完成 comic reader 效能改善第三段：保留 TOC 全量貪心，但避免閱讀預取已產生縮圖的頁面被背景 TOC 再次讀取與解碼。
@@ -20,6 +21,8 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-13 17:41:11：完成 production static cache 部署與 live 驗證：重啟後 `/book/8481` HTML 已產生 `/static/...?...` 內容 hash（例如 `style.css?q=e98f20c`、`details.js?q=c71c58c`）；hashed CSS/JS 均回 `Cache-Control: public, max-age=31536000, immutable`；未帶 hash 的 `/static/css/style.css` 維持 `no-cache`；`/sw.js` 仍為 `no-cache`。
+- ✅ 2026-05-13 17:25:11：完成快取策略現況確認：live `/static/css/style.css`、`/static/js/details.js`、`/static/img/loader.gif` 皆回 `Cache-Control: no-cache`；正式啟動的 `/book/8481` HTML 中 static URL 未帶 hash query；`cache_buster.init_cache_busting(app)` 目前只在 `FLASK_DEBUG` 時啟用。已修正的 `/cover/8481/sm?c=...` 與 `/ajax/page_thumb/8481/1?w=160&c=...` 則已回 `private, max-age=2592000, immutable`。
 - ⏳ 2026-05-13 16:34:44：使用者補充正式啟動方式為 `/Volumes/KioxiaG2/script/run_calibre-web.sh`，使用 `conda activate calibre-web` 後執行 `python cps.py`；已授權 kill/restart 目前 Calibre-Web process 進行 live 驗證。
 - ✅ 2026-05-13 17:01:30：依使用者提醒修正 AVIF 處理邊界：Pillow 只用於 Calibre `cover.jpg` 封面縮圖補洞；CBZ 內容頁 AVIF 縮圖改用 `magick` CLI 產生寬度限定的 WebP cache。live 驗證 book `8481`：封面 `sm/md/lg` 從原本 `867447` bytes 原圖改為 `14730/50946/102248` bytes；內容頁縮圖 `/ajax/page_thumb/8481/1?w=160` 從原始 AVIF `1070873` bytes 改為 WebP `18368` bytes，後續命中約 `0.007590s`。
 - ✅ 2026-05-13 16:29:57：實測目前執行中的服務尚未命中首頁新書封面 cache：`/cover/8481/sm|md|lg` 都回原圖 `cover.jpg`，`Content-Length=867447`、`Cache-Control: no-cache`；`thumbnail` DB 只有 `6542` 本書的 3 種解析度，書庫最新 id 到 `8481`，首頁新書區缺縮圖 cache。
@@ -64,6 +67,7 @@
 - 依新證據設計並實作：當 Meilisearch 嵌入覆蓋不足時，自動觸發缺失向量補齊，並在 hybrid semanticRatio=80% 時恢復預期命中 id。
 
 ## [Technical Notes]
+- Web cache strategy（2026-05-13 17:25:11）：不使用 nginx 時仍可由 Flask 改善 browser cache。最高收益是正式環境啟用 static URL content hash，並對帶 hash 的 `/static/*` 回 `public, max-age=31536000, immutable`；未帶 hash 的 static 可維持短快取或 no-cache，避免手動直連 stale。動態 HTML 頁面維持不長快取；封面與內容縮圖已適合 private immutable；`page_count` 這類 tiny JSON 可選擇性加 `?c=last_modified` 與短 private cache，但收益低於 static。
 - Interface image cache（2026-05-13 16:29:57）：既有封面 lazy/srcset 機制只有在 `thumbnail` DB row 與 `cps/cache/thumbnails` 檔案存在時才有效；新書缺 row 時 `/cover/<id>/sm|md|lg` 會落回原始 `cover.jpg`。內容縮圖 `page_thumb` 舊流程會在檢查 disk cache 前先 `extract(page-1)`，因此 cache hit 仍有 archive I/O，已列為優先修正。
 - Interface AVIF thumbnail boundary（2026-05-13 17:01:30）：不要把 Pillow 當作 AVIF 方案；目前 Pillow fallback 僅補 Calibre 封面 `cover.jpg`，CBZ 內容 AVIF 預覽使用 Homebrew/ImageMagick `magick` 轉小張 WebP，`magick` 不存在或轉換失敗時才退回原始 AVIF cache。
 - Max-size CBZ browser probe（2026-05-13 00:37:53）：最大書本為 book id `759`，檔案大小 `2,013,636,026` bytes、`240` 個 AVIF entries、全部 ZIP STORE。實測符合目前設計：TOC 全量貪心會在背景讀完整本，因此內網流量約等同整本 CBZ；但不是 full-download fallback，所有 `/show/759/cbz` request 都是 `206` Range。

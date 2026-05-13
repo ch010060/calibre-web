@@ -5,6 +5,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HELPER = REPO_ROOT / "cps" / "helper.py"
 WEB = REPO_ROOT / "cps" / "web.py"
+APP_INIT = REPO_ROOT / "cps" / "__init__.py"
 DETAIL = REPO_ROOT / "cps" / "templates" / "detail.html"
 DETAILS_JS = REPO_ROOT / "cps" / "static" / "js" / "details.js"
 
@@ -32,6 +33,20 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
 
         self.assertIn("IMAGE_CACHE_CONTROL = 'private, max-age=2592000, immutable'", source)
         self.assertIn("response.headers['Cache-Control'] = IMAGE_CACHE_CONTROL", source)
+
+    def test_static_cache_busting_is_enabled_outside_debug_mode(self):
+        source = APP_INIT.read_text(encoding="utf-8")
+        init_call = source.index("cache_buster.init_cache_busting(app)")
+
+        self.assertNotIn("FLASK_DEBUG", source[max(0, init_call - 120):init_call])
+
+    def test_versioned_static_files_use_public_immutable_cache_header(self):
+        source = WEB.read_text(encoding="utf-8")
+
+        self.assertIn("STATIC_CACHE_CONTROL = 'public, max-age=31536000, immutable'", source)
+        self.assertIn('request.endpoint == "static"', source)
+        self.assertIn("request.args.get('q')", source)
+        self.assertIn("resp.headers['Cache-Control'] = STATIC_CACHE_CONTROL", source)
 
     def test_detail_page_uses_thumbnail_for_initial_cover_and_original_for_zoom(self):
         detail = DETAIL.read_text(encoding="utf-8")

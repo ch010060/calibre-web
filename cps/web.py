@@ -74,6 +74,8 @@ feature_support = {
     'kobo': bool(services.kobo)
 }
 
+STATIC_CACHE_CONTROL = 'public, max-age=31536000, immutable'
+
 try:
     from .oauth_bb import oauth_check, register_user_with_oauth, logout_oauth_user, get_oauth_status
 
@@ -108,6 +110,8 @@ def add_security_headers(resp):
     resp.headers['X-Frame-Options'] = 'SAMEORIGIN'
     resp.headers['X-XSS-Protection'] = '1; mode=block'
     resp.headers['Strict-Transport-Security'] = 'max-age=31536000;'
+    if request.endpoint == "static" and request.args.get('q') and resp.status_code == 200:
+        resp.headers['Cache-Control'] = STATIC_CACHE_CONTROL
     return resp
 
 
