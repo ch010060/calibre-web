@@ -59,6 +59,9 @@ from .kobo_sync_status import remove_synced_book
 from .render_template import render_title_template
 from .kobo_sync_status import change_archived_books
 from .constants import CACHE_DIR
+from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
+    existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
+    write_cached_page_count
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -380,6 +383,25 @@ def _open_comic_archive(book, fmt):
     return [], None
 
 
+def _comic_archive_path(book, fmt):
+    data_name = None
+    for bf in book.data:
+        if bf.format.lower() == fmt:
+            data_name = bf.name
+            break
+    if not data_name:
+        alias = {"cbz": "zip", "cbr": "rar", "cbt": "tar"}.get(fmt)
+        if alias:
+            for bf in book.data:
+                if bf.format.lower() == alias:
+                    data_name = bf.name
+                    fmt = alias
+                    break
+    if not data_name:
+        return None
+    return os.path.join(config.config_calibre_dir, book.path, data_name) + "." + fmt
+
+
 def _first_reader_format(entry):
     fmts = [f.format.lower() for f in entry.data]
     for cand in ("cbz", "zip", "cbr", "rar", "cbt", "tar"):
@@ -422,6 +444,63 @@ def _create_avif_content_thumbnail(source_path, target_path, width):
         return False
 
 
+def _create_content_thumbnail_with_magick(raw, target_path, width):
+    magick = shutil.which('magick')
+    if not magick:
+        return False
+    source_path = os.path.join(os.path.dirname(target_path), '{}.tmp.img'.format(uuid.uuid4().hex))
+    tmp_target = '{}.{}.tmp.jpg'.format(target_path, uuid.uuid4().hex)
+    try:
+        with open(source_path, 'wb') as source:
+            source.write(raw)
+        subprocess.run(
+            [
+                magick,
+                source_path,
+                '-auto-orient',
+                '-resize',
+                '{}x'.format(width),
+                '-quality',
+                '80',
+                tmp_target,
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+        os.replace(tmp_target, target_path)
+        return True
+    except Exception as ex:
+        log.debug('Error generating content thumbnail with ImageMagick: %s', ex)
+        return False
+    finally:
+        for path in (source_path, tmp_target):
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except Exception:
+                pass
+
+
+def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width):
+    probes = (
+        ('avif', 'image/webp'),
+        ('jpg', 'image/jpeg'),
+    )
+    for source_ext, mimetype in probes:
+        key = content_thumb_key(book_id, page, thumb_width, source_ext)
+        legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, source_ext)
+        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key)
+        if found_key:
+            return send_cached_image_from_directory(
+                found_dir,
+                found_key,
+                mimetype=mimetype
+            )
+    return None
+
+
 @web.route("/ajax/page_count/<int:book_id>")
 @login_required_if_no_ano
 def page_count(book_id):
@@ -433,9 +512,20 @@ def page_count(book_id):
     fmt = _first_reader_format(book)
     if not fmt:
         return jsonify({"count": 0})
+    from .fs import FileSystem
+    fs = FileSystem()
+    archive_path = _comic_archive_path(book, fmt)
+    cached_count = read_cached_page_count(fs, book_id, archive_path)
+    if cached_count is not None:
+        return jsonify({"count": cached_count})
     names, _ = _open_comic_archive(book, fmt)
     names = [n for n in names if n.rpartition('.')[-1].lower() in ("png","gif","jpg","jpeg","webp","avif")]
-    return jsonify({"count": len(names)})
+    count = len(names)
+    try:
+        write_cached_page_count(fs, book_id, count)
+    except Exception as ex:
+        log.debug('Error writing content page count cache for book %s: %s', book_id, ex)
+    return jsonify({"count": count})
 
 
 @web.route("/ajax/page_thumb/<int:book_id>/<int:page>")
@@ -446,6 +536,18 @@ def page_thumb(book_id, page):
     book = calibre_db.get_filtered_book(book_id, allow_show_archived=True)
     if not book:
         abort(404)
+    try:
+        thumb_width = int(request.args.get('w', 160))
+    except Exception:
+        thumb_width = 160
+    thumb_width = max(40, min(512, thumb_width))
+    from .fs import FileSystem
+    fs = FileSystem()
+    if page > 0:
+        cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width)
+        if cached_thumb:
+            return cached_thumb
+
     fmt = _first_reader_format(book)
     if not fmt:
         abort(404)
@@ -455,57 +557,54 @@ def page_thumb(book_id, page):
         abort(404)
     filename = names[page-1]
     ext = filename.rpartition('.')[-1].lower()
-    try:
-        thumb_width = int(request.args.get('w', 160))
-    except Exception:
-        thumb_width = 160
-    thumb_width = max(40, min(512, thumb_width))
-    from .fs import FileSystem
-    from .constants import CACHE_TYPE_CONTENT_THUMBS
-    fs = FileSystem()
 
     if ext == 'avif':
-        thumb_key = f"content_b{book_id}_p{page}_w{thumb_width}.webp"
-        thumb_path = fs.get_cache_file_path(thumb_key, CACHE_TYPE_CONTENT_THUMBS)
-        if os.path.isfile(thumb_path):
+        thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
+        legacy_thumb_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
+        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key)
+        if found_key:
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
-                thumb_key,
+                found_dir,
+                found_key,
                 mimetype='image/webp'
             )
-        key = f"content_b{book_id}_p{page}.avif"
-        path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
-        if os.path.isfile(path):
+        key = content_original_key(book_id, page, ext)
+        legacy_key = legacy_content_original_key(book_id, page, ext)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        if found_key:
+            thumb_path = content_cache_file_path(fs, book_id, thumb_key)
             if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
                 return send_cached_image_from_directory(
-                    fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
+                    os.path.dirname(thumb_path),
                     thumb_key,
                     mimetype='image/webp'
                 )
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
-                key,
+                found_dir,
+                found_key,
                 mimetype='image/avif'
             )
     else:
-        key = f"content_b{book_id}_p{page}_w{thumb_width}.jpg"
-        path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
-        if os.path.isfile(path):
+        key = content_thumb_key(book_id, page, thumb_width, ext)
+        legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        if found_key:
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
-                key,
+                found_dir,
+                found_key,
                 mimetype='image/jpeg'
             )
-        fallback_key = f"content_b{book_id}_p{page}.{ext}"
-        fallback_path = fs.get_cache_file_path(fallback_key, CACHE_TYPE_CONTENT_THUMBS)
-        if os.path.isfile(fallback_path):
+        fallback_key = content_original_key(book_id, page, ext)
+        legacy_fallback_key = legacy_content_original_key(book_id, page, ext)
+        found_key, found_dir, fallback_path = existing_content_cache(fs, book_id, fallback_key, legacy_fallback_key)
+        if found_key:
             mime = 'image/jpeg'
             if ext == 'png': mime = 'image/png'
             elif ext == 'webp': mime = 'image/webp'
             elif ext == 'gif': mime = 'image/gif'
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(fallback_key, CACHE_TYPE_CONTENT_THUMBS),
-                fallback_key,
+                found_dir,
+                found_key,
                 mimetype=mime
             )
 
@@ -513,21 +612,21 @@ def page_thumb(book_id, page):
         raw = extract(page-1)
         # Serve original for AVIF (often unsupported by Pillow)
         if ext == 'avif':
-            key = f"content_b{book_id}_p{page}.avif"
-            path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
+            key = content_original_key(book_id, page, ext)
+            path = content_cache_file_path(fs, book_id, key)
             if not os.path.isfile(path):
                 with open(path, 'wb') as f:
                     f.write(raw)
-            thumb_key = f"content_b{book_id}_p{page}_w{thumb_width}.webp"
-            thumb_path = fs.get_cache_file_path(thumb_key, CACHE_TYPE_CONTENT_THUMBS)
+            thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
+            thumb_path = content_cache_file_path(fs, book_id, thumb_key)
             if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
                 return send_cached_image_from_directory(
-                    fs.get_cache_file_dir(thumb_key, CACHE_TYPE_CONTENT_THUMBS),
+                    os.path.dirname(thumb_path),
                     thumb_key,
                     mimetype='image/webp'
                 )
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                os.path.dirname(path),
                 key,
                 mimetype='image/avif'
             )
@@ -538,27 +637,35 @@ def page_thumb(book_id, page):
             ratio = thumb_width / float(im.width or 1)
             h = max(1, int((im.height or 1) * ratio))
             im = im.resize((thumb_width, h), Image.LANCZOS)
-            key = f"content_b{book_id}_p{page}_w{thumb_width}.jpg"
-            path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
+            key = content_thumb_key(book_id, page, thumb_width, ext)
+            path = content_cache_file_path(fs, book_id, key)
             if not os.path.isfile(path):
                 im.save(path, format='JPEG', quality=80, optimize=True)
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                os.path.dirname(path),
                 key,
                 mimetype='image/jpeg'
             )
         except Exception:
+            key = content_thumb_key(book_id, page, thumb_width, ext)
+            path = content_cache_file_path(fs, book_id, key)
+            if _create_content_thumbnail_with_magick(raw, path, thumb_width):
+                return send_cached_image_from_directory(
+                    os.path.dirname(path),
+                    key,
+                    mimetype='image/jpeg'
+                )
             mime = 'image/jpeg'
             if ext == 'png': mime = 'image/png'
             elif ext == 'webp': mime = 'image/webp'
             elif ext == 'gif': mime = 'image/gif'
-            key = f"content_b{book_id}_p{page}.{ext}"
-            path = fs.get_cache_file_path(key, CACHE_TYPE_CONTENT_THUMBS)
+            key = content_original_key(book_id, page, ext)
+            path = content_cache_file_path(fs, book_id, key)
             if not os.path.isfile(path):
                 with open(path, 'wb') as f:
                     f.write(raw)
             return send_cached_image_from_directory(
-                fs.get_cache_file_dir(key, CACHE_TYPE_CONTENT_THUMBS),
+                os.path.dirname(path),
                 key,
                 mimetype=mime
             )

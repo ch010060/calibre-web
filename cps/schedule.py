@@ -21,7 +21,8 @@ import datetime
 from . import config, constants
 from .services.background_scheduler import BackgroundScheduler, use_APScheduler
 from .tasks.database import TaskReconnectDatabase
-from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThumbnails, TaskClearCoverThumbnailCache
+from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThumbnails, TaskClearCoverThumbnailCache, \
+    TaskGenerateContentThumbnails
 from .services.worker import WorkerThread
 from .tasks.metadata_backup import TaskBackupMetadata
 
@@ -40,6 +41,10 @@ def get_scheduled_tasks(reconnect=True):
     if config.schedule_generate_book_covers:
         tasks.append([lambda: TaskClearCoverThumbnailCache(0), 'delete superfluous book covers', True])
         tasks.append([lambda: TaskGenerateCoverThumbnails(), 'generate book covers', False])
+
+    # Generate all missing comic page preview thumbnails
+    if config.config_content_thumbs_enabled:
+        tasks.append([lambda: TaskGenerateContentThumbnails(), 'generate book content thumbnails', False])
 
     # Generate all missing series thumbnails
     if config.schedule_generate_series_covers:
@@ -99,4 +104,3 @@ def should_task_be_running(start, duration):
 def calclulate_end_time(start, duration):
     start_time = datetime.datetime.now().replace(hour=start, minute=0)
     return start_time + datetime.timedelta(hours=duration // 60, minutes=duration % 60)
-

@@ -96,6 +96,7 @@
   </div>
 
   <div class="row display-flex" id="row-list" style="display: none">
+  <template id="row-list-template">
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
       <thead>
       <tr>
@@ -112,7 +113,7 @@
         <div class="hover_img">
         <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
-          <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books) }}</span>
+          <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>
         </div>
         </td>
@@ -179,6 +180,7 @@
     {% endfor %}
      </thead>
     </table>
+  </template>
   </div>
 </div>
 

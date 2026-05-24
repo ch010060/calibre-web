@@ -28,7 +28,7 @@ from sqlite3 import OperationalError as sqliteOperationalError
 from sqlalchemy import create_engine
 from sqlalchemy import Table, Column, ForeignKey, CheckConstraint
 from sqlalchemy import String, Integer, Boolean, TIMESTAMP, Float
-from sqlalchemy.orm import relationship, sessionmaker, scoped_session
+from sqlalchemy.orm import relationship, sessionmaker, scoped_session, selectinload
 from sqlalchemy.orm.collections import InstrumentedList
 from sqlalchemy.ext.declarative import DeclarativeMeta
 from sqlalchemy.exc import OperationalError
@@ -808,6 +808,13 @@ class CalibreDB:
                 element += 1
         query = query.filter(db_filter)\
             .filter(self.common_filters(allow_show_archived))
+        if database is Books:
+            query = query.options(
+                selectinload(Books.authors),
+                selectinload(Books.series),
+                selectinload(Books.ratings),
+                selectinload(Books.data)
+            )
         entries = list()
         pagination = list()
         try:
@@ -822,20 +829,38 @@ class CalibreDB:
 
     # Orders all Authors in the list according to authors sort
     def order_authors(self, entries, list_return=False, combined=False):
-        # entries_copy = copy.deepcopy(entries)
-        # entries_copy =[]
+        author_sorts = set()
+        author_ids = set()
         for entry in entries:
             if combined:
-                sort_authors = entry.Books.author_sort.split('&')
-                ids = [a.id for a in entry.Books.authors]
-
+                book = entry.Books
             else:
-                sort_authors = entry.author_sort.split('&')
-                ids = [a.id for a in entry.authors]
+                book = entry
+            author_sorts.update(auth.lstrip().strip() for auth in book.author_sort.split('&'))
+            author_ids.update(a.id for a in book.authors)
+
+        authors_by_sort = {}
+        if author_sorts:
+            for author in self.session.query(Authors).filter(Authors.sort.in_(author_sorts)).all():
+                authors_by_sort.setdefault(author.sort, []).append(author)
+        authors_by_id = {}
+        if author_ids:
+            authors_by_id = {
+                author.id: author
+                for author in self.session.query(Authors).filter(Authors.id.in_(author_ids)).all()
+            }
+
+        for entry in entries:
+            if combined:
+                book = entry.Books
+            else:
+                book = entry
+            sort_authors = book.author_sort.split('&')
+            ids = [a.id for a in book.authors]
             authors_ordered = list()
             # error = False
             for auth in sort_authors:
-                results = self.session.query(Authors).filter(Authors.sort == auth.lstrip().strip()).all()
+                results = authors_by_sort.get(auth.lstrip().strip(), [])
                 # ToDo: How to handle not found author name
                 if not len(results):
                     log.error("Author {} not found to display name in right order".format(auth.strip()))
@@ -846,8 +871,9 @@ class CalibreDB:
                         authors_ordered.append(r)
                         ids.remove(r.id)
             for author_id in ids:
-                result = self.session.query(Authors).filter(Authors.id == author_id).first()
-                authors_ordered.append(result)
+                result = authors_by_id.get(author_id)
+                if result:
+                    authors_ordered.append(result)
 
             if list_return:
                 if combined:

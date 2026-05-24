@@ -5,9 +5,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HELPER = REPO_ROOT / "cps" / "helper.py"
 WEB = REPO_ROOT / "cps" / "web.py"
+DB = REPO_ROOT / "cps" / "db.py"
 APP_INIT = REPO_ROOT / "cps" / "__init__.py"
 DETAIL = REPO_ROOT / "cps" / "templates" / "detail.html"
 DETAILS_JS = REPO_ROOT / "cps" / "static" / "js" / "details.js"
+ADMIN = REPO_ROOT / "cps" / "admin.py"
+ADMIN_HTML = REPO_ROOT / "cps" / "templates" / "admin.html"
+MAIN_JS = REPO_ROOT / "cps" / "static" / "js" / "main.js"
+IMAGE = REPO_ROOT / "cps" / "templates" / "image.html"
+LAYOUT = REPO_ROOT / "cps" / "templates" / "layout.html"
+INDEX = REPO_ROOT / "cps" / "templates" / "index.html"
 
 
 class InterfaceImageCacheStaticTest(unittest.TestCase):
@@ -15,18 +22,56 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         source = WEB.read_text(encoding="utf-8")
         route_start = source.index("def page_thumb")
         raw_extract = source.index("raw = extract(page-1)", route_start)
-        cache_hit = source.index("if os.path.isfile(path):", route_start)
+        cache_hit = source.index("existing_content_cache", route_start)
 
         self.assertLess(cache_hit, raw_extract)
         self.assertIn("send_cached_image_from_directory", source[route_start:raw_extract])
+
+    def test_content_thumbnail_cache_hit_returns_before_archive_open(self):
+        source = WEB.read_text(encoding="utf-8")
+        route_start = source.index("def page_thumb")
+        archive_open = source.index("_open_comic_archive", route_start)
+        early_cache_hit = source.index("_send_cached_content_thumbnail_if_available", route_start)
+
+        self.assertLess(early_cache_hit, archive_open)
+
+    def test_page_count_uses_cached_count_before_archive_open(self):
+        source = WEB.read_text(encoding="utf-8")
+        route_start = source.index("def page_count")
+        archive_open = source.index("_open_comic_archive", route_start)
+        cache_read = source.index("read_cached_page_count", route_start)
+        cache_write = source.index("write_cached_page_count", route_start)
+
+        self.assertLess(cache_read, archive_open)
+        self.assertGreater(cache_write, archive_open)
+
+    def test_detail_page_embeds_cached_content_page_count(self):
+        detail = DETAIL.read_text(encoding="utf-8")
+        jinjia = (REPO_ROOT / "cps" / "jinjia.py").read_text(encoding="utf-8")
+
+        self.assertIn('data-page-count="{{ entry|content_page_count }}"', detail)
+        self.assertIn("var cachedTotal = parseInt", detail)
+        self.assertIn("if (cachedTotal > 0)", detail)
+        self.assertIn("@jinjia.app_template_filter('content_page_count')", jinjia)
+        self.assertIn("read_cached_page_count", jinjia)
 
     def test_avif_content_thumbnails_prefer_resized_webp_cache(self):
         source = WEB.read_text(encoding="utf-8")
 
         self.assertIn("def _create_avif_content_thumbnail", source)
         self.assertIn("shutil.which('magick')", source)
-        self.assertIn("content_b{book_id}_p{page}_w{thumb_width}.webp", source)
+        self.assertIn("content_thumb_key(book_id, page, thumb_width, ext)", source)
         self.assertIn("mimetype='image/webp'", source)
+
+    def test_content_thumbnail_keys_use_distributed_prefix_with_legacy_fallback(self):
+        source = WEB.read_text(encoding="utf-8")
+        helper_source = (REPO_ROOT / "cps" / "content_thumbs.py").read_text(encoding="utf-8")
+
+        self.assertIn("base, 'books'", helper_source)
+        self.assertIn("'{:03d}'.format(book_id // 1000)", helper_source)
+        self.assertIn("existing_content_cache", source)
+        self.assertIn("legacy_content_thumb_key", source)
+        self.assertIn("legacy_content_original_key", source)
 
     def test_cached_image_responses_use_private_immutable_cache_header(self):
         source = HELPER.read_text(encoding="utf-8")
@@ -57,12 +102,64 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         self.assertIn("resolution='og'", detail)
         self.assertIn("cover.getAttribute('data-original-src') || cover.getAttribute('src')", details_js)
 
+    def test_list_cover_macro_defaults_to_small_thumbnail_only(self):
+        image = IMAGE.read_text(encoding="utf-8")
+
+        self.assertIn("{% macro book_cover(book, alt=None, responsive=False, defer=False) -%}", image)
+        self.assertIn("resolution='sm'", image)
+        self.assertIn("{% if responsive -%}", image)
+        self.assertIn("book|get_cover_srcset", image)
+        self.assertIn('fetchpriority="low"', image)
+
+    def test_hidden_list_covers_are_deferred_until_list_view_is_opened(self):
+        image = IMAGE.read_text(encoding="utf-8")
+        layout = LAYOUT.read_text(encoding="utf-8")
+        index = INDEX.read_text(encoding="utf-8")
+
+        self.assertIn('data-src="{{ src }}"', image)
+        self.assertIn("function hydrateDeferredTemplate", layout)
+        self.assertIn('hydrateDeferredImages("#row-list")', layout)
+        self.assertIn('hydrateDeferredTemplate("#row-list")', layout)
+        self.assertIn("img[data-src]", layout)
+        self.assertIn("image.book_cover(entry.Books, defer=True)", index)
+        self.assertIn('<template id="row-list-template">', index)
+
+    def test_book_list_queries_eager_load_template_relationships_and_batch_author_ordering(self):
+        db_source = DB.read_text(encoding="utf-8")
+
+        self.assertIn("selectinload(Books.authors)", db_source)
+        self.assertIn("selectinload(Books.series)", db_source)
+        self.assertIn("selectinload(Books.ratings)", db_source)
+        self.assertIn("selectinload(Books.data)", db_source)
+        self.assertIn("authors_by_sort", db_source)
+        self.assertIn("Authors.sort.in_(author_sorts)", db_source)
+        self.assertNotIn("filter(Authors.sort == auth.lstrip().strip()).all()", db_source)
+
+    def test_detail_content_thumbnails_prioritize_initial_visible_batch(self):
+        detail = DETAIL.read_text(encoding="utf-8")
+
+        self.assertIn("var eagerCount = 8;", detail)
+        self.assertIn("img.fetchPriority = 'high';", detail)
+        self.assertNotIn("[thumbs]", detail)
+
     def test_cover_route_can_fill_missing_thumbnail_cache_on_demand(self):
         source = HELPER.read_text(encoding="utf-8")
 
         self.assertIn("def create_missing_book_cover_thumbnail", source)
         self.assertIn("config.schedule_generate_book_covers", source)
         self.assertIn("TaskGenerateCoverThumbnails(book.id)", source)
+
+    def test_admin_can_trigger_content_thumbnail_cache_migration_task(self):
+        admin = ADMIN.read_text(encoding="utf-8")
+        helper = HELPER.read_text(encoding="utf-8")
+        admin_html = ADMIN_HTML.read_text(encoding="utf-8")
+        main_js = MAIN_JS.read_text(encoding="utf-8")
+
+        self.assertIn('"/ajax/migrateContentThumbnailCache"', admin)
+        self.assertIn("helper.migrate_content_thumbnail_cache()", admin)
+        self.assertIn("TaskMigrateContentThumbnailCache", helper)
+        self.assertIn("admin_migrate_content_cache", admin_html)
+        self.assertIn("/ajax/migrateContentThumbnailCache", main_js)
 
 
 if __name__ == "__main__":

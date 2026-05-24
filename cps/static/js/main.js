@@ -545,6 +545,17 @@ $(function() {
         });
     });
 
+    $("#admin_migrate_content_cache").click(function() {
+        confirmDialog("admin_migrate_content_cache", "GeneralChangeModal", 0, function () {
+            $.ajax({
+                method:"post",
+                contentType: "application/json; charset=utf-8",
+                dataType: "json",
+                url: getPath() + "/ajax/migrateContentThumbnailCache",
+            });
+        });
+    });
+
     $("#restart_database").click(function() {
         $("#DialogHeader").addClass("hidden");
         $("#DialogFinished").addClass("hidden");

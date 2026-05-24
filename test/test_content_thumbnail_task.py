@@ -1,0 +1,216 @@
+import os
+import sys
+import tempfile
+import zipfile
+from io import BytesIO
+from types import SimpleNamespace
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import cps
+
+cps.cli_param.init()
+
+from cps import config, fs
+from cps.content_thumbs import content_book_dir, content_page_count_path, content_thumb_key, \
+    legacy_content_thumb_key, parse_legacy_content_key
+from cps.tasks.thumbnail import TaskGenerateContentThumbnails, TaskMigrateContentThumbnailCache
+
+
+def make_jpeg(width=40, height=60):
+    buffer = BytesIO()
+    image = Image.new("RGB", (width, height), (20, 80, 140))
+    image.save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def make_book(book_id, rel_path, archive_name):
+    return SimpleNamespace(
+        id=book_id,
+        path=rel_path,
+        data=[SimpleNamespace(format="cbz", name=archive_name)],
+    )
+
+
+def test_content_thumbnail_task_groups_archive_rows_without_lazy_book_relationships():
+    rows = [
+        (10, "Book A", "book-a", "CBZ"),
+        (10, "Book A", "book-a-alt", "ZIP"),
+        (11, "Book B", "book-b", "CBR"),
+    ]
+
+    books = TaskGenerateContentThumbnails._books_from_archive_rows(rows)
+
+    assert [book.id for book in books] == [10, 11]
+    assert books[0].path == "Book A"
+    assert [(item.format, item.name) for item in books[0].data] == [
+        ("CBZ", "book-a"),
+        ("ZIP", "book-a-alt"),
+    ]
+    assert [(item.format, item.name) for item in books[1].data] == [("CBR", "book-b")]
+
+
+def test_content_thumbnail_task_generates_and_skips_existing_jpeg_thumbnails():
+    old_calibre_dir = getattr(config, "config_calibre_dir", None)
+    had_calibre_dir = hasattr(config, "config_calibre_dir")
+    old_cache_dir = fs.FileSystem._cache_dir
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            library_dir = os.path.join(tmpdir, "library")
+            cache_dir = os.path.join(tmpdir, "cache")
+            book_dir = os.path.join(library_dir, "Book")
+            os.makedirs(book_dir)
+            os.makedirs(cache_dir)
+
+            archive_path = os.path.join(book_dir, "sample.cbz")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("001.jpg", make_jpeg())
+                archive.writestr("002.jpg", make_jpeg())
+
+            config.config_calibre_dir = library_dir
+            fs.FileSystem._cache_dir = cache_dir
+
+            task = TaskGenerateContentThumbnails()
+            generated, skipped, failed = task.create_book_content_thumbnails(make_book(10, "Book", "sample"))
+
+            assert (generated, skipped, failed) == (2, 0, 0)
+            page1_key = content_thumb_key(10, 1, 160, "jpg")
+            page2_key = content_thumb_key(10, 2, 160, "jpg")
+            book_dir = content_book_dir(fs.FileSystem(), 10)
+            assert os.path.isfile(os.path.join(book_dir, page1_key))
+            assert os.path.isfile(os.path.join(book_dir, page2_key))
+            with open(content_page_count_path(fs.FileSystem(), 10), "r", encoding="ascii") as count_file:
+                assert count_file.read() == "2"
+
+            generated, skipped, failed = task.create_book_content_thumbnails(make_book(10, "Book", "sample"))
+
+            assert (generated, skipped, failed) == (0, 2, 0)
+    finally:
+        if had_calibre_dir:
+            config.config_calibre_dir = old_calibre_dir
+        else:
+            delattr(config, "config_calibre_dir")
+        fs.FileSystem._cache_dir = old_cache_dir
+
+
+def test_content_thumbnail_task_generates_only_display_webp_for_avif_entries():
+    old_calibre_dir = getattr(config, "config_calibre_dir", None)
+    had_calibre_dir = hasattr(config, "config_calibre_dir")
+    old_cache_dir = fs.FileSystem._cache_dir
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            library_dir = os.path.join(tmpdir, "library")
+            cache_dir = os.path.join(tmpdir, "cache")
+            book_dir = os.path.join(library_dir, "Book")
+            os.makedirs(book_dir)
+            os.makedirs(cache_dir)
+
+            archive_path = os.path.join(book_dir, "sample.cbz")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("001.avif", b"fake-avif")
+
+            config.config_calibre_dir = library_dir
+            fs.FileSystem._cache_dir = cache_dir
+
+            task = TaskGenerateContentThumbnails()
+
+            def fake_avif_writer(raw, target_path):
+                with open(target_path, "wb") as target:
+                    target.write(b"webp")
+                return True
+
+            task._write_avif_thumbnail = fake_avif_writer
+            generated, skipped, failed = task.create_book_content_thumbnails(make_book(11, "Book", "sample"))
+
+            assert (generated, skipped, failed) == (1, 0, 0)
+            thumb_key = content_thumb_key(11, 1, 160, "avif")
+            assert os.path.isfile(os.path.join(content_book_dir(fs.FileSystem(), 11), thumb_key))
+            assert not os.path.exists(os.path.join(cache_dir, "content_thumbs", "co", "content_b11_p1.avif"))
+    finally:
+        if had_calibre_dir:
+            config.config_calibre_dir = old_calibre_dir
+        else:
+            delattr(config, "config_calibre_dir")
+        fs.FileSystem._cache_dir = old_cache_dir
+
+
+def test_content_thumbnail_task_skips_existing_legacy_content_cache():
+    old_calibre_dir = getattr(config, "config_calibre_dir", None)
+    had_calibre_dir = hasattr(config, "config_calibre_dir")
+    old_cache_dir = fs.FileSystem._cache_dir
+
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            library_dir = os.path.join(tmpdir, "library")
+            cache_dir = os.path.join(tmpdir, "cache")
+            book_dir = os.path.join(library_dir, "Book")
+            os.makedirs(book_dir)
+            os.makedirs(cache_dir)
+
+            archive_path = os.path.join(book_dir, "sample.cbz")
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("001.jpg", make_jpeg())
+
+            config.config_calibre_dir = library_dir
+            fs.FileSystem._cache_dir = cache_dir
+
+            cache = fs.FileSystem()
+            legacy_key = legacy_content_thumb_key(12, 1, 160, "jpg")
+            legacy_path = cache.get_cache_file_path(legacy_key, "content_thumbs")
+            with open(legacy_path, "wb") as legacy:
+                legacy.write(b"legacy")
+
+            task = TaskGenerateContentThumbnails()
+            generated, skipped, failed = task.create_book_content_thumbnails(make_book(12, "Book", "sample"))
+
+            assert (generated, skipped, failed) == (0, 1, 0)
+    finally:
+        if had_calibre_dir:
+            config.config_calibre_dir = old_calibre_dir
+        else:
+            delattr(config, "config_calibre_dir")
+        fs.FileSystem._cache_dir = old_cache_dir
+
+
+def test_legacy_content_key_parser_accepts_plain_and_prefixed_legacy_names():
+    assert parse_legacy_content_key("content_b942_p207_w160.jpg") == (942, 207, 160, "jpg")
+    assert parse_legacy_content_key("7a_content_b942_p207_w160.jpg") == (942, 207, 160, "jpg")
+    assert parse_legacy_content_key("content_b3959_p1.avif") == (3959, 1, None, "avif")
+    assert parse_legacy_content_key("p000207_w160.jpg") is None
+
+
+def test_migrate_content_thumbnail_cache_moves_legacy_files_to_book_folders():
+    old_cache_dir = fs.FileSystem._cache_dir
+
+    try:
+        with tempfile.TemporaryDirectory() as cache_dir:
+            fs.FileSystem._cache_dir = cache_dir
+            cache = fs.FileSystem()
+            legacy_key = legacy_content_thumb_key(942, 207, 160, "jpg")
+            legacy_path = cache.get_cache_file_path(legacy_key, "content_thumbs")
+            with open(legacy_path, "wb") as legacy:
+                legacy.write(b"legacy")
+
+            task = TaskMigrateContentThumbnailCache()
+            task.run(None)
+
+            migrated_path = os.path.join(content_book_dir(cache, 942), "p000207_w160.jpg")
+            assert os.path.isfile(migrated_path)
+            assert not os.path.exists(legacy_path)
+            assert task.migrated == 1
+            assert task.failed == 0
+    finally:
+        fs.FileSystem._cache_dir = old_cache_dir
+
+
+if __name__ == "__main__":
+    test_content_thumbnail_task_groups_archive_rows_without_lazy_book_relationships()
+    test_content_thumbnail_task_generates_and_skips_existing_jpeg_thumbnails()
+    test_content_thumbnail_task_generates_only_display_webp_for_avif_entries()
+    test_content_thumbnail_task_skips_existing_legacy_content_cache()
+    test_legacy_content_key_parser_accepts_plain_and_prefixed_legacy_names()
+    test_migrate_content_thumbnail_cache_moves_legacy_files_to_book_folders()

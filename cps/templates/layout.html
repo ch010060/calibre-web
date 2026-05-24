@@ -261,8 +261,33 @@
     </script>
   </body>
 <script>
+    function hydrateDeferredImages(scope){
+        $(scope).find("img[data-src]").each(function(){
+            var image = $(this);
+            var srcset = image.attr("data-srcset");
+            if (srcset) {
+                image.attr("srcset", srcset);
+                image.removeAttr("data-srcset");
+            }
+            image.attr("src", image.attr("data-src"));
+            image.removeAttr("data-src");
+        });
+    }
+
+    function hydrateDeferredTemplate(scope){
+        var container = $(scope);
+        var template = container.children("template").get(0);
+        if (!template) {
+            return;
+        }
+        container.append(template.content.cloneNode(true));
+        template.remove();
+    }
+
     function changeViewList(){
         $("#row-grid").hide();
+        hydrateDeferredTemplate("#row-list");
+        hydrateDeferredImages("#row-list");
         $("#row-list").show();
         $("#list-button").hide();
         $("#grid-button").show();

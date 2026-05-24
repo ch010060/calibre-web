@@ -1,6 +1,7 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ✅ 2026-05-13 23:09:28：修正 Content Thumbnails admin task 全部失敗根因；任務改用 detached-safe 輕量資料結構，不再於關閉 Calibre DB session 後讀取 lazy relationship。
 - ⏳ 2026-05-13 17:21:45：繼續評估不使用 nginx／反向代理時，Calibre-Web 本身是否還能改善瀏覽器或伺服器端快取策略；範圍包含 Flask static、封面／內容縮圖、HTML 頁面與動態 API 的 cache header。
 - ⏳ 2026-05-13 16:17:47：開始評估一般介面載入效能（非 comic reader）：首頁、書本介紹頁、大量圖片列表；需核對既有封面／內容縮圖 cache 是否真的命中，並找出可繼續改善的載入瓶頸。
 - ✅ 2026-05-13 00:37:53：完成最大 CBZ 實機測試與小幅 streaming reader 修正；確認 `/show/759/cbz` 全程 `206` Range，TOC 全量縮圖完成後可跳第 120／240 頁，無 console error。
@@ -21,6 +22,15 @@
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
 ## [Progress]
+- ✅ 2026-05-24 22:58:08：完成 detail page page count request elimination：新增 Jinja filter `content_page_count`，若 `_page_count.txt` 存在且未比 archive 舊，書本介紹頁直接輸出 `data-page-count`；前端有 `cachedTotal` 時直接 render thumbnails，不再 fetch `/ajax/page_count`。live 驗證：`/book/8481` 回 `data-page-count="14"`、HTML time `0.040827s`；`/book/759` 回 `data-page-count="240"`、HTML time `0.022322s`。
+- ✅ 2026-05-24 22:52:24：完成 page count cache：新增 per-book `_page_count.txt`，`/ajax/page_count` 先依 archive mtime 驗證 cache，命中即回應，不再開 CBZ；cache miss 才掃 archive 並寫入 count。已為現有 `6610` 本補齊 page count cache，耗時 `7.74s`、失敗 `0`。live 驗證：`/ajax/page_count/8481` 三次 `0.007856/0.007631/0.006739s` 回 `{"count":14}`；`/ajax/page_count/759` 三次 `0.010531/0.006650/0.006855s` 回 `{"count":240}`。
+- ✅ 2026-05-24 22:48:35：完成 page thumbnail cache-hit fast path：`/ajax/page_thumb` 在完成書本權限檢查後，會先用 `book_id/page/w` 直接查新 layout 與 legacy content thumbnail cache，命中即回檔，不再先 `_open_comic_archive()` 讀 ZIP central directory；只有 cache miss 才打開 archive。live 驗證：`/ajax/page_thumb/8481/1?w=160` 三次 `0.011364/0.006558/0.005365s`；`/ajax/page_thumb/942/207?w=160` 三次 `0.009359/0.006891/0.007736s`，均回 `200`。
+- ✅ 2026-05-24 22:45:15：完成 content thumbnail cache migration 後驗證：`rclone size cps/cache/content_thumbs/books` 回 `951,803` 個物件、`8.177 GiB`；`rclone size cps/cache/content_thumbs/co` 回 `0`，legacy `co` 已清空。按 Calibre ZIP central directory 逐頁對帳：預期 `951,810` 張縮圖，缺 `9` 張、分布 `7` 本，皆為先前確認的壞 JPG/PNG 來源；全量對帳耗時 `27.36s`。route 抽查 `/ajax/page_thumb/8481/1?w=160` 與 `/ajax/page_thumb/942/207?w=160` 均回新 layout 檔名 `pXXXXXX_w160.*` 與 `Cache-Control: private, max-age=2592000, immutable`。另有 `000/759/p000031.avif` 與 `000/759/p000031_w162.webp` 兩個非 `w160` 物件，來自先前手動 live 測試。
+- ✅ 2026-05-24 22:32:13：完成 content thumbnail cache migration task 實作並部署：新增 `TaskMigrateContentThumbnailCache`，可從 admin 頁面新按鈕 `Migrate Thumbnail Content Cache` 觸發，將 legacy `content_b...` 檔案移動到 `content_thumbs/books/<book-id-shard>/<book_id>/pXXXXXX[_wN].ext`；任務可取消、可重跑，目標已存在時刪除舊檔以完成去重。已重啟 live Calibre-Web（PID `96396`），`8083` 正常回 `302`。
+- ✅ 2026-05-24 22:25:50：完成 content thumbnail 下一階段修正並部署：新增 `cps/content_thumbs.py`，新內容縮圖 layout 改為 `content_thumbs/books/<book-id-shard>/<book_id>/pXXXXXX_w160.ext`，route 與 task 先查新 book folder，再回退舊 `content_b...` legacy cache，避免既有 `8.177 GiB` cache 失效。JPG/PNG 轉縮圖在 Pillow 失敗時改 fallback 到 ImageMagick；已把可修復缺檔補進正式新 layout，`23` 張缺檔降為 `9` 張來源壞圖。live 驗證：`/ajax/page_thumb/942/207?w=160` 命中新 layout 回 `200 image/jpeg filename=p000207_w160.jpg`；`/ajax/page_thumb/8481/1?w=160` 命中 legacy 回 `200 image/webp filename=content_b8481_p1_w160.webp`。
+- ✅ 2026-05-24 22:13:22：完成 content thumbnail cache 生成結果檢查：`rclone size cps/cache/content_thumbs` 回報 `951,789` 個檔案、`8.177 GiB`；Calibre 書庫 ZIP central directory 重算預期 `951,810` 個 image entries（AVIF `951,327`、JPG `396`、GIF `82`、PNG `5`），archive errors `0`。直接檔名對帳缺 `23` 張，分布於 `17` 本書，完成率約 `99.9976%`；缺檔原因主要是 Pillow 拒絕超大像素或破損 JPG/PNG，另有 `6` 張 AVIF 單獨用 `magick` 可轉，疑似可重試補齊。另確認 `content_*` 檔名導致所有內容縮圖集中在 `content_thumbs/co`，近百萬檔單目錄會拖慢掃描與維護操作，是下一個 cache layout 效能改善點。
+- ✅ 2026-05-13 23:09:28：定位並修正 Content Thumbnails admin task 全部失敗根因：`get_books_with_comic_archives()` 回傳 detached `Books` ORM 物件後關閉 session，後續讀取 lazy relationship `book.data` 造成每本都 `DetachedInstanceError`。已改為一次查出 `Books.id/path` 與 `Data.name/format` 並組成 detached-safe 輕量物件；單本 book `759` 實測可解析 archive path，全書庫查詢回 `6610` 本且首尾樣本 archive 均可定位。
+- ✅ 2026-05-13 22:57:44：完成第一項內容縮圖預生成任務實作與部署：新增 `TaskGenerateContentThumbnails`，admin content cache 按鈕與 scheduled tasks 會排入真正的內容頁縮圖生成；任務只保存 `w160` 顯示縮圖，不永久保存原始 AVIF。已重啟 live Calibre-Web（PID 20625）並確認 `8083` 回應。
 - ✅ 2026-05-13 17:41:11：完成 production static cache 部署與 live 驗證：重啟後 `/book/8481` HTML 已產生 `/static/...?...` 內容 hash（例如 `style.css?q=e98f20c`、`details.js?q=c71c58c`）；hashed CSS/JS 均回 `Cache-Control: public, max-age=31536000, immutable`；未帶 hash 的 `/static/css/style.css` 維持 `no-cache`；`/sw.js` 仍為 `no-cache`。
 - ✅ 2026-05-13 17:25:11：完成快取策略現況確認：live `/static/css/style.css`、`/static/js/details.js`、`/static/img/loader.gif` 皆回 `Cache-Control: no-cache`；正式啟動的 `/book/8481` HTML 中 static URL 未帶 hash query；`cache_buster.init_cache_busting(app)` 目前只在 `FLASK_DEBUG` 時啟用。已修正的 `/cover/8481/sm?c=...` 與 `/ajax/page_thumb/8481/1?w=160&c=...` 則已回 `private, max-age=2592000, immutable`。
 - ⏳ 2026-05-13 16:34:44：使用者補充正式啟動方式為 `/Volumes/KioxiaG2/script/run_calibre-web.sh`，使用 `conda activate calibre-web` 後執行 `python cps.py`；已授權 kill/restart 目前 Calibre-Web process 進行 live 驗證。
@@ -81,3 +91,9 @@
 - Comic reader review（2026-05-12 22:39:54）：仍有問題。重點風險為 streaming path 未設定 `archiveEntries`，導致已釋放 blob URL 後旋轉／翻轉／影像處理無法重新解壓已載入頁；streaming path 的 `generateAllThumbs()` 會逐頁解壓全部 ZIP 內容，抵消 lazy streaming；TOC 目前預載全頁 DOM 並保留所有縮圖 data URL，對大本 CBZ 仍有記憶體／網路壓力。
 - 預期關鍵模組可能位於 `cps/search*.py`、`cps/admin.py`、前端搜尋 UI 與 Meilisearch 設定相關頁面。
 - deep-interview 模式只做需求澄清與規劃，不直接實作。
+
+- ⏳ 2026-05-24 23:05:26：繼續下一階段介面載入效能修復；先重建目前 page count/content thumbnail cache 狀態，並重新量測 live HTML 與 thumbnail route timing，再決定修改點。
+
+- ✅ 2026-05-24 23:14:25：完成下一階段介面載入修復：列表封面 macro 預設只輸出 sm 且 fetchpriority=low，避免高 DPI 自動抓 md/lg；隱藏 list view 封面改用 data-src deferred，切換 list 時由 hydrateDeferredImages 補上 src；detail 內容縮圖首 8 張改 eager/high priority 並移除 [thumbs] console log。驗證：test_interface_image_cache_static 15 tests 通過、py_compile 通過、git diff --check 通過；live 首頁實際可載入 cover src 從 120 降為 60，另 60 為 data-src deferred，HTML / 759 detail 皆 200。
+
+- ✅ 2026-05-24 23:25:45：完成使用者指定前三項下一階段效能工作：1) 新增 scripts/browser_navigation_perf_probe.py 以 headless Chrome CDP 量測首頁、書本頁、author/series/category 與對應 books list 跳轉 waterfall；2) grid/list 初始 DOM 按需化，row-list 改成 inert template，LIST 切換時 hydrateDeferredTemplate + hydrateDeferredImages；3) 修正列表查詢 N+1 風險，fill_indexpage 對 Books 預載 authors/series/ratings/data，order_authors 改批次查 Authors.sort/id。驗證：16 tests OK、py_compile OK、git diff --check OK；live CDP probe 顯示首頁 active nodes=957、rowListTemplateNodes=1098、初始 images=60，LIST 切換後 active=1098、images=120、dataSrc=0；/author nodes=8366、/category nodes=12977 是剩餘長列表 DOM 熱點。

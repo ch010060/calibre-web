@@ -198,6 +198,9 @@ def update_thumbnails():
     if content['schedule_generate_book_covers']:
         log.info("Update of Cover cache requested")
         helper.update_thumbnail_cache()
+    if config.config_content_thumbs_enabled:
+        log.info("Update of Content thumbnail cache requested")
+        helper.update_content_thumbnail_cache()
     return ""
 
 
@@ -205,14 +208,20 @@ def update_thumbnails():
 @admin_required
 @login_required
 def refresh_content_thumbnails():
-    # Clear cached content thumbnails regardless of scheduled tasks
-    from .fs import FileSystem
-    from .constants import CACHE_TYPE_CONTENT_THUMBS
-    try:
-        FileSystem().delete_cache_dir(CACHE_TYPE_CONTENT_THUMBS)
-        return ""
-    except Exception:
-        return "", 500
+    if config.config_content_thumbs_enabled:
+        log.info("Update of Content thumbnail cache requested")
+        helper.update_content_thumbnail_cache()
+    return ""
+
+
+@admi.route("/ajax/migrateContentThumbnailCache", methods=['POST'])
+@admin_required
+@login_required
+def migrate_content_thumbnail_cache():
+    if config.config_content_thumbs_enabled:
+        log.info("Migration of Content thumbnail cache requested")
+        helper.migrate_content_thumbnail_cache()
+    return ""
 
 
 @admi.route("/admin/view")
@@ -737,7 +746,10 @@ def load_dialogtexts(element_id):
         texts["main"] = _('Calibre-Web will search for updated Covers '
                           'and update Cover Thumbnails, this may take a while?')
     elif element_id == "admin_refresh_content_cache":
-        texts["main"] = _('Calibre-Web will clear cached Page Thumbnails. They will regenerate on next view.')
+        texts["main"] = _('Calibre-Web will generate missing Page Thumbnails. This may take a while.')
+    elif element_id == "admin_migrate_content_cache":
+        texts["main"] = _('Calibre-Web will migrate legacy Page Thumbnail cache files into per-book folders. '
+                          'This may take a while.')
     elif element_id == "btnfullsync":
         texts["main"] = _("Are you sure you want delete Calibre-Web's sync database "
                           "to force a full sync with your Kobo Reader?")

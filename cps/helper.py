@@ -58,7 +58,8 @@ from .constants import STATIC_DIR as _STATIC_DIR, CACHE_TYPE_THUMBNAILS, THUMBNA
 from .subproc_wrapper import process_wait
 from .services.worker import WorkerThread
 from .tasks.mail import TaskEmail
-from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails, use_IM
+from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, \
+    TaskMigrateContentThumbnailCache, use_IM
 from .tasks.metadata_backup import TaskBackupMetadata
 
 log = logger.create()
@@ -1145,6 +1146,16 @@ def add_book_to_thumbnail_cache(book_id):
 def update_thumbnail_cache():
     if config.schedule_generate_book_covers:
         WorkerThread.add(None, TaskGenerateCoverThumbnails())
+
+
+def update_content_thumbnail_cache():
+    if config.config_content_thumbs_enabled:
+        WorkerThread.add(None, TaskGenerateContentThumbnails())
+
+
+def migrate_content_thumbnail_cache():
+    if config.config_content_thumbs_enabled:
+        WorkerThread.add(None, TaskMigrateContentThumbnailCache())
 
 
 def set_all_metadata_dirty():

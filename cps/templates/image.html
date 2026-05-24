@@ -1,13 +1,24 @@
-{% macro book_cover(book, alt=None) -%}
+{% macro book_cover(book, alt=None, responsive=False, defer=False) -%}
     {%- set image_title = book.title if book.title else book.name -%}
     {%- set image_alt = alt if alt else image_title -%}
-    {% set srcset = book|get_cover_srcset %}
+    {%- set src = url_for('web.get_cover', book_id=book.id, resolution='sm', c=book|last_modified) -%}
     <img
-        srcset="{{ srcset }}"
-        src="{{ url_for('web.get_cover', book_id=book.id, resolution='sm', c=book|last_modified) }}"
+        {% if responsive -%}
+        {% if defer -%}
+        data-srcset="{{ book|get_cover_srcset }}"
+        {%- else -%}
+        srcset="{{ book|get_cover_srcset }}"
+        {%- endif %}
+        {%- endif %}
+        {% if defer -%}
+        data-src="{{ src }}"
+        {%- else -%}
+        src="{{ src }}"
+        {%- endif %}
         alt="{{ image_alt }}"
         loading="lazy"
         decoding="async"
+        fetchpriority="low"
     />
 {%- endmacro %}
 

@@ -25,6 +25,7 @@
 from markupsafe import escape
 import datetime
 import mimetypes
+import os
 from uuid import uuid4
 
 # from babel.dates import format_date
@@ -32,7 +33,8 @@ from flask import Blueprint, request, url_for
 from flask_babel import format_date
 from flask_login import current_user
 
-from . import constants, logger
+from . import constants, logger, config, fs
+from .content_thumbs import read_cached_page_count
 
 jinjia = Blueprint('jinjia', __name__)
 log = logger.create()
@@ -152,6 +154,33 @@ def cache_timestamp(rolling_period='month'):
 @jinjia.app_template_filter('last_modified')
 def book_last_modified(book):
     return str(int(book.last_modified.timestamp()))
+
+
+def _content_archive_path(book):
+    fmts = {data.format.lower(): data.name for data in book.data}
+    for fmt in ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar'):
+        name = fmts.get(fmt)
+        if name:
+            path = os.path.join(config.config_calibre_dir, book.path, name + '.' + fmt)
+            if os.path.isfile(path):
+                return path
+    for reader_fmt, stored_fmt in (('cbz', 'zip'), ('cbr', 'rar'), ('cbt', 'tar')):
+        name = fmts.get(stored_fmt)
+        if name:
+            path = os.path.join(config.config_calibre_dir, book.path, name + '.' + stored_fmt)
+            if os.path.isfile(path):
+                return path
+    return None
+
+
+@jinjia.app_template_filter('content_page_count')
+def content_page_count(book):
+    try:
+        count = read_cached_page_count(fs.FileSystem(), book.id, _content_archive_path(book))
+        return '' if count is None else str(count)
+    except Exception as ex:
+        log.debug('Error reading cached content page count for book %s: %s', getattr(book, 'id', None), ex)
+        return ''
 
 
 @jinjia.app_template_filter('get_cover_srcset')

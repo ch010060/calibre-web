@@ -17,6 +17,13 @@
 #   along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import shutil
+import subprocess
+import tarfile
+import uuid
+import zipfile
+from io import BytesIO
+from types import SimpleNamespace
 from urllib.request import urlopen
 
 from .. import constants
@@ -26,11 +33,24 @@ from datetime import datetime
 from sqlalchemy import func, text, or_
 from flask_babel import lazy_gettext as N_
 
+from ..content_thumbs import content_book_dir, content_cache_file_path, content_thumb_key, existing_content_cache, \
+    migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count
+
 try:
     from wand.image import Image
     use_IM = True
 except (ImportError, RuntimeError) as e:
     use_IM = False
+
+try:
+    from PIL import Image as PILImage
+    use_PIL = True
+except ImportError:
+    use_PIL = False
+
+
+CONTENT_THUMB_WIDTH = 160
+CONTENT_IMAGE_EXTENSIONS = {'png', 'gif', 'jpg', 'jpeg', 'webp', 'avif'}
 
 
 def get_resize_height(resolution):
@@ -438,6 +458,383 @@ class TaskGenerateSeriesThumbnails(CalibreTask):
 
     def __str__(self):
         return "GenerateSeriesThumbnails"
+
+    @property
+    def is_cancellable(self):
+        return True
+
+
+class TaskGenerateContentThumbnails(CalibreTask):
+    def __init__(self, book_id=-1, task_message=''):
+        super(TaskGenerateContentThumbnails, self).__init__(task_message)
+        self.log = logger.create()
+        self.book_id = book_id
+        self.cache = fs.FileSystem()
+        self.generated = 0
+        self.skipped = 0
+        self.failed = 0
+
+    def run(self, worker_thread):
+        if self.stat in (STAT_CANCELLED, STAT_ENDED):
+            return
+        if not config.config_content_thumbs_enabled:
+            self.self_cleanup = True
+            self._handleSuccess()
+            return
+
+        self.message = 'Scanning Books'
+        books = self.get_books_with_comic_archives(self.book_id)
+        count = len(books)
+        if not count:
+            self.self_cleanup = True
+            self._handleSuccess()
+            return
+
+        for index, book in enumerate(books):
+            if self.stat == STAT_CANCELLED:
+                self.log.info('GenerateContentThumbnails task has been cancelled.')
+                return
+            if self.stat == STAT_ENDED:
+                self.log.info('GenerateContentThumbnails task has been ended.')
+                return
+
+            try:
+                generated, skipped, failed = self.create_book_content_thumbnails(book)
+                self.generated += generated
+                self.skipped += skipped
+                self.failed += failed
+            except Exception as ex:
+                self.failed += 1
+                self.log.debug('Error generating content thumbnails for book %s: %s', book.id, ex)
+
+            self.progress = (1.0 / count) * (index + 1)
+            self.message = N_(
+                u'Generated %(generated)s content thumbnails, skipped %(skipped)s, failed %(failed)s',
+                generated=self.generated,
+                skipped=self.skipped,
+                failed=self.failed
+            )
+
+        if self.generated == 0 and self.failed == 0:
+            self.self_cleanup = True
+        self._handleSuccess()
+
+    def get_books_with_comic_archives(self, book_id=-1):
+        filter_exp = (db.Books.id == book_id) if book_id != -1 else True
+        calibre_db = db.CalibreDB(expire_on_commit=False, init=True)
+        try:
+            rows = calibre_db.session.query(db.Books.id, db.Books.path, db.Data.name, db.Data.format) \
+                .join(db.Data) \
+                .filter(func.lower(db.Data.format).in_(('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar'))) \
+                .filter(filter_exp) \
+                .order_by(db.Books.id, db.Data.format) \
+                .all()
+            return self._books_from_archive_rows(rows)
+        finally:
+            calibre_db.session.close()
+
+    @staticmethod
+    def _books_from_archive_rows(rows):
+        books = []
+        by_id = {}
+        for book_id, path, name, book_format in rows:
+            book = by_id.get(book_id)
+            if book is None:
+                book = SimpleNamespace(id=book_id, path=path, data=[])
+                by_id[book_id] = book
+                books.append(book)
+            book.data.append(SimpleNamespace(format=book_format, name=name))
+        return books
+
+    def create_book_content_thumbnails(self, book):
+        archive = self._first_reader_archive(book)
+        if not archive:
+            return 0, 0, 1
+
+        archive_path, fmt = archive
+        names, extract, close_archive = self._open_archive(archive_path, fmt)
+        try:
+            image_names = [
+                name for name in names
+                if name.rpartition('.')[-1].lower() in CONTENT_IMAGE_EXTENSIONS
+            ]
+            try:
+                write_cached_page_count(self.cache, book.id, len(image_names))
+            except Exception as ex:
+                self.log.debug('Error writing content page count cache for book %s: %s', book.id, ex)
+            generated = skipped = failed = 0
+            for page_index, filename in enumerate(image_names, start=1):
+                if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                    break
+                ext = filename.rpartition('.')[-1].lower()
+                target_key = self._target_key(book.id, page_index, ext)
+                legacy_key = legacy_content_thumb_key(book.id, page_index, CONTENT_THUMB_WIDTH, ext)
+                _, _, cached_path = existing_content_cache(self.cache, book.id, target_key, legacy_key)
+                if cached_path:
+                    skipped += 1
+                    continue
+                target_path = content_cache_file_path(self.cache, book.id, target_key)
+                if os.path.isfile(target_path):
+                    skipped += 1
+                    continue
+                try:
+                    raw = extract(page_index - 1)
+                    if self._write_thumbnail(raw, ext, target_path):
+                        generated += 1
+                    else:
+                        failed += 1
+                except Exception as ex:
+                    failed += 1
+                    self.log.debug(
+                        'Error generating content thumbnail for book %s page %s: %s',
+                        book.id,
+                        page_index,
+                        ex
+                    )
+            return generated, skipped, failed
+        finally:
+            close_archive()
+
+    def _first_reader_archive(self, book):
+        formats = {item.format.lower(): item for item in book.data}
+        for fmt in ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar'):
+            item = formats.get(fmt)
+            if item:
+                path = os.path.join(config.config_calibre_dir, book.path, item.name) + '.' + fmt
+                if os.path.isfile(path):
+                    return path, fmt
+        alias_pairs = (('cbz', 'zip'), ('cbr', 'rar'), ('cbt', 'tar'))
+        for reader_fmt, stored_fmt in alias_pairs:
+            item = formats.get(stored_fmt)
+            if item:
+                path = os.path.join(config.config_calibre_dir, book.path, item.name) + '.' + stored_fmt
+                if os.path.isfile(path):
+                    return path, reader_fmt
+        return None
+
+    def _open_archive(self, archive_path, fmt):
+        if fmt in ('cbz', 'zip'):
+            zf = zipfile.ZipFile(archive_path)
+            names = sorted([name for name in zf.namelist() if not name.endswith('/')])
+            return names, lambda index: zf.read(names[index]), zf.close
+        if fmt in ('cbt', 'tar'):
+            tf = tarfile.open(archive_path)
+            names = sorted([name for name in tf.getnames() if not name.endswith('/')])
+
+            def extract(index):
+                extracted = tf.extractfile(names[index])
+                return extracted.read() if extracted else b''
+
+            return names, extract, tf.close
+        if fmt in ('cbr', 'rar'):
+            import rarfile  # pylint: disable=import-outside-toplevel
+            rarfile.UNRAR_TOOL = config.config_rarfile_location
+            rf = rarfile.RarFile(archive_path)
+            names = sorted([name for name in rf.namelist() if not name.endswith('/')])
+            return names, lambda index: rf.read(names[index]), rf.close
+        raise ValueError('Unsupported comic archive format {}'.format(fmt))
+
+    def _target_key(self, book_id, page, ext):
+        return content_thumb_key(book_id, page, CONTENT_THUMB_WIDTH, ext)
+
+    def _write_thumbnail(self, raw, ext, target_path):
+        if ext == 'avif':
+            return self._write_avif_thumbnail(raw, target_path)
+        return self._write_pillow_thumbnail(raw, target_path)
+
+    def _write_avif_thumbnail(self, raw, target_path):
+        magick = shutil.which('magick')
+        if not magick:
+            return False
+        target_dir = os.path.dirname(target_path)
+        source_path = os.path.join(target_dir, '{}.tmp.avif'.format(uuid.uuid4().hex))
+        tmp_target = '{}.{}.tmp.webp'.format(target_path, uuid.uuid4().hex)
+        try:
+            with open(source_path, 'wb') as source:
+                source.write(raw)
+            subprocess.run(
+                [
+                    magick,
+                    source_path,
+                    '-auto-orient',
+                    '-resize',
+                    '{}x'.format(CONTENT_THUMB_WIDTH),
+                    '-quality',
+                    '75',
+                    tmp_target,
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+            )
+            os.replace(tmp_target, target_path)
+            return True
+        except Exception as ex:
+            self.log.debug('Error generating AVIF content thumbnail: %s', ex)
+            return False
+        finally:
+            for path in (source_path, tmp_target):
+                try:
+                    if os.path.isfile(path):
+                        os.remove(path)
+                except Exception:
+                    pass
+
+    def _write_pillow_thumbnail(self, raw, target_path):
+        if not use_PIL:
+            return self._write_magick_thumbnail(raw, target_path)
+        tmp_target = '{}.{}.tmp.jpg'.format(target_path, uuid.uuid4().hex)
+        try:
+            im = PILImage.open(BytesIO(raw))
+            im = im.convert('RGB')
+            ratio = CONTENT_THUMB_WIDTH / float(im.width or 1)
+            height = max(1, int((im.height or 1) * ratio))
+            im = im.resize((CONTENT_THUMB_WIDTH, height), PILImage.LANCZOS)
+            im.save(tmp_target, format='JPEG', quality=80, optimize=True)
+            os.replace(tmp_target, target_path)
+            return True
+        except Exception as ex:
+            self.log.debug('Error generating content thumbnail with Pillow: %s', ex)
+            return self._write_magick_thumbnail(raw, target_path)
+        finally:
+            try:
+                if os.path.isfile(tmp_target):
+                    os.remove(tmp_target)
+            except Exception:
+                pass
+
+    def _write_magick_thumbnail(self, raw, target_path):
+        magick = shutil.which('magick')
+        if not magick:
+            return False
+        target_dir = os.path.dirname(target_path)
+        source_path = os.path.join(target_dir, '{}.tmp.img'.format(uuid.uuid4().hex))
+        tmp_target = '{}.{}.tmp.jpg'.format(target_path, uuid.uuid4().hex)
+        try:
+            with open(source_path, 'wb') as source:
+                source.write(raw)
+            subprocess.run(
+                [
+                    magick,
+                    source_path,
+                    '-auto-orient',
+                    '-resize',
+                    '{}x'.format(CONTENT_THUMB_WIDTH),
+                    '-quality',
+                    '80',
+                    tmp_target,
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+            os.replace(tmp_target, target_path)
+            return True
+        except Exception as ex:
+            self.log.debug('Error generating content thumbnail with ImageMagick: %s', ex)
+            return False
+        finally:
+            for path in (source_path, tmp_target):
+                try:
+                    if os.path.isfile(path):
+                        os.remove(path)
+                except Exception:
+                    pass
+
+    @property
+    def name(self):
+        return N_('Content Thumbnails')
+
+    def __str__(self):
+        if self.book_id > 0:
+            return 'Generate Content Thumbnails for Book {}'.format(self.book_id)
+        return 'Generate Content Thumbnails'
+
+    @property
+    def is_cancellable(self):
+        return True
+
+
+class TaskMigrateContentThumbnailCache(CalibreTask):
+    def __init__(self, task_message=''):
+        super(TaskMigrateContentThumbnailCache, self).__init__(task_message)
+        self.log = logger.create()
+        self.cache = fs.FileSystem()
+        self.scanned = 0
+        self.migrated = 0
+        self.skipped = 0
+        self.failed = 0
+
+    def run(self, worker_thread):
+        if self.stat in (STAT_CANCELLED, STAT_ENDED):
+            return
+        base_dir = self.cache.get_cache_dir(constants.CACHE_TYPE_CONTENT_THUMBS)
+        candidates = []
+        for root, dirs, files in os.walk(base_dir):
+            if 'books' in dirs:
+                dirs.remove('books')
+            for filename in files:
+                if parse_legacy_content_key(filename):
+                    candidates.append(os.path.join(root, filename))
+
+        count = len(candidates)
+        if not count:
+            self.self_cleanup = True
+            self._handleSuccess()
+            return
+
+        for index, source_path in enumerate(candidates, start=1):
+            if self.stat == STAT_CANCELLED:
+                self.log.info('MigrateContentThumbnailCache task has been cancelled.')
+                return
+            if self.stat == STAT_ENDED:
+                self.log.info('MigrateContentThumbnailCache task has been ended.')
+                return
+            self.scanned += 1
+            try:
+                if self._migrate_file(source_path):
+                    self.migrated += 1
+                else:
+                    self.skipped += 1
+            except Exception as ex:
+                self.failed += 1
+                self.log.debug('Error migrating content thumbnail cache file %s: %s', source_path, ex)
+
+            self.progress = (1.0 / count) * index
+            self.message = N_(
+                u'Migrated %(migrated)s content thumbnails, skipped %(skipped)s, failed %(failed)s',
+                migrated=self.migrated,
+                skipped=self.skipped,
+                failed=self.failed
+            )
+
+        if self.migrated == 0 and self.failed == 0:
+            self.self_cleanup = True
+        self._handleSuccess()
+
+    def _migrate_file(self, source_path):
+        parsed = parse_legacy_content_key(os.path.basename(source_path))
+        if not parsed:
+            return False
+        book_id, page, width, ext = parsed
+        target_key = migrated_content_key(page, width, ext)
+        target_path = os.path.join(content_book_dir(self.cache, book_id), target_key)
+        if os.path.abspath(source_path) == os.path.abspath(target_path):
+            return False
+        if os.path.isfile(target_path):
+            os.remove(source_path)
+            return False
+        os.replace(source_path, target_path)
+        return True
+
+    @property
+    def name(self):
+        return N_('Content Thumbnail Cache Migration')
+
+    def __str__(self):
+        return 'Migrate Content Thumbnail Cache'
 
     @property
     def is_cancellable(self):
