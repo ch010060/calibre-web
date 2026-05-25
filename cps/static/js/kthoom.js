@@ -81,11 +81,194 @@ var settings = {
     autoFullscreen: 0, // 0 = Disabled, 1 = Enabled (attempt fullscreen on open)
     pageDisplay: 0, // 0 = Single Page, 1 = Long Strip, 2 = Two Pages
     prefetch: 5, // number of pages to prefetch ahead
-    upscaleMode: 'sharpened', // 'crisp' | 'smooth' | 'sharpened'
+    upscaleMode: 'best', // 'best' | 'ai' (legacy crisp/smooth/sharpened map to best)
     dipMode: 'disabled' // 'disabled' | 'autocontrast' | 'autolevels'
 };
 
+var KTHOOM_CANVAS_EDGE_LIMIT = 8192;
+var KTHOOM_CANVAS_PIXEL_LIMIT = 16777216; // ~16MP
+var kthoomCanvasLimits = null;
+
+var kthoomRenderStats = {
+    objectUrlsCreated: 0,
+    objectUrlsRevoked: 0,
+    imageBitmapsOpened: 0,
+    imageBitmapsClosed: 0,
+    prefetchPrepared: 0,
+    prefetchUsed: 0,
+    prefetchStale: 0,
+    prefetchEvicted: 0,
+    renderSamples: [],
+    lastRender: null,
+    safeCanvasLimits: null
+};
+
+window.__kthoomRenderStats = kthoomRenderStats;
+
+function normalizeUpscaleMode(mode) {
+    return mode === 'ai' ? 'ai' : 'best';
+}
+
+function normalizeUpscaleControls() {
+    var $inputs = $("input[name=upscaleMode]");
+    if (!$inputs.length) return;
+    var $container = $inputs.first().closest(".inputs");
+    if (!$container.length) return;
+
+    $container.find("input[name=upscaleMode]").each(function() {
+        var value = normalizeUpscaleMode(this.value);
+        if (value !== this.value) {
+            $(this).closest("label").remove();
+        }
+    });
+
+    if (!$container.find("input[name=upscaleMode][value=best]").length) {
+        $container.prepend('<label><input type="radio" name="upscaleMode" value="best" /> Best Algorithm</label>');
+    }
+    if (!$container.find("input[name=upscaleMode][value=ai]").length) {
+        $container.append('<label><input type="radio" name="upscaleMode" value="ai" /> AI Upscale</label>');
+    }
+}
+
+function isLikelyIOSWebKit() {
+    var ua = navigator.userAgent || "";
+    return /iPad|iPhone|iPod/.test(ua) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function getSafeCanvasLimits() {
+    if (kthoomCanvasLimits) return kthoomCanvasLimits;
+    var edge = isLikelyIOSWebKit() ? 4096 : KTHOOM_CANVAS_EDGE_LIMIT;
+    var pixels = Math.min(KTHOOM_CANVAS_PIXEL_LIMIT, edge * edge);
+    kthoomCanvasLimits = {
+        edge: edge,
+        pixels: pixels,
+        source: isLikelyIOSWebKit() ? 'ios-conservative' : 'default-conservative'
+    };
+    kthoomRenderStats.safeCanvasLimits = kthoomCanvasLimits;
+    return kthoomCanvasLimits;
+}
+
+function computeEffectiveDpr(targetW, targetH) {
+    var desiredDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+    var limits = getSafeCanvasLimits();
+    var maxByEdge = Math.min(limits.edge / Math.max(1, targetW), limits.edge / Math.max(1, targetH));
+    var maxByPixels = Math.sqrt(limits.pixels / Math.max(1, targetW * targetH));
+    var effectiveDpr = Math.max(1, Math.min(desiredDpr, maxByEdge, maxByPixels));
+    if (!isFinite(effectiveDpr) || effectiveDpr <= 0) effectiveDpr = 1;
+    return {
+        desired: desiredDpr,
+        effective: effectiveDpr,
+        clamped: effectiveDpr + 0.0001 < desiredDpr,
+        limits: limits
+    };
+}
+
+function clampCanvasCssTarget(targetW, targetH) {
+    var limits = getSafeCanvasLimits();
+    var factor = Math.min(
+        limits.edge / Math.max(1, targetW),
+        limits.edge / Math.max(1, targetH),
+        Math.sqrt(limits.pixels / Math.max(1, targetW * targetH))
+    );
+    if (!isFinite(factor)) factor = 1;
+    if (factor >= 1) {
+        return {width: targetW, height: targetH, factor: 1, clamped: false};
+    }
+    return {
+        width: Math.max(1, Math.floor(targetW * factor)),
+        height: Math.max(1, Math.floor(targetH * factor)),
+        factor: factor,
+        clamped: true
+    };
+}
+
+function applyCanvasBackingSize(canvas, targetW, targetH, dprInfo, metadata, timing) {
+    var dpr = dprInfo.effective;
+    var backingW = Math.max(1, Math.floor(targetW * dpr));
+    var backingH = Math.max(1, Math.floor(targetH * dpr));
+    var allocStart = performance.now();
+    var reusedBacking = canvas.width === backingW && canvas.height === backingH;
+    if (!reusedBacking) {
+        canvas.width = backingW;
+        canvas.height = backingH;
+    }
+    if (canvas.style.width !== targetW + "px") canvas.style.width = targetW + "px";
+    if (canvas.style.height !== targetH + "px") canvas.style.height = targetH + "px";
+    if (timing) timing.allocationMs = performance.now() - allocStart;
+    canvas.__kthoomRender = $.extend({}, metadata || {}, {
+        targetW: targetW,
+        targetH: targetH,
+        backingW: backingW,
+        backingH: backingH,
+        desiredDpr: dprInfo.desired,
+        effectiveDpr: dpr,
+        effectiveDprClamped: dprInfo.clamped,
+        canvasLimitEdge: dprInfo.limits.edge,
+        canvasLimitPixels: dprInfo.limits.pixels,
+        reusedBacking: reusedBacking,
+        renderedAt: Date.now()
+    });
+    return canvas.__kthoomRender;
+}
+
+function recordRenderSample(sample) {
+    kthoomRenderStats.lastRender = sample;
+    kthoomRenderStats.renderSamples.push(sample);
+    if (kthoomRenderStats.renderSamples.length > 300) {
+        kthoomRenderStats.renderSamples.splice(0, kthoomRenderStats.renderSamples.length - 300);
+    }
+}
+
+function markPrefetchPrepared(canvas, pageIndex) {
+    var ahead = parseInt(settings.prefetch, 10);
+    if (isNaN(ahead) || ahead < 0) ahead = 5;
+    if (!canvas || pageIndex < 0 || pageIndex === currentImage) return;
+    if (pageIndex < currentImage || pageIndex > currentImage + ahead) return;
+    canvas.__kthoomPrefetchPreparedFor = currentImage + ":" + pageIndex;
+    canvas.__kthoomPrefetchUsedFor = null;
+    kthoomRenderStats.prefetchPrepared++;
+}
+
+function markPrefetchUsed(canvas) {
+    if (!canvas || !canvas.__kthoomPrefetchPreparedFor) return;
+    if (canvas.__kthoomPrefetchUsedFor === canvas.__kthoomPrefetchPreparedFor) return;
+    canvas.__kthoomPrefetchUsedFor = canvas.__kthoomPrefetchPreparedFor;
+    kthoomRenderStats.prefetchUsed++;
+}
+
+function evictCanvasBacking(canvas) {
+    if (!canvas || canvas.__kthoomBackingEvicted) return;
+    if (canvas.offsetWidth > 0 && canvas.offsetHeight > 0) return;
+    if (!canvas.__kthoomRender && canvas.width <= 1 && canvas.height <= 1) return;
+    canvas.__kthoomBackingEvicted = true;
+    canvas.width = 1;
+    canvas.height = 1;
+    canvas.__kthoomRender = null;
+    kthoomRenderStats.prefetchEvicted++;
+}
+
+function evictHiddenCanvasBackings() {
+    var ahead = parseInt(settings.prefetch, 10);
+    if (isNaN(ahead) || ahead < 0) ahead = 5;
+    $(".mainImage").each(function(index) {
+        if (!$(this).hasClass("hide")) return;
+        if (index >= currentImage && index <= currentImage + ahead) return;
+        evictCanvasBacking(this);
+    });
+}
+
+function closeImageBitmap(bitmap) {
+    if (bitmap && typeof bitmap.close === 'function') {
+        try {
+            bitmap.close();
+            kthoomRenderStats.imageBitmapsClosed++;
+        } catch (_) {}
+    }
+}
+
 kthoom.saveSettings = function() {
+    settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
     localStorage.kthoomSettings = JSON.stringify(settings);
 };
 
@@ -96,6 +279,7 @@ kthoom.loadSettings = function() {
         }
 
         $.extend(settings, JSON.parse(localStorage.kthoomSettings));
+        settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
 
         kthoom.setSettings();
     } catch (err) {
@@ -104,6 +288,8 @@ kthoom.loadSettings = function() {
 };
 
 kthoom.setSettings = function() {
+    normalizeUpscaleControls();
+    settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
     // Set settings control values
     $.each(settings, function(key, value) {
         if (typeof value === "boolean") {
@@ -148,6 +334,7 @@ function ensureImageFileURL(imageFile) {
     }
 
     imageFile.dataURI = URL.createObjectURL(imageFile.blob);
+    kthoomRenderStats.objectUrlsCreated++;
     return imageFile.dataURI;
 }
 
@@ -156,6 +343,7 @@ function releaseImageFileData(imageFile) {
     try {
         if (typeof imageFile.dataURI === 'string' && imageFile.dataURI.indexOf('blob:') === 0) {
             URL.revokeObjectURL(imageFile.dataURI);
+            kthoomRenderStats.objectUrlsRevoked++;
         }
     } catch (e) {}
     imageFile.dataURI = null;
@@ -177,7 +365,9 @@ var createURLFromArray = function(array, mimeType) {
         throw "Browser support for Object URLs is missing";
     }
 
-    return URL.createObjectURL(blob);
+    var objectUrl = URL.createObjectURL(blob);
+    kthoomRenderStats.objectUrlsCreated++;
+    return objectUrl;
 };
 
 
@@ -570,20 +760,28 @@ function pageDisplayUpdate() {
     var $content = $("#mainContent");
     $content.removeClass("two-pages long-strip");
     $(".mainImage").addClass("hide");
+    function showPageCanvas(index) {
+        var canvas = $(".mainImage").eq(index).removeClass("hide")[0];
+        if (canvas && canvas.__kthoomBackingEvicted) {
+            reloadImageAt(index);
+        }
+        markPrefetchUsed(canvas);
+    }
     if (settings.pageDisplay === 0) {
-        $(".mainImage").eq(currentImage).removeClass("hide");
+        showPageCanvas(currentImage);
     } else if (settings.pageDisplay === 1) {
-        $(".mainImage").removeClass("hide");
+        $(".mainImage").removeClass("hide").each(function() { markPrefetchUsed(this); });
         $content.addClass("long-strip");
         scrollCurrentImageIntoView();
     } else if (settings.pageDisplay === 2) {
         $content.addClass("two-pages");
         var pages = getSpreadIndices(currentImage);
-        pages.forEach(function(p){ if (p >=0 && p < totalImages) $(".mainImage").eq(p).removeClass('hide'); });
+        pages.forEach(function(p){ if (p >=0 && p < totalImages) showPageCanvas(p); });
         // apply gutter
         var gutter = parseInt(settings.twoPagesGutter, 10) || 0;
         try { $content.css('gap', gutter + 'px'); } catch(_){ }
     }
+    evictHiddenCanvasBackings();
 }
 
 function getSpreadIndices(idx) {
@@ -605,6 +803,30 @@ function getSpreadIndices(idx) {
 
 function isSingleSpreadAt(idx) {
     return getSpreadIndices(idx).length === 1;
+}
+
+function currentSpreadIncludesLastPage() {
+    if (totalImages <= 0) return false;
+    if (settings.pageDisplay !== 2) return currentImage >= totalImages - 1;
+    return getSpreadIndices(currentImage).indexOf(totalImages - 1) !== -1;
+}
+
+function closeReaderWindow() {
+    try { if (typeof setBookmark === 'function') setBookmark(); } catch(_) {}
+    try { window.close(); } catch(_) {}
+    try {
+        if (window.history && window.history.length > 1) {
+            window.history.back();
+            return;
+        }
+    } catch(_) {}
+    try {
+        if (document.referrer) {
+            window.location.href = document.referrer;
+            return;
+        }
+    } catch(_) {}
+    try { window.location.href = '/'; } catch(_) {}
 }
 
 function updateProgress(loadPercentage, statusText) {
@@ -662,6 +884,9 @@ function setImage(url, _canvas, onRendered) {
 
         var imageFile = (url && typeof url === "object") ? url : null;
         var sourceUrl = imageFile ? imageFile.dataURI : url;
+        var decodeStartedAt = performance.now();
+        canvas.__kthoomRenderGeneration = (canvas.__kthoomRenderGeneration || 0) + 1;
+        var renderGeneration = canvas.__kthoomRenderGeneration;
 
         function renderLoadError() {
             var dprErr = Math.min(window.devicePixelRatio || 1, 2.0);
@@ -700,6 +925,22 @@ function setImage(url, _canvas, onRendered) {
         }
 
         function renderDecodedImage(img, cleanupImage) {
+            if (canvas.__kthoomRenderGeneration !== renderGeneration) {
+                kthoomRenderStats.prefetchStale++;
+                if (typeof cleanupImage === 'function') {
+                    try { cleanupImage(); } catch(cleanupErr) { console.warn('image cleanup failed', cleanupErr); }
+                }
+                return;
+            }
+            var renderStartedAt = performance.now();
+            var timing = {
+                decodeMs: Math.max(0, renderStartedAt - decodeStartedAt),
+                allocationMs: 0,
+                drawMs: 0,
+                postProcessMs: 0,
+                cleanupMs: 0,
+                layoutMs: 0
+            };
             var imgW = img.width,
                 imgH = img.height;
 
@@ -741,33 +982,36 @@ function setImage(url, _canvas, onRendered) {
             // Target display size
             var targetW = Math.max(1, Math.floor(natW * scale));
             var targetH = Math.max(1, Math.floor(natH * scale));
+            var cssClamp = clampCanvasCssTarget(targetW, targetH);
+            targetW = cssClamp.width;
+            targetH = cssClamp.height;
 
-            // Clamp to safe canvas limits (iOS/Safari sensitive)
-            var EDGE_LIMIT = 8192; // conservative
-            var PIXEL_LIMIT = 16777216; // ~16MP
-            var factor = Math.min(EDGE_LIMIT / targetW, EDGE_LIMIT / targetH, Math.sqrt(PIXEL_LIMIT / (targetW * targetH)));
-            if (!isFinite(factor)) factor = 1;
-            if (factor < 1) {
-                targetW = Math.max(1, Math.floor(targetW * factor));
-                targetH = Math.max(1, Math.floor(targetH * factor));
-            }
-
-            // HiDPI support: render at device pixel ratio for crisp output
-            var dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-            // Keep CSS sizing controlled by layout; draw into a higher-resolution backing store
-            canvas.width = Math.max(1, Math.floor(targetW * dpr));
-            canvas.height = Math.max(1, Math.floor(targetH * dpr));
+            var dprInfo = computeEffectiveDpr(targetW, targetH);
+            var pageIndex = $(".mainImage").index(canvas);
+            var renderMetadata = applyCanvasBackingSize(canvas, targetW, targetH, dprInfo, {
+                naturalW: imgW,
+                naturalH: imgH,
+                rotatedNaturalW: natW,
+                rotatedNaturalH: natH,
+                fitMode: settings.fitMode,
+                pageDisplay: settings.pageDisplay,
+                rotateTimes: settings.rotateTimes,
+                hflip: !!settings.hflip,
+                vflip: !!settings.vflip,
+                pageIndex: pageIndex,
+                cssClampFactor: cssClamp.factor,
+                cssTargetClamped: cssClamp.clamped
+            }, timing);
+            canvas.__kthoomBackingEvicted = false;
 
             x.save();
             // Map drawing units to CSS pixels
             if (typeof x.setTransform === 'function') {
-                x.setTransform(dpr, 0, 0, dpr, 0, 0);
+                x.setTransform(dprInfo.effective, 0, 0, dprInfo.effective, 0, 0);
             } else {
-                x.scale(dpr, dpr);
+                x.scale(dprInfo.effective, dprInfo.effective);
             }
-            // Choose smoothing based on scaling direction: disable when upscaling to avoid blur
-            // and enable with high quality when downscaling.
-            // The actual smoothing toggle is applied after dispScale is known.
+            // Let the "best" path use browser high-quality resampling, then add light sharpen only for upscales.
 
             // Center at display size, rotate, flip, then scale image to display size
             x.translate(targetW / 2, targetH / 2);
@@ -778,69 +1022,76 @@ function setImage(url, _canvas, onRendered) {
             // Uniform scale to map natural rotated size to target size
             var dispScale = Math.min(targetW / natW, targetH / natH);
             if (!isFinite(dispScale) || dispScale <= 0) dispScale = 1;
-            // Toggle smoothing strategy for upscales based on user setting
             var isUpscale = dispScale > 1.0001;
-            var mode = (settings.upscaleMode || 'sharpened');
-            if (isUpscale) {
-                if (mode === 'crisp') {
-                    x.imageSmoothingEnabled = false;
-                    try { x.imageSmoothingQuality = 'low'; } catch(_) {}
-                    try { canvas.style.imageRendering = 'pixelated'; } catch(_) {}
-                } else if (mode === 'smooth') {
-                    x.imageSmoothingEnabled = true;
-                    try { x.imageSmoothingQuality = 'high'; } catch(_) {}
-                    try { canvas.style.imageRendering = 'auto'; } catch(_) {}
-                } else { // sharpened
-                    x.imageSmoothingEnabled = true;
-                    try { x.imageSmoothingQuality = 'high'; } catch(_) {}
-                    try { canvas.style.imageRendering = 'auto'; } catch(_) {}
-                }
-            } else {
-                // Downscaling
-                x.imageSmoothingEnabled = true;
-                try { x.imageSmoothingQuality = 'high'; } catch(_) {}
-                try { canvas.style.imageRendering = 'auto'; } catch(_) {}
-            }
+            var mode = normalizeUpscaleMode(settings.upscaleMode);
+            settings.upscaleMode = mode;
+            x.imageSmoothingEnabled = true;
+            try { x.imageSmoothingQuality = 'high'; } catch(_) {}
+            try { canvas.style.imageRendering = 'auto'; } catch(_) {}
             x.scale(dispScale, dispScale);
 
             // Draw centered
+            var drawStart = performance.now();
             x.drawImage(img, -imgW / 2, -imgH / 2, imgW, imgH);
+            timing.drawMs = performance.now() - drawStart;
 
             x.restore();
 
+            var cleanupStart = performance.now();
             if (typeof cleanupImage === 'function') {
                 try { cleanupImage(); } catch(cleanupErr) { console.warn('image cleanup failed', cleanupErr); }
             }
+            timing.cleanupMs = performance.now() - cleanupStart;
 
             // Optional DIP for pale scans
+            var postStart = performance.now();
             if (settings.dipMode === 'autocontrast') {
                 try { applyAutoContrast(canvas); } catch(e) { console.warn('contrast failed', e); }
             } else if (settings.dipMode === 'autolevels') {
                 try { applyAutoLevels(canvas); } catch(e) { console.warn('autolevels failed', e); }
             }
-            // Optional post-sharpen for upscales
-            if (isUpscale && mode === 'sharpened') {
+            if (isUpscale && mode === 'best') {
                 try { applyLightSharpen(canvas); } catch(e) { console.warn('sharpen failed', e); }
             }
+            timing.postProcessMs = performance.now() - postStart;
 
+            var layoutStart = performance.now();
             canvas.style.display = "";
             $("body").css("overflowY", "");
+            timing.layoutMs = performance.now() - layoutStart;
+            timing.totalMs = performance.now() - renderStartedAt;
+            renderMetadata.dispScale = dispScale;
+            renderMetadata.upscaleMode = mode;
+            renderMetadata.isUpscale = isUpscale;
+            renderMetadata.timing = timing;
+            recordRenderSample(renderMetadata);
+            markPrefetchPrepared(canvas, pageIndex);
             if (typeof onRendered === 'function') {
                 try { onRendered(); } catch(e) { console.error(e); }
             }
 
             // AI Upscale: request server SR image sized to current target and swap in when ready
             try {
-                if ((settings.upscaleMode || 'sharpened') === 'ai' && dispScale > 1.0001 && window.calibre && window.calibre.bookId) {
-                    var pageIdx = $(".mainImage").index(canvas);
+                if (mode === 'ai' && dispScale > 1.0001 && window.calibre && window.calibre.bookId) {
+                    var pageIdx = pageIndex;
                     if (pageIdx >= 0) {
                         var bookId = window.calibre.bookId;
                         var srUrl = '/api/sr/' + encodeURIComponent(bookId) + '?page=' + pageIdx + '&tw=' + targetW + '&th=' + targetH;
                         if (!canvas._srApplied || canvas._srApplied !== srUrl) {
                             canvas._srApplied = srUrl;
-                            setTimeout(function(){ try { setImage(srUrl, canvas); } catch(_){} }, 0);
+                            setTimeout(function(){
+                                try {
+                                    if (canvas._srApplied === srUrl && canvas.__kthoomRenderGeneration === renderGeneration) {
+                                        setImage(srUrl, canvas);
+                                    } else {
+                                        kthoomRenderStats.prefetchStale++;
+                                    }
+                                } catch(_){}
+                            }, 0);
                         }
                     }
+                } else {
+                    canvas._srApplied = null;
                 }
             } catch(_e) {}
         }
@@ -866,10 +1117,17 @@ function setImage(url, _canvas, onRendered) {
         }
 
         if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
+            decodeStartedAt = performance.now();
             createImageBitmap(imageFile.blob).then(function(bitmap) {
-                renderDecodedImage(bitmap, function() {
-                    if (typeof bitmap.close === 'function') bitmap.close();
-                });
+                kthoomRenderStats.imageBitmapsOpened++;
+                try {
+                    renderDecodedImage(bitmap, function() {
+                        closeImageBitmap(bitmap);
+                    });
+                } catch (renderErr) {
+                    closeImageBitmap(bitmap);
+                    throw renderErr;
+                }
             }).catch(function(err) {
                 console.warn('ImageBitmap decode failed, falling back to object URL', err);
                 loadViaObjectURL();
@@ -929,10 +1187,16 @@ function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
 
     if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
         createImageBitmap(imageFile.blob).then(function(bitmap) {
-            setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
-                if (typeof bitmap.close === 'function') bitmap.close();
-            });
-            finish();
+            kthoomRenderStats.imageBitmapsOpened++;
+            try {
+                setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
+                    closeImageBitmap(bitmap);
+                });
+                finish();
+            } catch (thumbErr) {
+                closeImageBitmap(bitmap);
+                throw thumbErr;
+            }
         }).catch(loadViaImage);
     } else {
         loadViaImage();
@@ -1040,24 +1304,25 @@ function applyAutoLevels(canvas) {
     ctx.putImageData(img,0,0);
 }
 
-// reloadImages is a slow process when multiple images are involved. Only used when rotating/mirroring
+function reloadImageAt(index) {
+    if (!imageFiles[index]) return;
+    if (imageFiles[index].dataURI || imageFiles[index].blob) {
+        setImage(imageFiles[index], $(".mainImage")[index]);
+    } else if (archiveEntries && archiveEntries[index]) {
+        archiveEntries[index].readData(function(d){
+            try {
+                var tmp = new kthoom.ImageFile({ filename: imageFilenames[index], fileData: d });
+                imageFiles[index] = tmp;
+                setImage(tmp, $(".mainImage")[index], function(){ releaseImageFileData(tmp); });
+            } catch(e) { console.error('Failed to reload image', e); }
+        });
+    }
+}
+
+// reloadImages is a slow process when multiple images are involved. Only used when sizing/render settings changed.
 function reloadImages() {
     for (var i = 0; i < imageFiles.length; i++) {
-        if (!imageFiles[i]) continue; // Skip not-yet-loaded placeholders
-        if (imageFiles[i].dataURI || imageFiles[i].blob) {
-            setImage(imageFiles[i], $(".mainImage")[i]);
-        } else if (archiveEntries && archiveEntries[i]) {
-            // Re-decompress on demand, then draw (setImage will revoke after render)
-            (function(idx){
-                archiveEntries[idx].readData(function(d){
-                    try {
-                        var tmp = new kthoom.ImageFile({ filename: imageFilenames[idx], fileData: d });
-                        imageFiles[idx] = tmp;
-                        setImage(tmp, $(".mainImage")[idx], function(){ releaseImageFileData(tmp); });
-                    } catch(e) { console.error('Failed to reload image', e); }
-                });
-            })(i);
-        }
+        reloadImageAt(i);
     }
 }
 
@@ -1097,6 +1362,12 @@ function showPrevPage() {
 }
 
 function showNextPage() {
+    if (currentSpreadIncludesLastPage()) {
+        if (settings.autoClose) {
+            closeReaderWindow();
+        }
+        return;
+    }
     if (settings.pageDisplay === 2) {
         var step = isSingleSpreadAt(currentImage) ? 1 : 2;
         currentImage = Math.min(totalImages - 1, currentImage + step);
@@ -1108,7 +1379,7 @@ function showNextPage() {
         currentImage--;
         // Close window at the end of the book
         if(settings.autoClose){
-            window.close();
+            closeReaderWindow();
         }
     } else {
         updatePage();
@@ -1179,6 +1450,7 @@ function keyHandler(evt) {
             if (hasModifier) break;
             settings.pageDisplay = 0;
             pageDisplayUpdate();
+            reloadImages();
             kthoom.setSettings();
             kthoom.saveSettings();
             break;
@@ -1186,6 +1458,7 @@ function keyHandler(evt) {
             if (hasModifier) break;
             settings.pageDisplay = 1;
             pageDisplayUpdate();
+            reloadImages();
             kthoom.setSettings();
             kthoom.saveSettings();
             break;
@@ -1227,21 +1500,25 @@ function keyHandler(evt) {
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.W;
             updateScale();
+            reloadImages();
             break;
         case kthoom.Key.H:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.H;
             updateScale();
+            reloadImages();
             break;
         case kthoom.Key.B:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.B;
             updateScale();
+            reloadImages();
             break;
         case kthoom.Key.N:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.N;
             updateScale();
+            reloadImages();
             break;
         case kthoom.Key.SPACE:
             if (evt.shiftKey) {
@@ -1549,7 +1826,7 @@ async function init(filename) {
 
                 // Hook events and handlers as usual
                 $(document).keydown(keyHandler);
-                $(window).resize(function() { updateScale(); });
+                $(window).resize(function() { updateScale(); reloadImages(); });
                 $("#slider").click(function() {
                     $("#sidebar").toggleClass("open");
                     $("#main").toggleClass("closed");
@@ -1688,15 +1965,7 @@ async function init(filename) {
                     var $close = $("#closeTab");
                     $close.off('click.__close').on('click.__close', function(e){
                         e.preventDefault();
-                        try { if (typeof setBookmark === 'function') setBookmark(); } catch(_) {}
-                        try { window.close(); } catch(_) {}
-                        try {
-                            if (window.history && window.history.length > 1) { window.history.back(); return; }
-                        } catch(_) {}
-                        try {
-                            if (document.referrer) { window.location.href = document.referrer; return; }
-                        } catch(_) {}
-                        try { window.location.href = '/'; } catch(_) {}
+                        closeReaderWindow();
                     });
                 })();
                 return; // streamed path handled, don't use XHR
@@ -1735,6 +2004,7 @@ async function init(filename) {
 
     $(window).resize(function() {
         updateScale();
+        reloadImages();
     });
 
     // Open TOC menu
@@ -1889,15 +2159,7 @@ async function init(filename) {
         var $close = $("#closeTab");
         $close.off('click.__close').on('click.__close', function(e){
             e.preventDefault();
-            try { if (typeof setBookmark === 'function') setBookmark(); } catch(_) {}
-            try { window.close(); } catch(_) {}
-            try {
-                if (window.history && window.history.length > 1) { window.history.back(); return; }
-            } catch(_) {}
-            try {
-                if (document.referrer) { window.location.href = document.referrer; return; }
-            } catch(_) {}
-            try { window.location.href = '/'; } catch(_) {}
+            closeReaderWindow();
         });
     })();
 
@@ -1922,8 +2184,10 @@ async function init(filename) {
         // Persist and refresh view depending on setting
         if (name === 'fitMode') {
             updateScale();
+            reloadImages();
         } else if (name === 'pageDisplay') {
             pageDisplayUpdate();
+            reloadImages();
         } else if (name === 'rotateTimes' || name === 'vflip' || name === 'hflip' || name === 'dipMode' || name === 'upscaleMode') {
             reloadImages();
         } else if (name === 'theme' || name === 'scrollbar' || name === 'direction' || name === 'arrow') {
@@ -1939,6 +2203,7 @@ async function init(filename) {
         if (settings.pageDisplay !== desired) {
             settings.pageDisplay = desired;
             pageDisplayUpdate();
+            reloadImages();
             kthoom.saveSettings();
         }
     });

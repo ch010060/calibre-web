@@ -1,6 +1,15 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ⏳ 2026-05-25 20:00:32 CST：補強 comic reader 解析度規劃：最終驗證需涵蓋 5 本書，至少 2 本彩色、至少 2 本黑白／灰階；書本分類需由 probe 對代表頁面做 saturation / RGB channel-difference 統計自動判斷。
+- ⏳ 2026-05-25 19:58:37 CST：補強 comic reader 解析度規劃：新增主動 render duration optimization，不只避免退步；probe 需拆 decode、canvas allocation、drawImage、post-process、layout/style、cleanup，並驗證 median 改善或中性、P95 不退步。
+- ⏳ 2026-05-25 19:53:33 CST：補強 comic reader 解析度規劃：圖片渲染需避免 memory leak；新增 object URL revoke、`ImageBitmap.close()`、prefetch metadata evict、AI upscale stale state 與 Long Strip canvas backing store 的生命週期驗收。
+- ⏳ 2026-05-25 19:50:49 CST：補強 comic reader 解析度規劃：Best Algorithm 縮放策略需配合既有 `settings.prefetch` window；目前頁維持同步快速 draw，下一頁／鄰近頁才可背景預先計算 target size、effective DPR clamp 與可選 pre-resize，且 stale work 必須可丟棄。
+- ⏳ 2026-05-25 19:49:24 CST：補強 comic reader 解析度規劃：清晰度與最佳縮放不得明顯拖慢圖片載入；SSIM / MS-SSIM 與原圖 reference 對比只屬 verifier，不進 production render path，並新增 first visible page / page-turn latency budget。
+- ⏳ 2026-05-25 19:45:38 CST：補強 comic reader 解析度規劃：縮放必須特別處理 iPadOS / Safari canvas edge、area、總 canvas memory 與 `createImageBitmap` resize 支援差異；不可假設 iOS 18 放寬限制，需 runtime 偵測並以 effective DPR clamp 保護。
+- ⏳ 2026-05-25 00:06:46 CST：補強 comic reader 解析度規劃：使用者要求非 AI 縮放只保留「最佳演算法」一種、AI 放大保留手動；原圖對比採正規 full-reference IQA，規劃改以 SSIM / MS-SSIM 為主，PSNR 與邊緣保留為輔，LPIPS 僅列後續選項。
+- ⏳ 2026-05-24 23:57:21 CST：補強 comic reader 解析度規劃：使用者要求必須直接打開書本內容確認，並將清晰度與原圖 decoded reference crop 做對比；book `8481` reader 短 probe 已確認可直接開啟且無 console error。
+- ⏳ 2026-05-24 23:51:41 CST：進入 `$ralplan` 規劃 comic reader 解析度／銳利度修正；範圍限定 `cps/static/js/kthoom.js` 渲染尺寸、HiDPI、CSS second scaling、fit/page display 模式與自動化截圖銳利度驗證，本階段不修改實作。
 - ✅ 2026-05-13 23:09:28：修正 Content Thumbnails admin task 全部失敗根因；任務改用 detached-safe 輕量資料結構，不再於關閉 Calibre DB session 後讀取 lazy relationship。
 - ⏳ 2026-05-13 17:21:45：繼續評估不使用 nginx／反向代理時，Calibre-Web 本身是否還能改善瀏覽器或伺服器端快取策略；範圍包含 Flask static、封面／內容縮圖、HTML 頁面與動態 API 的 cache header。
 - ⏳ 2026-05-13 16:17:47：開始評估一般介面載入效能（非 comic reader）：首頁、書本介紹頁、大量圖片列表；需核對既有封面／內容縮圖 cache 是否真的命中，並找出可繼續改善的載入瓶頸。

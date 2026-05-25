@@ -31,7 +31,7 @@ class CdpError(RuntimeError):
     pass
 
 
-def wait_for_json(url: str, timeout: float = 10.0) -> dict:
+def wait_for_json(url: str, timeout: float = 20.0) -> dict:
     deadline = time.time() + timeout
     last_error: Exception | None = None
     while time.time() < deadline:
@@ -286,12 +286,15 @@ def chrome_memory_tree(root_pid: int) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--book-id", type=int, required=True)
+    parser.add_argument("--book-id", required=True, help="Book id or comma-separated book ids.")
     parser.add_argument("--username", required=True)
     parser.add_argument("--password", required=True)
     parser.add_argument("--chrome", default=DEFAULT_CHROME)
     parser.add_argument("--observe-seconds", type=float, default=45.0)
     parser.add_argument("--jump-pages", default="120,240")
+    parser.add_argument("--viewport", default="", help="Viewport as WIDTHxHEIGHT, for example 1920x1080.")
+    parser.add_argument("--device-scale-factor", type=float, default=0.0)
+    parser.add_argument("--auto-close-check", action="store_true", help="Verify autoClose triggers at the end of the reader.")
     parser.add_argument("--keep-profile", action="store_true")
     parser.add_argument(
         "--allow-read-status",
@@ -299,6 +302,59 @@ def main() -> int:
         help="Allow jump tests to trigger the reader's read-status POST when landing on the last page.",
     )
     args = parser.parse_args()
+    book_ids = [item.strip() for item in str(args.book_id).split(",") if item.strip()]
+    if len(book_ids) > 1:
+        results = []
+        for book_id in book_ids:
+            cmd = [
+                sys.executable,
+                __file__,
+                "--base-url",
+                args.base_url,
+                "--book-id",
+                book_id,
+                "--username",
+                args.username,
+                "--password",
+                args.password,
+                "--chrome",
+                args.chrome,
+                "--observe-seconds",
+                str(args.observe_seconds),
+                "--jump-pages",
+                args.jump_pages,
+            ]
+            if args.viewport:
+                cmd.extend(["--viewport", args.viewport])
+            if args.device_scale_factor:
+                cmd.extend(["--device-scale-factor", str(args.device_scale_factor)])
+            if args.auto_close_check:
+                cmd.append("--auto-close-check")
+            if args.allow_read_status:
+                cmd.append("--allow-read-status")
+            last_exc: subprocess.CalledProcessError | None = None
+            for attempt in range(3):
+                try:
+                    raw = subprocess.check_output(cmd, text=True)
+                    break
+                except subprocess.CalledProcessError as exc:
+                    last_exc = exc
+                    if attempt == 2:
+                        raise
+                    time.sleep(2.0 * (attempt + 1))
+            else:
+                raise last_exc or RuntimeError("unreachable multi-book probe retry failure")
+            results.append(json.loads(raw))
+        classifications: dict[str, int] = {}
+        for result in results:
+            label = result.get("metrics", {}).get("visibleCanvasColor", {}).get("classification", "unknown")
+            classifications[label] = classifications.get(label, 0) + 1
+        print(json.dumps({"book_results": results, "classification_summary": classifications}, ensure_ascii=False, indent=2))
+        return 0
+    try:
+        book_id = int(book_ids[0])
+    except (IndexError, ValueError) as exc:
+        raise SystemExit(f"--book-id must be an integer or comma-separated integers: {args.book_id}") from exc
 
     port = find_free_port()
     profile_dir = tempfile.mkdtemp(prefix="calibre-chrome-profile-")
@@ -312,10 +368,24 @@ def main() -> int:
         "--disable-extensions",
         "about:blank",
     ]
-    chrome = subprocess.Popen(chrome_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    chrome_stderr_path = os.path.join(profile_dir, "chrome-stderr.log")
+    chrome_stderr = open(chrome_stderr_path, "w", encoding="utf-8")
+    chrome = subprocess.Popen(chrome_cmd, stdout=subprocess.DEVNULL, stderr=chrome_stderr)
     client: CdpClient | None = None
     try:
-        wait_for_json(f"http://127.0.0.1:{port}/json/version")
+        try:
+            wait_for_json(f"http://127.0.0.1:{port}/json/version")
+        except CdpError as exc:
+            chrome.poll()
+            chrome_stderr.flush()
+            try:
+                with open(chrome_stderr_path, "r", encoding="utf-8", errors="replace") as err_file:
+                    stderr_tail = err_file.read()[-2000:]
+            except OSError:
+                stderr_tail = ""
+            raise CdpError(
+                f"{exc}; chrome_returncode={chrome.returncode}; chrome_stderr_tail={stderr_tail!r}"
+            ) from exc
         target = request_json(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
         client = CdpClient(target["webSocketDebuggerUrl"])
         client.call("Page.enable")
@@ -323,11 +393,25 @@ def main() -> int:
         client.call("Network.enable")
         client.call("Log.enable")
         client.call("Performance.enable")
+        if args.viewport:
+            try:
+                viewport_w, viewport_h = (int(part) for part in args.viewport.lower().split("x", 1))
+                client.call(
+                    "Emulation.setDeviceMetricsOverride",
+                    {
+                        "width": viewport_w,
+                        "height": viewport_h,
+                        "deviceScaleFactor": args.device_scale_factor or 1,
+                        "mobile": False,
+                    },
+                )
+            except ValueError as exc:
+                raise CdpError(f"Invalid --viewport {args.viewport!r}; expected WIDTHxHEIGHT") from exc
 
         base = args.base_url.rstrip("/")
-        reader_url = f"{base}/read/{args.book_id}/cbz"
-        archive_url = f"{base}/show/{args.book_id}/cbz"
-        login_url = f"{base}/login?next={urllib.parse.quote(f'/read/{args.book_id}/cbz')}"
+        reader_url = f"{base}/read/{book_id}/cbz"
+        archive_url = f"{base}/show/{book_id}/cbz"
+        login_url = f"{base}/login?next={urllib.parse.quote(f'/read/{book_id}/cbz')}"
 
         start = time.time()
         client.call("Page.navigate", {"url": login_url})
@@ -415,30 +499,107 @@ def main() -> int:
                     "metrics": jump_metrics.get("result", {}).get("value", {}),
                 }
             )
+        auto_close_result = None
+        if args.auto_close_check:
+            auto_close_result = runtime_eval(
+                client,
+                """
+                (() => {
+                  const total = Array.isArray(window.imageFiles) ? window.imageFiles.length : 0;
+                  window.__kthoomProbeCloseCalled = false;
+                  window.close = function() { window.__kthoomProbeCloseCalled = true; };
+                  window.settings.pageDisplay = 2;
+                  window.settings.autoClose = 1;
+                  window.currentImage = Math.max(0, total - 1);
+                  if (typeof window.pageDisplayUpdate === 'function') window.pageDisplayUpdate();
+                  if (typeof window.showNextPage === 'function') window.showNextPage();
+                  return {
+                    totalImages: total,
+                    currentImage: window.currentImage,
+                    closeCalled: !!window.__kthoomProbeCloseCalled,
+                    pageDisplay: window.settings.pageDisplay,
+                    autoClose: window.settings.autoClose
+                  };
+                })()
+                """,
+            ).get("result", {}).get("value", {})
         metrics = runtime_eval(
             client,
             """
             (() => {
+              function colorStats(canvas) {
+                if (!canvas || !canvas.width || !canvas.height) return null;
+                const ctx = canvas.getContext('2d', {willReadFrequently: true}) || canvas.getContext('2d');
+                const w = canvas.width;
+                const h = canvas.height;
+                const stepX = Math.max(1, Math.floor(w / 96));
+                const stepY = Math.max(1, Math.floor(h / 96));
+                let samples = 0;
+                let saturationSum = 0;
+                let channelDiffSum = 0;
+                for (let y = 0; y < h; y += stepY) {
+                  const row = ctx.getImageData(0, y, w, 1).data;
+                  for (let x = 0; x < w; x += stepX) {
+                    const offset = x * 4;
+                    const r = row[offset], g = row[offset + 1], b = row[offset + 2];
+                    const maxc = Math.max(r, g, b);
+                    const minc = Math.min(r, g, b);
+                    saturationSum += maxc > 0 ? (maxc - minc) / maxc : 0;
+                    channelDiffSum += (Math.abs(r - g) + Math.abs(g - b) + Math.abs(r - b)) / (3 * 255);
+                    samples += 1;
+                  }
+                }
+                const avgSaturation = samples ? saturationSum / samples : 0;
+                const avgChannelDiff = samples ? channelDiffSum / samples : 0;
+                const colorThresholds = {avgSaturation: 0.24, avgChannelDiff: 0.115};
+                const classification = (
+                  avgSaturation > colorThresholds.avgSaturation ||
+                  avgChannelDiff > colorThresholds.avgChannelDiff
+                ) ? 'color' : 'grayscale';
+                return {samples, avgSaturation, avgChannelDiff, colorThresholds, classification};
+              }
               const nav = performance.getEntriesByType('navigation')[0];
               const resources = performance.getEntriesByType('resource')
                 .filter((entry) => entry.name.includes('/show/'));
               const canvases = Array.from(document.querySelectorAll('canvas'));
               const images = Array.isArray(window.imageFiles) ? window.imageFiles : [];
               const thumbs = Array.isArray(window.thumbnailReady) ? window.thumbnailReady : [];
+              const visible = canvases.filter((canvas) => canvas.offsetWidth > 0 && canvas.offsetHeight > 0);
+              const renderStats = window.__kthoomRenderStats || {};
               return {
                 href: location.href,
                 title: document.title,
                 readyState: document.readyState,
+                viewport: {
+                  width: window.innerWidth,
+                  height: window.innerHeight,
+                  devicePixelRatio: window.devicePixelRatio || 1
+                },
                 elapsedMs: Math.round(performance.now()),
                 navDuration: nav ? Math.round(nav.duration) : null,
                 resourceCount: resources.length,
                 resourceTransferSize: Math.round(resources.reduce((sum, entry) => sum + (entry.transferSize || 0), 0)),
                 canvasCount: canvases.length,
-                visibleCanvasCount: canvases.filter((canvas) => canvas.offsetWidth > 0 && canvas.offsetHeight > 0).length,
+                visibleCanvasCount: visible.length,
+                visibleCanvasColor: colorStats(visible[0]),
+                visibleCanvasMetrics: visible.slice(0, 4).map((canvas) => {
+                  const rect = canvas.getBoundingClientRect();
+                  const style = getComputedStyle(canvas);
+                  return {
+                    width: canvas.width,
+                    height: canvas.height,
+                    rectWidth: rect.width,
+                    rectHeight: rect.height,
+                    styleWidth: style.width,
+                    styleHeight: style.height,
+                    render: canvas.__kthoomRender || null
+                  };
+                }),
                 imageFilesLength: images.length,
                 loadedImageFiles: images.filter(Boolean).length,
                 thumbnailReadyLength: thumbs.length,
                 readyThumbnails: thumbs.filter(Boolean).length,
+                renderStats: renderStats,
                 suppressedReadStatusPosts: window.__kthoomProbeSuppressedReadStatus || 0,
                 bodyTextStart: document.body.innerText.slice(0, 500)
               };
@@ -452,11 +613,13 @@ def main() -> int:
         process_memory = chrome_memory_tree(chrome.pid)
         result = {
             "profile_dir": profile_dir,
+            "book_id": book_id,
             "reader_url": reader_url,
             "elapsed_wall_ms": int((time.time() - start) * 1000),
             "network": network.__dict__,
             "console_errors": console_errors[:30],
             "jump_results": jump_results,
+            "auto_close_result": auto_close_result,
             "metrics": value,
             "chrome_metrics": {
                 "JSHeapUsedSize": perf.get("JSHeapUsedSize"),
@@ -476,6 +639,7 @@ def main() -> int:
         if client is not None:
             client.close()
         chrome.terminate()
+        chrome_stderr.close()
         try:
             chrome.wait(timeout=5)
         except subprocess.TimeoutExpired:

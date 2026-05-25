@@ -133,16 +133,8 @@ msgid "Upscale Mode"
 msgstr "放大模式"
 
 #: cps/templates/readcbr.html
-msgid "Crisp (nearest)"
-msgstr "銳利（鄰近取樣）"
-
-#: cps/templates/readcbr.html
-msgid "Smooth (bilinear)"
-msgstr "平滑（雙線性）"
-
-#: cps/templates/readcbr.html
-msgid "Sharpened"
-msgstr "銳化"
+msgid "Best Algorithm"
+msgstr "最佳演算法"
 
 #: cps/templates/readcbr.html
 msgid "Image Processing"
@@ -3444,7 +3436,7 @@ msgstr "顯示隨機書籍"
 
 #: cps/templates/readcbr.html
 msgid "AI Upscale"
-msgstr "AI放大"
+msgstr "AI 放大"
 msgid "AI Lucky"
 msgstr "AI好手氣"
 msgid "Search Integration"
