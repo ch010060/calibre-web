@@ -109,7 +109,7 @@ def adv_search_language(q, include_languages_inputs, exclude_languages_inputs):
         for language in include_languages_inputs:
             q = q.filter(db.Books.languages.any(db.Languages.id == language))
         for language in exclude_languages_inputs:
-            q = q.filter(not_(db.Books.series.any(db.Languages.id == language)))
+            q = q.filter(not_(db.Books.languages.any(db.Languages.id == language)))
     return q
 
 
@@ -378,35 +378,51 @@ def render_prepare_search_form(cc):
                                  series=series,shelves=shelves, title=_(u"Advanced Search"), cc=cc, page="advsearch",preferred_tags=current_user.preferred_tags)
 
 
-def _ai_rerank_tagset_ids(term, ids):
-    """Rerank AI search results so exact tag-set matches come before partial matches.
+def _ai_rerank_ids(term, ids):
+    """Rerank AI search results: title matches rank above tag-set matches.
 
-    This is a lightweight heuristic intended to stabilize ordering when the UI
-    sends a whitespace-separated tag query in AI mode.
+    Scoring per book (higher = better):
+      title_full   (query is substring of title):            30
+      title_all    (all tokens appear in title):             20
+      tag_full     (ALL query tokens match tags, N groups):  N * 4
+      title_any    (any single token appears in title):       1
+      tag_partial  (k < N groups matched):                   k
+
+    Priority tiers (highest to lowest):
+      1. Exact title substring match (30)
+      2. All tokens in title (20)
+      3. All query tag groups matched (N*4, always ≥ 4)
+      4. Partial tag matches (1 per group)
+      5. Any token in title (1) — single keyword in title is a weak tiebreaker only
+
+    title_any=1 ensures any partial tag match (k≥2 groups → score≥2) beats a
+    book that merely has one query keyword somewhere in its title.
+
+    When all scores are zero the engine (Meilisearch) order is preserved unchanged,
+    so a pure-name query that produces no tag hits is not silently re-sorted.
     """
     if not term or not ids:
         return ids
-    tokens = [t for t in meili._normalize_ai_query(term).split() if t]
+    q_normalized = meili._normalize_ai_query(term)
+    tokens = [t for t in q_normalized.split() if t]
     token_set = set(tokens)
     if not token_set:
         return ids
 
-    # Gather tag names present in the current result set.
+    # Fetch titles for candidate books; apply common_filters so scores are only
+    # computed over books this user is permitted to see (matches the subsequent
+    # permission filter at render_search_results and prevents cross-user ranking drift).
+    title_rows = calibre_db.session.query(db.Books.id, db.Books.title)\
+        .filter(db.Books.id.in_(list(ids)))\
+        .filter(calibre_db.common_filters(True)).all()
+    book_titles = {int(bid): (title or '').lower() for bid, title in title_rows}
+
+    # Fetch tag names for candidate books.
     tag_rows = calibre_db.session.query(
         db.books_tags_link.c.book,
         db.Tags.name
     ).join(db.Tags, db.books_tags_link.c.tag == db.Tags.id)\
         .filter(db.books_tags_link.c.book.in_(list(ids))).all()
-
-    present_tags = {tname for _, tname in tag_rows if tname}
-    groups = []
-
-    for t in token_set:
-        if t in present_tags:
-            groups.append({t})
-
-    if not groups:
-        return ids
 
     book_tags = {i: set() for i in ids}
     for bid, tname in tag_rows:
@@ -415,14 +431,119 @@ def _ai_rerank_tagset_ids(term, ids):
         except Exception:
             continue
 
+    present_tags = {tname for _, tname in tag_rows if tname}
+
+    # Build tag groups with CJK synonym handling and substring containment.
+    # Substring check handles multi-char Chinese queries that whitespace-split
+    # into a single token which is a prefix/suffix/substring of a tag name.
+    seen_in_groups: set = set()
+    groups = []
+    if '中文' in token_set or '漢語' in token_set:
+        if '中文' in present_tags or '漢語' in present_tags:
+            # Exact standalone tags (rare in most libraries).
+            groups.append({'中文', '漢語'})
+            seen_in_groups.update({'中文', '漢語'})
+        else:
+            # Substring fallback: catches "語言:漢語", "翻譯者:xxx中文版" etc.
+            sub = {tag for tag in present_tags if '漢語' in tag or '中文' in tag}
+            if sub:
+                groups.append(sub)
+                seen_in_groups.update(sub)
+    for t in token_set:
+        if t in {'中文', '漢語'}:
+            continue  # already handled above
+        if t in present_tags:
+            groups.append({t})
+            seen_in_groups.add(t)
+        else:
+            # CJK substring containment: token inside tag or tag inside token.
+            sub = {tag for tag in present_tags if tag not in seen_in_groups and (t in tag or tag in t)}
+            if sub:
+                groups.append(sub)
+                seen_in_groups.update(sub)
+
+    query_lower = q_normalized.lower()
+    tokens_lower = [t.lower() for t in tokens]
     orig_pos = {i: pos for pos, i in enumerate(ids)}
-    scores = {
-        i: sum(1 for g in groups if book_tags.get(i, set()).intersection(g))
-        for i in ids
-    }
+
+    def score(i):
+        title = book_titles.get(i, '')
+        if query_lower and query_lower in title:
+            title_score = 30
+        elif tokens_lower and all(t in title for t in tokens_lower):
+            title_score = 20
+        elif any(t in title for t in tokens_lower):
+            title_score = 1
+        else:
+            title_score = 0
+        matched = sum(1 for g in groups if book_tags.get(i, set()).intersection(g))
+        # Full tag match: N*4 so that N≥2 full-tag always beats title_any(5).
+        # Partial: 1 per matched group.
+        tag_score = matched * 4 if (groups and matched == len(groups)) else matched
+        return title_score + tag_score
+
+    scores = {i: score(i) for i in ids}
+
+    # Preserve engine order when nothing matches — never make results worse.
+    if not any(scores.values()):
+        return ids
+
     ordered_ids = sorted(ids, key=lambda i: (-scores.get(i, 0), orig_pos.get(i, 0)))
-    # Ensure stable output (no accidental duplicates).
     return list(dict.fromkeys(ordered_ids))
+
+
+def _apply_external_rerank(term, ids):
+    """Reorder the top-N candidates using the configured cross-encoder reranker.
+
+    If ai_rerank_enabled is False or ai_rerank_url is empty this is a no-op.
+    Candidates beyond topN are appended after the reranked slice unchanged.
+    """
+    if not getattr(config, 'ai_rerank_enabled', False):
+        return ids
+    url = getattr(config, 'ai_rerank_url', '') or ''
+    if not url:
+        return ids
+    topn = int(getattr(config, 'ai_rerank_topn', 20) or 20)
+    topn = max(1, min(topn, len(ids)))
+    candidates = ids[:topn]
+    remainder = ids[topn:]
+
+    # Fetch title + tags for passage construction; apply permission filter.
+    title_rows = calibre_db.session.query(db.Books.id, db.Books.title)\
+        .filter(db.Books.id.in_(candidates))\
+        .filter(calibre_db.common_filters(True)).all()
+    id_to_title = {int(bid): (title or '') for bid, title in title_rows}
+
+    tag_rows = calibre_db.session.query(db.books_tags_link.c.book, db.Tags.name)\
+        .join(db.Tags, db.books_tags_link.c.tag == db.Tags.id)\
+        .filter(db.books_tags_link.c.book.in_(candidates)).all()
+    id_to_tags = {}
+    for bid, tname in tag_rows:
+        id_to_tags.setdefault(int(bid), []).append(tname)
+
+    ordered_candidates = []
+    passages = []
+    for i in candidates:
+        title = id_to_title.get(i)
+        if title is None:
+            continue
+        tags = id_to_tags.get(i, [])
+        passages.append('{} {}'.format(title, ' '.join(tags)).strip())
+        ordered_candidates.append(i)
+
+    if not passages:
+        return ids
+
+    reranked_indices = meili.external_rerank(term, passages, topn=len(passages))
+    if not reranked_indices:
+        return ids
+
+    reranked_ids = [ordered_candidates[i] for i in reranked_indices if i < len(ordered_candidates)]
+    reranked_set = set(reranked_ids)
+    for c in ordered_candidates:
+        if c not in reranked_set:
+            reranked_ids.append(c)
+    return reranked_ids + remainder
 
 
 def render_search_results(term, offset=None, order=None, limit=None):
@@ -447,10 +568,13 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 ordered_ids = ids
                 if ai_mode:
                     try:
-                        ordered_ids = _ai_rerank_tagset_ids(term, ids)
+                        ordered_ids = _ai_rerank_ids(term, ids)
                     except Exception:
-                        # Never break search due to re-ranking.
                         ordered_ids = ids
+                    try:
+                        ordered_ids = _apply_external_rerank(term, ordered_ids)
+                    except Exception:
+                        pass
 
                 # Fetch matching books preserving relevance order.
                 #

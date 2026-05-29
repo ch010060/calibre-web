@@ -1,6 +1,37 @@
 # Project Scratchpad
 
 ## [Current Focus]
+- ✅ 2026-05-29/30【結案】AI Meilisearch 搜尋品質全面改善，Playwright 實機驗證通過，所有已知根因均已修正並部署。
+
+  ### 程式碼修正（cps/search.py、cps/search_meilisearch.py、cps/tasks/meilisearch_index.py）
+
+  **RC-1（Critical）**：`TaskReindexMeilisearch.run()` 新增冪等 settings PATCH，設 `searchableAttributes: [title, tags, series, authors, publisher, comments]` + `filterableAttributes: [tags, authors, series]`；title/tags 優先取代 Meilisearch 預設全等權重。
+
+  **RC-2（Critical）**：`_ai_rerank_ids()` 重寫，加入 title 評分（全 query 子字串=30 / 全 token=20 / 任一 token=1）；tag group 全命中=N×4、部分=k；全 0 分時保留 Meilisearch 原始排序。評分階梯確保「全 title 命中 > 全 tag 命中 > 部分 tag 命中 > 單 token 在標題 > 引擎語意順序」。
+
+  **RC-3（Medium）**：`_ai_rerank_ids()` title 查詢加 `common_filters(True)`，消除跨使用者排序偏移。
+
+  **RC-4（High）**：`search()`/`hybrid_search()` 加 `showRankingScore: True`；`ai_hybrid_search()` fallback blend 改用 `_rankingScore`（無則退回 positional proxy），blend 比率依 `ai_semantic_ratio` 設定（取代硬編碼 0.6/0.4）。
+
+  **RC-5（High）**：`external_rerank()` + `_apply_external_rerank()` 接入 `ai_rerank_url` 設定，cross-encoder reranker 從死碼變為可用路徑。
+
+  **RC-6（High）**：`get_embedding_coverage()` 讀 stats 頂層 `numberOfEmbeddedDocuments`（修正先前錯誤讀 embedders 子 dict 的 bug）；`remove_stale_embedders()` 移除重複 embedder；`TaskReindexMeilisearch` reindex 後自動呼叫兩者。
+
+  **RC-7（Medium）**：tag group 建立加入 CJK 子字串包含比對（token 在 tag 內 或 tag 在 token 內），多字中文書名不再全部得 0 分。
+
+  **RC-8（Low）**：`search.py:112` 語言排除 `db.Books.series.any(...)` → `db.Books.languages.any(...)`。
+
+  **Playwright 實機測試發現並補修的額外問題**：
+  - 「語言:漢語」group 從未建立的根因：`中文`/`漢語` token 被 `continue` 跳過後，即使精確 tag 不存在也不做 substring fallback → 加 `else` 分支補 substring 搜尋，「語言:漢語」、「翻譯者:xxx中文版」等現在可正確計分。
+  - 全 tag 命中被「單 token 出現在標題」覆蓋：原 `title_any=10 → 5`，最後降至 `1`，確保任何 2+ tag 部分命中（score≥2）都優先於偶然標題命中（score=1）。
+  - 全 tag 命中獎勵從 `N×2` 調整為 `N×4`，與 `title_any=1` 搭配後，N≥2 全 tag 命中（≥8）永遠高於標題偶然命中（1）。
+
+  ### Meilisearch live 設定修正（直接 PATCH，不須重新部署程式）
+  - `searchableAttributes` / `filterableAttributes` 已套用 ✅
+  - `ollama2` 重複 embedder 已移除（計算量減半）✅
+  - `documentTemplateMaxBytes` 400 → 1000（修正 UTF-8 截斷造成 dimension=0）✅
+  - 向量覆蓋度 6487/6618 → **6618/6618（100%）**：根因為 400-byte 截斷落在多位元組邊界，Ollama 收到 invalid UTF-8 回傳 dimension=0；批次刪除 131 本再重新加入解決，剩餘 2 本單獨重試後全部完成 ✅
+
 - ⏳ 2026-05-25 20:00:32 CST：補強 comic reader 解析度規劃：最終驗證需涵蓋 5 本書，至少 2 本彩色、至少 2 本黑白／灰階；書本分類需由 probe 對代表頁面做 saturation / RGB channel-difference 統計自動判斷。
 - ⏳ 2026-05-25 19:58:37 CST：補強 comic reader 解析度規劃：新增主動 render duration optimization，不只避免退步；probe 需拆 decode、canvas allocation、drawImage、post-process、layout/style、cleanup，並驗證 median 改善或中性、P95 不退步。
 - ⏳ 2026-05-25 19:53:33 CST：補強 comic reader 解析度規劃：圖片渲染需避免 memory leak；新增 object URL revoke、`ImageBitmap.close()`、prefetch metadata evict、AI upscale stale state 與 Long Strip canvas backing store 的生命週期驗收。
@@ -23,13 +54,13 @@
 - ⏳ 2026-05-12 22:45:38：依使用者補充需求修正 comic reader review 判斷：TOC 全量貪心預載與 ZIP stream 背景慢跑是刻意設計，內網流量成本低於閱讀體驗。
 - ⏳ 2026-05-12 22:39:54：靜態檢查 comic reader `cps/static/js/kthoom.js` 的 zip streaming、記憶體釋放與 TOC 設計是否仍有問題；本回合預設不修改應用程式碼。
 - ⏳ 2026-05-12 22:37:07：處理使用者 `/approve auto` 指令；目前介面無法由 Agent 持久切換核准模式，後續將在既有權限內自動執行低風險步驟，遇到升權或破壞性動作時依系統核准流程處理。
-- ✅ 修正 AI search 結果 tag match 順序（全命中優先於部分命中），並避免 Meilisearch embedder URL 過度改寫導致可達性問題。
 - ⏳ 2026-04-15 17:01:08：Meilisearch 重啟後仍出現 hybrid（semanticRatio=80%）命中缺失（預期 id：833/755/981；實際 981 於語意權重高時不在 hits）。確認為 `numberOfEmbeddedDocuments` 未達 `numberOfDocuments`（6200/6326）所致，需設計「缺向量覆蓋度檢查 + force re-embed／觸發」策略。
 - ✅ 2026-04-15：核對 Meilisearch Compose 與 index 主鍵對應：
   - `meilisearch-compose.yaml` 使用 `network_mode: "host"` 與持久化 volume（`/meili_data`）。
   - Meilisearch index `books` 的 `primaryKey` 為 `id`。
   - 直接查詢 `/indexes/books/documents/833、/755、/981` 皆可取得，表示「id 對不上」假設不成立；問題更可能是語意向量覆蓋／排序行為差異。
 
+- ✅ 修正 AI search 結果 tag match 順序（全命中優先於部分命中），並避免 Meilisearch embedder URL 過度改寫導致可達性問題。
 ## [Progress]
 - ✅ 2026-05-24 22:58:08：完成 detail page page count request elimination：新增 Jinja filter `content_page_count`，若 `_page_count.txt` 存在且未比 archive 舊，書本介紹頁直接輸出 `data-page-count`；前端有 `cachedTotal` 時直接 render thumbnails，不再 fetch `/ajax/page_count`。live 驗證：`/book/8481` 回 `data-page-count="14"`、HTML time `0.040827s`；`/book/759` 回 `data-page-count="240"`、HTML time `0.022322s`。
 - ✅ 2026-05-24 22:52:24：完成 page count cache：新增 per-book `_page_count.txt`，`/ajax/page_count` 先依 archive mtime 驗證 cache，命中即回應，不再開 CBZ；cache miss 才掃 archive 並寫入 count。已為現有 `6610` 本補齊 page count cache，耗時 `7.74s`、失敗 `0`。live 驗證：`/ajax/page_count/8481` 三次 `0.007856/0.007631/0.006739s` 回 `{"count":14}`；`/ajax/page_count/759` 三次 `0.010531/0.006650/0.006855s` 回 `{"count":240}`。
@@ -70,10 +101,6 @@
 - ✅ 2026-05-12 22:39:54：完成 `kthoom.js`／`zipstream.js` 靜態 code-review：`node --check cps/static/js/kthoom.js` 與 `node --check cps/static/js/compress/zipstream.js` 通過；`eslint` 因 ESLint 10 與專案 `.eslintrc` 不相容而無法執行。
 - ⏳ 2026-05-12 22:39:54：開始 code-review 檢查；範圍限定 `kthoom.js`、相關 template／route／靜態資源引用，先讀碼再判斷是否需要後續修補。
 - ✅ 2026-05-12 22:37:07：已依 `.cursor/rules` 讀取專案規範並同步本回合 `scratchpad.md` 狀態；確認不執行任何破壞性動作。
-- ✅ 2026-04-14 16:29:55：已建立根目錄 `AGENTS.md` contributor guide。
-- ✅ 2026-04-14 16:30:21：完成 `python3 -m compileall cps` 驗證。
-- ✅ 2026-04-14 16:35:02：確認 `gitleaks` 可執行；`eslint 10.x` 與現有 `.eslintrc` 不相容。
-- ⏳ 2026-04-14 16:39:20：進入 `$deep-interview`，分析 AI search 自然語言搜尋問題與改進計畫。
 - ✅ 2026-04-15：實作並驗證：
   - `cps/search.py`：AI 模式下依查詢 token 與 tags 的命中數進行穩定重排序（中文/漢語做同群處理），確保全命中優先；同分用原始 AI/Meili 順序 tie-break。
   - `cps/search_meilisearch.py`：限制 embedder URL 只在 localhost/loopback 時改寫到 `host.docker.internal`（不再改寫 private IP），降低破壞既有 LAN 私網設定風險。
@@ -82,10 +109,19 @@
   - `cps/search_meilisearch.py`：刪除未使用的 `_embed` 與 `vector_search`，避免死碼累積。
   - `cps/search.py`：精簡 `/ajax/suggest` 產生建議項的重複邏輯、補齊必要換行以提升可讀性。
 
+- ✅ 2026-04-14 16:29:55：已建立根目錄 `AGENTS.md` contributor guide。
+- ✅ 2026-04-14 16:30:21：完成 `python3 -m compileall cps` 驗證。
+- ✅ 2026-04-14 16:35:02：確認 `gitleaks` 可執行；`eslint 10.x` 與現有 `.eslintrc` 不相容。
+- ⏳ 2026-04-14 16:39:20：進入 `$deep-interview`，分析 AI search 自然語言搜尋問題與改進計畫。
 ## [Remaining Tasks]
-- 依新證據設計並實作：當 Meilisearch 嵌入覆蓋不足時，自動觸發缺失向量補齊，並在 hybrid semanticRatio=80% 時恢復預期命中 id。
+- （無待處理項目，AI Meilisearch 搜尋改善已全部結案）
 
 ## [Technical Notes]
+- ⏳ 2026-05-24 23:05:26：繼續下一階段介面載入效能修復；先重建目前 page count/content thumbnail cache 狀態，並重新量測 live HTML 與 thumbnail route timing，再決定修改點。
+
+- ✅ 2026-05-24 23:14:25：完成下一階段介面載入修復：列表封面 macro 預設只輸出 sm 且 fetchpriority=low，避免高 DPI 自動抓 md/lg；隱藏 list view 封面改用 data-src deferred，切換 list 時由 hydrateDeferredImages 補上 src；detail 內容縮圖首 8 張改 eager/high priority 並移除 [thumbs] console log。驗證：test_interface_image_cache_static 15 tests 通過、py_compile 通過、git diff --check 通過；live 首頁實際可載入 cover src 從 120 降為 60，另 60 為 data-src deferred，HTML / 759 detail 皆 200。
+
+- ✅ 2026-05-24 23:25:45：完成使用者指定前三項下一階段效能工作：1) 新增 scripts/browser_navigation_perf_probe.py 以 headless Chrome CDP 量測首頁、書本頁、author/series/category 與對應 books list 跳轉 waterfall；2) grid/list 初始 DOM 按需化，row-list 改成 inert template，LIST 切換時 hydrateDeferredTemplate + hydrateDeferredImages；3) 修正列表查詢 N+1 風險，fill_indexpage 對 Books 預載 authors/series/ratings/data，order_authors 改批次查 Authors.sort/id。驗證：16 tests OK、py_compile OK、git diff --check OK；live CDP probe 顯示首頁 active nodes=957、rowListTemplateNodes=1098、初始 images=60，LIST 切換後 active=1098、images=120、dataSrc=0；/author nodes=8366、/category nodes=12977 是剩餘長列表 DOM 熱點。
 - Web cache strategy（2026-05-13 17:25:11）：不使用 nginx 時仍可由 Flask 改善 browser cache。最高收益是正式環境啟用 static URL content hash，並對帶 hash 的 `/static/*` 回 `public, max-age=31536000, immutable`；未帶 hash 的 static 可維持短快取或 no-cache，避免手動直連 stale。動態 HTML 頁面維持不長快取；封面與內容縮圖已適合 private immutable；`page_count` 這類 tiny JSON 可選擇性加 `?c=last_modified` 與短 private cache，但收益低於 static。
 - Interface image cache（2026-05-13 16:29:57）：既有封面 lazy/srcset 機制只有在 `thumbnail` DB row 與 `cps/cache/thumbnails` 檔案存在時才有效；新書缺 row 時 `/cover/<id>/sm|md|lg` 會落回原始 `cover.jpg`。內容縮圖 `page_thumb` 舊流程會在檢查 disk cache 前先 `extract(page-1)`，因此 cache hit 仍有 archive I/O，已列為優先修正。
 - Interface AVIF thumbnail boundary（2026-05-13 17:01:30）：不要把 Pillow 當作 AVIF 方案；目前 Pillow fallback 僅補 Calibre 封面 `cover.jpg`，CBZ 內容 AVIF 預覽使用 Homebrew/ImageMagick `magick` 轉小張 WebP，`magick` 不存在或轉換失敗時才退回原始 AVIF cache。
@@ -101,8 +137,3 @@
 - 預期關鍵模組可能位於 `cps/search*.py`、`cps/admin.py`、前端搜尋 UI 與 Meilisearch 設定相關頁面。
 - deep-interview 模式只做需求澄清與規劃，不直接實作。
 
-- ⏳ 2026-05-24 23:05:26：繼續下一階段介面載入效能修復；先重建目前 page count/content thumbnail cache 狀態，並重新量測 live HTML 與 thumbnail route timing，再決定修改點。
-
-- ✅ 2026-05-24 23:14:25：完成下一階段介面載入修復：列表封面 macro 預設只輸出 sm 且 fetchpriority=low，避免高 DPI 自動抓 md/lg；隱藏 list view 封面改用 data-src deferred，切換 list 時由 hydrateDeferredImages 補上 src；detail 內容縮圖首 8 張改 eager/high priority 並移除 [thumbs] console log。驗證：test_interface_image_cache_static 15 tests 通過、py_compile 通過、git diff --check 通過；live 首頁實際可載入 cover src 從 120 降為 60，另 60 為 data-src deferred，HTML / 759 detail 皆 200。
-
-- ✅ 2026-05-24 23:25:45：完成使用者指定前三項下一階段效能工作：1) 新增 scripts/browser_navigation_perf_probe.py 以 headless Chrome CDP 量測首頁、書本頁、author/series/category 與對應 books list 跳轉 waterfall；2) grid/list 初始 DOM 按需化，row-list 改成 inert template，LIST 切換時 hydrateDeferredTemplate + hydrateDeferredImages；3) 修正列表查詢 N+1 風險，fill_indexpage 對 Books 預載 authors/series/ratings/data，order_authors 改批次查 Authors.sort/id。驗證：16 tests OK、py_compile OK、git diff --check OK；live CDP probe 顯示首頁 active nodes=957、rowListTemplateNodes=1098、初始 images=60，LIST 切換後 active=1098、images=120、dataSrc=0；/author nodes=8366、/category nodes=12977 是剩餘長列表 DOM 熱點。

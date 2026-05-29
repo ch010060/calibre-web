@@ -57,6 +57,7 @@ def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
                 'limit': int(limit or 60),
                 'attributesToRetrieve': ['id'],
                 'showMatchesPosition': True,
+                'showRankingScore': True,
             },
             timeout=5,
         )
@@ -84,11 +85,17 @@ def _normalize_ai_query(query: str) -> str:
     """Normalize AI query without affecting non-AI search behavior.
 
     This is intentionally minimal and currently only expands a small set of
-    known-language synonyms for AI search relevance.
+    known-language synonyms for AI search relevance (see PRD/test-spec).
     """
     q = (query or "").strip()
     if not q:
         return q
+
+    # Minimal AI-only synonym expansion: 中文 <-> 漢語
+    if "中文" in q and "漢語" not in q:
+        q = f"{q} 漢語"
+    elif "漢語" in q and "中文" not in q:
+        q = f"{q} 中文"
     return q
 
 def _normalize_meili_embedder_url(url: str) -> str:
@@ -185,11 +192,13 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     Fallback to manual keyword+vector blend if hybrid is not available.
     """
     query = _normalize_ai_query(query)
+    ratio_percent = getattr(app_config, 'ai_semantic_ratio', 50) or 50
+    ratio = max(0.0, min(1.0, float(ratio_percent) / 100.0))
+    kw_weight = 1.0 - ratio
+
     # Try Meilisearch-native hybrid first
     try:
         embedder = getattr(app_config, 'ai_embedder_name', None) or 'ollama'
-        ratio_percent = getattr(app_config, 'ai_semantic_ratio', 50) or 50
-        ratio = max(0.0, min(1.0, float(ratio_percent)/100.0))
         hs = hybrid_search(query, embedder_name=embedder, semantic_ratio=ratio, limit=100)
         if hs and hs.get('hits'):
             ids = extract_ids(hs)
@@ -199,7 +208,9 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     except Exception as ex:  # pragma: no cover
         log.warning('Hybrid search failed, will fallback: %s', ex)
 
-    # Fallback: manual keyword + vector blend
+    # Fallback: manual keyword + vector blend.
+    # Use _rankingScore from Meilisearch when available (showRankingScore=True is set
+    # in search()); fall back to a positional proxy for older Meilisearch versions.
     kw = search(query, 0, 100) or {}
     kw_hits = kw.get('hits', []) or []
     kw_scores: Dict[int, float] = {}
@@ -210,8 +221,8 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
         except Exception:
             continue
         ids_kw.append(i)
-        # Meili doesn’t expose raw score; use position as proxy
-        kw_scores[i] = 1.0 - (len(ids_kw)-1)/max(1.0, float(len(kw_hits)))
+        rs = h.get('_rankingScore')
+        kw_scores[i] = float(rs) if rs is not None else (1.0 - (len(ids_kw) - 1) / max(1.0, float(len(kw_hits))))
 
     vec_scores: Dict[int, float] = {}
     try:
@@ -228,9 +239,10 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
             except Exception:
                 continue
             ids_vec.append(i)
-            vec_scores[i] = 1.0 - (len(ids_vec)-1)/max(1.0, float(len(vhits)))
+            rs = h.get('_rankingScore')
+            vec_scores[i] = float(rs) if rs is not None else (1.0 - (len(ids_vec) - 1) / max(1.0, float(len(vhits))))
 
-    # Merge and blend
+    # Merge and blend using the configured semantic ratio.
     all_ids: List[int] = []
     seen = set()
     for i in ids_kw + list(vec_scores.keys()):
@@ -239,7 +251,7 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
             all_ids.append(i)
     blended: List[Tuple[int, float]] = []
     for i in all_ids:
-        s = 0.6 * kw_scores.get(i, 0.0) + 0.4 * vec_scores.get(i, 0.0)
+        s = kw_weight * kw_scores.get(i, 0.0) + ratio * vec_scores.get(i, 0.0)
         blended.append((i, s))
     blended.sort(key=lambda x: x[1], reverse=True)
     ordered_ids = [i for i, _ in blended]
@@ -269,6 +281,7 @@ def hybrid_search(query: str, embedder_name: str = 'ollama', semantic_ratio: flo
                 'embedder': embedder_name or 'ollama',
             },
             'showMatchesPosition': True,
+            'showRankingScore': True,
         }
         log.info("[AI-HYBRID] host=%s index=%s embedder=%s ratio=%.2f", host, index, embedder_name, float(semantic_ratio))
         resp = requests.post(url, headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None), json=payload, timeout=timeout_s)
@@ -340,11 +353,13 @@ def ensure_embedder_on_index(embedder_name: str, url: str, model: str) -> bool:
         except Exception:
             source = 'ollama'
 
+        max_bytes = int(getattr(app_config, 'ai_doc_template_max_bytes', 0) or 1000)
         desired = {
             "source": source,
             "url": _normalize_meili_embedder_url(url),
             "model": model,
             "documentTemplate": _DOC_TEMPLATE_METADATA,
+            "documentTemplateMaxBytes": max_bytes,
         }
 
         # If settings already contain this embedder with the desired config, skip
@@ -358,7 +373,7 @@ def ensure_embedder_on_index(embedder_name: str, url: str, model: str) -> bool:
             if isinstance(existing, dict):
                 same = True
                 for k, v in desired.items():
-                    if (existing.get(k) or "") != (v or ""):
+                    if str(existing.get(k) or "") != str(v or ""):
                         same = False
                         break
                 if same:
@@ -376,3 +391,106 @@ def ensure_embedder_on_index(embedder_name: str, url: str, model: str) -> bool:
     except Exception as ex:  # pragma: no cover
         log.warning("Failed to ensure embedder on index '%s': %s", index, ex)
         return False
+
+
+def remove_stale_embedders(keep_name: str) -> int:
+    """Remove all embedders from the index except keep_name.
+
+    Duplicate embedders (e.g. an ollama2 left over from config experiments) each trigger
+    a full Ollama embedding pass per document, doubling compute for no benefit.
+    Returns the number of embedders removed; 0 if nothing to do or on failure.
+    """
+    host = getattr(app_config, 'config_meilisearch_host', '')
+    index = getattr(app_config, 'config_meilisearch_index', 'books') or 'books'
+    if not host or requests is None or not keep_name:
+        return 0
+    headers = _headers(getattr(app_config, 'config_meilisearch_api_key', '') or None)
+    try:
+        e = requests.get(f"{host.rstrip('/')}/indexes/{index}/settings/embedders", headers=headers, timeout=5)
+        if e.status_code != 200:
+            return 0
+        cur = e.json() or {}
+        stale = [name for name in (cur if isinstance(cur, dict) else {}) if name != keep_name]
+        if not stale:
+            return 0
+        log.info("Removing stale embedder(s) from index '%s': %s", index, stale)
+        # Setting an embedder entry to null removes it (JSON merge patch semantics).
+        patch = {"embedders": {name: None for name in stale}}
+        s = requests.patch(f"{host.rstrip('/')}/indexes/{index}/settings", headers=headers, json=patch, timeout=10)
+        s.raise_for_status()
+        return len(stale)
+    except Exception as ex:  # pragma: no cover
+        log.warning("Failed to remove stale embedders from index '%s': %s", index, ex)
+        return 0
+
+
+def get_embedding_coverage() -> Optional[Dict[str, Any]]:
+    """Return {'total': N, 'embedded': M} from Meilisearch index stats, or None on failure.
+
+    Meilisearch v1.6+ reports per-embedder embedded document counts in the index stats
+    endpoint.  When embedded < total, books without vectors are suppressed at high
+    semanticRatio and the operator should re-run reindex or check the embedder config.
+    """
+    host = getattr(app_config, 'config_meilisearch_host', '')
+    if not host or requests is None:
+        return None
+    index = getattr(app_config, 'config_meilisearch_index', 'books') or 'books'
+    headers = _headers(getattr(app_config, 'config_meilisearch_api_key', '') or None)
+    try:
+        r = requests.get(f"{host.rstrip('/')}/indexes/{index}/stats", headers=headers, timeout=5)
+        r.raise_for_status()
+        data = r.json()
+        total = int(data.get('numberOfDocuments') or 0)
+        # Meilisearch v1.10+ returns numberOfEmbeddedDocuments at the top level.
+        embedded = int(data.get('numberOfEmbeddedDocuments') or 0)
+        if not embedded:
+            # Fallback: older API shape nests counts under an 'embedders' key.
+            for emb_stats in (data.get('embedders') or {}).values():
+                if isinstance(emb_stats, dict):
+                    n = emb_stats.get('numberOfEmbeddedDocuments', 0)
+                    if n:
+                        embedded = max(embedded, int(n))
+        return {
+            'total': total,
+            'embedded': embedded,
+            'total_embeddings': int(data.get('numberOfEmbeddings') or 0),
+        }
+    except Exception as ex:  # pragma: no cover
+        log.warning('Failed to fetch embedding coverage stats: %s', ex)
+        return None
+
+
+def external_rerank(query: str, passages: List[str], topn: int = 20) -> Optional[List[int]]:
+    """POST to the configured cross-encoder reranker and return re-ordered indices.
+
+    Sends {"query": ..., "texts": [...], "top_n": N} to ai_rerank_url.
+    Accepts response as a list or {"results": [...]} of {"index": N, "score": F} objects.
+    Returns a list of indices into `passages` sorted by descending score, or None on failure.
+    """
+    url = getattr(app_config, 'ai_rerank_url', '') or ''
+    if not url or requests is None:
+        return None
+    timeout_ms = getattr(app_config, 'ai_rerank_timeout_ms', None) or 2000
+    try:
+        resp = requests.post(
+            url,
+            json={'query': query, 'texts': passages[:topn], 'top_n': topn},
+            timeout=max(1, int(timeout_ms) / 1000.0),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        results = data if isinstance(data, list) else (data.get('results') or data.get('data') or [])
+        scored: List[tuple] = []
+        for item in results:
+            if isinstance(item, dict):
+                idx = item.get('index')
+                score = item.get('score') or item.get('relevance_score') or 0.0
+                if idx is not None:
+                    scored.append((int(idx), float(score)))
+        if not scored:
+            return None
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return [idx for idx, _ in scored]
+    except Exception as ex:  # pragma: no cover
+        log.warning('External reranker call failed: %s', ex)
+        return None

@@ -50,6 +50,37 @@ class TaskReindexMeilisearch(CalibreTask):
             self._handleError(f"Failed to ensure Meilisearch index '{index}': {ex}")
             return
 
+        # Configure searchableAttributes priority so title/tags rank above description.
+        # filterableAttributes enables tag/author/series facet filtering.
+        # This PATCH is idempotent and safe to repeat on every reindex.
+        try:
+            requests.patch(
+                f"{host}/indexes/{index}/settings",
+                headers=headers,
+                json={
+                    "searchableAttributes": ["title", "tags", "series", "authors", "publisher", "comments"],
+                    "filterableAttributes": ["tags", "authors", "series"],
+                },
+                timeout=10,
+            )
+        except Exception as ex:
+            self.log.warning("Could not update index settings (non-fatal): %s", ex)
+
+        # Remove duplicate embedders that differ from the configured one.
+        # Two embedders with the same model double Ollama compute for every document.
+        try:
+            from cps.search_meilisearch import remove_stale_embedders
+            embedder_name = getattr(config, 'ai_embedder_name', None) or 'ollama'
+            removed = remove_stale_embedders(embedder_name)
+            if removed:
+                self.log.warning(
+                    "Removed %d stale embedder(s) from index '%s'; keeping '%s'. "
+                    "Re-run reindex to regenerate vectors under the single embedder.",
+                    removed, index, embedder_name,
+                )
+        except Exception as ex:
+            self.log.debug("Could not clean up stale embedders: %s", ex)
+
         # Build a dedicated CalibreDB session in this worker thread
         local_db = db.CalibreDB(expire_on_commit=False, init=True)
         
@@ -91,5 +122,26 @@ class TaskReindexMeilisearch(CalibreTask):
                 self._handleError(f"Failed uploading documents to Meilisearch: {ex}")
                 return
             self.progress = min(1.0, float(i + len(part)) / float(total))
+
+        # Log embedding coverage so operators know if the embedder has gaps.
+        # Meilisearch generates embeddings asynchronously; a gap here means some
+        # books will be suppressed at high semanticRatio until the embedder catches up.
+        try:
+            from cps.search_meilisearch import get_embedding_coverage
+            cov = get_embedding_coverage()
+            if cov and cov.get('total', 0) > 0:
+                embedded = cov.get('embedded', 0)
+                total_docs = cov.get('total', 0)
+                if embedded < total_docs:
+                    self.log.warning(
+                        "Meilisearch embedding coverage incomplete: %d/%d documents embedded. "
+                        "Books without vectors will not appear in semantic search. "
+                        "Re-run reindex once the embedder has caught up, or check embedder config.",
+                        embedded, total_docs,
+                    )
+                else:
+                    self.log.info("Meilisearch embedding coverage: %d/%d complete.", embedded, total_docs)
+        except Exception as ex:
+            self.log.debug("Could not check embedding coverage: %s", ex)
 
         self._handleSuccess()
