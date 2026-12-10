@@ -25,7 +25,8 @@ import sys
 import os
 import mimetypes
 
-from flask import Flask
+from flask import Flask, request
+from flask.sessions import SecureCookieSessionInterface
 from .MyLoginManager import MyLoginManager
 from flask_principal import Principal
 
@@ -78,6 +79,18 @@ app.config.update(
     REMEMBER_COOKIE_SAMESITE='Lax',  # will be available in flask-login 0.5.1 earliest
     WTF_CSRF_SSL_STRICT=False
 )
+
+
+class StaticNoSessionInterface(SecureCookieSessionInterface):
+    # ponytail: static files never need the session. Saving it there adds Vary: Cookie (+ Set-Cookie),
+    # and the session cookie changes on every page load, so immutable static assets missed the browser cache
+    # on every navigation; caliBlur.js then ran after first paint and the page flashed.
+    def save_session(self, app, session, response):
+        if request.endpoint != 'static':
+            super().save_session(app, session, response)
+
+
+app.session_interface = StaticNoSessionInterface()
 
 lm = MyLoginManager()
 

@@ -85,6 +85,28 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
 
         self.assertNotIn("FLASK_DEBUG", source[max(0, init_call - 120):init_call])
 
+    def test_static_responses_skip_session_cookie_vary(self):
+        source = APP_INIT.read_text(encoding="utf-8")
+
+        self.assertIn("app.session_interface = StaticNoSessionInterface()", source)
+        self.assertIn("if request.endpoint != 'static':", source)
+
+    def test_session_is_not_rewritten_on_every_request(self):
+        source = ADMIN.read_text(encoding="utf-8")
+
+        self.assertIn("if current_user.is_authenticated and not login_fresh():", source)
+
+    def test_caliblur_content_fade_in_is_disabled(self):
+        override = (REPO_ROOT / "cps" / "static" / "css" / "caliBlur_override.css").read_text(encoding="utf-8")
+        rule_start = override.index("body.blur .row-fluid .col-sm-10 {")
+
+        self.assertIn("animation: none;", override[rule_start:rule_start + 120])
+
+    def test_caliblur_body_class_is_rendered_server_side(self):
+        layout = LAYOUT.read_text(encoding="utf-8")
+
+        self.assertIn("{% if g.current_theme == 1 %} blur{% endif %}", layout)
+
     def test_versioned_static_files_use_public_immutable_cache_header(self):
         source = WEB.read_text(encoding="utf-8")
 

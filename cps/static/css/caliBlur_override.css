@@ -145,3 +145,9 @@ body {
   margin: 0 !important;
   display: block !important;
 }
+
+/* No page-load fade-in of the main content (caliBlur default: fadeIn 1s on every navigation) */
+body.blur .row-fluid .col-sm-10 {
+  -webkit-animation: none;
+  animation: none;
+}
