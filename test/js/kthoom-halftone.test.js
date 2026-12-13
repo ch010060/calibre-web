@@ -81,6 +81,31 @@ test("do not change blank areas, text strokes, diagonal hatching or isolated dot
     }
 });
 
+test("preserve the exact eight-pixel stroke cutoff across quadrant boundaries", () => {
+    for (const length of [7, 8]) {
+        for (const vertical of [false, true]) {
+            const page = fixture(96, 96, (x, y) => {
+                const along = vertical ? y : x;
+                const across = vertical ? x : y;
+                return across === 39 && along >= 35 && along < 35 + length ? 0 : dots(x, y);
+            });
+            assert.equal(descreen(page), length === 8 ? 35 : 36);
+        }
+    }
+});
+
+test("the light margin shortcut keeps transitions of exactly 48 gray levels", () => {
+    for (const level of [207, 208]) {
+        const page = fixture(64, 64, (x, y) => dots(x, y) || level);
+        const unaligned = new Uint8ClampedArray(page.data.length + 1).subarray(1);
+        unaligned.set(page.data);
+        const expected = level === 207 ? 16 : 0;
+        assert.equal(descreen(page), expected);
+        assert.equal(descreen({...page, data: unaligned}), expected);
+        assert.deepEqual(unaligned, page.data);
+    }
+});
+
 test("banded worker reads match a single pass, including odd sizes and seams", () => {
     const page = fixture(83, 791, (x, y) => y === 390 && x < 32 ? 0 : dots(x, y));
     const original = page.data.slice();
