@@ -14,7 +14,9 @@ also needs NumPy and SciPy. Only use trusted local archives.
 Cold jumps replace the usual route and disable prefetch. Each target is new
 to the reader canvas cache. This does not flush OS or network caches. Chrome
 runs headless with --disable-gpu, matching the live probe.
-Timing ends at the first animation frame with a complete new spread. Wraps
+Timing ends at the DOM mutation microtask following a complete reader commit.
+Pixel inspection flags fully transparent canvases. For synthetic pages it also
+requires contrasting tones. Real pages can legitimately be all white/black. Wraps
 are separate from sequential turns. Random jumps may hit the cache. Frame
 sampling cannot prove a physical display never flashed. Pixel inspection adds
 readback overhead, so run it separately from representative latency tests.
@@ -191,11 +193,17 @@ def quality(reference, candidate):
 
 # Begin observing before the reader initializes, including on very fast local loads.
 WATCH = """
-window.probe = {first: null};
-requestAnimationFrame(function ready() {
-    if (window.__kthoomRenderStats?.committedPage === 0) probe.first = performance.now();
-    else requestAnimationFrame(ready);
-});
+window.probe = {first: null, commits: 0, onCommit: null};
+// A sampling rAF may run before the reader's rAF in the same frame. Record
+// commits at the microtask checkpoint after canvas installation instead.
+new MutationObserver(() => {
+    const stats = window.__kthoomRenderStats;
+    if (!stats?.commits || stats.commits === probe.commits) return;
+    probe.commits = stats.commits;
+    const now = performance.now();
+    if (probe.first === null && stats.committedPage === 0) probe.first = now;
+    if (probe.onCommit) probe.onCommit(stats.committedPage, now);
+}).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ["class"]});
 """
 
 TURN = """
@@ -214,27 +222,51 @@ async (index, inspect) => {
         const pixels = ctx.getImageData(0, 0, 32, 32).data;
         const old = seen.get(id);
         seen.set(id, pixels);
-        return old && pixels.some((v, j) => old[j] !== v);
+        let opaque = false, low = 255, high = 0;
+        for (let j = 0; j < pixels.length; j += 4) {
+            if (!pixels[j + 3]) continue;
+            opaque = true;
+            low = Math.min(low, pixels[j]);
+            high = Math.max(high, pixels[j]);
+        }
+        return {
+            empty: !opaque || (probe.synthetic && high - low < 32),
+            changed: old && pixels.some((v, j) => old[j] !== v)
+        };
     }
     if (inspect) before.forEach(i => sample(pageSlots[i], i));
     let frames = 0, blank = 0, partial = 0, changed = 0, elapsed = null, tail = 0;
     const start = performance.now();
-    document.querySelector('#thumbnails a[data-page="' + (index + 1) + '"]').click();
-    while (performance.now() - start < 15000) {
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        frames++;
+    function observe() {
         const canvases = Array.from(document.querySelectorAll('.mainImage:not(.hide)'))
             .filter(c => c.offsetWidth && c.offsetHeight && getComputedStyle(c).visibility !== "hidden");
         const ids = canvases.map(c => c.width > 1 && c.height > 1 ? c.__kthoomRender?.pageIndex : -1);
-        if (!ids.length || ids.every(i => !(i >= 0))) blank++;
-        else if (!matches(ids, expected) && (elapsed !== null || !matches(ids, before))) partial++;
-        if (__kthoomRenderStats.committedPage === index && matches(ids, expected) && elapsed === null)
-            elapsed = performance.now() - start;
+        const samples = inspect ? canvases.map((canvas, i) => sample(canvas, ids[i])) : [];
+        const invalid = ids.filter((id, i) => !(id >= 0) || samples[i]?.empty).length;
+        if (invalid === ids.length) blank++;
+        else if (invalid || (!matches(ids, expected) && (elapsed !== null || !matches(ids, before)))) partial++;
+        if (samples.some(s => s.changed)) changed++;
+        return matches(ids, expected);
+    }
+    probe.onCommit = (page, now) => {
+        if (page !== index || elapsed !== null) return;
+        elapsed = now - start;
+        // Seed pixel comparison immediately, even if this frame's rAF
+        // sampler already ran before the commit.
         if (inspect) {
-            if (canvases.some((canvas, i) => sample(canvas, ids[i]))) changed++;
+            expected.forEach(i => sample(pageSlots[i], i));
         }
-        if (elapsed !== null && (!inspect || ++tail >= 3))
-            return {elapsed, frames, blank, partial, changed};
+    };
+    try {
+        document.querySelector('#thumbnails a[data-page="' + (index + 1) + '"]').click();
+        while (performance.now() - start < 15000) {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            frames++;
+            if (observe() && elapsed !== null && (!inspect || ++tail >= 3))
+                return {elapsed, frames, blank, partial, changed};
+        }
+    } finally {
+        probe.onCommit = null;
     }
     throw new Error("Turn timed out at page " + (index + 1));
 }
@@ -258,7 +290,8 @@ def capture_quality(client, args):
     directory.mkdir(parents=True, exist_ok=False)
     index = args.quality_page - 1
     target = index - index % 2 if args.spread else index
-    evaluate(client, f"({TURN})({target}, false)")
+    if evaluate(client, "__kthoomRenderStats.committedPage") != target:
+        evaluate(client, f"({TURN})({target}, false)")
     images = {}
     for name in ("off", "on"):
         enabled = json.dumps(name == "on")
@@ -302,6 +335,7 @@ def benchmark(args, client, browser, memory):
     settings = dict(direction=1, autoFullscreen=1, pageDisplay=2 if args.spread else 0,
                     prefetch=0 if cold else args.prefetch)
     bootstrap = f"localStorage.kthoomSettings = JSON.stringify({json.dumps(settings)});\n" + WATCH
+    bootstrap += f"probe.synthetic = {json.dumps(not args.archive)};"
     client.call("Page.addScriptToEvaluateOnNewDocument", {"source": bootstrap})
     samples = []
     first = []

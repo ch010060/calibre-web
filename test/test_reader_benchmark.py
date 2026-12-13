@@ -25,6 +25,70 @@ class ReaderBenchmarkTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.cold_targets(7, invalid, 42)
 
+    @unittest.skipUnless(shutil.which("node"), "Browser callback simulation requires Node.js")
+    def test_same_frame_commit_timing_and_blank_bitmaps(self):
+        script = """
+const assert = require('node:assert/strict');
+const window = globalThis, settings = {pageDisplay: 2}, totalImages = 4;
+let tick, observer, requestAnimationFrame, pageSlots;
+const performance = {now: () => tick};
+const getComputedStyle = () => ({visibility: 'visible'});
+const MutationObserver = class {
+    constructor(cb) { observer = cb; }
+    observe() {}
+};
+const __kthoomRenderStats = window.__kthoomRenderStats = {};
+let click, current;
+const ctx = {
+    clearRect() {},
+    drawImage(c) { current = c; },
+    getImageData() { return {data: current.pixels}; }
+};
+const document = {
+    createElement: () => ({getContext: () => ctx}),
+    querySelector: () => ({click}),
+    querySelectorAll: () => __kthoomRenderStats.displayed.map(i => pageSlots[i])
+};
+""" + probe.WATCH + """
+const turn = """ + probe.TURN + """;
+async function run(late, empty, solid = false) {
+    tick = 0;
+    probe.synthetic = true;
+    const queue = [];
+    requestAnimationFrame = f => queue.push(f);
+    pageSlots = [0, 1, 2, 3].map(i => ({
+        width: 80, height: 80, offsetWidth: 80, offsetHeight: 80,
+        __kthoomRender: {pageIndex: i},
+        pixels: i >= 4 - empty ? [255, 255, 255, solid ? 255 : 0] : [0, 0, 0, 255, 255, 255, 255, 255]
+    }));
+    __kthoomRenderStats.displayed = [0, 1];
+    const commit = () => {
+        Object.assign(__kthoomRenderStats, {committedPage: 2, commits: probe.commits + 1, displayed: [2, 3]});
+        observer();
+    };
+    click = () => { if (!late) requestAnimationFrame(commit); };
+    const result = turn(2, true);
+    if (late) requestAnimationFrame(commit);
+    for (tick = 16; tick <= 80; tick += 16) {
+        for (const callback of queue.splice(0)) {
+            callback();
+            await Promise.resolve();
+        }
+    }
+    assert.equal(probe.onCommit, null);
+    return result;
+}
+(async () => {
+    assert.equal((await run(false, 0)).elapsed, 16);
+    assert.equal((await run(true, 0)).elapsed, 16);
+    assert.equal((await run(true, 1)).partial, 3);
+    assert.equal((await run(false, 2)).blank, 3);
+    assert.equal((await run(false, 2, true)).blank, 3);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_nearest_rank_percentiles(self):
         self.assertEqual(probe.percentiles(list(range(100, 0, -1))),
                          {"n": 100, "p50": 50, "p95": 95, "p99": 99})
