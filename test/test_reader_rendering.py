@@ -179,6 +179,37 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertEqual(self.bookmarks, [0, 8])
         self.assertFalse(self.errors)
 
+    def test_large_scan_tiles_cover_the_output_without_transparent_seams(self):
+        page = self.open_reader()
+        result = page.evaluate("""async () => {
+            const source = document.createElement('canvas');
+            source.width = 8193;
+            source.height = 2051;
+            const pattern = document.createElement('canvas');
+            pattern.width = pattern.height = 4;
+            const ctx = pattern.getContext('2d');
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, 4, 4);
+            ctx.fillStyle = 'black';
+            ctx.fillRect(0, 0, 2, 2);
+            const input = source.getContext('2d');
+            input.fillStyle = input.createPattern(pattern, 'repeat');
+            input.fillRect(0, 0, source.width, source.height);
+            const blob = await new Promise(resolve => source.toBlob(resolve));
+            source.width = 0;
+            const view = {...settings, width: 1200, height: 750, dpr: 1.25,
+                rotation: 0, algorithm: 'auto'};
+            const canvas = await comicRenderer.render({index: 0, view}, {blob, mimeType: 'image/png'});
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+            const meta = canvas.__kthoomRender;
+            return [meta.worker, meta.algorithm, meta.tiles,
+                pixels.data.every((v, i) => i % 4 !== 3 || v === 255)];
+        }""")
+        self.assertEqual(result[:2], [True, "tiled"])
+        self.assertGreater(result[2], 0)
+        self.assertTrue(result[3])
+        self.assertFalse(self.errors)
+
     def test_bad_thumbnail_does_not_starve_later_pages(self):
         page = self.open_reader()
         damaged = sample_book(broken_page=1)

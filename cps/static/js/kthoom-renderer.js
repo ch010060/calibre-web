@@ -63,7 +63,8 @@ var comicRenderer = (function() {
                 job.cancelWorker = null;
                 requests.delete(id);
             };
-            worker.postMessage({id, bitmap, width, height, descreen, algorithm: job.view.algorithm}, [bitmap]);
+            worker.postMessage({id, bitmap, width, height, descreen, tiled: job.tiled,
+                algorithm: job.view.algorithm}, [bitmap]);
         }).finally(() => job.clearWorker());
     }
 
@@ -137,14 +138,22 @@ var comicRenderer = (function() {
     }
 
     /** Slow compatibility path for browsers without transferable ImageBitmap or OffscreenCanvas. */
-    function localFilter(img) {
+    async function localFilter(img, job, size) {
         const scratch = document.createElement("canvas");
+        if (job.tiled) {
+            const target = document.createElement("canvas");
+            target.width = size.rawWidth;
+            target.height = size.rawHeight;
+            const tiles = await kthoomHalftone.drawTiled(img, target, scratch, job);
+            return {bitmap: target, tiles, algorithm: "tiled"};
+        }
         scratch.width = img.width;
         scratch.height = img.height;
         const ctx = scratch.getContext("2d", {willReadFrequently: true});
         ctx.drawImage(img, 0, 0);
         const data = ctx.getImageData(0, 0, img.width, img.height);
-        const tiles = kthoomHalftone.apply(data);
+        const tiles = kthoomHalftone.apply(data, 0, img.height,
+            Math.min(size.rawWidth / img.width, size.rawHeight / img.height));
         if (tiles) ctx.putImageData(data, 0, 0);
         return {bitmap: scratch, tiles, algorithm: "native"};
     }
@@ -187,8 +196,9 @@ var comicRenderer = (function() {
             const size = sizeFor(view, img.width, img.height);
             const limits = getSafeCanvasLimits();
             const nearNative = size.scale > 1.0001 && size.scale < 1.5 && view.upscaleMode === "best";
-            const descreen = view.descreen && (size.scale < 0.9999 || nearNative) &&
-                Math.max(img.width, img.height) <= limits.edge && img.width * img.height <= limits.pixels;
+            const descreen = view.descreen && (size.scale < 0.9999 || nearNative);
+            job.tiled = descreen && (Math.max(img.width, img.height) > limits.edge ||
+                img.width * img.height > limits.pixels);
             const meta = {
                 pageIndex: job.index, naturalW: img.width, naturalH: img.height,
                 pageDisplay: view.pageDisplay, fitMode: view.fitMode, rotateTimes: view.rotation,
@@ -229,15 +239,17 @@ var comicRenderer = (function() {
             check(job);
             if (!meta.worker && descreen && window.kthoomHalftone) {
                 try {
-                    const result = localFilter(img);
+                    const result = await localFilter(img, job, size);
                     dispose(img);
                     img = result.bitmap;
                     meta.tiles = result.tiles;
+                    meta.algorithm = result.algorithm;
                 } catch (err) {
                     // Tainted or memory-constrained canvases can still use the original image.
                     kthoomRenderStats.filterFallbacks++;
                 }
             }
+            check(job);
             const canvas = draw(img, job, size, meta, timing);
             timing.totalMs = performance.now() - start;
             recordRenderSample(meta);
