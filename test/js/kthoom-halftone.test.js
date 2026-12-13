@@ -135,3 +135,44 @@ test("banded worker reads match a single pass, including odd sizes and seams", (
     }
     assert.equal(count, expected);
 });
+
+test("a rejected diagonal still supplies the original corner to both filter passes", () => {
+    const page = fixture(64, 64, (x, y) => x < 16 && y < 16 ? 255 : dots(x, y));
+    assert.equal(descreen(page), 15);
+    const corner = (16 * 64 + 16) * 4;
+    assert.deepEqual(Array.from(page.data.subarray(corner, corner + 4)), [84, 84, 84, 255]);
+});
+
+test("repeated tiles match the scalar path, including a single late colour or alpha difference", () => {
+    for (const [channel, value, count] of [[0, 247, 30], [2, 246, 29], [3, 254, 29]]) {
+        const page = fixture(97, 81);
+        const tail = ((47 * page.width) + 47) * 4;
+        page.data[tail + channel] = value;
+        // Misaligned storage cannot use word comparisons or copy a previous tile.
+        const bytes = new Uint8ClampedArray(page.data.length + 1).subarray(1);
+        bytes.set(page.data);
+        assert.equal(descreen(page, 0, page.height, 0.54), count);
+        assert.equal(descreen({...page, data: bytes}, 0, page.height, 0.54), count);
+        assert.deepEqual(page.data, bytes);
+        if (count === 29) assert.equal(page.data[tail + channel], value);
+    }
+});
+
+test("a cancellation at the last tile yield releases scratch and discards the result", async () => {
+    const context = {
+        clearRect() {}, drawImage() {}, save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
+        getImageData() { return fixture(32, 32); }, putImageData() {}
+    };
+    let time = 0;
+    const worker = {};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/kthoom-halftone.js"), "utf8"),
+        {self: worker, performance: {now: () => time += 15}, setTimeout});
+    const bitmap = {width: 32, height: 32};
+    const output = {width: 16, height: 16, getContext: () => context};
+    const scratch = {getContext: () => context};
+    const job = {algorithm: "native"};
+    await assert.rejects(worker.kthoomHalftone.drawTiled(bitmap, output, scratch, job, null, async () => {
+        job.cancelled = true;
+    }), /Cancelled/);
+    assert.equal(scratch.width, 0);
+});
