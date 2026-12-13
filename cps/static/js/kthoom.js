@@ -430,7 +430,9 @@ function loadFromArrayBuffer(ab) {
                 return;
             }
             const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
-            openPages(archive.entries.filter((entry) => /\.(jpe?g|gif|png|webp|avif|svg)$/i.test(entry.name))
+            openPages(archive.entries.filter((entry) =>
+                !/(^|[/\\])(__MACOSX[/\\]|\._)/i.test(entry.name) &&
+                /\.(jpe?g|gif|png|webp|avif|svg)$/i.test(entry.name))
                 .sort((a, b) => collator.compare(a.name, b.name)));
         });
     });
@@ -594,8 +596,13 @@ function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
         }
         var img = new Image();
         img.onload = function() {
-            setThumbnailFromDecodedImage(pageIndex, img);
-            finish();
+            try {
+                setThumbnailFromDecodedImage(pageIndex, img);
+            } catch (error) {
+                // Leave thumbnailReady unset so the queue skips this broken thumbnail.
+            } finally {
+                finish();
+            }
         };
         img.onerror = finish;
         img.src = src;
@@ -604,15 +611,10 @@ function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
     if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
         createImageBitmap(imageFile.blob).then(function(bitmap) {
             kthoomRenderStats.imageBitmapsOpened++;
-            try {
-                setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
-                    closeImageBitmap(bitmap);
-                });
-                finish();
-            } catch (thumbErr) {
+            setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
                 closeImageBitmap(bitmap);
-                throw thumbErr;
-            }
+            });
+            finish();
         }).catch(loadViaImage);
     } else {
         loadViaImage();
@@ -1130,8 +1132,10 @@ async function init(filename) {
     if (typeof ZipStream !== "undefined" && /^(cbz|zip)$/i.test(calibre.archiveType)) {
         try {
             const streamed = await ZipStream.open(filename);
-            if (streamed && streamed.entries.length &&
-                (!streamed.requiresDecompressionStream || typeof DecompressionStream !== "undefined")) {
+            if (streamed && streamed.entries.length) {
+                // Some engines expose only zlib-wrapped deflate. ZIP uses raw deflate.
+                // A rejected format must fall back before the streaming queue starts.
+                if (streamed.requiresDecompressionStream) new DecompressionStream("deflate-raw");
                 const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
                 openPages(streamed.entries.sort((a, b) => collator.compare(a.name, b.name)));
                 return;

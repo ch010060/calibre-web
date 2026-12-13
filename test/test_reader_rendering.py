@@ -24,7 +24,7 @@ class QuietHandler(WSGIRequestHandler):
         pass
 
 
-def sample_book():
+def sample_book(broken_page=None):
     """Repeating monochrome screen, black stroke, white margin and a colour page."""
     source = Image.frombytes("L", (800, 1200), bytes(
         0 if x < 12 or (x < 600 and (x // 2 + y // 2) % 2) else 255
@@ -32,11 +32,13 @@ def sample_book():
     ))
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("__MACOSX/._00.png", b"metadata")
+        archive.writestr("._00.png", b"metadata")
         for index in range(12):
             img = source.copy() if index else Image.new("RGB", source.size, "#975140")
             data = io.BytesIO()
             img.save(data, "PNG", compress_level=0)
-            archive.writestr(f"{index:02}.png", data.getvalue())
+            archive.writestr(f"{index:02}.png", b"broken" if index == broken_page else data.getvalue())
     return stream.getvalue()
 
 
@@ -177,8 +179,53 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertEqual(self.bookmarks, [0, 8])
         self.assertFalse(self.errors)
 
+    def test_bad_thumbnail_does_not_starve_later_pages(self):
+        page = self.open_reader()
+        damaged = sample_book(broken_page=1)
+        page.route("**/web.serve_book", lambda route: route.fulfill(
+            status=200, body=damaged, content_type="application/zip"))
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.evaluate("document.getElementById('slider').click()")
+        page.wait_for_function("thumbnailReady[2]", timeout=2500)
+        self.assertEqual(page.evaluate("kthoomRenderStats.objectUrlsCreated"), 1)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("!document.getElementById('reader-retry').hidden")
+        self.assertEqual(page.evaluate("kthoomRenderStats.committedPage"), 0)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 2")
+        self.assertFalse(self.errors)
+
+    def test_visible_strip_page_survives_filter_change(self):
+        page = self.open_reader()
+        page.set_viewport_size({"width": 330, "height": 900})
+        page.keyboard.press("o")
+        page.wait_for_function("pageSlots[1].width > 1 && pageSlots[1].height === 619")
+        self.assertTrue(page.evaluate("""() => {
+            document.getElementById('descreen').click();
+            return pageSlots[1].width > 1;
+        }"""))
+        page.wait_for_function("pageSlots[1].__kthoomRender?.descreen === false")
+        self.assertFalse(self.errors)
+
+    def test_browser_without_raw_deflate_uses_full_archive(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            window.DecompressionStream = class {
+                constructor(format) {
+                    if (format === "deflate-raw") throw new TypeError("Unsupported compression format");
+                }
+            };
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        self.assertFalse(self.errors)
+
     def test_whole_file_and_object_url_fallback(self):
         page = self.open_reader(fallback=True)
+        self.assertEqual(page.evaluate("totalImages"), 12)
         page.keyboard.press("ArrowLeft")
         page.wait_for_function("kthoomRenderStats.committedPage === 1")
         self.assertFalse(page.evaluate("pageSlots[1].__kthoomRender.worker"))

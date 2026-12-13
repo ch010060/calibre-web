@@ -15,6 +15,7 @@ function createPageQueue(entries, slots) {
     const cache = new Map();
     const jobs = new Map();
     const failed = new Set();
+    const failedThumbnails = new Set();
     const thumbnails = new Set();
     const strip = new Set();
     const memory = navigator.deviceMemory || (isLikelyIOSWebKit() ? 2 : 4);
@@ -109,7 +110,8 @@ function createPageQueue(entries, slots) {
         const farthest = Array.from(cache.keys()).sort((a, b) =>
             Math.abs(b - currentImage) - Math.abs(a - currentImage));
         farthest.forEach((i) => {
-            if (displayed.includes(i) || target.includes(i)) return;
+            if (displayed.includes(i) || target.includes(i) ||
+                (strip.has(i) && content.classList.contains("long-strip"))) return;
             if (!keep.has(i) || !ready(i) || (bytes > budget && !strip.has(i))) evict(i);
         });
     }
@@ -243,6 +245,7 @@ function createPageQueue(entries, slots) {
             const file = await read(job);
             if (thumb) {
                 await new Promise((resolve) => renderThumbnailFromImageFile(file, index, resolve));
+                if (!job.cancelled && !thumbnailReady[index]) failedThumbnails.add(index);
                 return;
             }
             const canvas = await comicRenderer.render(job, file);
@@ -276,7 +279,8 @@ function createPageQueue(entries, slots) {
             }
         } catch (err) {
             if (!job.cancelled) {
-                failed.add(index);
+                if (thumb) failedThumbnails.add(index);
+                else failed.add(index);
                 if (target.includes(index) && !thumb) {
                     document.getElementById("reader-retry").hidden = false;
                     stats.lastError = String(err);
@@ -312,7 +316,8 @@ function createPageQueue(entries, slots) {
             if (warm >= 0) return run(warm, false);
         }
         if (document.getElementById("sidebar").classList.contains("open")) {
-            const thumb = Array.from(thumbnails).find((i) => !thumbnailReady[i] && !failed.has(i));
+            const thumb = Array.from(thumbnails).find((i) =>
+                !thumbnailReady[i] && !failed.has(i) && !failedThumbnails.has(i));
             if (thumb >= 0) run(thumb, true);
         }
     }
