@@ -111,112 +111,189 @@ $("#archived_cb").on("change", function() {
     });
 })();
 
-// Hover Zoom for detail cover: show original cover near cursor on hover
-(function(){
-    var cover = document.getElementById('detailcover');
-    if (!cover) return;
+// One floating image for the cover and all pages, including later gallery groups.
+(function() {
+    var cover = document.getElementById("detailcover");
+    var grid = document.getElementById("thumbs-grid");
+    if (!cover && !grid) return;
 
-    var isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-    var win = null, img = null;
-    var src = cover.getAttribute('data-original-src') || cover.getAttribute('src');
-    var offset = 16; // px from cursor
+    var win = document.createElement("div");
+    win.className = "hover-zoom-window visible";
+    win.setAttribute("aria-hidden", "true");
+    var active, img, timer, x, y, landscape, size, space, start, end, fullSize;
+    var cardWidth, offset = 16;
 
-    function ensureWindow(){
-        if (win) return win;
-        win = document.createElement('div');
-        win.className = 'hover-zoom-window';
-        img = document.createElement('img');
-        img.alt = '';
-        img.decoding = 'async';
-        img.src = src;
-        win.appendChild(img);
-        document.body.appendChild(win);
-        return win;
+    function clamp(value, min, max) {
+        return Math.max(min, Math.min(value, max));
     }
 
-    function clamp(val, min, max){ return Math.max(min, Math.min(max, val)); }
-
-    function computeSize(){
-        var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
-        var vh = window.innerHeight || document.documentElement.clientHeight || 768;
-        var naturalW = (img && img.naturalWidth) || 600;
-        var naturalH = (img && img.naturalHeight) || 900;
-        var maxW = Math.floor(vw * 0.6);
-        var maxH = Math.floor(vh * 0.9);
-        var scale = Math.min(1, maxW / naturalW, maxH / naturalH);
-        return { w: Math.floor(naturalW * scale), h: Math.floor(naturalH * scale), vw: vw, vh: vh };
+    function position() {
+        var cursor = landscape ? y : x;
+        var pos;
+        if (cursor === null) {
+            pos = space / 2;
+        } else if (space < 0) {
+            // Pan overflow across the visible part of the target. Leave a
+            // small margin so both extremes are reachable before pointerleave.
+            var progress = (cursor - start) / Math.max(1, end - start);
+            pos = space * clamp(progress, 0, 1);
+        } else if (!landscape && active !== cover) {
+            // Follow the pointer horizontally while keeping the whole card clear.
+            pos = Math.max(0, cursor - cardWidth - offset - size);
+        } else {
+            pos = cursor <= (space + size) / 2 ? cursor + offset : cursor - offset - size;
+            pos = clamp(pos, 0, space);
+        }
+        win.style[landscape ? "top" : "left"] = Math.round(pos) + "px";
     }
 
-    function positionAt(px, py){
-        if (!win || !img) return;
-        var s = computeSize();
-        var w = s.w, h = s.h, vw = s.vw, vh = s.vh;
-        var left = px + offset;
-        var top = py + offset;
-        if (left + w + offset > vw) left = px - offset - w;
-        left = clamp(left, 8, vw - w - 8);
-        top = clamp(top, 8, vh - h - 8);
-        win.style.left = left + 'px';
-        win.style.top = top + 'px';
-        win.style.width = w + 'px';
-        win.style.height = h + 'px';
-        img.style.width = '100%';
-        img.style.height = '100%';
-    }
-
-    function positionNearCover(){
-        if (!win || !img) return;
-        var s = computeSize();
-        var w = s.w, h = s.h, vw = s.vw, vh = s.vh;
-        var r = cover.getBoundingClientRect();
-        var preferRight = (r.right + offset + w + 8) <= vw;
-        var left = preferRight ? (r.right + offset) : (r.left - offset - w);
-        var top = r.top; // align to top of cover
-        left = clamp(left, 8, vw - w - 8);
-        top = clamp(top, 8, vh - h - 8);
-        win.style.left = left + 'px';
-        win.style.top = top + 'px';
-        win.style.width = w + 'px';
-        win.style.height = h + 'px';
-        img.style.width = '100%';
-        img.style.height = '100%';
-    }
-
-    function showAtPointer(e){ ensureWindow(); win.classList.add('visible'); positionAt(e.clientX, e.clientY); }
-    function move(e){ if (!win) return; positionAt(e.clientX, e.clientY); }
-    function showNearCover(){ ensureWindow(); win.classList.add('visible'); positionNearCover(); }
-    function hide(){ if (win) win.classList.remove('visible'); }
-
-    if (!isTouch) {
-        cover.addEventListener('mouseenter', showAtPointer);
-        cover.addEventListener('mousemove', move);
-        cover.addEventListener('mouseleave', hide);
-        cover.addEventListener('click', function(e){
-            // Also show on click for non-touch; don't block fullscreen
-            showAtPointer(e);
-        });
-    } else {
-        // Touch devices: tap to toggle zoom window instead of fullscreen
-        // Use capture to prevent the fullscreen.js click handler
-        cover.addEventListener('click', function(e){
-            e.preventDefault();
-            e.stopPropagation();
-            if (win && win.classList.contains('visible')) {
-                hide();
-            } else {
-                showNearCover();
+    function layout() {
+        if (!img || !img.naturalWidth) return;
+        var vw = document.documentElement.clientWidth;
+        var vh = document.documentElement.clientHeight;
+        var card = active !== cover && !fullSize ? active.getBoundingClientRect() : null;
+        cardWidth = card ? card.width : 0;
+        landscape = img.naturalWidth > img.naturalHeight;
+        var scale = landscape ? vw / img.naturalWidth : vh / img.naturalHeight;
+        if (x === null) {
+            // A tap has no hover movement to reveal overflow.
+            scale = Math.min(vw / img.naturalWidth, vh / img.naturalHeight);
+        } else if (!fullSize) {
+            if (!landscape) {
+                scale = Math.min(scale, vw * 0.55 / img.naturalWidth);
+            } else if (vw >= 2 * vh) {
+                scale = Math.min(scale, vh * 0.7 / img.naturalHeight);
             }
-        }, true);
-        // Hide when tapping outside
-        document.addEventListener('click', function(e){
-            if (!win || !win.classList.contains('visible')) return;
-            if (cover.contains(e.target)) return;
-            hide();
-        }, true);
+            if (card) {
+                // Size once per card, not per pointer move. At the left edge
+                // allow overlap with this card only, never the next column.
+                var available = card.left - offset;
+                if (available < card.width) available = card.right;
+                scale = Math.min(scale, Math.floor(available) / img.naturalWidth);
+            }
+        }
+        var w = Math.round(img.naturalWidth * scale);
+        var h = Math.round(img.naturalHeight * scale);
+        win.style.width = w + "px";
+        win.style.height = h + "px";
+        var left = card && landscape ? Math.max(0, card.left - offset - w) : (vw - w) / 2;
+        win.style.left = Math.round(left) + "px";
+        win.style.top = Math.round((vh - h) / 2) + "px";
+        var extent = landscape ? vh : vw;
+        size = landscape ? h : w;
+        space = extent - size;
+        if (space < 0) {
+            var rect = active.getBoundingClientRect();
+            start = Math.max(0, landscape ? rect.top : rect.left) + 4;
+            end = Math.min(extent, landscape ? rect.bottom : rect.right) - 4;
+        }
+        position();
     }
 
-    window.addEventListener('scroll', hide, { passive: true });
-    window.addEventListener('resize', hide);
+    function hide() {
+        if (!active) return;
+        active.classList.remove("preview-active");
+        active = null;
+        clearTimeout(timer);
+        if (img) {
+            img.onload = img.onerror = null;
+            if (img.parentNode) win.removeChild(img);
+            img.removeAttribute("src");
+            img = null;
+        }
+        if (win.parentNode) win.parentNode.removeChild(win);
+        window.removeEventListener("scroll", hide, true);
+        window.removeEventListener("resize", layout);
+        window.removeEventListener("blur", hide);
+        document.removeEventListener("keydown", onPreviewKey);
+        document.removeEventListener("keyup", onPreviewKey);
+        document.removeEventListener("click", dismiss, true);
+    }
+
+    function dismiss(e) {
+        if (e.target !== cover) hide();
+    }
+
+    function onPreviewKey(e) {
+        if (e.key === "Escape" && e.type === "keydown") return hide();
+        if (e.key !== "Shift" || x === null || fullSize === e.shiftKey) return;
+        fullSize = e.shiftKey;
+        layout();
+    }
+
+    function show(target, src, e) {
+        hide();
+        active = target;
+        x = e ? e.clientX : null;
+        y = e ? e.clientY : null;
+        fullSize = !!(e && e.shiftKey);
+        window.addEventListener("resize", layout);
+        window.addEventListener("blur", hide);
+        document.addEventListener("keydown", onPreviewKey);
+        document.addEventListener("keyup", onPreviewKey);
+        document.addEventListener("click", dismiss, true);
+
+        function load() {
+            if (!document.body.contains(target)) return hide();
+            window.addEventListener("scroll", hide, true);
+            img = new Image();
+            img.alt = "";
+            img.decoding = "async";
+            img.onload = function() {
+                if (this !== img) return;
+                if (!document.body.contains(target)) return hide();
+                if (target !== cover) target.classList.add("preview-active");
+                layout();
+                win.appendChild(img);
+                document.body.appendChild(win);
+            };
+            img.onerror = hide;
+            img.src = src;
+        }
+        // Do not request a large image for every page crossed by the pointer.
+        if (target === cover) load();
+        else timer = setTimeout(load, 150);
+    }
+
+    function move(e) {
+        if (active !== this) return;
+        if (win.parentNode && (landscape ? y === e.clientY : x === e.clientX)) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (win.parentNode) position();
+    }
+
+    if (grid) {
+        var pointer = window.PointerEvent ? "pointer" : "mouse";
+        var selector = "a[data-preview-src]";
+        $(grid).on(pointer + "enter", selector, function(e) {
+            if (e.pointerType === "touch" || e.buttons) return;
+            show(this, this.getAttribute("data-preview-src"), e);
+        }).on(pointer + "move", selector, move).on(pointer + "leave", selector, hide);
+    }
+
+    if (cover) {
+        var src = cover.getAttribute('data-original-src') || cover.getAttribute('src');
+        if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
+            // Preserve the cover's tap toggle. Page taps always open the reader.
+            cover.addEventListener("click", function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (active === cover) hide();
+                else show(cover, src);
+            }, true);
+        } else {
+            cover.addEventListener("mouseenter", function(e) {
+                show(cover, src, e);
+            });
+            cover.addEventListener("mousemove", move);
+            cover.addEventListener("mouseleave", function() {
+                // A thumbnail pointerenter can precede the cover's mouseleave.
+                if (active === cover) hide();
+            });
+        }
+    }
+    $(grid || cover).closest(".modal").one("hide.bs.modal", hide);
 })();
 
 // Intercept "Read in Browser" links and open reader in an overlay iframe,
@@ -238,7 +315,8 @@ $("#archived_cb").on("change", function() {
             if (typeof req === 'function') {
                 try { el.setAttribute('tabindex','-1'); el.focus(); } catch(_){}
                 var r = req.call(reqEl, { navigationUI: 'hide' });
-                // If Promise-like, return true and let caller ignore
+                // Keep the viewport-sized overlay if the browser denies fullscreen.
+                if (r && typeof r.catch === "function") r.catch(function() {});
                 return true;
             }
         } catch(_){}
@@ -246,8 +324,13 @@ $("#archived_cb").on("change", function() {
     }
     function exitFS(){
         try {
+            if (!document.fullscreenElement && !document.webkitFullscreenElement &&
+                !document.mozFullScreenElement && !document.msFullscreenElement) return;
             var ex = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
-            if (typeof ex === 'function') ex.call(document);
+            if (typeof ex === "function") {
+                var result = ex.call(document);
+                if (result && typeof result.catch === "function") result.catch(function() {});
+            }
         } catch(_){}
     }
     function openReaderOverlay(url){
@@ -289,13 +372,14 @@ $("#archived_cb").on("change", function() {
         window.addEventListener('popstate', onPop, true);
         close.addEventListener('click', function(e){ e.preventDefault(); closeOverlay(true); });
 
-        // Attempt again after wiring listeners (still within the same tick)
-        requestFS(overlay);
         try { iframe.focus(); } catch(_){}
     }
 
     function clickHandler(e){
-        var a = e.currentTarget || this;
+        // The delegated listener runs on document. Use the actual link it
+        // passed in, and keep gallery page links as direct navigation.
+        var a = this;
+        if (a.hasAttribute("data-preview-src")) return;
         var href = a && a.getAttribute('href');
         if (!href) return;
         // Normalize href

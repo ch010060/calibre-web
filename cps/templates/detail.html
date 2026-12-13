@@ -279,7 +279,8 @@
             col.className = 'thumb-col';
             var a = document.createElement('a');
             a.href = baseUrl + '?p=' + p;
-            a.title = 'Page ' + p;
+            var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
+            a.setAttribute('data-preview-src', pageUrl + '?w=512&c={{ entry|last_modified }}');
             var img = document.createElement('img');
             img.loading = 'lazy';
             img.alt = 'Page ' + p;
@@ -288,7 +289,7 @@
               img.loading = 'eager';
               img.fetchPriority = 'high';
             }
-            img.src = tmpl.replace('/0/1', '/' + bookId + '/' + p) + '?w=160&c={{ entry|last_modified }}';
+            img.src = pageUrl + '?w=160&c={{ entry|last_modified }}';
             var card = document.createElement('div');
             card.className = 'thumb-card';
             card.appendChild(img);
