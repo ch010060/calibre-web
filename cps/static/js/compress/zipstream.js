@@ -143,6 +143,17 @@
       });
       off += 46 + fnameLen + extraLen + commentLen;
     }
+    // Physical order can differ from directory order. Include non-images
+    // when bounding the first read so it never extends into the next file.
+    const physical = entries.slice().sort((a, b) => a.relOffLocalHdr - b.relOffLocalHdr);
+    physical.forEach((entry, i) => {
+      const end = i + 1 < physical.length ? physical[i + 1].relOffLocalHdr : cdOffset;
+      const overhead = end - entry.relOffLocalHdr - entry.compSize;
+      // Avoid speculative reads through large padding or uncertain offsets.
+      if (Number.isSafeInteger(end) && end <= cdOffset && overhead >= 30 && overhead <= 4096) {
+        entry.recordEnd = end;
+      }
+    });
     return entries;
   }
 
@@ -187,28 +198,34 @@
     return { size, totalEntries, cdSize, cdOffset };
   }
 
-  async function fetchLocalHeader(source, relOffLocalHdr, signal) {
-    // Read 30 bytes + variable fname/extra lengths
-    const head = await fetchRange(source, relOffLocalHdr, relOffLocalHdr + 30, signal);
+  async function fetchLocalHeader(source, entry, signal) {
+    const start = entry.relOffLocalHdr;
+    const end = !source.full && entry.recordEnd ? entry.recordEnd : start + 30;
+    const head = await fetchRange(source, start, end, signal);
     const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
     const sig = dv.getUint32(0, true);
     if (sig !== SIG_LOC) throw new Error("Invalid local header signature");
     const fnameLen = dv.getUint16(26, true);
     const extraLen = dv.getUint16(28, true);
-    return relOffLocalHdr + 30 + fnameLen + extraLen;
+    // Only the local header tells us where the payload starts. Directory
+    // extras may differ and a data descriptor may follow the payload.
+    const offset = 30 + fnameLen + extraLen;
+    entry.dataStart = start + offset;
+    if (offset + entry.compSize <= head.length) {
+      return head.subarray(offset, offset + entry.compSize);
+    }
+    return null;
   }
 
   async function fetchEntryData(source, entry, signal) {
-    const { relOffLocalHdr, compSize, compMethod } = entry;
-    if (typeof entry.dataStart !== "number") {
-      entry.dataStart = await fetchLocalHeader(source, relOffLocalHdr, signal);
-    }
-    const compBytes = await fetchRange(source, entry.dataStart, entry.dataStart + compSize, signal);
+    const { compSize, compMethod } = entry;
+    const combined = typeof entry.dataStart !== "number" && await fetchLocalHeader(source, entry, signal);
+    const compBytes = combined || await fetchRange(source, entry.dataStart, entry.dataStart + compSize, signal);
     checkAbort(signal);
     if (compBytes.byteLength !== compSize) throw new Error("Incomplete ZIP entry");
 
     if (compMethod === STORED) {
-      return compBytes.buffer;
+      return combined ? compBytes.slice().buffer : compBytes.buffer;
     }
     if (compMethod !== DEF_COMP) throw new Error("Unsupported compression method: " + compMethod);
     if (typeof DecompressionStream === "undefined") {
