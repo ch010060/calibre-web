@@ -1,0 +1,231 @@
+/* eslint-env node, es6 */
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const script = fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/kthoom-pages.js"), "utf8");
+
+// Drive the actual queue with a controlled clock and a renderer with no native
+// image allocations. Simulated canvas dimensions can exceed a device's budget.
+function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 600,
+    pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false} = {}) {
+    const reads = [];
+    const commits = [];
+    const frames = [];
+    let observe;
+    class IntersectionObserver {
+        constructor(callback) {
+            observe = callback;
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    }
+    const stats = {prefetchPrepared: 0, commits: 0, prefetchUsed: 0, prefetchEvicted: 0, prefetchStale: 0};
+    const settings = {prefetch, pageDisplay, descreen: true, direction: 1};
+    let now = 0;
+    let timer;
+    let unblock;
+    let active = 0;
+    let peak = 0;
+    const node = () => ({
+        classList: {toggle() {}, add() {}, remove() {}, contains: () => false},
+        style: {setProperty() {}}, dataset: {}, parentNode: {replaceChild() {}},
+        addEventListener() {}, getBoundingClientRect: () => ({width: 1400, left: 0, top: 0})
+    });
+    const entries = Array.from({length: 50}, (_, i) => ({
+        server: true,
+        readData(done) {
+            reads.push(i);
+            done({filename: String(i)});
+        }
+    }));
+    const env = {
+        document: {getElementById: node}, window: {devicePixelRatio: 1, IntersectionObserver},
+        IntersectionObserver, innerHeight: size,
+        settings, navigator: {connection, deviceMemory}, kthoomRenderStats: stats,
+        imageFiles: [], thumbnailReady: [], totalImages: entries.length,
+        getSpreadIndices: (i) => pageDisplay === 2 ? [i - (i % 2), i - (i % 2) + 1] : [i],
+        performance: {now: () => now}, requestAnimationFrame: manualFrames ? (f) => frames.push(f) : queueMicrotask,
+        setTimeout(f) {
+            timer = f;
+        },
+        clearTimeout() {
+            timer = null;
+        },
+        onPageCommitted() {
+            commits.push(env.currentImage);
+        },
+        setThumbnailFromDecodedImage(i) {
+            env.thumbnailReady[i] = true;
+        },
+        comicRenderer: {
+            async render(job) {
+                active++;
+                peak = Math.max(active, peak);
+                if (job.index === blocked) {
+                    await new Promise((resolve) => {
+                        unblock = resolve;
+                    });
+                }
+                await Promise.resolve();
+                active--;
+                return Object.assign(node(), {width: size, height: size, __kthoomRender: {
+                    naturalW: source, naturalH: source, timing: {decodeMs: ms / 2, workerMs: ms / 2}
+                }});
+            }
+        }
+    };
+    vm.runInNewContext(script, env);
+    const slots = entries.map(node);
+    const queue = env.createPageQueue(entries, slots);
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    return {
+        stats, reads, commits, settings, frames, thumbs: env.thumbnailReady,
+        async inView(i) {
+            slots[i].dataset.page = i;
+            observe([{target: slots[i], isIntersecting: true}]);
+            await flush();
+        },
+        peak: () => peak,
+        async turn(index, elapsed = 1000) {
+            now += elapsed;
+            env.currentImage = index;
+            queue.request();
+            await flush();
+        },
+        async settle() {
+            unblock();
+            await flush();
+        },
+        async idle() {
+            timer();
+            await flush();
+        }
+    };
+}
+
+test("encode thumbnails after paint and discard stale callbacks without rereading", async () => {
+    const r = reader({prefetch: 0, manualFrames: true});
+    await r.turn(0);
+    r.frames.shift()();
+    assert.deepEqual(r.commits, [0]);
+    assert.equal(r.thumbs.length, 0);
+    await r.turn(1);
+    r.frames.shift()(); // Superseded thumbnail.
+    assert.equal(r.thumbs.length, 0);
+    r.frames.shift()(); // New commit.
+    assert.deepEqual(r.commits, [0, 1]);
+    assert.equal(r.thumbs.length, 0);
+    r.frames.shift()(); // Thumbnail for page 1.
+    assert.ok(r.thumbs[1]);
+    assert.deepEqual(r.reads, [0, 1]);
+    assert.equal(r.frames.length, 0);
+});
+
+test("visible long-strip neighbors remain required under data saver", async () => {
+    const r = reader({pageDisplay: 1, connection: {saveData: true}});
+    await r.turn(1);
+    await r.inView(2);
+    await r.inView(0);
+    assert.deepEqual(r.reads, [1, 2, 0]);
+    assert.deepEqual(r.commits, [1]);
+    assert.equal(r.stats.inFlightBytes, 0);
+});
+
+test("a new visible strip page displaces speculative work", async () => {
+    const r = reader({pageDisplay: 1, blocked: 2, prefetch: 1});
+    await r.turn(1);
+    await r.inView(0);
+    assert.deepEqual(r.reads, [1, 2, 0]);
+    assert.equal(r.stats.prefetchStale, 1);
+    r.settings.prefetch = 0;
+    await r.settle();
+    assert.equal(r.stats.inFlightBytes, 0);
+    assert.equal(r.stats.cacheBytes, 2 * 600 * 600 * 4);
+});
+
+test("reclaim old history to continue prefetching on a small device", async () => {
+    const r = reader({deviceMemory: 2, source: 2450, size: 1000, prefetch: 1});
+    for (let i = 0; i < 35; i++) await r.turn(i);
+    assert.equal(r.stats.prefetchUsed, 34);
+    assert.equal(r.stats.prefetchPrepared, 35);
+    assert.equal(r.reads.length, 36);
+    assert.ok(r.stats.cacheBytes <= r.stats.cacheBudget);
+    assert.ok(r.stats.prefetchEvicted > 0);
+});
+
+test("prefetch follows book indices in both directions, including reverse spreads", async () => {
+    const r = reader({pageDisplay: 2, prefetch: 2});
+    await r.turn(10);
+    assert.deepEqual(r.reads, [10, 11, 12, 13]);
+    await r.turn(8);
+    assert.deepEqual(r.reads.slice(-4), [8, 9, 7, 6]);
+    assert.equal(r.stats.prefetchDirection, -1);
+    await r.turn(6);
+    assert.deepEqual(r.reads.slice(-2), [5, 4]);
+    assert.deepEqual(r.commits, [10, 8, 6]);
+    await r.turn(8);
+    assert.equal(r.stats.prefetchDirection, 1);
+    assert.equal(r.stats.prefetchUsed, 2);
+});
+
+test("user and network limits bound the adaptive window", async () => {
+    for (const [options, count] of [
+        [{}, 5], [{prefetch: 0}, 0], [{prefetch: 99}, 20],
+        [{connection: {saveData: true}}, 0], [{connection: {downlink: 2}}, 2],
+        [{deviceMemory: 2}, 2], [{ms: 280}, 2]
+    ]) {
+        const r = reader(options);
+        await r.turn(4);
+        assert.equal(r.reads.length, 1 + count);
+        assert.equal(r.stats.inFlightBytes, 0);
+    }
+    const r = reader({ms: 120});
+    await r.turn(5);
+    await r.turn(4, 100);
+    await r.turn(3, 100);
+    assert.equal(r.stats.prefetchWindow, 1);
+    assert.equal(r.stats.pageCostMs, 120);
+    await r.turn(2, 2000);
+    assert.equal(r.stats.prefetchWindow, 2); // At the beginning of the book.
+    await r.turn(30);
+    assert.equal(r.stats.prefetchWindow, 0);
+    assert.equal(r.reads.at(-1), 30);
+    await r.idle();
+    assert.deepEqual(r.reads.slice(-5), [31, 32, 33, 34, 35]);
+});
+
+test("memory pressure serializes a spread and never blocks required pages", async () => {
+    const r = reader({deviceMemory: 4, pageDisplay: 2, size: 2400, source: 4400});
+    await r.turn(2);
+    assert.equal(r.peak(), 1);
+    assert.deepEqual(r.reads, [2, 3]);
+    assert.ok(r.stats.estimatedPeakBytes > r.stats.cacheBudget);
+    await r.turn(4);
+    assert.deepEqual(r.commits, [2, 4]);
+    await r.turn(6);
+    assert.ok(r.stats.cacheBytes >= 2 * 2400 * 2400 * 4);
+    assert.ok(r.stats.cacheBytes <= r.stats.cacheBudget);
+    assert.ok(r.stats.prefetchEvicted > 0);
+    assert.equal(r.stats.inFlightBytes, 0);
+});
+
+test("a superseded decode stays charged until it settles without replacing the target", async () => {
+    const r = reader({blocked: 1, prefetch: 1});
+    await r.turn(0);
+    const reserved = r.stats.inFlightBytes;
+    assert.ok(reserved > 0);
+    await r.turn(2);
+    assert.deepEqual(r.commits, [0, 2]);
+    assert.equal(r.stats.inFlightBytes, reserved);
+    assert.deepEqual(r.reads, [0, 1, 2]);
+    await r.settle();
+    assert.equal(r.stats.inFlightBytes, 0);
+    assert.deepEqual(r.reads, [0, 1, 2, 3]);
+    assert.deepEqual(r.commits, [0, 2]);
+});
