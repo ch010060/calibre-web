@@ -41,26 +41,6 @@ body.serieslist.grid-view div.container-fluid > div > div.col-sm-10::before {
   display: block !important;
 }
 
-/* Hover: show original-sized cover next to the column */
-/* Hover Zoom floating window (created dynamically by JS) */
-.hover-zoom-window {
-  position: fixed !important;
-  z-index: 9999 !important;
-  pointer-events: none !important;
-  display: none !important;
-  border: 1px solid rgba(255,255,255,0.6) !important;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.5) !important;
-  background: #111 !important;
-}
-.hover-zoom-window.visible { display: block !important; }
-.hover-zoom-window img {
-  display: block !important;
-  width: auto !important;
-  height: auto !important;
-  max-width: 60vw !important;
-  max-height: 90vh !important;
-}
-
 /* Reader overlay (detail page): iframe fullscreen overlay */
 .reader-overlay {
   position: fixed !important;
