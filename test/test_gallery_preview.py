@@ -265,6 +265,31 @@ class GalleryPreviewTest(unittest.TestCase):
         page.keyboard.press("Escape")
         preview.wait_for(state="hidden")
 
+    def test_same_tab_reader_fills_viewport_when_fullscreen_is_denied(self):
+        for caliblur in (False, True):
+            with self.subTest(caliblur=caliblur):
+                page = self.gallery()
+                if not caliblur:
+                    page.locator('link[href$="caliBlur_override.css"]').evaluate("link => link.disabled = true")
+                # Only same-tab links use the overlay. The normal read button opens a new tab.
+                link = page.locator("#readbtn")
+                self.assertEqual(link.get_attribute("target"), "_blank")
+                link.evaluate("a => a.removeAttribute('target')")
+                page.evaluate("""() => {
+                    window.fullscreenAttempts = 0;
+                    document.documentElement.requestFullscreen = () => {
+                        window.fullscreenAttempts++;
+                        return Promise.reject(new Error("Fullscreen denied"));
+                    };
+                }""")
+                link.click()
+                frame = page.locator(".reader-overlay iframe")
+                self.assertEqual(frame.bounding_box(), dict(x=0, y=0, width=1200, height=800))
+                self.assertEqual(page.evaluate("window.fullscreenAttempts"), 1)
+                page.locator(".reader-close").click()
+                frame.wait_for(state="detached")
+                self.assertFalse(self.errors)
+
     def test_touch_opens_page_directly(self):
         page = self.gallery(touch=True)
         page.locator("#thumbs-grid a").nth(1).tap()

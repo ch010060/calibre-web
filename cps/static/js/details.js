@@ -315,7 +315,8 @@ $("#archived_cb").on("change", function() {
             if (typeof req === 'function') {
                 try { el.setAttribute('tabindex','-1'); el.focus(); } catch(_){}
                 var r = req.call(reqEl, { navigationUI: 'hide' });
-                // If Promise-like, return true and let caller ignore
+                // Keep the viewport-sized overlay if the browser denies fullscreen.
+                if (r && typeof r.catch === "function") r.catch(function() {});
                 return true;
             }
         } catch(_){}
@@ -323,8 +324,13 @@ $("#archived_cb").on("change", function() {
     }
     function exitFS(){
         try {
+            if (!document.fullscreenElement && !document.webkitFullscreenElement &&
+                !document.mozFullScreenElement && !document.msFullscreenElement) return;
             var ex = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
-            if (typeof ex === 'function') ex.call(document);
+            if (typeof ex === "function") {
+                var result = ex.call(document);
+                if (result && typeof result.catch === "function") result.catch(function() {});
+            }
         } catch(_){}
     }
     function openReaderOverlay(url){
@@ -366,8 +372,6 @@ $("#archived_cb").on("change", function() {
         window.addEventListener('popstate', onPop, true);
         close.addEventListener('click', function(e){ e.preventDefault(); closeOverlay(true); });
 
-        // Attempt again after wiring listeners (still within the same tick)
-        requestFS(overlay);
         try { iframe.focus(); } catch(_){}
     }
 
