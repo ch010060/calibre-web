@@ -24,6 +24,7 @@
   <script src="{{ url_for('static', filename='js/compress/uncompress.js') }}"></script>
   <script src="{{ url_for('static', filename='js/compress/zipstream.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-halftone.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/kthoom-layout.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-renderer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-pages.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
@@ -282,6 +283,7 @@
     }
 
     window.calibre = {
+      renderLayout: {{ url_for('static', filename='js/kthoom-layout.js') | tojson }},
       renderWorker: {{ url_for('static', filename='js/kthoom-render-worker.js') | tojson }},
       halftone: {{ url_for('static', filename='js/kthoom-halftone.js') | tojson }},
       srUrl: {{ url_for('web.api_super_resolution', book_id=comicfile) | tojson }},

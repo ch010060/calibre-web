@@ -4,6 +4,9 @@
 const version = new URL(self.location.href).searchParams.get("filter");
 importScripts("kthoom-halftone.js" + (version && version.startsWith("?") ? version : ""));
 
+const layoutVersion = new URL(self.location.href).searchParams.get("layout");
+importScripts("kthoom-layout.js" + (layoutVersion && layoutVersion.startsWith("?") ? layoutVersion : ""));
+
 const jobs = new Map();
 
 /**
@@ -46,7 +49,9 @@ async function filterSource(ctx, width, height, job) {
 
 /** Resample to device pixels once, optionally using half-size prefilters. */
 async function renderBitmap(job) {
-    const {id, bitmap, width, height, descreen} = job;
+    const {id, bitmap, size, decodeMs} = job;
+    const {rawWidth: width, rawHeight: height, descreen} = size;
+    Object.assign(job, {width, height, algorithm: job.view.algorithm, tiled: size.tiled});
     const start = performance.now();
     let source = bitmap;
     let tiles = 0;
@@ -90,7 +95,7 @@ async function renderBitmap(job) {
         const result = target.transferToImageBitmap();
         const elapsedMs = performance.now() - start;
         try {
-            self.postMessage({id, bitmap: result, tiles, algorithm, elapsedMs}, [result]);
+            self.postMessage({id, size, decodeMs, bitmap: result, tiles, algorithm, elapsedMs}, [result]);
         } catch (error) {
             result.close();
             throw error;
@@ -103,16 +108,68 @@ async function renderBitmap(job) {
     }
 }
 
-/** Serialize scratch allocations and remove obsolete jobs before execution. */
-async function prepareBitmap() {
-    for (const job of jobs.values()) {
-        job.running = true;
-        try {
-            await renderBitmap(job);
-        } catch (error) {
-            self.postMessage({id: job.id, error: error.message});
-        } finally {
+// Only two decodes may be outstanding (one on low-memory devices). Keep
+// cancelled native decodes accounted for until the browser settles them.
+let decoding = 0;
+let rendering = false;
+
+async function decodePage(job) {
+    decoding++;
+    job.decoding = true;
+    const start = performance.now();
+    try {
+        job.bitmap = await createImageBitmap(job.blob);
+        job.decodeMs = performance.now() - start;
+        if (job.cancelled) {
+            job.bitmap.close();
             jobs.delete(job.id);
+        } else {
+            job.size = self.kthoomLayout(job.view, job.bitmap.width, job.bitmap.height, job.limits, job.keys);
+        }
+    } catch (error) {
+        if (job.bitmap) job.bitmap.close();
+        jobs.delete(job.id);
+        if (!job.cancelled) self.postMessage({id: job.id, error: error.message});
+    } finally {
+        job.blob = null;
+        job.decoding = false;
+        decoding--;
+        prepareBitmap();
+    }
+}
+
+async function processPage(job) {
+    rendering = true;
+    job.running = true;
+    try {
+        if (!job.size.descreen && job.size.scale >= 0.9999) {
+            // Native and AI pages still need their original decoded bitmap.
+            self.postMessage({id: job.id, bitmap: job.bitmap, size: job.size, decodeMs: job.decodeMs,
+                elapsedMs: 0, tiles: 0, algorithm: "native"}, [job.bitmap]);
+        } else {
+            await renderBitmap(job);
+        }
+    } catch (error) {
+        job.bitmap.close();
+        if (!job.cancelled) self.postMessage({id: job.id, error: error.message});
+    } finally {
+        jobs.delete(job.id);
+        rendering = false;
+        prepareBitmap();
+    }
+}
+
+/** Overlap native decoding with filtering but serialize scratch canvases. */
+function prepareBitmap() {
+    for (const job of jobs.values()) {
+        if (job.cancelled || job.running || job.decoding) continue;
+        if (job.bitmap) {
+            if (!rendering) {
+                processPage(job);
+                return;
+            }
+        } else if (decoding < job.parallel) {
+            decodePage(job);
         }
     }
 }
@@ -123,16 +180,13 @@ self.onmessage = function(event) {
         const job = jobs.get(data.cancel);
         if (job) {
             job.cancelled = true;
-            if (!job.running) {
+            if (!job.running && !job.decoding) {
+                if (job.bitmap) job.bitmap.close();
                 jobs.delete(job.id);
-                job.bitmap.close();
-                self.postMessage({id: job.id, cancelled: true});
             }
         }
-        return;
+    } else {
+        jobs.set(data.id, data);
     }
-    jobs.set(data.id, data);
-    if (jobs.size === 1) {
-        prepareBitmap();
-    }
+    prepareBitmap();
 };

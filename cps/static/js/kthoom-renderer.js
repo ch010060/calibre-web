@@ -25,6 +25,7 @@ var comicRenderer = (function() {
         if (disabled || !window.Worker || !window.OffscreenCanvas || !calibre.renderWorker) return false;
         try {
             const url = new URL(calibre.renderWorker, location.href);
+            url.searchParams.set("layout", new URL(calibre.renderLayout, location.href).search);
             url.searchParams.set("filter", new URL(calibre.halftone, location.href).search);
             worker = new Worker(url);
             worker.onerror = failWorker;
@@ -47,8 +48,8 @@ var comicRenderer = (function() {
         }
     }
 
-    /** Transfer ownership. Abort invalidates the reply even when a native operation cannot stop. */
-    function processBitmap(job, bitmap, width, height, descreen) {
+    /** Clone the immutable Blob handle. Keep it available for a failed worker decode. */
+    function processBitmap(job, blob) {
         const id = ++sequence;
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(failWorker, 15000);
@@ -63,8 +64,9 @@ var comicRenderer = (function() {
                 job.cancelWorker = null;
                 requests.delete(id);
             };
-            worker.postMessage({id, bitmap, width, height, descreen, tiled: job.tiled,
-                algorithm: job.view.algorithm}, [bitmap]);
+            const limits = getSafeCanvasLimits();
+            const parallel = (navigator.deviceMemory || 4) <= 2 || limits.edge <= 4096 ? 1 : 2;
+            worker.postMessage({id, blob, view: job.view, limits, keys: kthoom.Key, parallel});
         }).finally(() => job.clearWorker());
     }
 
@@ -96,25 +98,6 @@ var comicRenderer = (function() {
 
     function dispose(img) {
         if (img && img.close) closeImageBitmap(img);
-    }
-
-    /** Layout is computed in device pixels first. Only CSS coordinates can be fractional. */
-    function sizeFor(view, naturalW, naturalH) {
-        const swap = view.rotation % 2;
-        const w = swap ? naturalH : naturalW;
-        const h = swap ? naturalW : naturalH;
-        const sx = view.width / w;
-        const sy = view.height / h;
-        let scale = Math.min(sx, sy);
-        if (view.fitMode === kthoom.Key.W) scale = sx;
-        if (view.fitMode === kthoom.Key.H) scale = sy;
-        if (view.fitMode === kthoom.Key.N) scale = Math.min(scale, 1);
-        const limits = getSafeCanvasLimits();
-        const safe = Math.min(scale, limits.edge / Math.max(w, h), Math.sqrt(limits.pixels / (w * h)));
-        const width = Math.max(1, Math.floor((w * safe) + 0.00001));
-        const height = Math.max(1, Math.floor((h * safe) + 0.00001));
-        return {width, height, scale: safe, limited: safe < scale,
-            rawWidth: swap ? height : width, rawHeight: swap ? width : height};
     }
 
     async function serverUpscale(job, size) {
@@ -191,21 +174,37 @@ var comicRenderer = (function() {
         const start = performance.now();
         const view = job.view;
         try {
-            img = await decode(imageFile);
+            const timing = {decodeMs: 0, workerMs: 0};
+            let result;
+            if (imageFile.blob && canUseImageBitmap(imageFile.mimeType) && startWorker()) {
+                try {
+                    result = await processBitmap(job, imageFile.blob);
+                } catch (err) {
+                    check(job);
+                    kthoomRenderStats.workerFallbacks++;
+                }
+            }
+            let size;
+            if (result) {
+                img = result.bitmap;
+                kthoomRenderStats.imageBitmapsOpened++;
+                size = result.size;
+                timing.decodeMs = result.decodeMs;
+                timing.workerMs = result.elapsedMs;
+            } else {
+                const decoding = performance.now();
+                img = await decode(imageFile);
+                timing.decodeMs = performance.now() - decoding;
+                size = self.kthoomLayout(view, img.width, img.height, getSafeCanvasLimits(), kthoom.Key);
+            }
             check(job);
-            const timing = {decodeMs: performance.now() - start, workerMs: 0};
-            const size = sizeFor(view, img.width, img.height);
-            const limits = getSafeCanvasLimits();
-            const nearNative = size.scale > 1.0001 && size.scale < 1.5 && view.upscaleMode === "best";
-            const descreen = view.descreen && (size.scale < 0.9999 || nearNative);
-            job.tiled = descreen && (Math.max(img.width, img.height) > limits.edge ||
-                img.width * img.height > limits.pixels);
+            job.tiled = size.tiled;
             const meta = {
-                pageIndex: job.index, naturalW: img.width, naturalH: img.height,
+                pageIndex: job.index, naturalW: size.naturalW, naturalH: size.naturalH,
                 pageDisplay: view.pageDisplay, fitMode: view.fitMode, rotateTimes: view.rotation,
                 hflip: view.hflip, vflip: view.vflip, dispScale: size.scale, isUpscale: size.scale > 1.0001,
-                upscaleMode: view.upscaleMode, algorithm: "native", descreen: view.descreen,
-                tiles: 0, worker: false, timing
+                upscaleMode: view.upscaleMode, algorithm: result ? result.algorithm : "native", descreen: view.descreen,
+                tiles: result ? result.tiles : 0, worker: !!result, timing
             };
             if (meta.isUpscale && view.upscaleMode === "ai" && calibre.srUrl &&
                 /^(cbz|zip)$/i.test(calibre.archiveType) && window.AbortController && window.createImageBitmap) {
@@ -219,26 +218,8 @@ var comicRenderer = (function() {
                     // The original decode remains available until SR succeeds.
                 }
             }
-            if ((size.scale < 0.9999 || nearNative) && img.close && startWorker()) {
-                try {
-                    const result = await processBitmap(job, img, size.rawWidth, size.rawHeight, descreen);
-                    dispose(img);
-                    img = result.bitmap;
-                    kthoomRenderStats.imageBitmapsOpened++;
-                    meta.worker = true;
-                    timing.workerMs = result.elapsedMs;
-                    meta.tiles = result.tiles;
-                    meta.algorithm = result.algorithm;
-                } catch (err) {
-                    check(job);
-                    dispose(img);
-                    img = null;
-                    kthoomRenderStats.workerFallbacks++;
-                    img = await decode(imageFile);
-                }
-            }
             check(job);
-            if (!meta.worker && descreen && window.kthoomHalftone) {
+            if (!meta.worker && size.descreen && window.kthoomHalftone) {
                 try {
                     const result = await localFilter(img, job, size);
                     dispose(img);
