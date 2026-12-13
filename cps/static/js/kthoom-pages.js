@@ -1,7 +1,7 @@
 /* eslint-env es6 */
 /* global comicRenderer, kthoom, settings, getSpreadIndices, currentImage, totalImages,
           kthoomRenderStats, imageFiles, thumbnailReady, setThumbnailFromDecodedImage,
-          renderThumbnailFromImageFile, onPageCommitted, isLikelyIOSWebKit */
+          releaseImageFileData, renderThumbnailFromImageFile, onPageCommitted, isLikelyIOSWebKit */
 /* exported createPageQueue */
 
 /**
@@ -29,7 +29,16 @@ function createPageQueue(entries, slots) {
     let next = [];
     let bytes = 0;
     let scheduled = false;
+    let thumbnailScheduled = false;
     let bandwidth = 0;
+    let direction = 1;
+    let lastTurn = null;
+    let interval = 0;
+    let pageCost = 0;
+    let sourceBytes = 0;
+    let outputBytes = 0;
+    let outputKey;
+    let reserved = 0;
     let scrolling = false;
     let stripObserver;
     let seekTimer;
@@ -41,10 +50,51 @@ function createPageQueue(entries, slots) {
         if (!Number.isFinite(n)) n = 5;
         const net = navigator.connection;
         if (net && net.saveData) return 0;
-        const rate = bandwidth || (net && net.downlink);
-        if (rate) n = Math.min(n, rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
+        const rate = Math.min(bandwidth || Infinity, (net && net.downlink) || Infinity);
+        n = Math.min(n, rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
         if (memory <= 2) n = Math.min(n, 2);
+        // Limit speculative work to roughly one reading interval. In fast bursts
+        // concentrate on the next spread, keeping user/network limits absolute.
+        const spread = settings.pageDisplay === 2 ? 2 : 1;
+        if (interval && interval < 250) n = Math.min(n, spread * 2);
+        if (pageCost) {
+            const workMs = Math.min(800, Math.max(160, interval || 600));
+            n = Math.min(n, Math.max(spread, Math.floor(workMs / pageCost)));
+        }
         return n;
+    }
+
+    function trackTurn(previous) {
+        if (!previous.length || previous.some((i) => target.includes(i))) return;
+        const now = performance.now();
+        const forward = previous[previous.length - 1] + 1 === target[0];
+        const backward = target[target.length - 1] + 1 === previous[0];
+        // Only adjacent navigation is evidence of intent. Book order is
+        // independent of whether left or right advances the physical page.
+        if (!forward && !backward) {
+            direction = 1;
+            lastTurn = null;
+            interval = 0;
+        } else {
+            if (lastTurn !== null) {
+                const ms = Math.max(1, now - lastTurn);
+                interval = interval ? (interval * 0.5) + (ms * 0.5) : ms;
+            }
+            direction = backward ? -1 : 1;
+            lastTurn = now;
+        }
+        stats.turnIntervalMs = interval;
+    }
+
+    function planAhead() {
+        const limit = getPrefetchAhead();
+        let i = direction > 0 ? target[target.length - 1] : target[0];
+        next = [];
+        for (i += direction; i >= 0 && i < totalImages && next.length < limit; i += direction) {
+            next.push(i);
+        }
+        stats.prefetchDirection = direction;
+        stats.prefetchWindow = seeking ? 0 : next.length;
     }
 
     function snapshot() {
@@ -77,6 +127,51 @@ function createPageQueue(entries, slots) {
         return item && item.key === key(index);
     }
 
+    // An estimate, not the browser's actual allocation. Until the first render
+    // assume an 8 MP source, then follow recent source and output dimensions.
+    function estimate(index, thumb) {
+        const entry = entries[index];
+        const archive = (entry.size_compressed || 0) + (entry.size_uncompressed || 0);
+        const source = sourceBytes || (32 * 1048576);
+        if (thumb) return archive + source + (160 * 256 * 4);
+        const view = viewFor(index);
+        const output = outputKey === key(index) ? outputBytes : view.width * view.height * 4;
+        // Budget both the source bitmap and filter scratch, and both the
+        // transferred result and the final display canvas.
+        return archive + (source * (view.descreen ? 2 : 1)) + (output * 2);
+    }
+
+    function occupied() {
+        // On resize an old visible canvas can outlive its cache entry until commit.
+        let total = bytes + reserved;
+        displayed.forEach((i) => {
+            const item = cache.get(i);
+            if (!item || item.canvas !== slots[i]) total += slots[i].width * slots[i].height * 4;
+        });
+        return total;
+    }
+
+    function reserve(job, amount) {
+        reserved += amount - (job.reservation || 0);
+        job.reservation = amount;
+        stats.inFlightBytes = reserved;
+        stats.estimatedPeakBytes = Math.max(stats.estimatedPeakBytes || 0, occupied());
+    }
+
+    function observeRender(job, canvas) {
+        const meta = canvas.__kthoomRender;
+        if (!meta) return;
+        const timing = meta.timing || {};
+        const ms = timing.totalMs || ((timing.decodeMs || 0) + (timing.workerMs || 0));
+        if (ms) pageCost = pageCost ? (pageCost * 0.75) + (ms * 0.25) : ms;
+        stats.pageCostMs = pageCost;
+        sourceBytes = Math.max((meta.naturalW || canvas.width) * (meta.naturalH || canvas.height) * 4,
+            Math.floor(sourceBytes * 0.75));
+        outputBytes = canvas.width * canvas.height * 4;
+        outputKey = job.key;
+        reserve(job, estimate(job.index, false));
+    }
+
     function release(canvas) {
         canvas.width = canvas.height = 1;
         canvas.__kthoomRender = null;
@@ -94,11 +189,12 @@ function createPageQueue(entries, slots) {
         stats.prefetchEvicted++;
     }
 
-    function prune() {
+    function prune(extra = 0) {
         const activeStrip = layout.pageDisplay === 1;
         const keep = new Set(target.concat(next, displayed));
         if (activeStrip) strip.forEach((i) => keep.add(i));
-        if (target[0] > 0) keep.add(target[0] - 1);
+        const behind = direction > 0 ? target[0] - 1 : target[target.length - 1] + 1;
+        if (behind >= 0 && behind < totalImages) keep.add(behind);
         // Recently visited pages share a small part of the budget. Never retain
         // speculative results outside the window solely because there is room.
         let spare = Math.min(budget * 0.4, 64 * 1048576);
@@ -112,7 +208,7 @@ function createPageQueue(entries, slots) {
         farthest.forEach((i) => {
             if (displayed.includes(i) || target.includes(i) ||
                 (strip.has(i) && content.classList.contains("long-strip"))) return;
-            if (!keep.has(i) || !ready(i) || (bytes > budget && !strip.has(i))) evict(i);
+            if (!keep.has(i) || !ready(i) || occupied() + extra > budget) evict(i);
         });
     }
 
@@ -123,6 +219,24 @@ function createPageQueue(entries, slots) {
         if (job.cancelWorker) job.cancelWorker();
         if (job.abortSR) job.abortSR();
         stats.prefetchStale++;
+    }
+
+    function canWarm(index) {
+        let deficit = occupied() + estimate(index, false) - budget;
+        if (deficit <= 0) return true;
+        // Reclaim old history only if doing so buys a complete next page.
+        // Never evict another warm page, which would cause endless reloading.
+        const victims = [];
+        for (const i of history) {
+            if (displayed.includes(i) || strip.has(i) || next.includes(i) || !cache.has(i)) continue;
+            victims.push(i);
+            deficit -= cache.get(i).bytes;
+            if (deficit <= 0) {
+                victims.forEach(evict);
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Read on demand, including an abortable server-backed RAR fallback. */
@@ -224,6 +338,40 @@ function createPageQueue(entries, slots) {
         stats.committedPage = currentImage;
         onPageCommitted(scrolling);
         prune();
+        if (displayed.some((i) => !thumbnailReady[i])) scheduleThumbnails();
+    }
+
+    function thumbnailFromCache(index) {
+        const item = cache.get(index);
+        if (!item || thumbnailReady[index] || failedThumbnails.has(index)) return;
+        try {
+            setThumbnailFromDecodedImage(index, item.canvas);
+        } catch (err) {
+            failedThumbnails.add(index);
+        }
+    }
+
+    // JPEG encoding is synchronous. Coalesce the current spread into one
+    // callback after paint and never retain a stale canvas in the closure.
+    function scheduleThumbnails() {
+        if (thumbnailScheduled) return;
+        thumbnailScheduled = true;
+        const ticket = generation;
+        requestAnimationFrame(() => {
+            thumbnailScheduled = false;
+            if (committed !== generation) return;
+            if (ticket !== generation) {
+                scheduleThumbnails();
+                return;
+            }
+            displayed.forEach(thumbnailFromCache);
+            if (document.getElementById("sidebar").classList.contains("open")) {
+                const visible = Array.from(thumbnails).find((i) =>
+                    cache.has(i) && !thumbnailReady[i] && !failedThumbnails.has(i));
+                if (visible >= 0) thumbnailFromCache(visible);
+                pump();
+            }
+        });
     }
 
     function scheduleCommit() {
@@ -240,9 +388,16 @@ function createPageQueue(entries, slots) {
     async function run(index, thumb) {
         const job = {index, thumb, view: viewFor(index), key: key(index),
             controller: window.AbortController ? new AbortController() : null};
+        const amount = estimate(index, thumb);
+        if (occupied() + amount > budget) prune(amount);
+        reserve(job, amount);
         jobs.set(index, job);
         try {
             const file = await read(job);
+            if (job.cancelled) {
+                releaseImageFileData(file);
+                return;
+            }
             if (thumb) {
                 await new Promise((resolve) => renderThumbnailFromImageFile(file, index, resolve));
                 if (!job.cancelled && !thumbnailReady[index]) failedThumbnails.add(index);
@@ -253,9 +408,11 @@ function createPageQueue(entries, slots) {
                 release(canvas);
                 return;
             }
+            observeRender(job, canvas);
+            reserve(job, 0);
             const foreground = target.includes(index);
             const cost = canvas.width * canvas.height * 4;
-            if (!foreground && bytes + cost > budget && !strip.has(index)) {
+            if (!foreground && occupied() + cost > budget && !strip.has(index)) {
                 failed.add(index);
                 release(canvas);
                 return;
@@ -269,13 +426,7 @@ function createPageQueue(entries, slots) {
                 stats.prefetchPrepared++;
                 canvas.prefetched = true;
                 if (layout.pageDisplay === 1 && committed === generation) install(index);
-            }
-            if (!thumbnailReady[index]) {
-                try {
-                    setThumbnailFromDecodedImage(index, canvas);
-                } catch (err) {
-                    // An unavailable JPEG encoder should not block a page commit.
-                }
+                thumbnailFromCache(index);
             }
         } catch (err) {
             if (!job.cancelled) {
@@ -287,6 +438,8 @@ function createPageQueue(entries, slots) {
                 }
             }
         } finally {
+            // Keep cancelled decodes charged until their async work settles.
+            reserve(job, 0);
             if (jobs.get(index) === job) jobs.delete(index);
             pump();
         }
@@ -297,7 +450,11 @@ function createPageQueue(entries, slots) {
         const missing = target.filter((i) => !ready(i));
         if (missing.length) {
             missing.forEach((i) => {
-                if (!failed.has(i) && !jobs.has(i) && jobs.size < (memory <= 2 ? 1 : 2)) run(i, false);
+                if (failed.has(i) || jobs.has(i)) return;
+                // Always permit one required job, even if an oversized page
+                // cannot fit the soft budget. Serialize the rest under pressure.
+                if (jobs.size && (memory <= 2 || occupied() + estimate(i, false) > budget)) return;
+                run(i, false);
             });
             return;
         }
@@ -311,14 +468,18 @@ function createPageQueue(entries, slots) {
             const visible = Array.from(strip).find(needed);
             if (visible >= 0) return run(visible, false);
         }
-        if (!seeking && bytes < budget * 0.8) {
-            const warm = next.slice(0, getPrefetchAhead()).find(needed);
-            if (warm >= 0) return run(warm, false);
+        planAhead();
+        if (!seeking && !reserved) {
+            const warm = next.find(needed);
+            if (warm >= 0 && canWarm(warm)) return run(warm, false);
         }
         if (document.getElementById("sidebar").classList.contains("open")) {
             const thumb = Array.from(thumbnails).find((i) =>
                 !thumbnailReady[i] && !failed.has(i) && !failedThumbnails.has(i));
-            if (thumb >= 0) run(thumb, true);
+            if (thumb >= 0) {
+                if (cache.has(thumb)) scheduleThumbnails();
+                else run(thumb, true);
+            }
         }
     }
 
@@ -329,6 +490,11 @@ function createPageQueue(entries, slots) {
             if (entry.isIntersecting) strip.add(i);
             else strip.delete(i);
         });
+        if (layout && layout.pageDisplay === 1 && Array.from(strip).some((i) => !ready(i) && !failed.has(i))) {
+            jobs.forEach((job, i) => {
+                if (!target.includes(i) && (job.thumb || !strip.has(i))) cancel(job);
+            });
+        }
         prune();
         pump();
     }, {root: content, rootMargin: "100px"});
@@ -358,10 +524,10 @@ function createPageQueue(entries, slots) {
         seeking = displayed.length > 0 && displayed.every((i) => Math.abs(i - currentImage) > 2);
         scrolling = !!fromScroll;
         layout = snapshot();
+        const previous = target;
         target = getSpreadIndices(currentImage);
-        next = [];
-        const last = target[target.length - 1];
-        for (let i = last + 1; i <= last + getPrefetchAhead() && i < totalImages; i++) next.push(i);
+        trackTurn(previous);
+        planAhead();
         failed.clear();
         document.getElementById("reader-retry").hidden = true;
         jobs.forEach((job, i) => {

@@ -115,11 +115,13 @@ class ReaderRenderingTest(unittest.TestCase):
     def test_filter_dimensions_persistence_and_preload(self):
         page = self.open_reader()
         self.assertEqual(page.evaluate("pageSlots[0].__kthoomRender.tiles"), 0)
+        page.wait_for_function("thumbnailReady[0]")
         page.keyboard.press("ArrowLeft")
         page.wait_for_function("kthoomRenderStats.committedPage === 1")
         self.assertTrue(page.evaluate("pageSlots[1].__kthoomRender.worker"))
         self.assertGreater(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
         self.assertEqual(page.evaluate("pageSlots[1].height"), 750)
+        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1]")
         self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
         page.evaluate("document.querySelector('#descreen').click()")
         page.wait_for_function("pageSlots[1].__kthoomRender.descreen === false")
@@ -133,6 +135,7 @@ class ReaderRenderingTest(unittest.TestCase):
             el.dispatchEvent(new Event('change', {bubbles: true}));
         }""")
         page.wait_for_function("kthoomRenderStats.prefetchPrepared === 1")
+        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1]")
         self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
         self.assertFalse(self.errors)
 
