@@ -938,6 +938,20 @@ async function init(filename) {
     }
     $(window).on("resize orientationchange", resize);
     $(document).on("fullscreenchange webkitfullscreenchange", resize);
+    // Moving a window between displays need not change its CSS dimensions.
+    function watchResolution() {
+        if (!window.matchMedia) return;
+        const query = window.matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
+        function changed() {
+            if (query.removeEventListener) query.removeEventListener("change", changed);
+            else query.removeListener(changed);
+            watchResolution();
+            resize();
+        }
+        if (query.addEventListener) query.addEventListener("change", changed);
+        else if (query.addListener) query.addListener(changed);
+    }
+    watchResolution();
     $("#reader-retry").on("click", function() {
         if (pageQueue) updatePage();
         else window.location.reload();

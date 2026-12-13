@@ -260,6 +260,31 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("kthoomRenderStats.committedPage === 1")
         self.assertFalse(self.errors)
 
+    def test_worker_decodes_blob_and_dpr_rearms_without_viewport_resize(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            window.createImageBitmap = () => Promise.reject(new Error("Unexpected main-thread decode"));
+            const original = window.matchMedia.bind(window);
+            window.matchMedia = query => {
+                const media = original(query);
+                if (query.startsWith("(resolution:")) window.dprQuery = media;
+                return media;
+            };
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        for ratio in [1, 1.5]:
+            page.evaluate("""dpr => {
+                Object.defineProperty(window, "devicePixelRatio", {configurable: true, value: dpr});
+                window.dprQuery.dispatchEvent(new Event("change"));
+            }""", ratio)
+            page.wait_for_function("h => pageSlots[1].height === h", arg=600 * ratio)
+            self.assertTrue(page.evaluate("pageSlots[1].__kthoomRender.worker"))
+        self.assertEqual(page.evaluate("kthoomRenderStats.objectUrlsCreated"), 0)
+        self.assertFalse(self.errors)
+
     def test_whole_file_and_object_url_fallback(self):
         page = self.open_reader(fallback=True)
         self.assertEqual(page.evaluate("totalImages"), 12)
