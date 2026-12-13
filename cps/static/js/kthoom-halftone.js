@@ -79,18 +79,22 @@
                 darkRows[y - 4] & darkRows[y - 5] & darkRows[y - 6] & darkRows[y - 7])) return false;
         }
         // Equal ink coverage in the four quadrants rejects edges and type.
-        return horizontal >= 56 && vertical >= 56 &&
+        const accepted = horizontal >= 56 && vertical >= 56 &&
             Math.max(slash, backslash) <= (4 * Math.min(slash, backslash)) + 16 &&
             Math.max(ink[0], ink[1], ink[2], ink[3]) -
             Math.min(ink[0], ink[1], ink[2], ink[3]) <= 64 * 52;
+        // The weaker axis limits confidence. A few transitions above the
+        // threshold merit less smoothing than a dense, regular screen.
+        return accepted ? Math.min(255, 136 + Math.min(horizontal, vertical)) : 0;
     }
 
-    /** Apply the [1,2,1]² / 16 low pass with 0–75% weight over a 4px feather. */
+    /** Blend the [1,2,1]² / 16 low pass over a four-pixel feather. */
     function filterTile(data, gray, width, offset, mask, k, stride) {
         const left = mask[k - 1];
         const right = mask[k + 1];
         const top = mask[k - stride];
         const bottom = mask[k + stride];
+        const strength = mask[k];
         for (let y = 0; y < TILE; y++) {
             const dy = Math.min(4, top ? 4 : y, bottom ? 4 : 15 - y);
             if (!dy) {
@@ -106,7 +110,7 @@
                 const d = i + width;
                 const sides = gray[i - 1] + gray[i + 1] + gray[u] + gray[d];
                 const corners = gray[u - 1] + gray[u + 1] + gray[d - 1] + gray[d + 1];
-                const delta = (((corners + (2 * sides) - (12 * gray[i])) * 3 * weight) + 128) >> 8;
+                const delta = (((corners + (2 * sides) - (12 * gray[i])) * strength * weight) + 8192) >> 14;
                 // Preserve the slight chroma of near-neutral compressed pixels.
                 data[i * 4] += delta;
                 data[(i * 4) + 1] += delta;
@@ -120,7 +124,7 @@
      * Optional row bounds let workers supply a read-only halo on each side.
      * Incomplete tiles remain untouched, as do masks lacking neighbours.
      */
-    function descreenTiles(imageData, firstRow = 0, endRow = imageData.height) {
+    function descreenTiles(imageData, firstRow = 0, endRow = imageData.height, scale) {
         const {width, height, data} = imageData;
         const cols = Math.floor(width / TILE);
         const rows = Math.floor(height / TILE);
@@ -128,6 +132,8 @@
             return 0;
         }
         const stride = cols + 2;
+        // Q8 blend ranges from 53% near native size to 91% at half size.
+        const blend = Math.round(136 + (96 * Math.min(1, Math.max(0, (1 - scale) * 2))));
         const candidates = new Uint8Array(stride * (rows + 2));
         const mask = new Uint8Array(candidates.length);
         const packed = data.byteOffset % 4 === 0 ?
@@ -146,7 +152,12 @@
         for (let k = stride; k < mask.length - stride; k++) {
             if (candidates[k] && (candidates[k - 1] || candidates[k + 1]) &&
                 (candidates[k - stride] || candidates[k + stride])) {
-                mask[k] = 1;
+                const confidence = ((4 * candidates[k]) + candidates[k - 1] + candidates[k + 1] +
+                    candidates[k - stride] + candidates[k + stride]) / 8;
+                // Keep the old 75% suppression on very dense screens even
+                // near 1:1. Ease off on marginal detections near line art.
+                const dense = Math.max(0, (confidence - 192) / 63);
+                mask[k] = scale ? Math.round(Math.max(blend * confidence / 255, 192 * dense)) : 192;
                 const row = (Math.floor(k / stride) - 1) * TILE;
                 if (row >= firstRow && row < endRow) {
                     count++;
@@ -171,5 +182,71 @@
         return count;
     }
 
-    self.kthoomHalftone = {apply: descreenTiles};
+    /** Large scans must never require a second full-resolution canvas.
+     * Sample each crop on the same global grid and clip on integer output
+     * boundaries. Four extra tile rows cover detection, feather and sampling.
+     */
+    async function drawTiled(bitmap, target, scratch, job, makeCanvas) {
+        const sx = target.width / bitmap.width;
+        const sy = target.height / bitmap.height;
+        const out = target.getContext("2d");
+        const algorithm = job.view ? job.view.algorithm : job.algorithm;
+        const staged = algorithm === "step" || (algorithm === "auto" && !("imageSmoothingQuality" in out));
+        out.imageSmoothingQuality = "high";
+        const halo = 4 * TILE;
+        const stepX = 2048;
+        const stepY = 768;
+        const ctx = scratch.getContext("2d", {willReadFrequently: true});
+        let tiles = 0;
+        let lastYield = performance.now();
+        try {
+            for (let y = 0; y < bitmap.height; y += stepY) {
+                for (let x = 0; x < bitmap.width; x += stepX) {
+                    if (job.cancelled) throw new Error("Cancelled");
+                    const left = Math.max(0, x - halo);
+                    const top = Math.max(0, y - halo);
+                    const w = Math.min(bitmap.width, x + stepX + halo) - left;
+                    const h = Math.min(bitmap.height, y + stepY + halo) - top;
+                    // Keep the outer edge flush with the canvas. Downsampling
+                    // a subrect can pick up transparent padding outside it.
+                    if (scratch.width !== w) scratch.width = w;
+                    if (scratch.height !== h) scratch.height = h;
+                    ctx.clearRect(0, 0, w, h);
+                    ctx.drawImage(bitmap, left, top, w, h, 0, 0, w, h);
+                    const pixels = ctx.getImageData(0, 0, w, h);
+                    const hits = descreenTiles(pixels, 0, h, Math.min(sx, sy));
+                    if (hits) ctx.putImageData(pixels, 0, 0);
+                    tiles += hits;
+                    const dx = Math.round(x * sx);
+                    const dy = Math.round(y * sy);
+                    out.save();
+                    out.beginPath();
+                    out.rect(dx, dy, Math.round((x + stepX) * sx) - dx, Math.round((y + stepY) * sy) - dy);
+                    out.clip();
+                    // Use the global scale to choose the same number of
+                    // reductions on every crop, including narrow edge crops.
+                    let source = scratch;
+                    for (let factor = 2; staged && factor * Math.max(sx, sy) < 1; factor *= 2) {
+                        const half = makeCanvas(Math.ceil(w / factor), Math.ceil(h / factor));
+                        half.getContext("2d").drawImage(source, 0, 0, half.width, half.height);
+                        if (source !== scratch) source.width = 0;
+                        source = half;
+                        job.tiledSteps = true;
+                    }
+                    out.drawImage(source, left * sx, top * sy, w * sx, h * sy);
+                    if (source !== scratch) source.width = 0;
+                    out.restore();
+                    if (performance.now() - lastYield >= 12) {
+                        await new Promise((resolve) => setTimeout(resolve, 0));
+                        lastYield = performance.now();
+                    }
+                }
+            }
+            return tiles;
+        } finally {
+            scratch.width = 0;
+        }
+    }
+
+    self.kthoomHalftone = {apply: descreenTiles, drawTiled};
 }());

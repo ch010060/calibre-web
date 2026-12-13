@@ -24,7 +24,8 @@ async function filterSource(ctx, width, height, job) {
         if (pending) {
             ctx.putImageData(pending.data, 0, pending.top, 0, pending.start, width, band);
         }
-        const tiles = self.kthoomHalftone.apply(pixels, y - top, y - top + band);
+        const tiles = self.kthoomHalftone.apply(pixels, y - top, y - top + band,
+            Math.min(job.width / width, job.height / height));
         count += tiles;
         pending = tiles ? {data: pixels, top, start: y - top} : null;
         if (performance.now() - lastYield >= 12) {
@@ -50,7 +51,11 @@ async function renderBitmap(job) {
     let source = bitmap;
     let tiles = 0;
     try {
-        if (descreen) {
+        if (job.tiled) {
+            source = new OffscreenCanvas(width, height);
+            tiles = await self.kthoomHalftone.drawTiled(bitmap, source, new OffscreenCanvas(1, 1), job,
+                (w, h) => new OffscreenCanvas(w, h));
+        } else if (descreen) {
             source = new OffscreenCanvas(bitmap.width, bitmap.height);
             const ctx = source.getContext("2d", {willReadFrequently: true});
             ctx.drawImage(bitmap, 0, 0);
@@ -65,11 +70,11 @@ async function renderBitmap(job) {
         // One high-quality draw suppressed more screen ripple than staged
         // halving on the reference scans. Keep staged reduction for engines
         // without a quality hint. Both paths are independent of descreening.
-        const target = new OffscreenCanvas(width, height);
+        const target = job.tiled ? source : new OffscreenCanvas(width, height);
         const ctx = target.getContext("2d");
         const staged = job.algorithm === "step" ||
             (job.algorithm === "auto" && !("imageSmoothingQuality" in ctx));
-        let algorithm = "native";
+        let algorithm = job.tiled ? (job.tiledSteps ? "tiled-step" : "tiled") : "native";
         while (staged && source.width > width * 2 && source.height > height * 2) {
             const half = new OffscreenCanvas(Math.ceil(source.width / 2), Math.ceil(source.height / 2));
             half.getContext("2d").drawImage(source, 0, 0, half.width, half.height);
@@ -81,7 +86,7 @@ async function renderBitmap(job) {
         }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(source, 0, 0, width, height);
+        if (!job.tiled) ctx.drawImage(source, 0, 0, width, height);
         const result = target.transferToImageBitmap();
         const elapsedMs = performance.now() - start;
         try {

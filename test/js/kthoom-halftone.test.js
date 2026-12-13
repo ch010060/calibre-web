@@ -106,6 +106,19 @@ test("the light margin shortcut keeps transitions of exactly 48 gray levels", ()
     }
 });
 
+test("adapt to scale and screen density without touching the feather boundary", () => {
+    function sample(scale, pattern) {
+        const page = fixture(96, 96, pattern);
+        assert.equal(descreen(page, 0, 96, scale), 36);
+        assert.equal(page.data[0], 0);
+        return page.data[4 * ((40 * 96) + 40)];
+    }
+    const checker = (x, y) => (x + y) % 2 ? 255 : 0;
+    assert.ok(sample(0.4, dots) > sample(0.95, dots));
+    assert.ok(sample(0.95, checker) > sample(0.95, dots));
+    assert.equal(sample(1.08, checker), sample(undefined, checker));
+});
+
 test("banded worker reads match a single pass, including odd sizes and seams", () => {
     const page = fixture(83, 791, (x, y) => y === 390 && x < 32 ? 0 : dots(x, y));
     const original = page.data.slice();
