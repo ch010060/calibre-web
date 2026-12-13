@@ -4,53 +4,79 @@
 // Shared by the reader fallback and the classic render worker.
 (function () {
     const TILE = 16;
+    // Match a packed opaque gray pixel on either byte order.
+    const OPAQUE = new Uint32Array(new Uint8Array([0, 0, 0, 255]).buffer)[0];
+    const GRAY = (0xffffffff - OPAQUE) / 255;
 
     /**
      * Detect repeating monochrome ink at source resolution. Exclude solid
      * strokes, unidirectional hatching, transparent pixels and coloured art.
      * The scratch arrays are shared by all tiles within this invocation.
      */
-    function isScreenTile(data, start, stride, runs, ink) {
+    function isScreenTile(data, start, stride, darkRows, ink, packed) {
         let horizontal = 0;
         let vertical = 0;
         let slash = 0;
         let backslash = 0;
+        // Skip coloured art on the first pixel.
+        if (Math.abs(data[start] - data[start + 1]) > 8) return false;
+        // Values in [208, 255] cannot differ by 48 in the first four rows.
+        let flat = true;
+        for (let y = 0; y < 4 && flat; y++) {
+            const row = start + (y * stride);
+            for (let i = row + 1; i < row + 64; i += 4) {
+                if (data[i] < 208) {
+                    flat = false;
+                    break;
+                }
+            }
+        }
+        if (flat) return false;
         ink.fill(0);
-        runs.fill(0);
 
         for (let y = 0; y < TILE; y++) {
             // A blank leading band typically indicates a margin or type edge.
             if (y === 4 && horizontal + vertical < 8) {
                 return false;
             }
-            let run = 0;
+            let dark = 0;
+            let sum = 0;
             let i = start + (y * stride);
+            let prev = data[i + 1];
+            let upper = 0;
             for (let x = 0; x < TILE; x++, i += 4) {
                 const g = data[i + 1];
-                if (data[i + 3] !== 255 ||
-                    Math.max(data[i], g, data[i + 2]) - Math.min(data[i], g, data[i + 2]) > 8) {
+                if (packed[i >> 2] !== OPAQUE + (g * GRAY) && (data[i + 3] !== 255 ||
+                    Math.max(data[i], g, data[i + 2]) - Math.min(data[i], g, data[i + 2]) > 8)) {
                     return false;
                 }
-                run = g < 48 ? run + 1 : 0;
-                runs[x] = g < 48 ? runs[x] + 1 : 0;
-                if (run >= 8 || runs[x] >= 8) {
-                    return false;
+                dark |= Number(g < 48) << x;
+                sum += g;
+                if (x === 7) {
+                    ink[(y >> 3) * 2] += sum;
+                    sum = 0;
                 }
-                ink[((y >> 3) * 2) + (x >> 3)] += g;
-                if (x) {
-                    horizontal += Number(Math.abs(g - data[i - 3]) >= 48);
-                }
+                horizontal += Number(Math.abs(g - prev) >= 48);
                 if (y) {
-                    const above = i - stride + 1;
-                    vertical += Number(Math.abs(g - data[above]) >= 48);
+                    const above = data[i - stride + 1];
+                    vertical += Number(Math.abs(g - above) >= 48);
                     if (x) {
-                        backslash += Number(Math.abs(g - data[above - 4]) >= 48);
+                        backslash += Number(Math.abs(g - upper) >= 48);
+                        slash += Number(Math.abs(prev - above) >= 48);
                     }
-                    if (x < 15) {
-                        slash += Number(Math.abs(g - data[above + 4]) >= 48);
-                    }
+                    upper = above;
                 }
+                prev = g;
             }
+            ink[((y >> 3) * 2) + 1] += sum;
+            // Each bit represents one column. Look for eight consecutive
+            // dark pixels horizontally or the same bit set in eight rows.
+            darkRows[y] = dark;
+            const pair = dark & (dark >> 1);
+            const four = pair & (pair >> 2);
+            if (four & (four >> 4)) return false;
+            if (y >= 7 && (dark & darkRows[y - 1] & darkRows[y - 2] & darkRows[y - 3] &
+                darkRows[y - 4] & darkRows[y - 5] & darkRows[y - 6] & darkRows[y - 7])) return false;
         }
         // Equal ink coverage in the four quadrants rejects edges and type.
         return horizontal >= 56 && vertical >= 56 &&
@@ -104,13 +130,15 @@
         const stride = cols + 2;
         const candidates = new Uint8Array(stride * (rows + 2));
         const mask = new Uint8Array(candidates.length);
-        const runs = new Uint8Array(TILE);
+        const packed = data.byteOffset % 4 === 0 ?
+            new Uint32Array(data.buffer, data.byteOffset, data.byteLength / 4) : [];
+        const darkRows = new Uint16Array(TILE);
         const ink = new Uint16Array(4);
         for (let y = 0; y < rows; y++) {
             let k = ((y + 1) * stride) + 1;
             for (let x = 0; x < cols; x++, k++) {
                 const offset = ((y * width) + x) * TILE;
-                candidates[k] = isScreenTile(data, offset * 4, width * 4, runs, ink);
+                candidates[k] = isScreenTile(data, offset * 4, width * 4, darkRows, ink, packed);
             }
         }
         // Use the final mask for feathering, including isolated rejections.
