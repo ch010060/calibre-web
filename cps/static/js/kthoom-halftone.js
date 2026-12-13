@@ -184,14 +184,16 @@
 
     /** Large scans must never require a second full-resolution canvas.
      * Sample each crop on the same global grid and clip on integer output
-     * boundaries. Three extra tile rows cover detection, feather and sampling.
+     * boundaries. Four extra tile rows cover detection, feather and sampling.
      */
-    async function drawTiled(bitmap, target, scratch, job) {
+    async function drawTiled(bitmap, target, scratch, job, makeCanvas) {
         const sx = target.width / bitmap.width;
         const sy = target.height / bitmap.height;
         const out = target.getContext("2d");
+        const algorithm = job.view ? job.view.algorithm : job.algorithm;
+        const staged = algorithm === "step" || (algorithm === "auto" && !("imageSmoothingQuality" in out));
         out.imageSmoothingQuality = "high";
-        const halo = 3 * TILE;
+        const halo = 4 * TILE;
         const stepX = 2048;
         const stepY = 768;
         const ctx = scratch.getContext("2d", {willReadFrequently: true});
@@ -221,7 +223,18 @@
                     out.beginPath();
                     out.rect(dx, dy, Math.round((x + stepX) * sx) - dx, Math.round((y + stepY) * sy) - dy);
                     out.clip();
-                    out.drawImage(scratch, 0, 0, w, h, left * sx, top * sy, w * sx, h * sy);
+                    // Use the global scale to choose the same number of
+                    // reductions on every crop, including narrow edge crops.
+                    let source = scratch;
+                    for (let factor = 2; staged && factor * Math.max(sx, sy) < 1; factor *= 2) {
+                        const half = makeCanvas(Math.ceil(w / factor), Math.ceil(h / factor));
+                        half.getContext("2d").drawImage(source, 0, 0, half.width, half.height);
+                        if (source !== scratch) source.width = 0;
+                        source = half;
+                        job.tiledSteps = true;
+                    }
+                    out.drawImage(source, left * sx, top * sy, w * sx, h * sy);
+                    if (source !== scratch) source.width = 0;
                     out.restore();
                     if (performance.now() - lastYield >= 12) {
                         await new Promise((resolve) => setTimeout(resolve, 0));

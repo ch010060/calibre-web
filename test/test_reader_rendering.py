@@ -199,15 +199,21 @@ class ReaderRenderingTest(unittest.TestCase):
             source.width = 0;
             const view = {...settings, width: 1200, height: 750, dpr: 1.25,
                 rotation: 0, algorithm: 'auto'};
-            const canvas = await comicRenderer.render({index: 0, view}, {blob, mimeType: 'image/png'});
-            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-            const meta = canvas.__kthoomRender;
-            return [meta.worker, meta.algorithm, meta.tiles,
-                pixels.data.every((v, i) => i % 4 !== 3 || v === 255)];
+            const checks = [];
+            for (const algorithm of ['auto', 'step']) {
+                view.algorithm = algorithm;
+                const canvas = await comicRenderer.render({index: 0, view}, {blob, mimeType: 'image/png'});
+                const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+                const meta = canvas.__kthoomRender;
+                checks.push([meta.worker, meta.algorithm, meta.tiles,
+                    pixels.data.every((v, i) => i % 4 !== 3 || v === 255)]);
+            }
+            return checks;
         }""")
-        self.assertEqual(result[:2], [True, "tiled"])
-        self.assertGreater(result[2], 0)
-        self.assertTrue(result[3])
+        for row, method in zip(result, ["tiled", "tiled-step"]):
+            self.assertEqual(row[:2], [True, method])
+            self.assertGreater(row[2], 0)
+            self.assertTrue(row[3])
         self.assertFalse(self.errors)
 
     def test_bad_thumbnail_does_not_starve_later_pages(self):

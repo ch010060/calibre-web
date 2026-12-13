@@ -53,7 +53,8 @@ async function renderBitmap(job) {
     try {
         if (job.tiled) {
             source = new OffscreenCanvas(width, height);
-            tiles = await self.kthoomHalftone.drawTiled(bitmap, source, new OffscreenCanvas(1, 1), job);
+            tiles = await self.kthoomHalftone.drawTiled(bitmap, source, new OffscreenCanvas(1, 1), job,
+                (w, h) => new OffscreenCanvas(w, h));
         } else if (descreen) {
             source = new OffscreenCanvas(bitmap.width, bitmap.height);
             const ctx = source.getContext("2d", {willReadFrequently: true});
@@ -73,7 +74,7 @@ async function renderBitmap(job) {
         const ctx = target.getContext("2d");
         const staged = job.algorithm === "step" ||
             (job.algorithm === "auto" && !("imageSmoothingQuality" in ctx));
-        let algorithm = job.tiled ? "tiled" : "native";
+        let algorithm = job.tiled ? (job.tiledSteps ? "tiled-step" : "tiled") : "native";
         while (staged && source.width > width * 2 && source.height > height * 2) {
             const half = new OffscreenCanvas(Math.ceil(source.width / 2), Math.ceil(source.height / 2));
             half.getContext("2d").drawImage(source, 0, 0, half.width, half.height);

@@ -144,8 +144,9 @@ var comicRenderer = (function() {
             const target = document.createElement("canvas");
             target.width = size.rawWidth;
             target.height = size.rawHeight;
-            const tiles = await kthoomHalftone.drawTiled(img, target, scratch, job);
-            return {bitmap: target, tiles, algorithm: "tiled"};
+            const tiles = await kthoomHalftone.drawTiled(img, target, scratch, job,
+                (width, height) => Object.assign(document.createElement("canvas"), {width, height}));
+            return {bitmap: target, tiles, algorithm: job.tiledSteps ? "tiled-step" : "tiled"};
         }
         scratch.width = img.width;
         scratch.height = img.height;
