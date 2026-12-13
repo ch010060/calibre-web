@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Probe Calibre-Web comic reader performance through headless Chrome.
 
-This script intentionally uses only the Python standard library so it can run
-in this repository without adding browser automation dependencies.
+Live mode uses only the Python standard library. Run with --isolated --help
+for local measurements with a disposable reader and no real account.
 """
 
 from __future__ import annotations
@@ -284,11 +284,19 @@ def chrome_memory_tree(root_pid: int) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", required=True)
-    parser.add_argument("--book-id", required=True, help="Book id or comma-separated book ids.")
-    parser.add_argument("--username", required=True)
-    parser.add_argument("--password", required=True)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--isolated", action="store_true", help="Run a local test reader without a Calibre library.")
+    live = "--isolated" not in sys.argv[1:]
+    if not live:
+        if __package__:
+            from .reader_benchmark import add_options, benchmark
+        else:
+            from reader_benchmark import add_options, benchmark
+        add_options(parser)
+    parser.add_argument("--base-url", required=live)
+    parser.add_argument("--book-id", required=live, help="Book id or comma-separated book ids.")
+    parser.add_argument("--username", required=live)
+    parser.add_argument("--password", required=live)
     parser.add_argument("--chrome", default=DEFAULT_CHROME)
     parser.add_argument("--observe-seconds", type=float, default=45.0)
     parser.add_argument("--jump-pages", default="120,240")
@@ -302,7 +310,9 @@ def main() -> int:
         help="Allow jump tests to trigger the reader's read-status POST when landing on the last page.",
     )
     args = parser.parse_args()
-    book_ids = [item.strip() for item in str(args.book_id).split(",") if item.strip()]
+    if args.isolated and any((args.base_url, args.book_id, args.username, args.password)):
+        parser.error("Do not pass a live URL, book or credentials to --isolated")
+    book_ids = [] if args.isolated else [item.strip() for item in str(args.book_id).split(",") if item.strip()]
     if len(book_ids) > 1:
         results = []
         for book_id in book_ids:
@@ -352,7 +362,7 @@ def main() -> int:
         print(json.dumps({"book_results": results, "classification_summary": classifications}, ensure_ascii=False, indent=2))
         return 0
     try:
-        book_id = int(book_ids[0])
+        book_id = None if args.isolated else int(book_ids[0])
     except (IndexError, ValueError) as exc:
         raise SystemExit(f"--book-id must be an integer or comma-separated integers: {args.book_id}") from exc
 
@@ -407,6 +417,16 @@ def main() -> int:
                 )
             except ValueError as exc:
                 raise CdpError(f"Invalid --viewport {args.viewport!r}; expected WIDTHxHEIGHT") from exc
+
+        if args.isolated:
+            ws = request_json(f"http://127.0.0.1:{port}/json/version")["webSocketDebuggerUrl"]
+            browser = CdpClient(ws)
+            try:
+                result = benchmark(args, client, browser, lambda: chrome_memory_tree(chrome.pid))
+            finally:
+                browser.close()
+            print(json.dumps(result, indent=2, allow_nan=False))
+            return int(result["failures"] > 0)
 
         base = args.base_url.rstrip("/")
         reader_url = f"{base}/read/{book_id}/cbz"
