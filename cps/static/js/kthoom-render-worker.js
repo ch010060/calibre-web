@@ -1,0 +1,133 @@
+/* eslint-env worker, es6 */
+"use strict";
+
+const version = new URL(self.location.href).searchParams.get("filter");
+importScripts("kthoom-halftone.js" + (version && version.startsWith("?") ? version : ""));
+
+const jobs = new Map();
+
+/**
+ * Use two extra rows of tiles at each edge for mask neighbours and feathering.
+ * Read the next band before writing this one, so the halo always sees original
+ * pixels. Peak readback memory is bounded independently of the page height.
+ */
+async function filterSource(ctx, width, height, job) {
+    const band = 384;
+    const halo = 32;
+    let pending = null;
+    let count = 0;
+    let lastYield = performance.now();
+    for (let y = 0; y < height; y += band) {
+        const top = Math.max(0, y - halo);
+        const bottom = Math.min(height, y + band + halo);
+        const pixels = ctx.getImageData(0, top, width, bottom - top);
+        if (pending) {
+            ctx.putImageData(pending.data, 0, pending.top, 0, pending.start, width, band);
+        }
+        const tiles = self.kthoomHalftone.apply(pixels, y - top, y - top + band);
+        count += tiles;
+        pending = tiles ? {data: pixels, top, start: y - top} : null;
+        if (performance.now() - lastYield >= 12) {
+            // A scheduler.yield continuation can outrank pending cancel
+            // messages. A new timer task lets the worker receive them first.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (job.cancelled) {
+                return 0;
+            }
+            lastYield = performance.now();
+        }
+    }
+    if (pending) {
+        ctx.putImageData(pending.data, 0, pending.top, 0, pending.start, width, band);
+    }
+    return count;
+}
+
+/** Resample to device pixels once, optionally using half-size prefilters. */
+async function renderBitmap(job) {
+    const {id, bitmap, width, height, descreen} = job;
+    const start = performance.now();
+    let source = bitmap;
+    let tiles = 0;
+    try {
+        if (descreen) {
+            source = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const ctx = source.getContext("2d", {willReadFrequently: true});
+            ctx.drawImage(bitmap, 0, 0);
+            bitmap.close();
+            tiles = await filterSource(ctx, source.width, source.height, job);
+            if (job.cancelled) {
+                self.postMessage({id, cancelled: true});
+                return;
+            }
+        }
+
+        // One high-quality draw suppressed more screen ripple than staged
+        // halving on the reference scans. Keep staged reduction for engines
+        // without a quality hint. Both paths are independent of descreening.
+        const target = new OffscreenCanvas(width, height);
+        const ctx = target.getContext("2d");
+        const staged = job.algorithm === "step" ||
+            (job.algorithm === "auto" && !("imageSmoothingQuality" in ctx));
+        let algorithm = "native";
+        while (staged && source.width > width * 2 && source.height > height * 2) {
+            const half = new OffscreenCanvas(Math.ceil(source.width / 2), Math.ceil(source.height / 2));
+            half.getContext("2d").drawImage(source, 0, 0, half.width, half.height);
+            if (source !== bitmap) {
+                source.width = 0;
+            }
+            source = half;
+            algorithm = "step";
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(source, 0, 0, width, height);
+        const result = target.transferToImageBitmap();
+        const elapsedMs = performance.now() - start;
+        try {
+            self.postMessage({id, bitmap: result, tiles, algorithm, elapsedMs}, [result]);
+        } catch (error) {
+            result.close();
+            throw error;
+        }
+    } finally {
+        bitmap.close();
+        if (source !== bitmap) {
+            source.width = 0;
+        }
+    }
+}
+
+/** Serialize scratch allocations and remove obsolete jobs before execution. */
+async function prepareBitmap() {
+    for (const job of jobs.values()) {
+        job.running = true;
+        try {
+            await renderBitmap(job);
+        } catch (error) {
+            self.postMessage({id: job.id, error: error.message});
+        } finally {
+            jobs.delete(job.id);
+        }
+    }
+}
+
+self.onmessage = function(event) {
+    const data = event.data;
+    if ("cancel" in data) {
+        const job = jobs.get(data.cancel);
+        if (job) {
+            job.cancelled = true;
+            if (!job.running) {
+                jobs.delete(job.id);
+                job.bitmap.close();
+                self.postMessage({id: job.id, cancelled: true});
+            }
+        }
+        return;
+    }
+    jobs.set(data.id, data);
+    if (jobs.size === 1) {
+        prepareBitmap();
+    }
+};
