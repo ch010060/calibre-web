@@ -9,6 +9,20 @@ importScripts("kthoom-layout.js" + (layoutVersion && layoutVersion.startsWith("?
 
 const jobs = new Map();
 
+// Only one render runs at a time. A posted task lets the worker service
+// cancellations between crops without accumulating nested timer delays.
+const pauses = typeof MessageChannel === "function" ? new MessageChannel() : null;
+function yieldTask() {
+    return new Promise((resolve) => {
+        if (!pauses) {
+            setTimeout(resolve, 0);
+            return;
+        }
+        pauses.port1.onmessage = resolve;
+        pauses.port2.postMessage(null);
+    });
+}
+
 /**
  * Use two extra rows of tiles at each edge for mask neighbours and feathering.
  * Read the next band before writing this one, so the halo always sees original
@@ -32,9 +46,7 @@ async function filterSource(ctx, width, height, job) {
         count += tiles;
         pending = tiles ? {data: pixels, top, start: y - top} : null;
         if (performance.now() - lastYield >= 12) {
-            // A scheduler.yield continuation can outrank pending cancel
-            // messages. A new timer task lets the worker receive them first.
-            await new Promise((resolve) => setTimeout(resolve, 0));
+            await yieldTask();
             if (job.cancelled) {
                 return 0;
             }
@@ -59,7 +71,7 @@ async function renderBitmap(job) {
         if (job.tiled) {
             source = new OffscreenCanvas(width, height);
             tiles = await self.kthoomHalftone.drawTiled(bitmap, source, new OffscreenCanvas(1, 1), job,
-                (w, h) => new OffscreenCanvas(w, h));
+                (w, h) => new OffscreenCanvas(w, h), yieldTask);
         } else if (descreen) {
             source = new OffscreenCanvas(bitmap.width, bitmap.height);
             const ctx = source.getContext("2d", {willReadFrequently: true});

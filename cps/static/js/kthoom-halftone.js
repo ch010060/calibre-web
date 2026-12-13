@@ -13,7 +13,7 @@
      * strokes, unidirectional hatching, transparent pixels and coloured art.
      * The scratch arrays are shared by all tiles within this invocation.
      */
-    function isScreenTile(data, start, stride, darkRows, ink, packed) {
+    function isScreenTile(data, start, stride, darkRows, ink, packed, gray) {
         let horizontal = 0;
         let vertical = 0;
         let slash = 0;
@@ -41,15 +41,17 @@
             }
             let dark = 0;
             let sum = 0;
+            let chroma = 0;
             let i = start + (y * stride);
             let prev = data[i + 1];
             let upper = 0;
             for (let x = 0; x < TILE; x++, i += 4) {
                 const g = data[i + 1];
-                if (packed[i >> 2] !== OPAQUE + (g * GRAY) && (data[i + 3] !== 255 ||
-                    Math.max(data[i], g, data[i + 2]) - Math.min(data[i], g, data[i + 2]) > 8)) {
-                    return false;
-                }
+                // A single mismatch flags the whole row for the slower
+                // alpha and near-neutral checks. Keep original green samples
+                // during this pass so filtering never rereads modified pixels.
+                chroma |= packed[i >> 2] ^ (OPAQUE + (g * GRAY));
+                gray[i >> 2] = g;
                 dark |= Number(g < 48) << x;
                 sum += g;
                 if (x === 7) {
@@ -67,6 +69,12 @@
                     upper = above;
                 }
                 prev = g;
+            }
+            if (!packed.length || chroma) {
+                for (let j = i - 64; j < i; j += 4) {
+                    if (data[j + 3] !== 255 || Math.max(data[j], data[j + 1], data[j + 2]) -
+                        Math.min(data[j], data[j + 1], data[j + 2]) > 8) return false;
+                }
             }
             ink[((y >> 3) * 2) + 1] += sum;
             // Each bit represents one column. Look for eight consecutive
@@ -95,28 +103,42 @@
         const top = mask[k - stride];
         const bottom = mask[k + stride];
         const strength = mask[k];
+        const start = left ? 0 : 1;
+        const end = right ? TILE : TILE - 1;
+        const inner = left && right;
         for (let y = 0; y < TILE; y++) {
             const dy = Math.min(4, top ? 4 : y, bottom ? 4 : 15 - y);
             if (!dy) {
                 continue;
             }
-            for (let x = 0; x < TILE; x++) {
-                const weight = Math.min(dy, left ? 4 : x, right ? 4 : 15 - x);
-                if (!weight) {
-                    continue;
-                }
-                const i = offset + (y * width) + x;
-                const u = i - width;
-                const d = i + width;
-                const sides = gray[i - 1] + gray[i + 1] + gray[u] + gray[d];
-                const corners = gray[u - 1] + gray[u + 1] + gray[d - 1] + gray[d + 1];
-                const delta = (((corners + (2 * sides) - (12 * gray[i])) * strength * weight) + 8192) >> 14;
+            let i = offset + (y * width) + start;
+            // Slide three vertical [1, 2, 1] sums across the row. Round
+            // only once after the horizontal pass and the feather weight.
+            let a = gray[i - width - 1] + (2 * gray[i - 1]) + gray[i + width - 1];
+            let b = gray[i - width] + (2 * gray[i]) + gray[i + width];
+            for (let x = start; x < end; x++, i++) {
+                const weight = inner ? dy : Math.min(dy, left ? 4 : x, right ? 4 : 15 - x);
+                const c = gray[i - width + 1] + (2 * gray[i + 1]) + gray[i + width + 1];
+                const delta = (((a + (2 * b) + c - (16 * gray[i])) * strength * weight) + 8192) >> 14;
+                a = b;
+                b = c;
                 // Preserve the slight chroma of near-neutral compressed pixels.
                 data[i * 4] += delta;
                 data[(i * 4) + 1] += delta;
                 data[(i * 4) + 2] += delta;
             }
         }
+    }
+
+    // Exact comparison only. Never infer identical dots from sparse samples.
+    function sameAsLeft(pixels, offset, width) {
+        if (pixels[offset] !== pixels[offset - TILE]) return false;
+        for (let y = 0; y < TILE; y++, offset += width) {
+            for (let i = offset; i < offset + TILE; i++) {
+                if (pixels[i] !== pixels[i - TILE]) return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -134,6 +156,7 @@
         const stride = cols + 2;
         // Q8 blend ranges from 53% near native size to 91% at half size.
         const blend = Math.round(136 + (96 * Math.min(1, Math.max(0, (1 - scale) * 2))));
+        const gray = new Uint8Array(width * height);
         const candidates = new Uint8Array(stride * (rows + 2));
         const mask = new Uint8Array(candidates.length);
         const packed = data.byteOffset % 4 === 0 ?
@@ -144,7 +167,24 @@
             let k = ((y + 1) * stride) + 1;
             for (let x = 0; x < cols; x++, k++) {
                 const offset = ((y * width) + x) * TILE;
-                candidates[k] = isScreenTile(data, offset * 4, width * 4, darkRows, ink, packed);
+                if (candidates[k - 1] && packed.length && sameAsLeft(packed, offset, width)) {
+                    candidates[k] = candidates[k - 1];
+                    for (let row = offset; row < offset + (width * TILE); row += width) {
+                        gray.copyWithin(row, row - TILE, row);
+                    }
+                    continue;
+                }
+                candidates[k] = isScreenTile(data, offset * 4, width * 4, darkRows, ink, packed, gray);
+                if (!candidates[k]) {
+                    // A rejected tile may have stopped at its first pixel.
+                    // Only diagonally adjacent kernels can cross its corners:
+                    // the feather excludes all other samples on this edge.
+                    const tail = offset + (15 * width);
+                    gray[offset] = data[(offset * 4) + 1];
+                    gray[offset + 15] = data[((offset + 15) * 4) + 1];
+                    gray[tail] = data[(tail * 4) + 1];
+                    gray[tail + 15] = data[((tail + 15) * 4) + 1];
+                }
             }
         }
         // Use the final mask for feathering, including isolated rejections.
@@ -167,10 +207,7 @@
         if (!count) {
             return 0;
         }
-        const gray = new Uint8Array(width * height);
-        for (let i = 0; i < gray.length; i++) {
-            gray[i] = data[(4 * i) + 1];
-        }
+
         for (let y = firstRow / TILE; y < rows && y * TILE < endRow; y++) {
             let k = ((y + 1) * stride) + 1;
             for (let x = 0; x < cols; x++, k++) {
@@ -186,7 +223,7 @@
      * Sample each crop on the same global grid and clip on integer output
      * boundaries. Four extra tile rows cover detection, feather and sampling.
      */
-    async function drawTiled(bitmap, target, scratch, job, makeCanvas) {
+    async function drawTiled(bitmap, target, scratch, job, makeCanvas, yieldTask) {
         const sx = target.width / bitmap.width;
         const sy = target.height / bitmap.height;
         const out = target.getContext("2d");
@@ -237,7 +274,9 @@
                     if (source !== scratch) source.width = 0;
                     out.restore();
                     if (performance.now() - lastYield >= 12) {
-                        await new Promise((resolve) => setTimeout(resolve, 0));
+                        if (yieldTask) await yieldTask();
+                        else await new Promise((resolve) => setTimeout(resolve, 0));
+                        if (job.cancelled) throw new Error("Cancelled");
                         lastYield = performance.now();
                     }
                 }
