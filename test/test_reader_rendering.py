@@ -1,0 +1,191 @@
+"""Isolated browser regressions for Kthoom. No Calibre library or login required.
+
+Run with Flask, Pillow, Playwright and a local Chrome installation:
+python -m unittest discover -s test -p test_reader_rendering.py
+"""
+import io
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+
+from flask import Flask, render_template, request, send_file
+from PIL import Image
+from werkzeug.serving import make_server, WSGIRequestHandler
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+class QuietHandler(WSGIRequestHandler):
+    def log_request(self, *args, **kwargs):
+        pass
+
+
+def sample_book():
+    """Repeating monochrome screen, black stroke, white margin and a colour page."""
+    source = Image.frombytes("L", (800, 1200), bytes(
+        0 if x < 12 or (x < 600 and (x // 2 + y // 2) % 2) else 255
+        for y in range(1200) for x in range(800)
+    ))
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index in range(12):
+            img = source.copy() if index else Image.new("RGB", source.size, "#975140")
+            data = io.BytesIO()
+            img.save(data, "PNG", compress_level=0)
+            archive.writestr(f"{index:02}.png", data.getvalue())
+    return stream.getvalue()
+
+
+def fixture(book, bookmarks):
+    root = Path(__file__).resolve().parents[1] / "cps"
+    app = Flask(__name__, template_folder=str(root / "templates"), static_folder=str(root / "static"))
+    app.jinja_env.filters["shortentitle"] = str
+
+    @app.route("/")
+    def reader():
+        def url(endpoint, **values):
+            if endpoint == "static":
+                return "/static/" + values["filename"] + "?q=test"
+            if endpoint == "web.get_comic_book":
+                return "/comic/0"
+            return "/" + endpoint
+
+        return render_template(
+            "readcbr.html", title="Regression", comicfile="1", extension="cbz",
+            bookmark=None, g={"user": {"is_authenticated": False}}, url_for=url, _=str,
+            csrf_token=lambda: "",
+        ), {"Permissions-Policy": "fullscreen=()"}
+
+    @app.route("/web.serve_book")
+    def serve():
+        return send_file(io.BytesIO(book), mimetype="application/zip", conditional=True)
+
+    @app.route("/web.set_bookmark", methods=["POST"])
+    def bookmark():
+        bookmarks.append(int(request.form["bookmark"]))
+        return "", 204
+
+    @app.route("/web.toggle_read", methods=["POST"])
+    def read():
+        return "", 204
+
+    return app
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class ReaderRenderingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bookmarks = []
+        app = fixture(sample_book(), cls.bookmarks)
+        server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
+        cls.addClassCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(server.shutdown)
+        cls.url = f"http://127.0.0.1:{server.server_port}/"
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def open_reader(self, fallback=False):
+        self.bookmarks.clear()
+        self.errors = []
+        page = self.browser.new_page(viewport={"width": 960, "height": 600}, device_scale_factor=1.25)
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda error: self.errors.append(str(error)))
+        if fallback:
+            page.add_init_script("window.createImageBitmap = window.OffscreenCanvas = window.DecompressionStream = undefined")
+        page.add_init_script("""
+            if (!localStorage.kthoomSettings) localStorage.kthoomSettings = JSON.stringify({
+                direction: 1, prefetch: 0, autoFullscreen: 1
+            });
+        """)
+        page.goto(self.url)
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        return page
+
+    def test_filter_dimensions_persistence_and_preload(self):
+        page = self.open_reader()
+        self.assertEqual(page.evaluate("pageSlots[0].__kthoomRender.tiles"), 0)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        self.assertTrue(page.evaluate("pageSlots[1].__kthoomRender.worker"))
+        self.assertGreater(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
+        self.assertEqual(page.evaluate("pageSlots[1].height"), 750)
+        self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
+        page.evaluate("document.querySelector('#descreen').click()")
+        page.wait_for_function("pageSlots[1].__kthoomRender.descreen === false")
+        self.assertEqual(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        self.assertFalse(page.evaluate("settings.descreen"))
+        page.evaluate("""() => {
+            const el = document.getElementById('prefetch');
+            el.value = 1;
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+        }""")
+        page.wait_for_function("kthoomRenderStats.prefetchPrepared === 1")
+        self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
+        self.assertFalse(self.errors)
+
+    def test_near_native_resize_and_fullscreen_rejection(self):
+        page = self.open_reader()
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        page.set_viewport_size({"width": 960, "height": 1037})
+        page.wait_for_function("pageSlots[1].height === 1296")
+        self.assertGreater(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.wait_for_function("!document.body.classList.contains('pseudo-fullscreen')")
+        page.add_init_script("""
+            document.addEventListener("DOMContentLoaded", () => {
+                window.screenfull = {isEnabled: true, toggle: () => Promise.reject(new Error("denied"))};
+                localStorage.kthoomSettings = JSON.stringify({autoFullscreen: 0});
+            });
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.wait_for_function("document.body.classList.contains('pseudo-fullscreen') && pageSlots[0].height === 1296")
+        self.assertFalse(self.errors)
+
+    def test_spread_and_superseded_jumps(self):
+        page = self.open_reader()
+        page.evaluate("document.getElementById('twoPages').click()")
+        page.wait_for_function("kthoomRenderStats.displayed.length === 2")
+        frames = page.evaluate("""async () => {
+            const sample = () => Array.from(document.querySelectorAll('.mainImage:not(.hide)'))
+                .map(c => c.__kthoomRender && c.width > 1 ? c.__kthoomRender.pageIndex : -1);
+            const seen = [sample()];
+            for (const n of [7, 3, 11, 9]) document.querySelector('#thumbnails a[data-page="'+n+'"]').click();
+            for (let i = 0; i < 150 && kthoomRenderStats.committedPage !== 8; i++) {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                seen.push(sample());
+            }
+            return seen;
+        }""")
+        self.assertEqual(frames[-1], [8, 9])
+        self.assertTrue(all(pair in ([0, 1], [8, 9]) for pair in frames))
+        self.assertLess(page.evaluate("pageSlots[9].offsetLeft"), page.evaluate("pageSlots[8].offsetLeft"))
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(self.bookmarks, [0, 8])
+        self.assertFalse(self.errors)
+
+    def test_whole_file_and_object_url_fallback(self):
+        page = self.open_reader(fallback=True)
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        self.assertFalse(page.evaluate("pageSlots[1].__kthoomRender.worker"))
+        self.assertGreater(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
+        self.assertTrue(page.evaluate("kthoomRenderStats.objectUrlsCreated === kthoomRenderStats.objectUrlsRevoked"))
+        self.assertFalse(self.errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

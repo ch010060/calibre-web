@@ -15,8 +15,11 @@
   * Typed Arrays: http://www.khronos.org/registry/typedarray/specs/latest/#6
 
 */
-/* global screenfull, bitjs, Uint8Array, opera, loadArchiveFormats, archiveOpenFile */
-/* exported init, event */
+/* eslint-env es6 */
+/* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
+/* global createPageQueue, ZipStream, calibre, setBookmark */
+/* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
+            onPageCommitted, renderThumbnailFromImageFile, applyLightSharpen, applyAutoContrast, applyAutoLevels */
 
 
 if (window.opera) {
@@ -57,14 +60,12 @@ kthoom.Key = {
 };
 
 // global variables
-var unarchiver = null;
+var totalImages = 0;
 var currentImage = 0;
 var imageFiles = [];
-var imageFilenames = [];
-var totalImages = 0;
+var pageQueue = null;
+var pageSlots = [];
 var prevScrollPosition = 0;
-// Keep reference to archive entries for on-demand re-decompression
-var archiveEntries = null;
 var thumbnailReady = [];
 
 var settings = {
@@ -80,6 +81,8 @@ var settings = {
     autoClose: 0, // 0 = Disable auto close, 1 = Enable auto close
     autoFullscreen: 0, // 0 = Disabled, 1 = Enabled (attempt fullscreen on open)
     pageDisplay: 0, // 0 = Single Page, 1 = Long Strip, 2 = Two Pages
+    descreen: true,
+    resampling: "auto",
     prefetch: 5, // number of pages to prefetch ahead
     upscaleMode: 'best', // 'best' | 'ai' (legacy crisp/smooth/sharpened map to best)
     dipMode: 'disabled' // 'disabled' | 'autocontrast' | 'autolevels'
@@ -98,6 +101,9 @@ var kthoomRenderStats = {
     prefetchUsed: 0,
     prefetchStale: 0,
     prefetchEvicted: 0,
+    workerFallbacks: 0,
+    filterFallbacks: 0,
+    commits: 0,
     renderSamples: [],
     lastRender: null,
     safeCanvasLimits: null
@@ -149,67 +155,20 @@ function getSafeCanvasLimits() {
     return kthoomCanvasLimits;
 }
 
-function computeEffectiveDpr(targetW, targetH) {
-    var desiredDpr = Math.min(window.devicePixelRatio || 1, 2.0);
-    var limits = getSafeCanvasLimits();
-    var maxByEdge = Math.min(limits.edge / Math.max(1, targetW), limits.edge / Math.max(1, targetH));
-    var maxByPixels = Math.sqrt(limits.pixels / Math.max(1, targetW * targetH));
-    var effectiveDpr = Math.max(1, Math.min(desiredDpr, maxByEdge, maxByPixels));
-    if (!isFinite(effectiveDpr) || effectiveDpr <= 0) effectiveDpr = 1;
-    return {
-        desired: desiredDpr,
-        effective: effectiveDpr,
-        clamped: effectiveDpr + 0.0001 < desiredDpr,
-        limits: limits
-    };
-}
-
-function clampCanvasCssTarget(targetW, targetH) {
-    var limits = getSafeCanvasLimits();
-    var factor = Math.min(
-        limits.edge / Math.max(1, targetW),
-        limits.edge / Math.max(1, targetH),
-        Math.sqrt(limits.pixels / Math.max(1, targetW * targetH))
-    );
-    if (!isFinite(factor)) factor = 1;
-    if (factor >= 1) {
-        return {width: targetW, height: targetH, factor: 1, clamped: false};
-    }
-    return {
-        width: Math.max(1, Math.floor(targetW * factor)),
-        height: Math.max(1, Math.floor(targetH * factor)),
-        factor: factor,
-        clamped: true
-    };
-}
-
-function applyCanvasBackingSize(canvas, targetW, targetH, dprInfo, metadata, timing) {
-    var dpr = dprInfo.effective;
-    var backingW = Math.max(1, Math.floor(targetW * dpr));
-    var backingH = Math.max(1, Math.floor(targetH * dpr));
-    var allocStart = performance.now();
-    var reusedBacking = canvas.width === backingW && canvas.height === backingH;
-    if (!reusedBacking) {
-        canvas.width = backingW;
-        canvas.height = backingH;
-    }
-    if (canvas.style.width !== targetW + "px") canvas.style.width = targetW + "px";
-    if (canvas.style.height !== targetH + "px") canvas.style.height = targetH + "px";
-    if (timing) timing.allocationMs = performance.now() - allocStart;
-    canvas.__kthoomRender = $.extend({}, metadata || {}, {
-        targetW: targetW,
-        targetH: targetH,
-        backingW: backingW,
-        backingH: backingH,
-        desiredDpr: dprInfo.desired,
-        effectiveDpr: dpr,
-        effectiveDprClamped: dprInfo.clamped,
-        canvasLimitEdge: dprInfo.limits.edge,
-        canvasLimitPixels: dprInfo.limits.pixels,
-        reusedBacking: reusedBacking,
+function applyCanvasBackingSize(canvas, size, dpr, metadata, timing) {
+    var start = performance.now();
+    canvas.width = size.width;
+    canvas.height = size.height;
+    canvas.style.width = size.width / dpr + "px";
+    canvas.style.height = size.height / dpr + "px";
+    Object.assign(metadata, {
+        targetW: size.width / dpr, targetH: size.height / dpr,
+        backingW: size.width, backingH: size.height,
+        desiredDpr: dpr, effectiveDpr: dpr, cssTargetClamped: size.limited,
         renderedAt: Date.now()
     });
-    return canvas.__kthoomRender;
+    canvas.__kthoomRender = metadata;
+    timing.allocationMs = performance.now() - start;
 }
 
 function recordRenderSample(sample) {
@@ -218,44 +177,6 @@ function recordRenderSample(sample) {
     if (kthoomRenderStats.renderSamples.length > 300) {
         kthoomRenderStats.renderSamples.splice(0, kthoomRenderStats.renderSamples.length - 300);
     }
-}
-
-function markPrefetchPrepared(canvas, pageIndex) {
-    var ahead = parseInt(settings.prefetch, 10);
-    if (isNaN(ahead) || ahead < 0) ahead = 5;
-    if (!canvas || pageIndex < 0 || pageIndex === currentImage) return;
-    if (pageIndex < currentImage || pageIndex > currentImage + ahead) return;
-    canvas.__kthoomPrefetchPreparedFor = currentImage + ":" + pageIndex;
-    canvas.__kthoomPrefetchUsedFor = null;
-    kthoomRenderStats.prefetchPrepared++;
-}
-
-function markPrefetchUsed(canvas) {
-    if (!canvas || !canvas.__kthoomPrefetchPreparedFor) return;
-    if (canvas.__kthoomPrefetchUsedFor === canvas.__kthoomPrefetchPreparedFor) return;
-    canvas.__kthoomPrefetchUsedFor = canvas.__kthoomPrefetchPreparedFor;
-    kthoomRenderStats.prefetchUsed++;
-}
-
-function evictCanvasBacking(canvas) {
-    if (!canvas || canvas.__kthoomBackingEvicted) return;
-    if (canvas.offsetWidth > 0 && canvas.offsetHeight > 0) return;
-    if (!canvas.__kthoomRender && canvas.width <= 1 && canvas.height <= 1) return;
-    canvas.__kthoomBackingEvicted = true;
-    canvas.width = 1;
-    canvas.height = 1;
-    canvas.__kthoomRender = null;
-    kthoomRenderStats.prefetchEvicted++;
-}
-
-function evictHiddenCanvasBackings() {
-    var ahead = parseInt(settings.prefetch, 10);
-    if (isNaN(ahead) || ahead < 0) ahead = 5;
-    $(".mainImage").each(function(index) {
-        if (!$(this).hasClass("hide")) return;
-        if (index >= currentImage && index <= currentImage + ahead) return;
-        evictCanvasBacking(this);
-    });
 }
 
 function closeImageBitmap(bitmap) {
@@ -269,7 +190,11 @@ function closeImageBitmap(bitmap) {
 
 kthoom.saveSettings = function() {
     settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
-    localStorage.kthoomSettings = JSON.stringify(settings);
+    try {
+        localStorage.kthoomSettings = JSON.stringify(settings);
+    } catch (err) {
+        // Reading still works if storage is disabled.
+    }
 };
 
 kthoom.loadSettings = function() {
@@ -444,262 +369,69 @@ function initProgressClick() {
     });
 }
 
-function loadFromArrayBuffer(ab) {
-    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-    // Load only needed archive formats to avoid unnecessary asm.js/runtime warnings
-    var ext = (window.calibre && (window.calibre.archiveType||'').toLowerCase()) || '';
-    var map = { 'cbz': 'zip', 'cbr': 'rar', 'cbt': 'tar', 'zip':'zip','rar':'rar','tar':'tar' };
-    var needed = map[ext] ? [map[ext]] : ['rar','zip','tar'];
-    // Fallback via server endpoint for CBR if client-side RAR fails
-    function tryServerComicFallback() {
-        try {
-            if (!window.calibre || !window.calibre.bookId) return false;
-            var fmt = (window.calibre.archiveType||'').toLowerCase();
-            if (fmt !== 'cbr' && fmt !== 'rar') return false;
-
-            // Probe page 0 to learn total page count
-            var urlBase = '/ajax/getcomic/' + encodeURIComponent(window.calibre.bookId) + '/' + encodeURIComponent(fmt) + '/';
-            $.get(urlBase + '0')
-                .done(function(resp){
-                    try {
-                        var data = (typeof resp === 'string') ? JSON.parse(resp) : resp;
-                        if (!data || typeof data.last !== 'number') { console.warn('Server fallback: invalid response'); return; }
-
-                        totalImages = (data.last|0) + 1;
-                        imageFiles = new Array(totalImages);
-                        imageFilenames = new Array(totalImages);
-                        thumbnailReady = new Array(totalImages);
-
-                        // Pre-populate thumbnails placeholders
-                        var $thumbs = $("#thumbnails");
-                        $thumbs.empty();
-                        for (let i = 0; i < totalImages; i++) {
-                            $thumbs.append("<li><a data-page='"+(i+1)+"'><img src='' alt='thumb'/><span>"+(i+1)+"</span></a></li>");
-                        }
-                        // Pre-create canvases
-                        for (let i = 0; i < totalImages; i++) drawCanvas(i);
-
-                        // Loader queue
-                        let loading = false;
-                        const loadQueue = [];
-                        const inQueue = new Set();
-                        function processQueue() {
-                            if (loading) return;
-                            const index = loadQueue.shift();
-                            if (typeof index === 'undefined') return;
-                            inQueue.delete(index);
-                            loading = true;
-                            $.get(urlBase + String(index))
-                                .done(function(r){
-                                    try {
-                                        var d = (typeof r === 'string') ? JSON.parse(r) : r;
-                                        if (!d || !d.content) throw new Error('empty');
-                                        var imgFile = { filename: d.name, dataURI: d.content };
-                                        imageFiles[index] = imgFile;
-                                        imageFilenames[index] = d.name;
-                                        setImage(imgFile.dataURI, $(".mainImage")[index], function(){
-                                            try {
-                                                var mainCanvas = $(".mainImage")[index];
-                                                if (mainCanvas) {
-                                                    var tw = 160;
-                                                    var th = Math.max(1, Math.round(mainCanvas.height * (tw / Math.max(1, mainCanvas.width))));
-                                                    var tcanvas = document.createElement('canvas');
-                                                    tcanvas.width = tw; tcanvas.height = th;
-                                                    var tx = tcanvas.getContext('2d');
-                                                    try { tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high'; } catch(_) {}
-                                                    tx.drawImage(mainCanvas, 0, 0, tw, th);
-                                                    var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
-                                                    var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
-                                                    if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
-                                                    thumbnailReady[index] = true;
-                                                }
-                                            } catch(_) {}
-                                        });
-                                        if (index === 0 && currentImage === 0) updatePage();
-                                    } catch(e) { console.warn('Server fallback decode failed', e); setImage('error', $(".mainImage")[index]); }
-                                })
-                                .fail(function(){ setImage('error', $(".mainImage")[index]); })
-                                .always(function(){ loading = false; setTimeout(processQueue, 0); });
-                        }
-                        function enqueue(i, priority) {
-                            if (i < 0 || i >= totalImages) return;
-                            if (imageFiles[i]) return;
-                            if (inQueue.has(i)) return;
-                            if (priority) loadQueue.unshift(i); else loadQueue.push(i);
-                            inQueue.add(i);
-                            processQueue();
-                        }
-                        // Kickoff
-                        if (currentImage < 0) currentImage = 0;
-                        if (currentImage >= totalImages) currentImage = totalImages - 1;
-                        enqueue(currentImage, true);
-                        var prefetch = parseInt(settings.prefetch, 10); if (isNaN(prefetch) || prefetch < 0) prefetch = 5;
-                        for (let k = 1; k <= prefetch; k++) enqueue(currentImage + k, false);
-
-                        // Hook updatePage to prioritize current page
-                        const originalUpdatePage = updatePage;
-                        updatePage = function() { originalUpdatePage(); enqueue(currentImage, true); for (let k = 1; k <= prefetch; k++) enqueue(currentImage + k, false); };
-
-                        // UI hooks
-                        $("#thumbnails").off('click.__kthoomThumb').on('click.__kthoomThumb', 'a', function(ev){ ev.preventDefault(); var p = $(this).data('page'); if (typeof p === 'number') { currentImage = p - 1; updatePage(); } });
-
-                        // Done
-                        updateProgress(100);
-                        updatePage();
-                    } catch(err) {
-                        console.warn('Server fallback init failed', err);
-                    }
-                })
-                .fail(function(){ console.warn('Server fallback unavailable'); });
-            return true;
-        } catch(e) { console.warn('Server fallback error', e); }
-        return false;
+function openPages(entries) {
+    totalImages = entries.length;
+    if (!totalImages) {
+        document.getElementById("reader-retry").hidden = false;
+        return;
     }
+    currentImage = Math.max(0, Math.min(totalImages - 1, currentImage));
+    imageFiles = new Array(totalImages);
+    thumbnailReady = new Array(totalImages);
+    const thumbs = document.createDocumentFragment();
+    const pages = document.createDocumentFragment();
+    for (let i = 0; i < totalImages; i++) {
+        const li = document.createElement("li");
+        li.innerHTML = "<a data-page='" + (i + 1) + "'><img alt=''><span>" + (i + 1) + "</span></a>";
+        thumbs.appendChild(li);
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 1;
+        canvas.className = "mainImage hide";
+        canvas.dataset.page = i;
+        canvas.style.height = innerHeight + "px";
+        pages.appendChild(canvas);
+        pageSlots.push(canvas);
+    }
+    document.getElementById("thumbnails").appendChild(thumbs);
+    document.getElementById("mainContent").appendChild(pages);
+    pageQueue = createPageQueue(entries, pageSlots);
+    updatePage();
+}
+
+function tryServerComicFallback() {
+    const base = calibre.comicPageUrl;
+    function getPage(i, signal) {
+        return fetch(base + i, {signal}).then((response) => response.json());
+    }
+    getPage(0).then((first) => {
+        if (!Number.isInteger(first.last) || first.last < 0) throw new Error("Invalid page count");
+        const entries = Array.from({length: first.last + 1}, (_, index) => ({
+            server: true,
+            readData: function(cb, signal) {
+                const page = index === 0 && first ? Promise.resolve(first) : getPage(index, signal);
+                if (index === 0) first = null;
+                page.then((data) => cb({filename: data.name, dataURI: data.content}),
+                    (error) => cb(null, error));
+            }
+        }));
+        openPages(entries);
+    }).catch(() => openPages([]));
+}
+
+function loadFromArrayBuffer(ab) {
+    const ext = calibre.archiveType.toLowerCase();
+    const formats = {cbz: "zip", cbr: "rar", cbt: "tar"};
+    const needed = formats[ext] ? [formats[ext]] : ["rar", "zip", "tar"];
     loadArchiveFormats(needed, function() {
-        // Open the file as an archive
-        archiveOpenFile(ab, function (archive) {
+        archiveOpenFile(ab, function(archive) {
             if (!archive) {
-                // If RAR failed, try server-backed fallback
-                if (map[ext] === 'rar') {
-                    tryServerComicFallback();
-                }
+                if (ext === "cbr" || ext === "rar") tryServerComicFallback();
+                else openPages([]);
                 return;
             }
-
-            console.info('Uncompressing ' + archive.archive_type + ' ...');
-            const entries = archive.entries.sort((a,b) => collator.compare(a.name, b.name));
-            archiveEntries = entries;
-            totalImages = entries.length;
-
-            // Prepare arrays sized to total pages
-            imageFiles = new Array(totalImages);
-            imageFilenames = new Array(totalImages);
-            thumbnailReady = new Array(totalImages);
-
-            // Pre-populate the TOC thumbnails with placeholders for all pages
-            try {
-                var $thumbs = $("#thumbnails");
-                $thumbs.empty();
-                for (let i = 0; i < totalImages; i++) {
-                    $thumbs.append(
-                        "<li>"+
-                        "<a data-page='"+(i+1)+"'>"+
-                        "<img src='' alt='thumb'/>"+
-                        "<span>"+(i+1)+"</span>"+
-                        "</a>"+
-                        "</li>"
-                    );
-                }
-            } catch(popErr) { console.warn('Populate thumbnails failed', popErr); }
-
-            // Pre-create canvases for all pages so layout is immediate
-            for (let i = 0; i < totalImages; i++) {
-                drawCanvas(i);
-            }
-
-            // Sequential, lazy loader with prefetch window (adaptive)
-            let loading = false;
-            let loadedCount = 0;
-            const loadQueue = [];
-            const inQueue = new Set();
-            var adaptivePrefetch = null; // null means use setting
-            function getPrefetchAhead() {
-                var maxn = parseInt(settings.prefetch, 10);
-                if (isNaN(maxn) || maxn < 0) maxn = 5;
-                if (adaptivePrefetch == null) return maxn;
-                return Math.max(0, Math.min(maxn, adaptivePrefetch|0));
-            }
-
-            function processQueue() {
-                if (loading) return;
-                const index = loadQueue.shift();
-                if (typeof index === 'undefined') return;
-                inQueue.delete(index);
-                loading = true;
-
-                const e = entries[index];
-                // Ensure target canvas exists
-                if (!$(".mainImage")[index]) {
-                    drawCanvas(index);
-                }
-                e.readData(function(d) {
-                    try {
-                        const data = { filename: e.name, fileData: d };
-                        const imgFile = new kthoom.ImageFile(data);
-
-                        imageFiles[index] = imgFile;
-                        imageFilenames[index] = e.name;
-                        setImage(imgFile, $(".mainImage")[index], function() {
-                            // After rendering, generate a lightweight thumbnail and release full-size bytes
-                            try {
-                                var mainCanvas = $(".mainImage")[index];
-                                if (mainCanvas) {
-                                    var tw = 160; // thumbnail width
-                                    var th = Math.max(1, Math.round(mainCanvas.height * (tw / Math.max(1, mainCanvas.width))));
-                                    var tcanvas = document.createElement('canvas');
-                                    tcanvas.width = tw;
-                                    tcanvas.height = th;
-                                    var tx = tcanvas.getContext('2d');
-                                    try { tx.imageSmoothingEnabled = true; tx.imageSmoothingQuality = 'high'; } catch(_) {}
-                                    tx.drawImage(mainCanvas, 0, 0, tw, th);
-                                    var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
-                                    var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
-                                    if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
-                                    thumbnailReady[index] = true;
-                                }
-                            } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
-
-                            releaseImageFileData(imgFile);
-                        });
-
-                        // Thumbnails list is pre-populated; just update this page's image when ready
-
-                        loadedCount++;
-                        updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
-
-                        // Show first page as soon as it's ready
-                        if (index === 0 && currentImage === 0) {
-                            updatePage();
-                        }
-                    } catch (err) {
-                        console.error('Failed to decode image #' + (index + 1), err);
-                        setImage('error', $(".mainImage")[index]);
-                    } finally {
-                        loading = false;
-                        setTimeout(processQueue, 0);
-                    }
-                });
-            }
-
-            function enqueue(index, priority) {
-                if (index < 0 || index >= totalImages) return;
-                if (imageFiles[index]) return; // already loaded
-                if (inQueue.has(index)) return;
-                if (priority) {
-                    loadQueue.unshift(index);
-                } else {
-                    loadQueue.push(index);
-                }
-                inQueue.add(index);
-                processQueue();
-            }
-
-            // Start from bookmarked/current page and prefetch next pages
-            if (currentImage < 0) currentImage = 0;
-            if (currentImage >= totalImages) currentImage = totalImages - 1;
-            enqueue(currentImage, true);
-            for (let k = 1, m = getPrefetchAhead(); k <= m; k++) enqueue(currentImage + k, false);
-
-            // On page updates, prioritize current and next page
-            const originalUpdatePage = updatePage;
-            updatePage = function() {
-                originalUpdatePage();
-                enqueue(currentImage, true);
-                for (let k = 1, m = getPrefetchAhead(); k <= m; k++) enqueue(currentImage + k, false);
-            };
-
-            // Ensure UI reflects the bookmarked/current page and start loading it
-            updatePage();
+            const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+            openPages(archive.entries.filter((entry) => /\.(jpe?g|gif|png|webp|avif|svg)$/i.test(entry.name))
+                .sort((a, b) => collator.compare(a.name, b.name)));
         });
     });
 }
@@ -725,30 +457,24 @@ function scrollTocToActive() {
 }
 
 function updatePage() {
-    if(currentImage + 1 == totalImages){
-        // Mark as read at last page
-        setRead();
-    }
-
-    scrollTocToActive();
-    scrollCurrentImageIntoView();
-    updateProgress();
-    pageDisplayUpdate();
     setTheme();
-
-    if(settings.arrow){
-        $("#left").show();
-        $("#right").show();
-    }
-    else{
-        $("#left").hide();
-        $("#right").hide();
-    }
-
+    $("#left, #right").toggle(!!settings.arrow);
     kthoom.setSettings();
     kthoom.saveSettings();
+    pageDisplayUpdate();
+}
 
-    setBookmark();
+// Reading state belongs to the visible page, never to a cancelled request.
+var savedPage = -1;
+function onPageCommitted(fromScroll) {
+    if (!fromScroll) scrollCurrentImageIntoView();
+    updateProgress(100);
+    scrollTocToActive();
+    if (savedPage !== currentImage) {
+        savedPage = currentImage;
+        if (currentSpreadIncludesLastPage()) setRead();
+        setBookmark();
+    }
 }
 
 function setTheme() {
@@ -757,52 +483,15 @@ function setTheme() {
 }
 
 function pageDisplayUpdate() {
-    var $content = $("#mainContent");
-    $content.removeClass("two-pages long-strip");
-    $(".mainImage").addClass("hide");
-    function showPageCanvas(index) {
-        var canvas = $(".mainImage").eq(index).removeClass("hide")[0];
-        if (canvas && canvas.__kthoomBackingEvicted) {
-            reloadImageAt(index);
-        }
-        markPrefetchUsed(canvas);
-    }
-    if (settings.pageDisplay === 0) {
-        showPageCanvas(currentImage);
-    } else if (settings.pageDisplay === 1) {
-        $(".mainImage").removeClass("hide").each(function() { markPrefetchUsed(this); });
-        $content.addClass("long-strip");
-        scrollCurrentImageIntoView();
-    } else if (settings.pageDisplay === 2) {
-        $content.addClass("two-pages");
-        var pages = getSpreadIndices(currentImage);
-        pages.forEach(function(p){ if (p >=0 && p < totalImages) showPageCanvas(p); });
-        // apply gutter
-        var gutter = parseInt(settings.twoPagesGutter, 10) || 0;
-        try { $content.css('gap', gutter + 'px'); } catch(_){ }
-    }
-    evictHiddenCanvasBackings();
+    if (pageQueue) pageQueue.request();
 }
 
 function getSpreadIndices(idx) {
     if (settings.pageDisplay !== 2) return [idx];
-    // Alignment based on reading direction: 0=L2R (Western) => start right; 1=R2L (Manga) => start left
-    var start = (settings.direction === 0) ? 'right' : 'left';
-    if (start === 'right' && idx === 0) return [0];
-    var base;
-    if (start === 'left') {
-        base = idx - (idx % 2);
-    } else {
-        base = idx - 1;
-        if (base < 0) base = 0;
-    }
-    var pair = [base];
-    if (base + 1 < totalImages) pair.push(base + 1);
-    return pair;
-}
-
-function isSingleSpreadAt(idx) {
-    return getSpreadIndices(idx).length === 1;
+    const cover = settings.direction === 0 ? 1 : 0;
+    if (idx < cover) return [idx];
+    const base = idx - ((idx - cover) % 2);
+    return base + 1 < totalImages ? [base, base + 1] : [base];
 }
 
 function currentSpreadIncludesLastPage() {
@@ -812,7 +501,7 @@ function currentSpreadIncludesLastPage() {
 }
 
 function closeReaderWindow() {
-    try { if (typeof setBookmark === 'function') setBookmark(); } catch(_) {}
+    // The last committed page already owns the bookmark.
     try { window.close(); } catch(_) {}
     try {
         if (window.history && window.history.length > 1) {
@@ -860,282 +549,9 @@ function updateProgress(loadPercentage, statusText) {
         }
     }
     // Set page progress bar
-    $("#progress .bar-read").css({ width: totalImages === 0 ? 0 : Math.round((currentImage + 1) / totalImages * 100) + "%"});
-}
-
-function setImage(url, _canvas, onRendered) {
-    // Prefer provided canvas; otherwise try current page; finally last canvas
-    var canvas = _canvas || $(".mainImage")[currentImage] || $(".mainImage").slice(-1)[0];
-    var x = canvas.getContext('2d', { willReadFrequently: true }) || canvas.getContext('2d');
-
-    $("#mainText").hide();
-    if (url === "error") {
-        x.fillStyle = "black";
-        x.textAlign = "center";
-        x.font = "24px sans-serif";
-        x.strokeStyle = (settings.theme === "dark") ? "white" : "black";
-        x.fillText("Unable to decompress image #" + (currentImage + 1), innerWidth / 2, 100);
-
-        $(".mainImage").slice(-1).addClass("error");
-    } else {
-        if ($("body").css("scrollHeight") / innerHeight > 1) {
-            $("body").css("overflowY", "scroll");
-        }
-
-        var imageFile = (url && typeof url === "object") ? url : null;
-        var sourceUrl = imageFile ? imageFile.dataURI : url;
-        var decodeStartedAt = performance.now();
-        canvas.__kthoomRenderGeneration = (canvas.__kthoomRenderGeneration || 0) + 1;
-        var renderGeneration = canvas.__kthoomRenderGeneration;
-
-        function renderLoadError() {
-            var dprErr = Math.min(window.devicePixelRatio || 1, 2.0);
-            canvas.width = Math.max(1, Math.floor((innerWidth - 100) * dprErr));
-            canvas.height = Math.max(1, Math.floor(300 * dprErr));
-            if (typeof x.setTransform === 'function') {
-                x.setTransform(dprErr, 0, 0, dprErr, 0, 0);
-            } else {
-                x.scale(dprErr, dprErr);
-            }
-            x.fillStyle = "black";
-            x.font = "50px sans-serif";
-            x.strokeStyle = "black";
-            var failedImage = imageFiles[currentImage] || imageFile || {};
-            x.fillText("Page #" + (currentImage + 1) + " (" +
-                (failedImage.filename || "unknown") + ")", innerWidth / 2, 100);
-            x.fillStyle = "black";
-            x.fillText("Is corrupt or not an image", innerWidth / 2, 200);
-
-            var xhr = new XMLHttpRequest();
-            if (sourceUrl && /(html|htm)$/.test(failedImage.filename || "")) {
-                xhr.open("GET", sourceUrl, true);
-                xhr.onload = function() {
-                    $("#mainText").css("display", "");
-                    $("#mainText").innerHTML("<iframe style=\"width:100%;height:700px;border:0\" src=\"data:text/html," + escape(xhr.responseText) + "\"></iframe>");
-                };
-                xhr.send(null);
-            } else if (sourceUrl && !/(jpg|jpeg|png|gif|webp|avif)$/.test(failedImage.filename || "") && failedImage.data && failedImage.data.uncompressedSize < 10 * 1024) {
-                xhr.open("GET", sourceUrl, true);
-                xhr.onload = function() {
-                    $("#mainText").css("display", "");
-                    $("#mainText").innerText(xhr.responseText);
-                };
-                xhr.send(null);
-            }
-        }
-
-        function renderDecodedImage(img, cleanupImage) {
-            if (canvas.__kthoomRenderGeneration !== renderGeneration) {
-                kthoomRenderStats.prefetchStale++;
-                if (typeof cleanupImage === 'function') {
-                    try { cleanupImage(); } catch(cleanupErr) { console.warn('image cleanup failed', cleanupErr); }
-                }
-                return;
-            }
-            var renderStartedAt = performance.now();
-            var timing = {
-                decodeMs: Math.max(0, renderStartedAt - decodeStartedAt),
-                allocationMs: 0,
-                drawMs: 0,
-                postProcessMs: 0,
-                cleanupMs: 0,
-                layoutMs: 0
-            };
-            var imgW = img.width,
-                imgH = img.height;
-
-            // Normalize rotation
-            settings.rotateTimes = (4 + settings.rotateTimes) % 4;
-
-            // Natural rotated dimensions
-            var natW = (settings.rotateTimes % 2 === 1) ? imgH : imgW;
-            var natH = (settings.rotateTimes % 2 === 1) ? imgW : imgH;
-
-            // Container and constraints
-            var $content = $("#mainContent");
-            var containerW = $content.width() || innerWidth;
-            if ($content.hasClass('two-pages')) {
-                var visible = $content.find('.mainImage:not(.hide)').length;
-                if (visible >= 2) {
-                    containerW = Math.max(1, Math.floor(containerW / 2));
-                }
-                try { $content.css('gap', '0px'); } catch(_g) {}
-            }
-            var containerH = innerHeight - 50;
-
-            // Compute target scale based on fit mode
-            var scale = 1;
-            switch (settings.fitMode) {
-                case kthoom.Key.W: // fit width
-                    scale = containerW / natW; break;
-                case kthoom.Key.H: // fit height
-                    scale = containerH / natH; break;
-                case kthoom.Key.B: // best (fit both)
-                    scale = Math.min(containerW / natW, containerH / natH); break;
-                case kthoom.Key.N: // native: avoid upscaling, but clamp to container to prevent huge canvases
-                default:
-                    scale = Math.min(1, Math.min(containerW / natW, containerH / natH));
-                    break;
-            }
-            if (!isFinite(scale) || scale <= 0) scale = 1;
-
-            // Target display size
-            var targetW = Math.max(1, Math.floor(natW * scale));
-            var targetH = Math.max(1, Math.floor(natH * scale));
-            var cssClamp = clampCanvasCssTarget(targetW, targetH);
-            targetW = cssClamp.width;
-            targetH = cssClamp.height;
-
-            var dprInfo = computeEffectiveDpr(targetW, targetH);
-            var pageIndex = $(".mainImage").index(canvas);
-            var renderMetadata = applyCanvasBackingSize(canvas, targetW, targetH, dprInfo, {
-                naturalW: imgW,
-                naturalH: imgH,
-                rotatedNaturalW: natW,
-                rotatedNaturalH: natH,
-                fitMode: settings.fitMode,
-                pageDisplay: settings.pageDisplay,
-                rotateTimes: settings.rotateTimes,
-                hflip: !!settings.hflip,
-                vflip: !!settings.vflip,
-                pageIndex: pageIndex,
-                cssClampFactor: cssClamp.factor,
-                cssTargetClamped: cssClamp.clamped
-            }, timing);
-            canvas.__kthoomBackingEvicted = false;
-
-            x.save();
-            // Map drawing units to CSS pixels
-            if (typeof x.setTransform === 'function') {
-                x.setTransform(dprInfo.effective, 0, 0, dprInfo.effective, 0, 0);
-            } else {
-                x.scale(dprInfo.effective, dprInfo.effective);
-            }
-            // Let the "best" path use browser high-quality resampling, then add light sharpen only for upscales.
-
-            // Center at display size, rotate, flip, then scale image to display size
-            x.translate(targetW / 2, targetH / 2);
-            x.rotate(Math.PI / 2 * settings.rotateTimes);
-            if (settings.vflip) x.scale(1, -1);
-            if (settings.hflip) x.scale(-1, 1);
-
-            // Uniform scale to map natural rotated size to target size
-            var dispScale = Math.min(targetW / natW, targetH / natH);
-            if (!isFinite(dispScale) || dispScale <= 0) dispScale = 1;
-            var isUpscale = dispScale > 1.0001;
-            var mode = normalizeUpscaleMode(settings.upscaleMode);
-            settings.upscaleMode = mode;
-            x.imageSmoothingEnabled = true;
-            try { x.imageSmoothingQuality = 'high'; } catch(_) {}
-            try { canvas.style.imageRendering = 'auto'; } catch(_) {}
-            x.scale(dispScale, dispScale);
-
-            // Draw centered
-            var drawStart = performance.now();
-            x.drawImage(img, -imgW / 2, -imgH / 2, imgW, imgH);
-            timing.drawMs = performance.now() - drawStart;
-
-            x.restore();
-
-            var cleanupStart = performance.now();
-            if (typeof cleanupImage === 'function') {
-                try { cleanupImage(); } catch(cleanupErr) { console.warn('image cleanup failed', cleanupErr); }
-            }
-            timing.cleanupMs = performance.now() - cleanupStart;
-
-            // Optional DIP for pale scans
-            var postStart = performance.now();
-            if (settings.dipMode === 'autocontrast') {
-                try { applyAutoContrast(canvas); } catch(e) { console.warn('contrast failed', e); }
-            } else if (settings.dipMode === 'autolevels') {
-                try { applyAutoLevels(canvas); } catch(e) { console.warn('autolevels failed', e); }
-            }
-            if (isUpscale && mode === 'best') {
-                try { applyLightSharpen(canvas); } catch(e) { console.warn('sharpen failed', e); }
-            }
-            timing.postProcessMs = performance.now() - postStart;
-
-            var layoutStart = performance.now();
-            canvas.style.display = "";
-            $("body").css("overflowY", "");
-            timing.layoutMs = performance.now() - layoutStart;
-            timing.totalMs = performance.now() - renderStartedAt;
-            renderMetadata.dispScale = dispScale;
-            renderMetadata.upscaleMode = mode;
-            renderMetadata.isUpscale = isUpscale;
-            renderMetadata.timing = timing;
-            recordRenderSample(renderMetadata);
-            markPrefetchPrepared(canvas, pageIndex);
-            if (typeof onRendered === 'function') {
-                try { onRendered(); } catch(e) { console.error(e); }
-            }
-
-            // AI Upscale: request server SR image sized to current target and swap in when ready
-            try {
-                if (mode === 'ai' && dispScale > 1.0001 && window.calibre && window.calibre.bookId) {
-                    var pageIdx = pageIndex;
-                    if (pageIdx >= 0) {
-                        var bookId = window.calibre.bookId;
-                        var srUrl = '/api/sr/' + encodeURIComponent(bookId) + '?page=' + pageIdx + '&tw=' + targetW + '&th=' + targetH;
-                        if (!canvas._srApplied || canvas._srApplied !== srUrl) {
-                            canvas._srApplied = srUrl;
-                            setTimeout(function(){
-                                try {
-                                    if (canvas._srApplied === srUrl && canvas.__kthoomRenderGeneration === renderGeneration) {
-                                        setImage(srUrl, canvas);
-                                    } else {
-                                        kthoomRenderStats.prefetchStale++;
-                                    }
-                                } catch(_){}
-                            }, 0);
-                        }
-                    }
-                } else {
-                    canvas._srApplied = null;
-                }
-            } catch(_e) {}
-        }
-
-        function loadViaObjectURL() {
-            try {
-                sourceUrl = imageFile ? ensureImageFileURL(imageFile) : sourceUrl;
-            } catch (e) {
-                console.warn('Object URL fallback failed', e);
-                renderLoadError();
-                return;
-            }
-            if (!sourceUrl) {
-                renderLoadError();
-                return;
-            }
-            var img = new Image();
-            img.onerror = renderLoadError;
-            img.onload = function() {
-                renderDecodedImage(img);
-            };
-            img.src = sourceUrl;
-        }
-
-        if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
-            decodeStartedAt = performance.now();
-            createImageBitmap(imageFile.blob).then(function(bitmap) {
-                kthoomRenderStats.imageBitmapsOpened++;
-                try {
-                    renderDecodedImage(bitmap, function() {
-                        closeImageBitmap(bitmap);
-                    });
-                } catch (renderErr) {
-                    closeImageBitmap(bitmap);
-                    throw renderErr;
-                }
-            }).catch(function(err) {
-                console.warn('ImageBitmap decode failed, falling back to object URL', err);
-                loadViaObjectURL();
-            });
-        } else {
-            loadViaObjectURL();
-        }
-    }
+    const progress = totalImages ? Math.round((currentImage + 1) / totalImages * 100) : 0;
+    $("#progress").attr("aria-valuenow", progress);
+    $("#progress .bar-read").css({width: progress + "%"});
 }
 
 function setThumbnailFromDecodedImage(pageIndex, img, cleanupImage) {
@@ -1219,7 +635,7 @@ function applyLightSharpen(canvas) {
     var idx = 0;
     for (var y = 0; y < h; y++) {
         for (var x = 0; x < w; x++, idx += 4) {
-            var r=0,g=0,b=0,a=0;
+            var r=0,g=0,b=0;
             var i = 0;
             for (var ky=-1; ky<=1; ky++) {
                 var yy = Math.min(h-1, Math.max(0, y+ky));
@@ -1288,7 +704,7 @@ function applyAutoLevels(canvas) {
     var d = img.data;
     var minR=255, minG=255, minB=255, maxR=0, maxG=0, maxB=0;
     for (var i=0;i<d.length;i+=4){
-        var r=d[i], g=d[i+1], b=d[i+2];
+        const r=d[i], g=d[i+1], b=d[i+2];
         if (r<minR) minR=r; if (r>maxR) maxR=r;
         if (g<minG) minG=g; if (g>maxG) maxG=g;
         if (b<minB) minB=b; if (b>maxB) maxB=b;
@@ -1302,28 +718,6 @@ function applyAutoLevels(canvas) {
         var b=(d[j+2]-minB)*sb; d[j+2]= b<0?0:b>255?255:b|0;
     }
     ctx.putImageData(img,0,0);
-}
-
-function reloadImageAt(index) {
-    if (!imageFiles[index]) return;
-    if (imageFiles[index].dataURI || imageFiles[index].blob) {
-        setImage(imageFiles[index], $(".mainImage")[index]);
-    } else if (archiveEntries && archiveEntries[index]) {
-        archiveEntries[index].readData(function(d){
-            try {
-                var tmp = new kthoom.ImageFile({ filename: imageFilenames[index], fileData: d });
-                imageFiles[index] = tmp;
-                setImage(tmp, $(".mainImage")[index], function(){ releaseImageFileData(tmp); });
-            } catch(e) { console.error('Failed to reload image', e); }
-        });
-    }
-}
-
-// reloadImages is a slow process when multiple images are involved. Only used when sizing/render settings changed.
-function reloadImages() {
-    for (var i = 0; i < imageFiles.length; i++) {
-        reloadImageAt(i);
-    }
 }
 
 function showLeftPage() {
@@ -1343,96 +737,28 @@ function showRightPage() {
 }
 
 function showPrevPage() {
-    if (settings.pageDisplay === 2) {
-        // two-pages: jump by spread size (1 if single, else 2)
-        var step = isSingleSpreadAt(currentImage) ? 1 : 2;
-        // alignment special case: if at index 0 and start is 'right', can't go back
-        if (!(settings.twoPagesStart === 'right' && currentImage === 0)) {
-            currentImage = Math.max(0, currentImage - step);
-        }
-    } else {
-        currentImage--;
-    }
-    if (currentImage < 0) {
-        // Freeze on the current page.
-        currentImage++;
-    } else {
-        updatePage();
-    }
+    if (!pageQueue) return;
+    const first = getSpreadIndices(currentImage)[0];
+    if (first === 0) return;
+    currentImage = getSpreadIndices(first - 1)[0];
+    updatePage();
 }
 
 function showNextPage() {
+    if (!pageQueue) return;
     if (currentSpreadIncludesLastPage()) {
-        if (settings.autoClose) {
-            closeReaderWindow();
-        }
+        if (settings.autoClose && savedPage === currentImage) closeReaderWindow();
         return;
     }
-    if (settings.pageDisplay === 2) {
-        var step = isSingleSpreadAt(currentImage) ? 1 : 2;
-        currentImage = Math.min(totalImages - 1, currentImage + step);
-    } else {
-        currentImage++;
-    }
-    if (currentImage >= totalImages) {
-        // Freeze on the current page.
-        currentImage--;
-        // Close window at the end of the book
-        if(settings.autoClose){
-            closeReaderWindow();
-        }
-    } else {
-        updatePage();
-    }
+    currentImage = getSpreadIndices(currentImage).slice(-1)[0] + 1;
+    updatePage();
 }
 
 function scrollCurrentImageIntoView() {
-    if(settings.pageDisplay == 0) {
-        // This will scroll all the way up when Single Page is selected
-		$("#mainContent").scrollTop(0);
-    } else {
-        // This will scroll to the image when Long Strip is selected
-        $("#mainContent").stop().animate({
-            scrollTop: $(".mainImage").eq(currentImage).offset().top + $("#mainContent").scrollTop() - $("#mainContent").offset().top
-        }, 200);
-    }
-}
-
-function updateScale() {
-    var canvasArray = $("#mainContent > canvas");
-    var maxheight = innerHeight - 50;
-
-    canvasArray.css("width", "");
-    canvasArray.css("height", "");
-    canvasArray.css("maxWidth", "");
-    canvasArray.css("maxHeight", "");
-
-    if(settings.pageDisplay === 0) {
-        canvasArray.addClass("hide");
-        pageDisplayUpdate();
-    }
-
-    switch (settings.fitMode) {
-        case kthoom.Key.B:
-            canvasArray.css("maxWidth", "100%");
-            canvasArray.css("maxHeight", maxheight + "px");
-            break;
-        case kthoom.Key.H:
-            canvasArray.css("maxHeight", maxheight + "px");
-            break;
-        case kthoom.Key.W:
-            canvasArray.css("width", "100%");
-            break;
-        default:
-            break;
-    }
-
-    $("#mainContent > canvas.error").css("width", innerWidth - 100);
-    $("#mainContent > canvas.error").css("height", 200);
-
-    $("#mainContent").css({maxHeight: maxheight + 5});
-    kthoom.setSettings();
-    kthoom.saveSettings();
+    const content = getElem("mainContent");
+    content.scrollTop = settings.pageDisplay === 1 ?
+        pageSlots[currentImage].getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop : 0;
+    prevScrollPosition = content.scrollTop;
 }
 
 function keyHandler(evt) {
@@ -1449,18 +775,12 @@ function keyHandler(evt) {
         case kthoom.Key.S:
             if (hasModifier) break;
             settings.pageDisplay = 0;
-            pageDisplayUpdate();
-            reloadImages();
-            kthoom.setSettings();
-            kthoom.saveSettings();
+            updatePage();
             break;
         case kthoom.Key.O:
             if (hasModifier) break;
             settings.pageDisplay = 1;
-            pageDisplayUpdate();
-            reloadImages();
-            kthoom.setSettings();
-            kthoom.saveSettings();
+            updatePage();
             break;
         case kthoom.Key.L:
             if (hasModifier) break;
@@ -1469,7 +789,6 @@ function keyHandler(evt) {
                 settings.rotateTimes = 3;
             }
             updatePage();
-			reloadImages();
             break;
         case kthoom.Key.R:
             if (hasModifier) break;
@@ -1478,7 +797,6 @@ function keyHandler(evt) {
                 settings.rotateTimes = 0;
             }
             updatePage();
-			reloadImages();
             break;
         case kthoom.Key.F:
             if (hasModifier) break;
@@ -1494,31 +812,26 @@ function keyHandler(evt) {
                 settings.hflip = true;
             }
             updatePage();
-			reloadImages();
             break;
         case kthoom.Key.W:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.W;
-            updateScale();
-            reloadImages();
+            updatePage();
             break;
         case kthoom.Key.H:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.H;
-            updateScale();
-            reloadImages();
+            updatePage();
             break;
         case kthoom.Key.B:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.B;
-            updateScale();
-            reloadImages();
+            updatePage();
             break;
         case kthoom.Key.N:
             if (hasModifier) break;
             settings.fitMode = kthoom.Key.N;
-            updateScale();
-            reloadImages();
+            updatePage();
             break;
         case kthoom.Key.SPACE:
             if (evt.shiftKey) {
@@ -1535,50 +848,6 @@ function keyHandler(evt) {
             //console.log('KeyCode', evt.keyCode);
             break;
     }
-}
-
-function drawCanvas(index) {
-    var maxheight = innerHeight - 50;
-    var canvasElement = $("<canvas></canvas>");
-    var x = canvasElement[0].getContext('2d', { willReadFrequently: true }) || canvasElement[0].getContext('2d');
-    canvasElement.addClass("mainImage");
-
-    switch (settings.fitMode) {
-        case kthoom.Key.B:
-            canvasElement.css("maxWidth", "100%");
-            canvasElement.css("maxHeight", maxheight + "px");
-            break;
-        case kthoom.Key.H:
-            canvasElement.css("maxHeight", maxheight + "px");
-            break;
-        case kthoom.Key.W:
-            canvasElement.css("width", "100%");
-            break;
-        default:
-            break;
-    }
-
-    if(settings.pageDisplay === 0) {
-        canvasElement.addClass("hide");
-    }
-
-    // Placeholder text. setImage will override this
-    var dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-    canvasElement.width = Math.max(1, Math.floor((innerWidth - 100) * dpr));
-    canvasElement.height = Math.max(1, Math.floor(200 * dpr));
-    if (typeof x.setTransform === 'function') {
-        x.setTransform(dpr, 0, 0, dpr, 0, 0);
-    } else {
-        x.scale(dpr, dpr);
-    }
-    x.fillStyle = "black";
-    x.textAlign = "center";
-    x.font = "24px sans-serif";
-    x.strokeStyle = (settings.theme === "dark") ? "white" : "black";
-    var pageNum = (typeof index === 'number') ? (index + 1) : (currentImage + 1);
-    x.fillText("Loading Page #" + pageNum, innerWidth / 2, 100);
-
-    $("#mainContent").append(canvasElement);
 }
 
 function setRead() {
@@ -1655,356 +924,21 @@ async function init(filename) {
         }
         lastFlipAt = now;
     }
-    // Try streaming open first. Stored AVIF entries do not require browser-side inflate.
-    try {
-        if (typeof ZipStream !== 'undefined') {
-            // Wire network progress into load bar before decoding starts
-            let netFetched = 0;
-            var adaptivePrefetch = null;
-            ZipStream.onProgress(function(delta, total) {
-                try {
-                    netFetched += (typeof delta === 'number' ? delta : 0);
-                    if (total > 0) {
-                        const pct = Math.min(99, Math.round((netFetched / total) * 100));
-                        updateProgress(pct, 'Streaming…');
-                        // crude bandwidth-based adaptive prefetch: bytes/sec over last tick
-                        // here we just use average so far
-                        var secs = (performance.now() - startTimeMs) / 1000;
-                        if (secs > 0.5) {
-                            var bps = netFetched / secs;
-                            // map bandwidth to prefetch window (capped by user setting later)
-                            // <1 Mbps -> 1, <5 Mbps -> 2, <20 Mbps -> 3, else 5
-                            var mbps = bps / (1024*1024);
-                            if (mbps < 1) adaptivePrefetch = 1;
-                            else if (mbps < 5) adaptivePrefetch = 2;
-                            else if (mbps < 20) adaptivePrefetch = 3;
-                            else adaptivePrefetch = 5;
-                        }
-                    }
-                } catch(_) {}
-            });
-            const startTimeMs = performance.now();
-            const streamed = await ZipStream.open(filename);
-            if (streamed && streamed.requiresDecompressionStream && typeof DecompressionStream === 'undefined') {
-                console.warn('Streaming archive has compressed entries but DecompressionStream is unavailable; falling back.');
-            } else if (streamed && streamed.entries && streamed.entries.length) {
-                // Initialize settings and UI first
-                kthoom.loadSettings();
-                setTheme();
-                updateScale();
-                initProgressClick();
-                document.body.className += /AppleWebKit/.test(navigator.userAgent) ? " webkit" : "";
-
-                // Start with streaming entries (reuse existing pipeline)
-                const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-                const entries = streamed.entries.sort((a,b) => collator.compare(a.name, b.name));
-                archiveEntries = entries;
-                totalImages = entries.length;
-
-                // Prepare arrays
-                imageFiles = new Array(totalImages);
-                imageFilenames = new Array(totalImages);
-                thumbnailReady = new Array(totalImages);
-                // Pre-populate thumbnails list for all pages so TOC always shows full range
-                try {
-                    var $thumbs = $("#thumbnails");
-                    $thumbs.empty();
-                    for (let i = 0; i < totalImages; i++) {
-                        $thumbs.append(
-                            "<li>"+
-                            "<a data-page='"+(i+1)+"'>"+
-                            "<img src='' alt='thumb'/>"+
-                            "<span>"+(i+1)+"</span>"+
-                            "</a>"+
-                            "</li>"
-                        );
-                    }
-                } catch(popErr) { console.warn('Populate thumbnails failed', popErr); }
-                for (let i = 0; i < totalImages; i++) drawCanvas(i);
-
-                let allThumbnailsReady = false;
-
-                // Use same queueing logic as full-download path
-                (function setupQueue() {
-                    let loading = false;
-                    let loadedCount = 0;
-                    const loadQueue = [];
-                    const inQueue = new Set();
-                    function getPrefetchAhead() {
-                        var n = parseInt(settings.prefetch, 10);
-                        if (isNaN(n) || n < 0) return 5;
-                        if (adaptivePrefetch != null) return Math.max(0, Math.min(n, adaptivePrefetch|0));
-                        return n;
-                    }
-                    function processQueue() {
-                        if (loading) return;
-                        const index = loadQueue.shift();
-                        if (typeof index === 'undefined') return;
-                        inQueue.delete(index);
-                        loading = true;
-                        const e = entries[index];
-                        if (!$(".mainImage")[index]) drawCanvas(index);
-                        e.readData(function(d) {
-                            try {
-                                const data = { filename: e.name, fileData: d };
-                                const imgFile = new kthoom.ImageFile(data);
-                                imageFiles[index] = imgFile;
-                                imageFilenames[index] = e.name;
-                                setImage(imgFile, $(".mainImage")[index], function() {
-                                    try {
-                                        var mainCanvas = $(".mainImage")[index];
-                                        if (mainCanvas) {
-                                            var tw = 160;
-                                            var th = Math.max(1, Math.round(mainCanvas.height * (tw / Math.max(1, mainCanvas.width))));
-                                            var tcanvas = document.createElement('canvas');
-                                            tcanvas.width = tw; tcanvas.height = th;
-                                            var tx = tcanvas.getContext('2d');
-                                            tx.drawImage(mainCanvas, 0, 0, tw, th);
-                                            var thumbURL = tcanvas.toDataURL('image/jpeg', 0.7);
-                                            var $thumbImg = $("#thumbnails a[data-page='" + (index + 1) + "'] img");
-                                            if ($thumbImg.length) $thumbImg.attr('src', thumbURL);
-                                            thumbnailReady[index] = true;
-                                        }
-                                    } catch(thumbErr) { console.warn('Thumbnail generation failed', thumbErr); }
-                                    releaseImageFileData(imgFile);
-	                                });
-	                                // Thumbnails already pre-populated; no need to insert placeholders here
-	                                loadedCount++;
-	                                if (!allThumbnailsReady) {
-	                                    updateProgress(Math.round(loadedCount / totalImages * 100), 'Decoding…');
-	                                }
-	                                if (index === 0 && currentImage === 0) updatePage();
-                            } catch (err) {
-                                console.error('Failed to decode image #' + (index + 1), err);
-                                setImage('error', $(".mainImage")[index]);
-                            } finally {
-                                loading = false;
-                                setTimeout(processQueue, 0);
-                            }
-                        });
-                    }
-                    function enqueue(index, priority) {
-                        if (index < 0 || index >= totalImages) return;
-                        if (imageFiles[index]) return;
-                        if (inQueue.has(index)) return;
-                        if (priority) loadQueue.unshift(index); else loadQueue.push(index);
-                        inQueue.add(index);
-                        processQueue();
-                    }
-                    if (currentImage < 0) currentImage = 0;
-                    if (currentImage >= totalImages) currentImage = totalImages - 1;
-                    enqueue(currentImage, true);
-                    for (let k = 1, m = getPrefetchAhead(); k <= m; k++) enqueue(currentImage + k, false);
-                    const originalUpdatePage = updatePage;
-                    updatePage = function() {
-                        originalUpdatePage();
-                        enqueue(currentImage, true);
-                        for (let k = 1, m = getPrefetchAhead(); k <= m; k++) enqueue(currentImage + k, false);
-                    };
-                    updatePage();
-                })();
-
-                // Generate ALL thumbnails eagerly (sequential to limit memory)
-                try {
-	                    (function generateAllThumbs(i){
-	                        if (!entries || i >= entries.length) {
-	                            allThumbnailsReady = true;
-	                            updateProgress(100);
-	                            return;
-	                        }
-	                        if (thumbnailReady[i]) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); return; }
-	                        entries[i].readData(function(d){
-	                            try {
-	                                var tmp = new kthoom.ImageFile({ filename: entries[i].name, fileData: d });
-	                                renderThumbnailFromImageFile(tmp, i, function(){
-	                                    setTimeout(function(){ generateAllThumbs(i+1); }, 0);
-	                                });
-	                            } catch(_) { setTimeout(function(){ generateAllThumbs(i+1); }, 0); }
-	                        });
-                    })(0);
-                } catch(_) {}
-
-                // Hook events and handlers as usual
-                $(document).keydown(keyHandler);
-                $(window).resize(function() { updateScale(); reloadImages(); });
-                $("#slider").click(function() {
-                    $("#sidebar").toggleClass("open");
-                    $("#main").toggleClass("closed");
-                    $(this).toggleClass("icon-menu icon-right");
-                    setTimeout(function() {
-                        $("#main:not(.closed) #mainContent, #sidebar.open #tocView").focus();
-                        // Scroll active TOC item after the drawer finishes animating
-                        scrollTocToActive();
-                        setTimeout(scrollTocToActive, 200);
-                    }, 500);
-                });
-                $("#setting").click(function() { $("#settings-modal").toggleClass("md-show"); });
-                $("#settings input").on("change", function() {
-                    var value = this.type === "checkbox" ? this.checked : this.value;
-                    value = /^\d+$/.test(value) ? parseInt(value) : value;
-                    settings[this.name] = value;
-                    if(["hflip", "vflip", "rotateTimes"].includes(this.name)) {
-                        reloadImages();
-                    } else if(this.name === "direction") {
-                        return updateProgress();
-                    }
-                    updatePage();
-                    updateScale();
-                });
-                $(".closer, .overlay").click(function() { $(".md-show").removeClass("md-show"); $("#mainContent").focus(); });
-                $("#mainContent").focus();
-                $("#mainContent").swipe({
-                    swipeRight: function(){ showLeftPage(); },
-                    swipeLeft: function(){ showRightPage(); },
-                    tap: function(e, target){ flipByPointer(e, target); },
-                    allowPageScroll: "auto"
-                });
-                $("#mainContent").on('click', function(e){ flipByPointer(e, e.target); });
-                // TOC thumbnail pagination (streaming path)
-                $("#thumbnails").off('click.__kthoomThumb').on('click.__kthoomThumb', 'a', function(ev){
-                    ev.preventDefault();
-                    var page = $(this).data("page");
-                    if (typeof page === 'number') { currentImage = page - 1; updatePage(); }
-                });
-                // Fullscreen mode (streaming path, fallback-aware)
-                (function(){
-                    var $button = $("#fullscreen");
-                    var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
-                    $button.off('click.__fs').on('click.__fs', function() {
-                        if (canFullscreen) {
-                            screenfull.toggle();
-                        } else {
-                            $('body').toggleClass('pseudo-fullscreen');
-                            var active = $('body').hasClass('pseudo-fullscreen');
-                            $button.toggleClass('icon-resize-small', active).toggleClass('icon-resize-full', !active);
-                        }
-                        $("#mainContent").focus();
-                    });
-                    if (canFullscreen && screenfull.raw) {
-                        document.addEventListener(screenfull.raw.fullscreenchange, function() {
-                            screenfull.isFullscreen
-                                ? $button.addClass("icon-resize-small").removeClass("icon-resize-full")
-                                : $button.addClass("icon-resize-full").removeClass("icon-resize-small");
-                        });
-                    }
-                })();
-                // Auto fullscreen if enabled: try immediately, else on first reader interaction; fallback to pseudo-fullscreen
-                (function(){
-                    try {
-                        var enabled = (parseInt(settings.autoFullscreen, 10) === 1) || (settings.autoFullscreen === true);
-                        if (!enabled) return;
-                        var $button = $("#fullscreen");
-                        var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
-
-                        function pseudo(){
-                            $('body').addClass('pseudo-fullscreen');
-                            $button.addClass('icon-resize-small').removeClass('icon-resize-full');
-                            $("#mainContent").focus();
-                        }
-                        function cleanup(){
-                            var els = [document.getElementById('mainContent'), document.getElementById('main'), window];
-                            ['pointerdown','click','touchstart'].forEach(function(ev){
-                                els.forEach(function(el){ if (el) el.removeEventListener(ev, armOnce, true); });
-                            });
-                            document.removeEventListener('keydown', armOnce, true);
-                        }
-                        function armOnce(e){
-                            // Ignore clicks on chrome controls (settings, menu, fullscreen button, close)
-                            var ig = ['setting','slider','fullscreen','closeTab'];
-                            if (e && e.target) {
-                                for (var i = 0; i < ig.length; i++) {
-                                    var el = document.getElementById(ig[i]);
-                                    if (el && (el === e.target || (el.contains && el.contains(e.target)))) return; // ignore
-                                }
-                                var tb = document.getElementById('titlebar');
-                                if (tb && (tb === e.target || (tb.contains && tb.contains(e.target)))) return; // ignore header
-                            }
-                            cleanup(); requestNow();
-                        }
-                        function arm(){
-                            var els = [document.getElementById('mainContent'), document.getElementById('main')];
-                            ['pointerdown','click','touchstart'].forEach(function(ev){
-                                els.forEach(function(el){ if (el) el.addEventListener(ev, armOnce, true); });
-                            });
-                            document.addEventListener('keydown', armOnce, true);
-                        }
-                        function requestNow(){
-                            if (canFullscreen) {
-                                try {
-                                    var p = screenfull.request(document.documentElement);
-                                    if (p && typeof p.then === 'function') {
-                                        p.then(function(){ cleanup(); $("#mainContent").focus(); }).catch(function(){ /* ignore */ });
-                                    }
-                                } catch(_) {}
-                            } else {
-                                pseudo();
-                            }
-                        }
-                        if (canFullscreen) {
-                            var done = false;
-                            try {
-                                var attempt = screenfull.request(document.documentElement);
-                                if (attempt && typeof attempt.then === 'function') {
-                                    attempt.then(function(){ done = true; cleanup(); }).catch(function(){ arm(); });
-                                } else {
-                                    // No promise support; arm interaction just in case
-                                    arm();
-                                }
-                            } catch(e) {
-                                arm();
-                            }
-                            // If request didn’t immediately succeed, keep the gesture arm active
-                        } else {
-                            // No Fullscreen API: fallback immediately
-                            pseudo();
-                        }
-                    } catch(_) {}
-                })();
-                // Close tab / navigate back (streaming path)
-                (function(){
-                    var $close = $("#closeTab");
-                    $close.off('click.__close').on('click.__close', function(e){
-                        e.preventDefault();
-                        closeReaderWindow();
-                    });
-                })();
-                return; // streamed path handled, don't use XHR
-            }
-        }
-    } catch (e) {
-        console.warn('Streaming open failed, falling back:', e);
-    }
-
-    request.open("GET", filename);
-    request.responseType = "arraybuffer";
-    // Show download progress when falling back to full download
-    try {
-        request.onprogress = function (e) {
-            if (e && e.lengthComputable) {
-                var pct = Math.min(99, Math.round(e.loaded / e.total * 100));
-                updateProgress(pct, 'Downloading…');
-            }
-        };
-    } catch(_) {}
-    request.addEventListener("load", function() {
-        if (request.status >= 200 && request.status < 300) {
-            loadFromArrayBuffer(request.response);
-        } else {
-            console.warn(request.statusText, request.responseText);
-        }
-    });
     kthoom.loadSettings();
     setTheme();
-    updateScale();
-    request.send();
     initProgressClick();
-    document.body.className += /AppleWebKit/.test(navigator.userAgent) ? " webkit" : "";
-
+    document.body.classList.toggle("webkit", /AppleWebKit/.test(navigator.userAgent));
     $(document).keydown(keyHandler);
-
-    $(window).resize(function() {
-        updateScale();
-        reloadImages();
+    let resizeTimer;
+    function resize() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(pageDisplayUpdate, 90);
+    }
+    $(window).on("resize orientationchange", resize);
+    $(document).on("fullscreenchange webkitfullscreenchange", resize);
+    $("#reader-retry").on("click", function() {
+        if (pageQueue) updatePage();
+        else window.location.reload();
     });
 
     // Open TOC menu
@@ -2027,24 +961,13 @@ async function init(filename) {
         $("#settings-modal").toggleClass("md-show");
     });
 
-    // On Settings input change
     $("#settings input").on("change", function() {
-        // Get either the checked boolean or the assigned value
-        var value = this.type === "checkbox" ? this.checked : this.value;
-
-        // If it's purely numeric, parse it to an integer
-        value = /^\d+$/.test(value) ? parseInt(value) : value;
-
-        settings[this.name] = value;
-
-        if(["hflip", "vflip", "rotateTimes"].includes(this.name)) {
-            reloadImages();
-        } else if(this.name === "direction") {
-            return updateProgress();
+        const value = this.type === "checkbox" ? this.checked : this.value;
+        settings[this.name] = /^\d+$/.test(value) ? Number(value) : value;
+        if (this.name === "prefetch") {
+            settings.prefetch = Math.max(0, Math.min(20, Math.round(Number(value) || 0)));
         }
-
         updatePage();
-        updateScale();
     });
 
     // Close modal
@@ -2053,25 +976,33 @@ async function init(filename) {
 		$("#mainContent").focus(); // focus back on the main container so you use up/down keys without having to click on it
     });
 
-    // TOC thumbnail pagination (fallback path)
+    // TOC thumbnail pagination
     $("#thumbnails").off('click.__kthoomThumb').on('click.__kthoomThumb', 'a', function(ev){
         ev.preventDefault();
         var page = $(this).data("page");
         if (typeof page === 'number') { currentImage = page - 1; updatePage(); }
     });
 
-    // Fullscreen mode (fallback-aware)
+    function setViewportFullscreen(active) {
+        $("body").toggleClass("pseudo-fullscreen", active);
+        $("#fullscreen").toggleClass("icon-resize-small", active).toggleClass("icon-resize-full", !active);
+        $("#mainContent").focus();
+        resize();
+    }
+
+    // Even when fullscreenEnabled is true, the browser can reject the request.
     (function(){
         var $button = $("#fullscreen");
         var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
         $button.off('click.__fs').on('click.__fs', function() {
-            if (canFullscreen) {
-                screenfull.toggle();
+            if ($("body").hasClass("pseudo-fullscreen")) {
+                setViewportFullscreen(false);
+            } else if (canFullscreen) {
+                screenfull.toggle().catch(function() {
+                    if (!screenfull.isFullscreen) setViewportFullscreen(true);
+                });
             } else {
-                // Pseudo fullscreen fallback: fill viewport & hide chrome
-                $('body').toggleClass('pseudo-fullscreen');
-                var active = $('body').hasClass('pseudo-fullscreen');
-                $button.toggleClass('icon-resize-small', active).toggleClass('icon-resize-full', !active);
+                setViewportFullscreen(true);
             }
 			// Focus on main container so you can use up/down keys immediately after fullscreen
 			$("#mainContent").focus();
@@ -2094,9 +1025,7 @@ async function init(filename) {
             var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
 
             function pseudo(){
-                $('body').addClass('pseudo-fullscreen');
-                $button.addClass('icon-resize-small').removeClass('icon-resize-full');
-                $("#mainContent").focus();
+                setViewportFullscreen(true);
             }
             function cleanup(){
                 var els = [document.getElementById('mainContent'), document.getElementById('main'), window];
@@ -2129,19 +1058,19 @@ async function init(filename) {
                     try {
                         var p = screenfull.request(document.documentElement);
                         if (p && typeof p.then === 'function') {
-                            p.then(function(){ cleanup(); $("#mainContent").focus(); }).catch(function(){ /* ignore */ });
+                            p.then(function(){ cleanup(); $("#mainContent").focus(); }).catch(pseudo);
                         }
-                    } catch(_) {}
+                    } catch(_) { pseudo(); }
                 } else {
                     pseudo();
                 }
             }
             if (canFullscreen) {
-                var done = false;
+                $button.one("click", cleanup);
                 try {
                     var attempt = screenfull.request(document.documentElement);
                     if (attempt && typeof attempt.then === 'function') {
-                        attempt.then(function(){ done = true; cleanup(); }).catch(function(){ arm(); });
+                        attempt.then(function(){ cleanup(); }).catch(function(){ arm(); });
                     } else {
                         arm();
                     }
@@ -2166,49 +1095,6 @@ async function init(filename) {
     // Focus the scrollable area so that keyboard scrolling work as expected
     $("#mainContent").focus();
 
-    // Bind settings changes to live-update rendering
-    $(document).on('change', '#settings input', function(){
-        var name = this.name;
-        var val;
-        if (this.type === 'checkbox') {
-            val = this.checked;
-        } else if (this.type === 'number') {
-            val = parseInt(this.value, 10) || 0;
-        } else {
-            // radio/text
-            // try parse int, else keep string
-            var iv = parseInt(this.value, 10);
-            val = (''+iv === this.value) ? iv : this.value;
-        }
-        settings[name] = val;
-        // Persist and refresh view depending on setting
-        if (name === 'fitMode') {
-            updateScale();
-            reloadImages();
-        } else if (name === 'pageDisplay') {
-            pageDisplayUpdate();
-            reloadImages();
-        } else if (name === 'rotateTimes' || name === 'vflip' || name === 'hflip' || name === 'dipMode' || name === 'upscaleMode') {
-            reloadImages();
-        } else if (name === 'theme' || name === 'scrollbar' || name === 'direction' || name === 'arrow') {
-            updatePage();
-        }
-        kthoom.saveSettings();
-    });
-
-    // Auto landscape handler
-    $(window).on('resize orientationchange', function(){
-        var landscape = window.innerWidth > window.innerHeight;
-        var desired = landscape ? 2 : 0;
-        if (settings.pageDisplay !== desired) {
-            settings.pageDisplay = desired;
-            pageDisplayUpdate();
-            reloadImages();
-            kthoom.saveSettings();
-        }
-    });
-
-    // flipByPointer is defined earlier in init; duplicate removed
 
     $("#mainContent").swipe({
         swipeRight: function() { showLeftPage(); },
@@ -2226,36 +1112,43 @@ async function init(filename) {
         flipByPointer(e, e.target);
     });
 
-    // Scrolling up/down will update current image if a new image is into view (for Long Strip Display)
-    $("#mainContent").scroll(function(){
-        var scroll = $("#mainContent").scrollTop();
-        if(settings.pageDisplay === 0) {
-            // Don't trigger the scroll for Single Page
-        } else if(scroll > prevScrollPosition) {
-            //Scroll Down
-            if(currentImage + 1 < totalImages) {
-                if(currentImageOffset(currentImage + 1) <= 1) {
-                    currentImage++;
-                    scrollTocToActive();
-                    updateProgress();
-                }
-            }
-        } else {
-            //Scroll Up
-            if(currentImage - 1 > -1 ) {
-                if(currentImageOffset(currentImage - 1) >= 0) {
-                    currentImage--;
-                    scrollTocToActive();
-                    updateProgress();
-                }
-            }
+    $("#mainContent").on("scroll", function() {
+        if (!pageQueue || settings.pageDisplay !== 1 || !this.classList.contains("long-strip")) return;
+        const delta = this.scrollTop - prevScrollPosition;
+        prevScrollPosition = this.scrollTop;
+        if (!delta) return;
+        const top = this.getBoundingClientRect().top + 1;
+        let index = currentImage;
+        while (index < totalImages - 1 && pageSlots[index + 1].getBoundingClientRect().top <= top) index++;
+        while (index > 0 && pageSlots[index].getBoundingClientRect().top > top) index--;
+        if (index !== currentImage) {
+            currentImage = index;
+            pageQueue.request(true);
         }
-
-        // Update scroll position
-        prevScrollPosition = scroll;
     });
-}
 
-function currentImageOffset(imageIndex) {
-    return $(".mainImage").eq(imageIndex).offset().top - $("#mainContent").position().top
+    if (typeof ZipStream !== "undefined" && /^(cbz|zip)$/i.test(calibre.archiveType)) {
+        try {
+            const streamed = await ZipStream.open(filename);
+            if (streamed && streamed.entries.length &&
+                (!streamed.requiresDecompressionStream || typeof DecompressionStream !== "undefined")) {
+                const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+                openPages(streamed.entries.sort((a, b) => collator.compare(a.name, b.name)));
+                return;
+            }
+        } catch (err) {
+            // Non-streamable archives continue through the full download path.
+        }
+    }
+    request.open("GET", filename);
+    request.responseType = "arraybuffer";
+    request.onprogress = function(event) {
+        if (event.lengthComputable) updateProgress(Math.round(event.loaded / event.total * 100), "Downloading…");
+    };
+    request.onload = function() {
+        if (request.status >= 200 && request.status < 300) loadFromArrayBuffer(request.response);
+        else openPages([]);
+    };
+    request.onerror = () => openPages([]);
+    request.send();
 }

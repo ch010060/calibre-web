@@ -1,0 +1,99 @@
+/* eslint-env node, es6 */
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const target = {};
+vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/kthoom-halftone.js"), "utf8"), {self: target});
+const descreen = target.kthoomHalftone.apply;
+
+function dots(x, y) {
+    return x % 4 < 2 && y % 4 < 2 ? 0 : 255;
+}
+
+function fixture(width, height, gray = dots) {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const i = ((y * width) + x) * 4;
+            const g = gray(x, y);
+            data[i] = g;
+            data[i + 1] = g;
+            data[i + 2] = g;
+            data[i + 3] = 255;
+        }
+    }
+    return {data, width, height};
+}
+
+test("attenuate repeating ink, preserve tone and feather the screen boundary", () => {
+    const page = fixture(96, 96);
+    assert.equal(descreen(page), 36);
+    const pixel = (x, y) => page.data[((y * 96) + x) * 4];
+    // All coordinates have the same phase of the original two-pixel dots.
+    assert.equal(pixel(0, 40), 0);
+    assert.ok(pixel(1, 40) > 0 && pixel(1, 40) < pixel(4, 40));
+    assert.equal(pixel(4, 40), 84);
+    let total = 0;
+    let variation = 0;
+    for (let y = 16; y < 80; y++) {
+        for (let x = 16; x < 80; x++) {
+            total += pixel(x, y);
+            variation += Math.abs(pixel(x, y) - pixel(x + 1, y));
+        }
+    }
+    assert.ok(Math.abs((total / 4096) - 191.25) < 0.5);
+    assert.ok(variation / 4096 < 0.75 * 255 / 4);
+});
+
+test("protect chromatic, transparent and solid-stroke tiles within a screen", () => {
+    for (const channel of [0, 3]) {
+        const page = fixture(96, 96);
+        page.data[(((33 * 96) + 33) * 4) + channel] = channel === 0 ? 100 : 128;
+        const before = page.data.slice();
+        assert.equal(descreen(page), 35);
+        for (let y = 32; y < 48; y++) {
+            const i = ((y * 96) + 32) * 4;
+            assert.deepEqual(page.data.slice(i, i + 64), before.slice(i, i + 64));
+        }
+    }
+    const ruled = fixture(96, 96, (x, y) => x === 40 || y === 40 ? 0 : dots(x, y));
+    assert.equal(descreen(ruled), 25);
+    assert.equal(ruled.data[((33 * 96) + 33) * 4], 0);
+});
+
+test("do not change blank areas, text strokes, diagonal hatching or isolated dots", () => {
+    const pages = [
+        fixture(96, 96, () => 222),
+        fixture(96, 96, (x, y) => x % 9 === 1 || y % 11 === 2 ? 0 : 255),
+        fixture(96, 96, (x, y) => (x + y) % 4 < 2 ? 0 : 255),
+        fixture(96, 96, (x, y) => x < 16 && y < 16 ? dots(x, y) : 255),
+        fixture(15, 33)
+    ];
+    for (const page of pages) {
+        const before = page.data.slice();
+        assert.equal(descreen(page), 0);
+        assert.deepEqual(page.data, before);
+    }
+});
+
+test("banded worker reads match a single pass, including odd sizes and seams", () => {
+    const page = fixture(83, 791, (x, y) => y === 390 && x < 32 ? 0 : dots(x, y));
+    const original = page.data.slice();
+    const expected = descreen(page);
+    const bytes = page.width * 4;
+    let count = 0;
+    for (let y = 0; y < page.height; y += 384) {
+        const top = Math.max(0, y - 32);
+        const end = Math.min(page.height, y + 416);
+        const data = original.slice(top * bytes, end * bytes);
+        count += descreen({width: page.width, height: end - top, data}, y - top, y - top + 384);
+        const offset = (y - top) * bytes;
+        assert.deepEqual(data.slice(offset, offset + (384 * bytes)), page.data.slice(y * bytes, (y + 384) * bytes));
+    }
+    assert.equal(count, expected);
+});

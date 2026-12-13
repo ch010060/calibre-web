@@ -174,13 +174,34 @@ html, body {
 
 #mainContent > canvas {
   display: block;
-  margin-left: auto;
-  margin-right: auto;
+  margin-left: var(--page-start, auto);
+  margin-right: 0;
+  position: relative;
+  top: var(--page-top, 0);
+}
+
+#mainContent.long-strip > canvas {
+  margin-inline: auto;
+}
+
+#reader-retry {
+  position: fixed;
+  z-index: 10001;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.7em 1em;
+  background: #222;
+  color: white;
+  border: 1px solid currentColor;
+  border-radius: 4px;
 }
 
 /* In two-pages view, remove all canvas margins so pages touch with no gap */
 #mainContent.two-pages > canvas {
   margin: 0 !important;
+  flex: none;
+  left: var(--page-start, 0);
 }
 
 .long-strip > .mainImage {
@@ -203,9 +224,13 @@ html, body {
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-start;
   gap: 0; /* No gutter */
+}
+
+#mainContent.manga-spread > canvas:nth-of-type(odd) {
+  order: 1;
 }
 
 #metainfo {

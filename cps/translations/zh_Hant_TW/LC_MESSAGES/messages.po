@@ -140,6 +140,18 @@ msgstr "最佳演算法"
 msgid "Image Processing"
 msgstr "影像處理"
 
+#: cps/templates/readcbr.html
+msgid "Descreening"
+msgstr "網點抑制"
+
+#: cps/templates/readcbr.html
+msgid "Reduce moiré in black-and-white manga"
+msgstr "減少黑白漫畫摩爾紋"
+
+#: cps/templates/readcbr.html
+msgid "Page unavailable. Retry"
+msgstr "無法載入頁面，按此重試"
+
 msgid "Auto Contrast"
 msgstr "自動對比"
 

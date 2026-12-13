@@ -34,11 +34,14 @@ class ZipStreamingStaticTest(unittest.TestCase):
         source = KTHOOM.read_text(encoding="utf-8")
 
         self.assertIn("function canUseImageBitmap", source)
-        self.assertIn("createImageBitmap(imageFile.blob)", source)
-        self.assertIn("setImage(imgFile,", source)
-        self.assertIn("renderThumbnailFromImageFile(tmp, i", source)
+        renderer = KTHOOM.with_name("kthoom-renderer.js").read_text(encoding="utf-8")
+        queue = KTHOOM.with_name("kthoom-pages.js").read_text(encoding="utf-8")
+        self.assertIn("createImageBitmap(imageFile.blob)", renderer)
+        self.assertIn("comicRenderer.render(job, file)", queue)
+        self.assertIn("renderThumbnailFromImageFile(file, index", queue)
         self.assertIn("var thumbnailReady = []", source)
-        self.assertIn("if (thumbnailReady[i])", source)
+        self.assertIn("!thumbnailReady[index]", queue)
+        self.assertNotIn("generateAllThumbs", source)
 
     def test_stored_zipstream_reads_without_decompression_stream(self):
         with tempfile.TemporaryDirectory(prefix="zipstream-stored-") as tmpdir:

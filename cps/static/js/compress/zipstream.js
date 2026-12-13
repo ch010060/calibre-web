@@ -7,36 +7,58 @@
   const SIG_EOCD = 0x06054b50;      // End of Central Directory
   const SIG_CEN = 0x02014b50;       // Central directory file header
   const SIG_LOC = 0x04034b50;       // Local file header
-  const SIG_ZIP64_EOCD_LOC = 0x07064b50; // ZIP64 EOCD locator (unsupported here)
   const SIG_ZIP64_EOCD = 0x06064b50;     // ZIP64 EOCD record
   const DEF_COMP = 8;
   const STORED = 0;
 
   let progressCb = null;
-  let totalLenForProgress = 0;
 
-  // We no longer rely on HEAD; use suffix ranges and Content-Range parsing
+  function checkAbort(signal) {
+    if (signal && signal.aborted) throw signal.reason || new DOMException("Cancelled", "AbortError");
+  }
 
-  async function fetchRange(url, start, endExclusive) {
-    const end = endExclusive - 1;
-    let res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` } });
-    // Fallbacks for servers that ignore or reject ranges
-    if (res.status === 416) {
-      // Requested range not satisfiable: fetch full file and slice
-      res = await fetch(url);
+  // A negative start requests a suffix. Scope the fallback to this open archive:
+  // servers without range support should only transfer the book once.
+  async function fetchRange(source, start, endExclusive, signal) {
+    checkAbort(signal);
+    if (!source.full) {
+      const range = start < 0 ? `bytes=${start}` : `bytes=${start}-${endExclusive - 1}`;
+      let res = await fetch(source.url, { headers: { Range: range }, signal });
+      if (res.status === 416) {
+        checkAbort(signal);
+        res = await fetch(source.url, { signal });
+      }
+      let received;
+      let bytes;
+      if (res.status === 206) {
+        const match = (res.headers.get("content-range") || "").match(/\/(\d+)$/);
+        if (match) source.total = Number(match[1]);
+        bytes = new Uint8Array(await res.arrayBuffer());
+        received = bytes.byteLength;
+      } else if (res.status === 200) {
+        // Blob slices avoid keeping a large archive in the JS heap.
+        if (res.blob && typeof Blob !== "undefined" && Blob.prototype.arrayBuffer) {
+          source.full = await res.blob();
+          received = source.full.size;
+        } else {
+          source.full = new Uint8Array(await res.arrayBuffer());
+          received = source.full.byteLength;
+        }
+        source.total = received;
+      } else {
+        throw new Error("Range fetch failed: " + res.status);
+      }
+      checkAbort(signal);
+      if (progressCb && source.total) {
+        try { progressCb(received, source.total); } catch (_) { /* Optional progress observer. */ }
+      }
+      if (bytes) return bytes;
     }
-    if (!(res.status === 206 || res.status === 200)) throw new Error("Range fetch failed");
-    const buf = await res.arrayBuffer();
-    let u8 = new Uint8Array(buf);
-    // If full content returned, slice the requested range
-    if (res.status === 200) {
-      const total = u8.length;
-      const s = Math.max(0, Math.min(start, total));
-      const e = Math.max(s, Math.min(endExclusive, total));
-      u8 = u8.subarray(s, e);
-    }
-    try { if (progressCb && totalLenForProgress) progressCb(u8.byteLength, totalLenForProgress); } catch(_) {}
-    return u8;
+    const part = source.full.slice(start, endExclusive);
+    if (part instanceof Uint8Array) return part;
+    const result = new Uint8Array(await part.arrayBuffer());
+    checkAbort(signal);
+    return result;
   }
 
   function findEOCD(u8) {
@@ -141,13 +163,13 @@
     );
   }
 
-  function readZip64Locator(u8, absBase) {
+  function readZip64Locator(u8) {
     // u8 is a slice containing the locator at some offset; return relative info
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     // structure: sig(4), diskStart(4), zip64eocdRelOff(8), totalDisks(4)
     const diskStart = dv.getUint32(4, true);
-    const relOff = Number(dv.getUint32(12, true) + dv.getUint32(16, true) * 0x100000000);
-    const totalDisks = dv.getUint32(20, true);
+    const relOff = dv.getUint32(8, true) + dv.getUint32(12, true) * 0x100000000;
+    const totalDisks = dv.getUint32(16, true);
     return { diskStart, zip64eocdOffset: relOff, totalDisks };
   }
 
@@ -165,89 +187,57 @@
     return { size, totalEntries, cdSize, cdOffset };
   }
 
-  async function fetchLocalHeader(url, relOffLocalHdr) {
+  async function fetchLocalHeader(source, relOffLocalHdr, signal) {
     // Read 30 bytes + variable fname/extra lengths
-    const head = await fetchRange(url, relOffLocalHdr, relOffLocalHdr + 30);
+    const head = await fetchRange(source, relOffLocalHdr, relOffLocalHdr + 30, signal);
     const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
     const sig = dv.getUint32(0, true);
     if (sig !== SIG_LOC) throw new Error("Invalid local header signature");
-    const gpFlag = dv.getUint16(6, true);
-    const compMethod = dv.getUint16(8, true);
     const fnameLen = dv.getUint16(26, true);
     const extraLen = dv.getUint16(28, true);
-    const total = 30 + fnameLen + extraLen;
-    return { total, compMethod };
+    return relOffLocalHdr + 30 + fnameLen + extraLen;
   }
 
-  async function fetchEntryData(url, entry) {
+  async function fetchEntryData(source, entry, signal) {
     const { relOffLocalHdr, compSize, compMethod } = entry;
-    const loc = await fetchLocalHeader(url, relOffLocalHdr);
-    const dataStart = relOffLocalHdr + loc.total;
-    const compBytes = await fetchRange(url, dataStart, dataStart + compSize);
+    if (typeof entry.dataStart !== "number") {
+      entry.dataStart = await fetchLocalHeader(source, relOffLocalHdr, signal);
+    }
+    const compBytes = await fetchRange(source, entry.dataStart, entry.dataStart + compSize, signal);
+    checkAbort(signal);
+    if (compBytes.byteLength !== compSize) throw new Error("Incomplete ZIP entry");
 
     if (compMethod === STORED) {
-      return compBytes.buffer.slice(compBytes.byteOffset, compBytes.byteOffset + compBytes.byteLength);
+      return compBytes.buffer;
     }
     if (compMethod !== DEF_COMP) throw new Error("Unsupported compression method: " + compMethod);
     if (typeof DecompressionStream === "undefined") {
-      // Fallback: try inflate via built-in browser APIs (Response + 'deflate' sometimes works) else throw
-      try {
-        const ds = new DecompressionStream("deflate");
-        const rs = new Response(new Blob([compBytes]).stream().pipeThrough(ds));
-        const ab = await rs.arrayBuffer();
-        return ab;
-      } catch (e) {
-        throw new Error("DecompressionStream not supported");
-      }
+      throw new Error("DecompressionStream not supported");
     }
 
-    // deflate-raw for ZIP payloads
+    const compressed = new Blob([compBytes]);
+    function inflate(format) {
+      const stream = compressed.stream().pipeThrough(new DecompressionStream(format), signal ? { signal } : {});
+      return new Response(stream).arrayBuffer();
+    }
     try {
-      const ds = new DecompressionStream("deflate-raw");
-      const rs = new Response(new Blob([compBytes]).stream().pipeThrough(ds));
-      const ab = await rs.arrayBuffer();
-      return ab;
+      return await inflate("deflate-raw");
     } catch (e) {
       // Some Chrome builds may prefer 'deflate' wrapper; try it as fallback
-      const ds = new DecompressionStream("deflate");
-      const rs = new Response(new Blob([compBytes]).stream().pipeThrough(ds));
-      const ab = await rs.arrayBuffer();
-      return ab;
+      checkAbort(signal);
+      return inflate("deflate");
     }
   }
 
-  async function open(url) {
+  async function open(url, signal) {
     if (typeof fetch === "undefined") return null;
 
     // Fetch tail via suffix range to locate EOCD; works without HEAD
     const tailWanted = 65536 + 22;
-    let tailRes = await fetch(url, { headers: { Range: `bytes=-${tailWanted}` } });
-    if (tailRes.status === 416) {
-      // Fallback: server rejected suffix range, fetch whole file
-      tailRes = await fetch(url);
-    }
-    if (!(tailRes.status === 206 || tailRes.status === 200)) return null;
-    const tailBuf = new Uint8Array(await tailRes.arrayBuffer());
-    // Determine total length from Content-Range or Content-Length
-    let totalLen = 0;
-    const cr = tailRes.headers.get('content-range');
-    if (cr) {
-      // e.g., bytes 12345-67890/99999
-      const m = cr.match(/\/(\d+)$/);
-      if (m) totalLen = parseInt(m[1], 10);
-    }
-    if (!totalLen) {
-      const cl = tailRes.headers.get('content-length');
-      if (cl) totalLen = parseInt(cl, 10);
-      else totalLen = tailBuf.length; // fallback
-    }
-    totalLenForProgress = totalLen || 0;
-
-    // If we got the whole file in response to a range (status 200), keep only the last tailWanted slice
-    const tail = tailBuf.length > tailWanted ? tailBuf.subarray(tailBuf.length - tailWanted) : tailBuf;
+    const source = { url, full: null, total: 0 };
+    const tail = await fetchRange(source, -tailWanted, undefined, signal);
     const eocdOffInTail = findEOCD(tail);
     if (eocdOffInTail < 0) return null;
-    const eocdAbsOff = totalLen - tail.length + eocdOffInTail;
     const eocd = readEOCD(tail, eocdOffInTail);
 
     let cdOffset = eocd.cdOffset;
@@ -262,11 +252,9 @@
         if (tail[i] === 0x50 && tail[i+1] === 0x4b && tail[i+2] === 0x06 && tail[i+3] === 0x07) { locIndex = i; break; }
       }
       if (locIndex >= 0) {
-        const locAbs = totalLen - tail.length + locIndex;
-        const locatorSlice = tail.subarray(locIndex, locIndex + 20 + 4); // 20 bytes locator
-        const locator = readZip64Locator(locatorSlice, locAbs);
+        const locator = readZip64Locator(tail.subarray(locIndex, locIndex + 20));
         // Fetch ZIP64 EOCD record
-        const eocd64Head = await fetchRange(url, locator.zip64eocdOffset, locator.zip64eocdOffset + 56);
+        const eocd64Head = await fetchRange(source, locator.zip64eocdOffset, locator.zip64eocdOffset + 56, signal);
         const eocd64 = readZip64EOCD(eocd64Head);
         cdOffset = eocd64.cdOffset;
         cdSize = eocd64.cdSize;
@@ -277,8 +265,11 @@
       }
     }
 
-    // Fetch central directory
-    const cd = await fetchRange(url, cdOffset, cdOffset + cdSize);
+    // Most comic directories already fit inside the suffix response.
+    const offsetInTail = cdOffset - (source.total - tail.length);
+    const cd = source.total && offsetInTail >= 0 && offsetInTail + cdSize <= tail.length
+      ? tail.subarray(offsetInTail, offsetInTail + cdSize)
+      : await fetchRange(source, cdOffset, cdOffset + cdSize, signal);
     const allEntries = parseCentralDirectory(cd, cdOffset);
     const entries = allEntries.filter(e => isImageName(e.name));
     const requiresDecompressionStream = entries.some(e => e.compMethod === DEF_COMP);
@@ -291,9 +282,12 @@
       size_compressed: e.compSize >>> 0,
       size_uncompressed: e.uncompSize >>> 0,
       _raw: e,
-      readData: function (cb) {
+      readData: function (cb, signal) {
         // async; mirror existing API with cb(ab, err)
-        fetchEntryData(url, e).then(
+        fetchEntryData(source, e, signal).then((ab) => {
+          checkAbort(signal);
+          return ab;
+        }).then(
           (ab) => cb(ab, null),
           (err) => cb(null, err)
         );
