@@ -204,7 +204,7 @@ body {
 #gallery-toolbar #archived_form > label:hover { background-color: rgba(255, 255, 255, .08); }
 #gallery-toolbar .dropdown-menu svg { flex: none; width: 20px; height: 20px; }
 .page-thumbnails #thumbs-nav .btn { min-height: 48px; min-width: 48px; }
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .book-meta #gallery-toolbar { padding: 0 6px; }
   .book-meta #gallery-toolbar > .gallery-actions { margin: auto; flex-wrap: wrap; justify-content: center; flex: 1; }
   .col-sm-10 .book-meta > div#gallery-toolbar { height: auto; min-height: 60px; }
@@ -223,34 +223,49 @@ body {
   #gallery-toolbar #have_read_form > label { transition: none; }
 }
 
-/* Only a touch-first, portrait gallery uses the drawer. */
+/* Keep the brand slot in flow: the theme positions search relative to it. */
 #gallery-navigation-toggle { display: none; }
-body.gallery-portrait > .navbar .navbar-header > .navbar-brand,
-body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-2 { display: none; }
-body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-10,
-body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-10 > .single,
-body.gallery-portrait #gallery-toolbar { width: 100%; }
-/* The theme reserves one quarter of the sidebar even in the fixed cover column. */
-body.gallery-portrait .row-fluid .col-sm-10 .single .col-sm-3.col-lg-3 { max-width: calc(25% - 8px); }
-body.gallery-portrait #gallery-toolbar {
-  background: rgba(28, 28, 30, .95);
-  padding-left: 12px;
+body.sidebar-collapsed { --sidebar-offset: 0px; }
+body.sidebar-collapsed > .navbar .navbar-header > .navbar-brand { visibility: hidden; }
+body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-2 { display: none; }
+body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10,
+body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10 > .single,
+body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10 > .discover { width: 100%; }
+body.sidebar-collapsed .row-fluid .col-sm-10 .single .col-sm-3.col-lg-3 { max-width: calc(25% - 8px); }
+body.sidebar-collapsed #gallery-toolbar { background: rgba(28, 28, 30, .95); }
+@media (min-width: 768px) {
+  #gallery-navigation-toggle {
+    display: grid;
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    z-index: 1;
+  }
+  #gallery-navigation-toggle[aria-expanded="true"] svg rect { fill: rgba(255,255,255,.09); }
+  #gallery-navigation-toggle:hover { color: #ffcd49; background-color: rgba(255,255,255,.08); }
+  .with-sidebar-toggle .home-btn { left: 58px; }
+  .with-sidebar-toggle .plexBack { left: 98px; }
+  /* Reclaim 48px from search without moving the actions to its right. */
+  body > div.navbar.navbar-default.navbar-static-top > div.with-sidebar-toggle > form { margin-left: -92px; }
+  body > div.navbar.navbar-default.navbar-static-top > div.with-sidebar-toggle > form::before { left: 170px; }
+  .with-sidebar-toggle > form > .form-group,
+  .with-sidebar-toggle #query { width: 312px !important; }
+  body > div.navbar.navbar-default.navbar-static-top > div.with-sidebar-toggle > form > div > span.input-group-btn { left: 272px; }
+  body > div.navbar.navbar-default.navbar-static-top > div.with-sidebar-toggle > form.search-focus > div > span.input-group-btn::before { left: -250px; }
 }
-body.gallery-portrait #gallery-toolbar > h2 { padding-left: 14px; }
-body.gallery-portrait #gallery-navigation-toggle,
+#gallery-navigation-toggle,
 #gallery-navigation button {
-  order: -2;
-  display: grid;
   place-items: center;
   flex: none;
   width: 48px;
   height: 48px;
   background: transparent;
-  color: #fff;
+  color: #eee;
   border: 0;
   border-radius: 12px;
 }
-body.gallery-portrait #gallery-navigation-toggle:active,
+#gallery-navigation-toggle svg { fill: none; stroke: currentColor; stroke-width: 1.8; }
+#gallery-navigation-toggle:active,
 #gallery-navigation button:active { background-color: rgba(255, 255, 255, .14); }
 #gallery-navigation {
   margin: 0;
@@ -272,7 +287,7 @@ body.gallery-portrait #gallery-navigation-toggle:active,
   border-bottom: 1px solid rgba(255, 255, 255, .12);
 }
 #gallery-navigation header a { color: #ffcd49; font-weight: bold; font-size: 16px; }
-#gallery-navigation button { order: 1; }
+#gallery-navigation button { display: grid; }
 #gallery-navigation svg { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #gallery-navigation .navigation li { max-width: none; }
 #gallery-navigation .navigation li a {

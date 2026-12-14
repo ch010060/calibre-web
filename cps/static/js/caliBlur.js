@@ -169,8 +169,6 @@ if ($("body.book").length > 0) {
     $(".book-meta h2:first").clone().removeAttr("id").prependTo(toolbar);
 
     const paths = {
-        menu: "M3 5h18M3 12h18M3 19h18",
-        close: "M5 5l14 14M19 5 5 19",
         shelf: "M4 5h11M4 11h11M4 17h6M17 13v8m-4-4h8",
         read: "M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1ZM12 6v14",
         seen: "M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
@@ -228,39 +226,6 @@ if ($("body.book").length > 0) {
         else actions.append(more);
     }
 
-    // Reuse the existing navigation, including its permissions and shelf links.
-    // Smaller phones continue to use the theme's Bootstrap navbar.
-    function setupGalleryNavigation() {
-        const nav = document.querySelector(".row-fluid > .col-sm-2 > .navigation");
-        if (!nav || !window.HTMLDialogElement || !HTMLDialogElement.prototype.showModal) return;
-        const sidebar = nav.parentElement;
-        const portrait = window.matchMedia("(min-width: 769px) and (max-width: 1100px) and (orientation: portrait) and (pointer: coarse)");
-        const label = $(".navbar-toggle .sr-only").first().text();
-        const trigger = $("<button id='gallery-navigation-toggle' type='button' " +
-            "aria-haspopup='dialog' aria-controls='gallery-navigation'></button>").prependTo(toolbar);
-        trigger.attr("aria-label", label).append(galleryIcon("menu"));
-        const drawer = $("<dialog id='gallery-navigation' closedby='any'></dialog>")
-            .attr("aria-label", label).appendTo(document.body)[0];
-        const header = $("<header></header>").appendTo(drawer);
-        $(".navbar-brand").first().clone().removeClass("navbar-brand").appendTo(header);
-        $("<button type='button' autofocus></button>").attr("aria-label", toolbar.attr("data-close-label"))
-            .append(galleryIcon("close")).appendTo(header).on("click", () => drawer.close());
-        trigger.on("click", () => drawer.showModal());
-        if (!("closedBy" in drawer)) {
-            drawer.addEventListener("click", (event) => {
-                if (event.target === drawer && event.clientX >= drawer.getBoundingClientRect().right) drawer.close();
-            });
-        }
-        function syncGalleryNavigation() {
-            if (drawer.open) drawer.close();
-            document.body.classList.toggle("gallery-portrait", portrait.matches);
-            (portrait.matches ? drawer : sidebar).appendChild(nav);
-        }
-        portrait.addEventListener("change", syncGalleryNavigation);
-        syncGalleryNavigation();
-    }
-    setupGalleryNavigation();
-
     // Clone book rating for mobile view.
     $(".book-meta > .bookinfo > .rating").clone().insertBefore(".book-meta > .description").addClass("rating-mobile");
 }
@@ -272,6 +237,122 @@ if ($("body.book").length > 0) {
 /////////////////////////////////
 //    Start of Global Work    //
 ///////////////////////////////
+
+// Keep a single copy of the permission-filtered navigation across layouts.
+(function setupGalleryNavigation() {
+    const nav = document.querySelector(".row-fluid > .col-sm-2 > .navigation");
+    const navbar = document.querySelector("body > .navbar .navbar-header");
+    if (!nav || !navbar) return;
+    navbar.parentElement.classList.add("with-sidebar-toggle");
+    const sidebar = nav.parentElement;
+    const wide = window.matchMedia("(min-width: 768px)");
+    const portrait = window.matchMedia("(orientation: portrait)");
+    const touch = window.matchMedia("(pointer: coarse)");
+    const label = $(".navbar-toggle .sr-only").first().text();
+    const trigger = $("<button id='gallery-navigation-toggle' type='button' aria-keyshortcuts='Control+b'>" +
+        "<svg aria-hidden='true' viewBox='0 0 24 24' width='24' height='24'>" +
+        "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16'/></svg></button>")
+        .attr({"aria-label": label, title: label + " (Ctrl+B)"}).prependTo(navbar)[0];
+    sidebar.id = "library-sidebar";
+    const preferences = {};
+    let drawer;
+    let useDrawer = false;
+
+    function preferenceKey() {
+        return "caliBlur.sidebar." + (portrait.matches ? "portrait" : "landscape");
+    }
+
+    function setCollapsed(collapsed) {
+        document.body.classList.toggle("sidebar-collapsed", collapsed);
+        trigger.setAttribute("aria-expanded", String(useDrawer ? drawer.open : !collapsed));
+    }
+
+    function createDrawer() {
+        const dialog = $("<dialog id='gallery-navigation' closedby='any'></dialog>")
+            .attr("aria-label", label).appendTo(document.body)[0];
+        const header = $("<header></header>").appendTo(dialog);
+        $(".navbar-brand").first().clone().removeClass("navbar-brand").appendTo(header);
+        $("<button type='button' autofocus><svg aria-hidden='true' viewBox='0 0 24 24' width='24' height='24'>" +
+            "<path d='M5 5l14 14M19 5 5 19'/></svg></button>")
+            .attr("aria-label", $("#gallery-toolbar").attr("data-close-label") || label)
+            .appendTo(header).on("click", () => dialog.close());
+        dialog.addEventListener("close", () => {
+            if (useDrawer) trigger.setAttribute("aria-expanded", String(dialog.open));
+        });
+        if (!("closedBy" in dialog)) {
+            dialog.addEventListener("click", (event) => {
+                if (event.target === dialog && event.clientX >= dialog.getBoundingClientRect().right) dialog.close();
+            });
+        }
+        return dialog;
+    }
+
+    function syncGalleryNavigation() {
+        if (drawer && drawer.open) drawer.close();
+        useDrawer = wide.matches && portrait.matches && touch.matches &&
+            typeof HTMLDialogElement !== "undefined" && !!HTMLDialogElement.prototype.showModal;
+        if (useDrawer && !drawer) drawer = createDrawer();
+        if (useDrawer) {
+            drawer.appendChild(nav);
+            trigger.setAttribute("aria-haspopup", "dialog");
+        } else {
+            if (nav.parentElement !== sidebar) sidebar.appendChild(nav);
+            trigger.removeAttribute("aria-haspopup");
+        }
+        trigger.setAttribute("aria-controls", useDrawer ? drawer.id : sidebar.id);
+        document.body.classList.toggle("gallery-portrait", useDrawer);
+        const key = preferenceKey();
+        if (!(key in preferences)) {
+            try {
+                preferences[key] = localStorage.getItem(key) === "collapsed";
+            } catch (error) {
+                preferences[key] = false;
+            }
+        }
+        setCollapsed(wide.matches && (useDrawer || preferences[key]));
+    }
+
+    trigger.addEventListener("click", () => {
+        if (useDrawer) {
+            drawer.showModal();
+            trigger.setAttribute("aria-expanded", "true");
+            return;
+        }
+        const key = preferenceKey();
+        preferences[key] = !preferences[key];
+        setCollapsed(preferences[key]);
+        try {
+            localStorage.setItem(key, preferences[key] ? "collapsed" : "expanded");
+        } catch (error) {
+            // Keep the in-memory preference when storage is disabled.
+        }
+    });
+    document.addEventListener("keydown", (event) => {
+        if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.key.toLowerCase() !== "b" ||
+            event.isComposing || event.defaultPrevented || event.target.isContentEditable ||
+            $(event.target).closest("input, textarea, select, [role='textbox']").length ||
+            document.body.classList.contains("modal-open")) return;
+        if (document.querySelector("dialog[open]") && !(drawer && drawer.open)) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        if (!wide.matches) {
+            $(".navbar-toggle").first().trigger("click");
+        } else if (useDrawer && drawer.open) {
+            drawer.close();
+        } else {
+            if (sidebar.contains(document.activeElement)) trigger.focus();
+            trigger.click();
+        }
+    });
+    [wide, portrait, touch].forEach((query) => query.addEventListener("change", syncGalleryNavigation));
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) {
+            delete preferences[preferenceKey()];
+            syncGalleryNavigation();
+        }
+    });
+    syncGalleryNavigation();
+})();
 
 // Hide dropdown and collapse menus on click-off
 $(document).mouseup(function (e) {
@@ -707,7 +788,7 @@ $(".shelforder .col-sm-10 .col-sm-6.col-lg-6.col-xs-6 h2:first").text(shelfText)
 
 
 function mobileSupport() {
-    if ($(window).width() <= 768) {
+    if (!window.matchMedia("(min-width: 768px)").matches) {
         //Move menu to collapse
         $(".row-fluid > .col-sm-2:first").appendTo(".navbar-collapse.collapse:first");
         if ($(".sidebar-backdrop").length < 1) {
