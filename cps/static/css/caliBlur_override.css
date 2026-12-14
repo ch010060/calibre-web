@@ -223,6 +223,71 @@ body {
   #gallery-toolbar #have_read_form > label { transition: none; }
 }
 
+/* Only a touch-first, portrait gallery uses the drawer. */
+#gallery-navigation-toggle { display: none; }
+body.gallery-portrait > .navbar .navbar-header > .navbar-brand,
+body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-2 { display: none; }
+body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-10,
+body.gallery-portrait > .container-fluid > .row-fluid > .col-sm-10 > .single,
+body.gallery-portrait #gallery-toolbar { width: 100%; }
+/* The theme reserves one quarter of the sidebar even in the fixed cover column. */
+body.gallery-portrait .row-fluid .col-sm-10 .single .col-sm-3.col-lg-3 { max-width: calc(25% - 8px); }
+body.gallery-portrait #gallery-toolbar {
+  background: rgba(28, 28, 30, .95);
+  padding-left: 12px;
+}
+body.gallery-portrait #gallery-toolbar > h2 { padding-left: 14px; }
+body.gallery-portrait #gallery-navigation-toggle,
+#gallery-navigation button {
+  order: -2;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  background: transparent;
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+}
+body.gallery-portrait #gallery-navigation-toggle:active,
+#gallery-navigation button:active { background-color: rgba(255, 255, 255, .14); }
+#gallery-navigation {
+  margin: 0;
+  width: min(320px, 85vw);
+  height: 100%;
+  max-height: none;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0;
+  background: #222226;
+  color: #fff;
+  overscroll-behavior: contain;
+}
+#gallery-navigation::backdrop { background: rgba(0, 0, 0, .54); }
+#gallery-navigation header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, .12);
+}
+#gallery-navigation header a { color: #ffcd49; font-weight: bold; font-size: 16px; }
+#gallery-navigation button { order: 1; }
+#gallery-navigation svg { stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#gallery-navigation .navigation li { max-width: none; }
+#gallery-navigation .navigation li a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+#gallery-navigation .navigation .nav-head { color: rgba(255, 255, 255, .57); }
+#gallery-navigation :focus-visible,
+#gallery-navigation-toggle:focus-visible { outline: 2px solid #ffcd49; outline-offset: -2px; }
+
 /* No page-load fade-in of the main content (caliBlur default: fadeIn 1s on every navigation) */
 body.blur .row-fluid .col-sm-10 {
   -webkit-animation: none;

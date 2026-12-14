@@ -169,6 +169,8 @@ if ($("body.book").length > 0) {
     $(".book-meta h2:first").clone().removeAttr("id").prependTo(toolbar);
 
     const paths = {
+        menu: "M3 5h18M3 12h18M3 19h18",
+        close: "M5 5l14 14M19 5 5 19",
         shelf: "M4 5h11M4 11h11M4 17h6M17 13v8m-4-4h8",
         read: "M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1ZM12 6v14",
         seen: "M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
@@ -225,6 +227,39 @@ if ($("body.book").length > 0) {
         if (reader.length) more.insertBefore(reader);
         else actions.append(more);
     }
+
+    // Reuse the existing navigation, including its permissions and shelf links.
+    // Smaller phones continue to use the theme's Bootstrap navbar.
+    function setupGalleryNavigation() {
+        const nav = document.querySelector(".row-fluid > .col-sm-2 > .navigation");
+        if (!nav || !window.HTMLDialogElement || !HTMLDialogElement.prototype.showModal) return;
+        const sidebar = nav.parentElement;
+        const portrait = window.matchMedia("(min-width: 769px) and (max-width: 1100px) and (orientation: portrait) and (pointer: coarse)");
+        const label = $(".navbar-toggle .sr-only").first().text();
+        const trigger = $("<button id='gallery-navigation-toggle' type='button' " +
+            "aria-haspopup='dialog' aria-controls='gallery-navigation'></button>").prependTo(toolbar);
+        trigger.attr("aria-label", label).append(galleryIcon("menu"));
+        const drawer = $("<dialog id='gallery-navigation' closedby='any'></dialog>")
+            .attr("aria-label", label).appendTo(document.body)[0];
+        const header = $("<header></header>").appendTo(drawer);
+        $(".navbar-brand").first().clone().removeClass("navbar-brand").appendTo(header);
+        $("<button type='button' autofocus></button>").attr("aria-label", toolbar.attr("data-close-label"))
+            .append(galleryIcon("close")).appendTo(header).on("click", () => drawer.close());
+        trigger.on("click", () => drawer.showModal());
+        if (!("closedBy" in drawer)) {
+            drawer.addEventListener("click", (event) => {
+                if (event.target === drawer && event.clientX >= drawer.getBoundingClientRect().right) drawer.close();
+            });
+        }
+        function syncGalleryNavigation() {
+            if (drawer.open) drawer.close();
+            document.body.classList.toggle("gallery-portrait", portrait.matches);
+            (portrait.matches ? drawer : sidebar).appendChild(nav);
+        }
+        portrait.addEventListener("change", syncGalleryNavigation);
+        syncGalleryNavigation();
+    }
+    setupGalleryNavigation();
 
     // Clone book rating for mobile view.
     $(".book-meta > .bookinfo > .rating").clone().insertBefore(".book-meta > .description").addClass("rating-mobile");
