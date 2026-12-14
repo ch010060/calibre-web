@@ -36,6 +36,7 @@ from flask_babel import lazy_gettext as N_
 
 from ..content_thumbs import content_book_dir, content_cache_file_path, content_thumb_key, existing_content_cache, \
     migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count, comic_page_names
+from ..content_thumbs import magick_thumbnail, publish_thumbnail, render_slots, thumbnail_lock
 
 try:
     from wand.image import Image
@@ -570,15 +571,16 @@ class TaskGenerateContentThumbnails(CalibreTask):
                     skipped += 1
                     continue
                 target_path = content_cache_file_path(self.cache, book.id, target_key)
-                if os.path.isfile(target_path):
-                    skipped += 1
-                    continue
                 try:
-                    raw = extract(page_index - 1)
-                    if self._write_thumbnail(raw, ext, target_path):
-                        generated += 1
-                    else:
-                        failed += 1
+                    with thumbnail_lock(book.id, page_index, CONTENT_THUMB_WIDTH), render_slots:
+                        if os.path.isfile(target_path):
+                            skipped += 1
+                            continue
+                        raw = extract(page_index - 1)
+                        if self._write_thumbnail(raw, ext, target_path):
+                            generated += 1
+                        else:
+                            failed += 1
                 except Exception as ex:
                     failed += 1
                     self.log.debug(
@@ -639,43 +641,12 @@ class TaskGenerateContentThumbnails(CalibreTask):
         return self._write_pillow_thumbnail(raw, target_path)
 
     def _write_avif_thumbnail(self, raw, target_path):
-        magick = shutil.which('magick')
-        if not magick:
-            return False
-        target_dir = os.path.dirname(target_path)
-        source_path = os.path.join(target_dir, '{}.tmp.avif'.format(uuid.uuid4().hex))
-        tmp_target = '{}.{}.tmp.webp'.format(target_path, uuid.uuid4().hex)
         try:
-            with open(source_path, 'wb') as source:
-                source.write(raw)
-            subprocess.run(
-                [
-                    magick,
-                    source_path,
-                    '-auto-orient',
-                    '-resize',
-                    '{}x'.format(CONTENT_THUMB_WIDTH),
-                    '-quality',
-                    '75',
-                    tmp_target,
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=20,
-            )
-            os.replace(tmp_target, target_path)
+            publish_thumbnail(target_path, magick_thumbnail(raw, CONTENT_THUMB_WIDTH, avif=True))
             return True
         except Exception as ex:
             self.log.debug('Error generating AVIF content thumbnail: %s', ex)
             return False
-        finally:
-            for path in (source_path, tmp_target):
-                try:
-                    if os.path.isfile(path):
-                        os.remove(path)
-                except Exception:
-                    pass
 
     def _write_pillow_thumbnail(self, raw, target_path):
         if not use_PIL:

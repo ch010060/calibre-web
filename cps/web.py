@@ -25,9 +25,10 @@ from urllib.parse import unquote
 import mimetypes
 import chardet  # dependency of requests
 import copy
-import shutil
-import subprocess
-import uuid
+try:
+    import gevent
+except ImportError:
+    gevent = None
 
 from flask import Blueprint, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
@@ -53,7 +54,7 @@ from .gdriveutils import getFileFromEbooksFolder, do_gdrive_download
 from .helper import check_valid_domain, check_email, check_username, \
     get_book_cover, get_series_cover_thumbnail, get_download_link, send_mail, generate_random_password, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
-    edit_book_read_status, send_cached_image_from_directory
+    edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
 from .redirect import redirect_back
 from .babel import get_available_locale
@@ -65,6 +66,8 @@ from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
     write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, sort
+from .content_thumbs import cached_preview, magick_thumbnail, preview_key, publish_thumbnail, \
+    remember_preview, render_slots, thumbnail_lock
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -386,77 +389,65 @@ def _first_reader_format(entry):
     return None
 
 
-def _create_avif_content_thumbnail(source_path, target_path, width):
-    magick = shutil.which('magick')
-    if not magick:
-        return False
-    tmp_target = '{}.{}.tmp.webp'.format(target_path, uuid.uuid4().hex)
+def _preview_response(data, mimetype):
+    response = make_response(data)
+    response.mimetype = mimetype
+    response.headers['Cache-Control'] = IMAGE_CACHE_CONTROL
+    return response
+
+
+def _resize_content(raw, width, ext):
+    if ext == 'avif':
+        return magick_thumbnail(raw, width, avif=True), 'image/webp'
     try:
-        subprocess.run(
-            [
-                magick,
-                source_path,
-                '-auto-orient',
-                '-resize',
-                f'{width}x',
-                '-quality',
-                '75',
-                tmp_target,
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-        )
-        os.replace(tmp_target, target_path)
-        return True
-    except Exception as ex:
-        log.debug('Error generating AVIF content thumbnail: %s', ex)
+        with Image.open(BytesIO(raw)) as source:
+            image = source.convert('RGB')
+        height = max(1, int(image.height * (width / float(image.width))))
+        output = BytesIO()
+        image.resize((width, height), Image.LANCZOS).save(output, format='JPEG', quality=80, optimize=True)
+        return output.getvalue(), 'image/jpeg'
+    except Exception:
+        return magick_thumbnail(raw, width, avif=False), 'image/jpeg'
+
+
+def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, preview, ext, extract):
+    """Run only archive and image work here. Flask and ORM state stay on the request thread."""
+    with thumbnail_lock(book_id, page, thumb_width):
+        hit = cached_preview(preview)
+        if hit:
+            return hit
+        path = raw = None
         try:
-            if os.path.isfile(tmp_target):
-                os.remove(tmp_target)
-        except Exception:
-            pass
-        return False
-
-
-def _create_content_thumbnail_with_magick(raw, target_path, width):
-    magick = shutil.which('magick')
-    if not magick:
-        return False
-    source_path = os.path.join(os.path.dirname(target_path), '{}.tmp.img'.format(uuid.uuid4().hex))
-    tmp_target = '{}.{}.tmp.jpg'.format(target_path, uuid.uuid4().hex)
-    try:
-        with open(source_path, 'wb') as source:
-            source.write(raw)
-        subprocess.run(
-            [
-                magick,
-                source_path,
-                '-auto-orient',
-                '-resize',
-                '{}x'.format(width),
-                '-quality',
-                '80',
-                tmp_target,
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=30,
-        )
-        os.replace(tmp_target, target_path)
-        return True
-    except Exception as ex:
-        log.debug('Error generating content thumbnail with ImageMagick: %s', ex)
-        return False
-    finally:
-        for path in (source_path, tmp_target):
-            try:
+            if thumb_width == 160:
+                target = content_thumb_key(book_id, page, thumb_width, ext)
+                path = content_cache_file_path(fs, book_id, target)
                 if os.path.isfile(path):
-                    os.remove(path)
-            except Exception:
-                pass
+                    with open(path, 'rb') as cached:
+                        return cached.read(), 'image/webp' if ext == 'avif' else 'image/jpeg'
+            key = content_original_key(book_id, page, ext)
+            legacy_key = legacy_content_original_key(book_id, page, ext)
+            _, _, original = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
+            if original:
+                with open(original, 'rb') as source:
+                    raw = source.read()
+        except OSError as ex:
+            log.debug('Cannot read thumbnail cache: %s', ex)
+        with render_slots:
+            if raw is None:
+                raw = extract(page - 1)
+            try:
+                data, mimetype = _resize_content(raw, thumb_width, ext)
+            except Exception as ex:
+                log.debug('Cannot resize page %s of book %s: %s', page, book_id, ex)
+                return None
+            if path:
+                try:
+                    publish_thumbnail(path, data)
+                except OSError as ex:
+                    log.debug('Cannot store thumbnail: %s', ex)
+            else:
+                remember_preview(preview, data, mimetype)
+            return data, mimetype
 
 
 def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path):
@@ -549,129 +540,32 @@ def page_thumb(book_id, page):
     if not fmt or page < 1:
         abort(404)
     archive_path = _comic_archive_path(book, fmt)
-    cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width, archive_path)
-    if cached_thumb:
-        return cached_thumb
-    names, extract = _open_comic_archive(book, fmt)
-    if page < 1 or page > len(names):
-        abort(404)
-    filename = names[page-1]
-    ext = filename.rpartition('.')[-1].lower()
-
-    if ext == 'avif':
-        thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
-        legacy_thumb_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key, archive_path)
-        if found_key:
-            return send_cached_image_from_directory(
-                found_dir,
-                found_key,
-                mimetype='image/webp'
-            )
-        key = content_original_key(book_id, page, ext)
-        legacy_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
-        if found_key:
-            thumb_path = content_cache_file_path(fs, book_id, thumb_key)
-            if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
-                return send_cached_image_from_directory(
-                    os.path.dirname(thumb_path),
-                    thumb_key,
-                    mimetype='image/webp'
-                )
-            return send_cached_image_from_directory(
-                found_dir,
-                found_key,
-                mimetype='image/avif'
-            )
-    else:
-        key = content_thumb_key(book_id, page, thumb_width, ext)
-        legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
-        if found_key:
-            return send_cached_image_from_directory(
-                found_dir,
-                found_key,
-                mimetype='image/jpeg'
-            )
-        fallback_key = content_original_key(book_id, page, ext)
-        legacy_fallback_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, fallback_path = existing_content_cache(
-            fs, book_id, fallback_key, legacy_fallback_key, archive_path)
-        if found_key:
-            mime = 'image/jpeg'
-            if ext == 'png': mime = 'image/png'
-            elif ext == 'webp': mime = 'image/webp'
-            elif ext == 'gif': mime = 'image/gif'
-            return send_cached_image_from_directory(
-                found_dir,
-                found_key,
-                mimetype=mime
-            )
-
+    preview = preview_key(archive_path, book_id, page, thumb_width)
+    hit = cached_preview(preview)
+    if hit:
+        return _preview_response(*hit)
     try:
-        raw = extract(page-1)
-        # Serve original for AVIF (often unsupported by Pillow)
-        if ext == 'avif':
-            key = content_original_key(book_id, page, ext)
-            path = content_cache_file_path(fs, book_id, key)
-            if not os.path.isfile(path):
-                with open(path, 'wb') as f:
-                    f.write(raw)
-            thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
-            thumb_path = content_cache_file_path(fs, book_id, thumb_key)
-            if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
-                return send_cached_image_from_directory(
-                    os.path.dirname(thumb_path),
-                    thumb_key,
-                    mimetype='image/webp'
-                )
-            return send_cached_image_from_directory(
-                os.path.dirname(path),
-                key,
-                mimetype='image/avif'
-            )
-        # Try to resize with Pillow; fallback to original bytes if decode fails
-        try:
-            im = Image.open(BytesIO(raw))
-            im = im.convert('RGB')
-            ratio = thumb_width / float(im.width or 1)
-            h = max(1, int((im.height or 1) * ratio))
-            im = im.resize((thumb_width, h), Image.LANCZOS)
-            key = content_thumb_key(book_id, page, thumb_width, ext)
-            path = content_cache_file_path(fs, book_id, key)
-            if not os.path.isfile(path):
-                im.save(path, format='JPEG', quality=80, optimize=True)
-            return send_cached_image_from_directory(
-                os.path.dirname(path),
-                key,
-                mimetype='image/jpeg'
-            )
-        except Exception:
-            key = content_thumb_key(book_id, page, thumb_width, ext)
-            path = content_cache_file_path(fs, book_id, key)
-            if _create_content_thumbnail_with_magick(raw, path, thumb_width):
-                return send_cached_image_from_directory(
-                    os.path.dirname(path),
-                    key,
-                    mimetype='image/jpeg'
-                )
-            mime = 'image/jpeg'
-            if ext == 'png': mime = 'image/png'
-            elif ext == 'webp': mime = 'image/webp'
-            elif ext == 'gif': mime = 'image/gif'
-            key = content_original_key(book_id, page, ext)
-            path = content_cache_file_path(fs, book_id, key)
-            if not os.path.isfile(path):
-                with open(path, 'wb') as f:
-                    f.write(raw)
-            return send_cached_image_from_directory(
-                os.path.dirname(path),
-                key,
-                mimetype=mime
-            )
-    except Exception:
+        cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width, archive_path)
+        if cached_thumb:
+            return cached_thumb
+    except OSError as ex:
+        log.debug('Cannot open thumbnail cache: %s', ex)
+    try:
+        names, extract = _open_comic_archive(book, fmt)
+        ext = names[page - 1].rpartition('.')[-1].lower()
+        args = (fs, book_id, page, thumb_width, archive_path, preview, ext, extract)
+        # subprocess.run blocks the gevent hub, including unrelated reader requests.
+        if gevent and isinstance(gevent.getcurrent(), gevent.Greenlet):
+            result = gevent.get_hub().threadpool.apply(_render_content_thumbnail, args)
+        else:
+            result = _render_content_thumbnail(*args)
+    except Exception as ex:
+        log.debug('Cannot preview page %s of book %s: %s', page, book_id, ex)
         abort(404)
+    # A failed resize must obey the same permissions and caching as Shift preview.
+    if result is None:
+        return page_original(book_id, page)
+    return _preview_response(*result)
 
 
 def generate_char_list(entries): # data_colum, db_link):

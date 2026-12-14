@@ -122,6 +122,26 @@ $("#archived_cb").on("change", function() {
     win.setAttribute("aria-hidden", "true");
     var active, img, pending, timer, x, y, landscape, size, space, start, end, fullSize;
     var cardWidth, offset = 16;
+    var warmTimer, warmed;
+
+    // A sustained hover predicts one neighbouring preview. Never fetch an
+    // original speculatively, or compete with a pending foreground request.
+    function warmNeighbour() {
+        if (!active || active === cover || fullSize || pending || document.hidden ||
+            !grid.contains(active) || (navigator.connection && navigator.connection.saveData)) return;
+        var column = active.parentNode.nextElementSibling;
+        var link = column && column.querySelector("a[data-preview-src]");
+        if (!link || (warmed && !warmed.complete)) return;
+        var rect = link.getBoundingClientRect();
+        if (!rect.width || rect.top >= window.innerHeight || rect.bottom <= 0 ||
+            rect.left >= window.innerWidth || rect.right <= 0) return;
+        var src = link.getAttribute("data-preview-src");
+        if (warmed && warmed.getAttribute("src") === src) return;
+        warmed = new Image();
+        warmed.fetchPriority = "low";
+        warmed.decoding = "async";
+        warmed.src = src;
+    }
 
     function clamp(value, min, max) {
         return Math.max(min, Math.min(value, max));
@@ -202,6 +222,7 @@ $("#archived_cb").on("change", function() {
         active.classList.remove("preview-active");
         active = null;
         clearTimeout(timer);
+        clearTimeout(warmTimer);
         cancelPending();
         if (img) {
             img.onload = img.onerror = null;
@@ -226,7 +247,10 @@ $("#archived_cb").on("change", function() {
     function loadPreview(src, fallback) {
         if (pending && pending.getAttribute("src") === src) return;
         cancelPending();
-        var next = new Image();
+        var reuse = warmed && warmed.getAttribute("src") === src &&
+            (!warmed.complete || warmed.naturalWidth);
+        var next = reuse ? warmed : new Image();
+        if (reuse) warmed = null;
         pending = next;
         next.alt = "";
         next.decoding = "async";
@@ -247,6 +271,7 @@ $("#archived_cb").on("change", function() {
             if (active !== cover) active.classList.add("preview-active");
             layout();
             document.body.appendChild(win);
+            if (active !== cover && !fullSize) warmTimer = setTimeout(warmNeighbour, 250);
         }
         function failed() {
             if (pending !== next) return;
@@ -260,7 +285,8 @@ $("#archived_cb").on("change", function() {
             else display();
         };
         next.onerror = failed;
-        next.src = src;
+        if (!reuse) next.src = src;
+        else if (next.complete) next.onload();
     }
 
     function updatePageSource() {

@@ -2,8 +2,13 @@
 
 import os
 import re
+import shutil
+import subprocess
 import tarfile
+import tempfile
+import threading
 import zipfile
+from collections import OrderedDict
 from functools import lru_cache
 
 from . import constants
@@ -15,6 +20,74 @@ except ImportError:
 
 # Page numbers depend on both metadata filtering and the optional natural sorter.
 PAGE_ORDER_VERSION = 'v2s' if sort is sorted else 'v2n'
+
+# Share the same lock between the HTTP renderer and the scheduled cache job.
+# Stripes bound lock storage independently of library size.
+_thumbnail_locks = tuple(threading.Lock() for _ in range(128))
+render_slots = threading.BoundedSemaphore(3)
+_preview_lock = threading.Lock()
+_previews = OrderedDict()
+_PREVIEW_COUNT = 128
+_PREVIEW_MAX_BYTES = 256 * 1024
+
+
+def thumbnail_lock(book_id, page, width):
+    return _thumbnail_locks[hash((book_id, page, width)) % len(_thumbnail_locks)]
+
+
+def preview_key(archive_path, book_id, page, width):
+    """In-memory previews are specific to the archive revision and page ordering."""
+    if not archive_path or width == 160:
+        return None
+    try:
+        stat = os.stat(archive_path)
+    except OSError:
+        return None
+    return archive_path, stat.st_mtime_ns, stat.st_size, PAGE_ORDER_VERSION, book_id, page, width
+
+
+def cached_preview(key):
+    with _preview_lock:
+        if key in _previews:
+            _previews.move_to_end(key)
+            return _previews[key]
+    return None
+
+
+def remember_preview(key, data, mimetype):
+    """Limit compressed preview payloads to 32 MiB per process."""
+    if key is None or len(data) > _PREVIEW_MAX_BYTES:
+        return
+    with _preview_lock:
+        _previews[key] = data, mimetype
+        _previews.move_to_end(key)
+        if len(_previews) > _PREVIEW_COUNT:
+            _previews.popitem(last=False)
+
+
+def magick_thumbnail(raw, width, avif):
+    """Keep the original resize and encoder settings while avoiding source-file copies."""
+    magick = shutil.which('magick')
+    if not magick:
+        raise FileNotFoundError('ImageMagick not found')
+    result = subprocess.run(
+        [magick, 'avif:-' if avif else '-', '-auto-orient', '-resize', '{}x'.format(width),
+         '-quality', '75' if avif else '80', 'webp:-' if avif else 'jpeg:-'],
+        input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=20 if avif else 30,
+    )
+    if not result.stdout:
+        raise ValueError('ImageMagick returned no thumbnail')
+    return result.stdout
+
+
+def publish_thumbnail(path, data):
+    """Do not expose partially written thumbnails to concurrent readers."""
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
+        staged = os.path.join(directory, 'thumbnail')
+        with open(staged, 'wb') as output:
+            output.write(data)
+        os.replace(staged, path)
+
 
 PAGE_MIMETYPES = {
     'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
