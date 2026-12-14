@@ -24,7 +24,7 @@ import json
 from urllib.parse import unquote
 import mimetypes
 import chardet  # dependency of requests
-import copy
+from collections import namedtuple
 try:
     import gevent
 except ImportError:
@@ -1170,6 +1170,11 @@ def update_table_settings():
     return ""
 
 
+# The shared list template expects pairs of (item, count) and may switch between
+# an author's display and sort names. Keep these out of the ORM identity map.
+_ListItem = namedtuple("_ListItem", "id name sort")
+
+
 @web.route("/author")
 @login_required_if_no_ano
 def author_list():
@@ -1180,16 +1185,13 @@ def author_list():
         else:
             order = db.Authors.sort.asc()
             order_no = 1
-        entries = calibre_db.session.query(db.Authors, func.count('books_authors_link.book').label('count')) \
-            .join(db.books_authors_link).join(db.Books).filter(calibre_db.common_filters()) \
-            .group_by(text('books_authors_link.author')).order_by(order).all()
+        authors = (calibre_db.session.query(db.Authors.id, db.Authors.name, db.Authors.sort, func.count())
+                   .join(db.books_authors_link).join(db.Books).filter(calibre_db.common_filters())
+                   .group_by(db.books_authors_link.c.author).order_by(order))
+        entries = [(_ListItem(author_id, name.replace('|', ','), sort_name), count)
+                   for author_id, name, sort_name, count in authors]
         char_list = query_char_list(db.Authors.sort, db.books_authors_link)
-        # If not creating a copy, readonly databases can not display authornames with "|" in it as changing the name
-        # starts a change session
-        author_copy = copy.deepcopy(entries)
-        for entry in author_copy:
-            entry.Authors.name = entry.Authors.name.replace('|', ',')
-        return render_title_template('list.html', entries=author_copy, folder='web.books_list', charlist=char_list,
+        return render_title_template('list.html', entries=entries, folder='web.books_list', charlist=char_list,
                                      title=u"Authors", page="authorlist", data='author', order=order_no)
     else:
         abort(404)
@@ -1353,23 +1355,23 @@ def language_overview():
 @login_required_if_no_ano
 def category_list():
     if current_user.check_visibility(constants.SIDEBAR_CATEGORY):
-        if current_user.get_view_property('category', 'dir') == 'desc':
-            order = db.Tags.name.desc()
-            order_no = 0
-        else:
-            order = db.Tags.name.asc()
-            order_no = 1
-        entries = calibre_db.session.query(db.Tags, func.count('books_tags_link.book').label('count')) \
-            .join(db.books_tags_link).join(db.Books).order_by(order).filter(calibre_db.common_filters()) \
-            .group_by(db.Tags.id).all()
-        no_tag_count = (calibre_db.session.query(db.Books)
-                         .outerjoin(db.books_tags_link).outerjoin(db.Tags)
-                        .filter(db.Tags.name == None)
-                         .filter(calibre_db.common_filters())
-                         .count())
-        if no_tag_count:
-            entries.append([db.Category(_("None"), "-1"), no_tag_count])
-        entries = sorted(entries, key=lambda x: x[0].name.lower(), reverse=not order_no)
+        order_no = 0 if current_user.get_view_property('category', 'dir') == 'desc' else 1
+        # The NULL group counts visible untagged books in the same pass.
+        categories = (calibre_db.session.query(db.Tags.id, db.Tags.name, func.count())
+                      .select_from(db.Books).outerjoin(db.books_tags_link).outerjoin(db.Tags)
+                      .filter(calibre_db.common_filters()).group_by(db.Tags.id))
+        entries = [(_ListItem(tag_id, name, None) if tag_id is not None else db.Category(_("None"), "-1"), count)
+                   for tag_id, name, count in categories]
+        # Preserve the former SQLite NOCASE tie order when Unicode lowercasing
+        # merges distinct labels. The translated "None" was always appended last.
+        nocase = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+        def category_key(row):
+            item = row[0]
+            placeholder = (1 if order_no else -1) if item.id == "-1" else 0
+            return item.name.lower(), placeholder, item.name.translate(nocase)
+
+        entries.sort(key=category_key, reverse=not order_no)
         char_list = generate_char_list(entries)
         return render_title_template('list.html', entries=entries, folder='web.books_list', charlist=char_list,
                                      title=_(u"Categories"), page="catlist", data="category", order=order_no)
