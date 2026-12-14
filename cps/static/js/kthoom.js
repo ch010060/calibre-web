@@ -419,10 +419,12 @@ function tryServerComicFallback() {
 }
 
 // libunrar can list a RAR5 archive and still abort while inflating an image.
-// After the first failure leave that decoder alone for the rest of this book.
+// After the first failure use the server for the remaining raster images.
 function addRarFallback(entries) {
     let useServer = false;
     entries.forEach((entry, index) => {
+        // SVG is supported only by the browser. Keep its original reader.
+        if (/\.svg$/i.test(entry.name)) return;
         const localRead = entry.readData;
         entry.readData = function(cb, signal) {
             function fromServer() {

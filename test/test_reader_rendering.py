@@ -123,10 +123,11 @@ class ReaderRenderingTest(unittest.TestCase):
         page.route("**/comic/*", serve_entry)
         result = page.evaluate("""async () => {
             let local = 0;
-            const entries = ["1.jpg", "2 章.jpg", "10.jpg"].map(name => ({
+            const entries = ["1.jpg", "2 章.jpg", "3.SVG", "10.jpg"].map(name => ({
                 name, readData(cb) {
                     local++;
                     if (name === "1.jpg") cb(new ArrayBuffer(1));
+                    else if (name === "3.SVG") cb(new ArrayBuffer(3));
                     else cb(null, new Error("RAR extraction failed"));
                 }
             }));
@@ -135,9 +136,9 @@ class ReaderRenderingTest(unittest.TestCase):
                 (data, error) => resolve(error ? -1 : data.byteLength), signal));
             const controller = new AbortController();
             controller.abort();
-            return [await read(0), await read(1), await read(2), await read(2, controller.signal), local];
+            return [await read(0), await read(1), await read(2), await read(3), await read(3, controller.signal), local];
         }""")
-        self.assertEqual(result, [1, 5, 5, -1, 2])
+        self.assertEqual(result, [1, 5, 3, 5, -1, 3])
         self.assertEqual(requests, ["2%20%E7%AB%A0.jpg", "10.jpg"])
 
     def test_filter_dimensions_persistence_and_preload(self):
