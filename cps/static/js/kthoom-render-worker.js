@@ -146,6 +146,7 @@ async function decodePage(job) {
         job.blob = null;
         job.decoding = false;
         decoding--;
+        if (job.cancelled) self.postMessage({id: job.id, cancelled: true});
         prepareBitmap();
     }
 }
@@ -192,6 +193,8 @@ self.onmessage = function(event) {
         const job = jobs.get(data.cancel);
         if (job) {
             job.cancelled = true;
+            // Native decoding cannot be aborted. Let decodePage acknowledge it on settlement.
+            if (!job.decoding) self.postMessage({id: job.id, cancelled: true});
             if (!job.running && !job.decoding) {
                 if (job.bitmap) job.bitmap.close();
                 jobs.delete(job.id);

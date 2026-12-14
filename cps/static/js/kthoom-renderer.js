@@ -7,31 +7,38 @@
 // Nothing in this module draws into the currently displayed canvas.
 var comicRenderer = (function() {
     "use strict";
-    let worker;
+    const workers = [];
     let disabled = false;
+    let singleWorker = false;
     let sequence = 0;
     const requests = new Map();
+    // A cancelled two-slot job can still be decoding after its promise rejects.
+    const twoSlotJobs = new Set();
 
     function failWorker() {
         disabled = true;
-        if (worker) worker.terminate();
-        worker = null;
+        workers.forEach((worker) => worker.terminate());
+        workers.length = 0;
+        twoSlotJobs.clear();
         requests.forEach((request) => request.reject(new Error("Renderer unavailable")));
         requests.clear();
     }
 
-    function startWorker() {
-        if (worker) return true;
+    function startWorker(slot = 0) {
+        if (workers[slot]) return true;
+        if (slot && singleWorker) return false;
         if (disabled || !window.Worker || !window.OffscreenCanvas || !calibre.renderWorker) return false;
         try {
             const url = new URL(calibre.renderWorker, location.href);
             url.searchParams.set("layout", new URL(calibre.renderLayout, location.href).search);
             url.searchParams.set("filter", new URL(calibre.halftone, location.href).search);
-            worker = new Worker(url);
+            const worker = new Worker(url);
+            workers[slot] = worker;
             worker.onerror = failWorker;
             worker.onmessageerror = failWorker;
             worker.onmessage = function(event) {
                 const result = event.data;
+                twoSlotJobs.delete(result.id);
                 const request = requests.get(result.id);
                 if (!request) {
                     if (result.bitmap) result.bitmap.close();
@@ -43,7 +50,8 @@ var comicRenderer = (function() {
             };
             return true;
         } catch (err) {
-            failWorker();
+            if (slot === 0) failWorker();
+            else singleWorker = true;
             return false;
         }
     }
@@ -51,6 +59,15 @@ var comicRenderer = (function() {
     /** Clone the immutable Blob handle. Keep it available for a failed worker decode. */
     function processBitmap(job, blob) {
         const id = ++sequence;
+        const limits = getSafeCanvasLimits();
+        const parallel = (navigator.deviceMemory || 4) <= 2 || limits.edge <= 4096 ? 1 : 2;
+        // Only start a second worker if a spread already has two budgeted jobs.
+        // Keep native decodes bounded across both workers, even on cancellation.
+        const paired = parallel === 2 && job.view.pageDisplay === 2 &&
+            navigator.hardwareConcurrency >= 4 && kthoomRenderStats.cacheBudget >= 192 * 1048576;
+        const busy = paired && Array.from(requests.values()).some((r) => r.worker === workers[0]);
+        const worker = busy && !twoSlotJobs.size && startWorker(1) ? workers[1] : workers[0];
+        const slots = paired || workers.length === 2 ? 1 : parallel;
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(failWorker, 15000);
             job.cancelWorker = function() {
@@ -58,15 +75,14 @@ var comicRenderer = (function() {
                 worker.postMessage({cancel: id});
                 reject(new Error("Cancelled"));
             };
-            requests.set(id, {resolve, reject});
+            requests.set(id, {resolve, reject, worker});
             job.clearWorker = function() {
                 clearTimeout(timeout);
                 job.cancelWorker = null;
                 requests.delete(id);
             };
-            const limits = getSafeCanvasLimits();
-            const parallel = (navigator.deviceMemory || 4) <= 2 || limits.edge <= 4096 ? 1 : 2;
-            worker.postMessage({id, blob, view: job.view, limits, keys: kthoom.Key, parallel});
+            worker.postMessage({id, blob, view: job.view, limits, keys: kthoom.Key, parallel: slots});
+            if (slots === 2) twoSlotJobs.add(id);
         }).finally(() => job.clearWorker());
     }
 

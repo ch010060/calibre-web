@@ -224,6 +224,47 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("document.body.classList.contains('pseudo-fullscreen') && pageSlots[0].height === 1296")
         self.assertFalse(self.errors)
 
+    def test_view_changes_reuse_encoded_page_without_refetch(self):
+        page = self.open_reader()
+        requests = []
+        page.on("request", lambda request: requests.append(request.url))
+        page.evaluate("""() => {
+            window.newFiles = 0;
+            kthoom.ImageFile = class extends kthoom.ImageFile {
+                constructor(file) { super(file); newFiles++; }
+            };
+        }""")
+        page.keyboard.press("r")
+        page.wait_for_function("pageSlots[0].__kthoomRender?.rotateTimes === 1")
+        self.assertEqual(page.evaluate("newFiles"), 0)
+        self.assertEqual([url for url in requests if "web.serve_book" in url], [])
+        self.assertLessEqual(page.evaluate("kthoomRenderStats.cacheBytes"),
+                             page.evaluate("kthoomRenderStats.cacheBudget"))
+        self.assertFalse(self.errors)
+
+    def test_secondary_worker_unavailable_keeps_primary_usable(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            Object.defineProperty(navigator, 'deviceMemory', {value: 8});
+            Object.defineProperty(navigator, 'hardwareConcurrency', {value: 8});
+            const NativeWorker = window.Worker;
+            window.workerCount = 0;
+            window.Worker = class extends NativeWorker {
+                constructor(url) {
+                    if (++workerCount > 1) throw new Error("Worker limit");
+                    super(url);
+                }
+            };
+            localStorage.kthoomSettings = JSON.stringify({direction:1, pageDisplay:2, prefetch:2});
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.prefetchPrepared >= 2")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 2")
+        self.assertTrue(page.evaluate("pageSlots[2].__kthoomRender.worker && pageSlots[3].__kthoomRender.worker"))
+        self.assertEqual(page.evaluate("workerCount"), 2)
+        self.assertFalse(self.errors)
+
     def test_spread_and_superseded_jumps(self):
         page = self.open_reader()
         page.evaluate("document.getElementById('twoPages').click()")

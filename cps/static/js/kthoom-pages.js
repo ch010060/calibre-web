@@ -241,6 +241,10 @@ function createPageQueue(entries, slots) {
 
     /** Read on demand, including an abortable server-backed RAR fallback. */
     function read(job) {
+        const saved = imageFiles[job.index];
+        // A render releases its own handle. Keep the immutable Blob independent
+        // of the canvas layout so rotation and resizing can reuse the same bytes.
+        if (saved && saved.blob) return Promise.resolve(Object.assign({}, saved));
         const entry = entries[job.index];
         const started = performance.now();
         return new Promise((resolve, reject) => {
@@ -330,7 +334,7 @@ function createPageQueue(entries, slots) {
             seekTimer = setTimeout(() => {
                 seeking = false;
                 pump();
-            }, 320);
+            }, Math.min(320, Math.max(100, pageCost)));
         }
         committed = generation;
         stats.displayed = displayed.slice();
@@ -403,6 +407,7 @@ function createPageQueue(entries, slots) {
                 if (!job.cancelled && !thumbnailReady[index]) failedThumbnails.add(index);
                 return;
             }
+            const blob = file.blob;
             const canvas = await comicRenderer.render(job, file);
             if (job.cancelled || job.key !== key(index)) {
                 release(canvas);
@@ -411,17 +416,23 @@ function createPageQueue(entries, slots) {
             observeRender(job, canvas);
             reserve(job, 0);
             const foreground = target.includes(index);
-            const cost = canvas.width * canvas.height * 4;
+            let cost = canvas.width * canvas.height * 4;
             if (!foreground && occupied() + cost > budget && !strip.has(index)) {
                 failed.add(index);
                 release(canvas);
                 return;
             }
             evict(index);
+            const saved = {filename: file.filename};
+            if (blob && blob.size <= 4 * 1048576 && occupied() + cost + blob.size <= budget) {
+                saved.blob = blob;
+                saved.mimeType = file.mimeType;
+                cost += blob.size;
+            }
             cache.set(index, {key: job.key, canvas, bytes: cost});
             bytes += cost;
             stats.cacheBytes = bytes;
-            imageFiles[index] = {filename: file.filename};
+            imageFiles[index] = saved;
             if (!foreground) {
                 stats.prefetchPrepared++;
                 canvas.prefetched = true;
@@ -471,7 +482,18 @@ function createPageQueue(entries, slots) {
         planAhead();
         if (!seeking && !reserved) {
             const warm = next.find(needed);
-            if (warm >= 0 && canWarm(warm)) return run(warm, false);
+            if (warm >= 0 && canWarm(warm)) {
+                run(warm, false);
+                // Overlap reads and decode only within the same upcoming spread.
+                // The first job has reserved its full cost before testing the second.
+                if (layout.pageDisplay === 2 && memory > 2 && layout.upscaleMode !== "ai" &&
+                    (!bandwidth || bandwidth >= 5)) {
+                    const partner = warm + direction;
+                    if (next.includes(partner) && getSpreadIndices(warm).includes(partner) &&
+                        needed(partner) && canWarm(partner)) run(partner, false);
+                }
+                return;
+            }
         }
         if (document.getElementById("sidebar").classList.contains("open")) {
             const thumb = Array.from(thumbnails).find((i) =>

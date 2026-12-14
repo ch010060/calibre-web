@@ -174,6 +174,34 @@ test("prefetch follows book indices in both directions, including reverse spread
     assert.equal(r.stats.prefetchUsed, 2);
 });
 
+test("start both halves of the next spread but keep a partial result off screen", async () => {
+    const r = reader({pageDisplay: 2, prefetch: 4, blocked: 2});
+    await r.turn(0);
+    assert.deepEqual(r.reads, [0, 1, 2, 3]);
+    assert.equal(r.stats.prefetchPrepared, 1);
+    await r.turn(2, 120);
+    assert.deepEqual(r.commits, [0]);
+    await r.settle();
+    assert.deepEqual(r.commits, [0, 2]);
+    assert.equal(r.stats.prefetchUsed, 1);
+    assert.equal(r.peak(), 2);
+    assert.ok(r.stats.estimatedPeakBytes <= r.stats.cacheBudget);
+});
+
+test("never speculate outside the budget or the user's page limit", async () => {
+    for (const options of [{deviceMemory: 2}, {prefetch: 1}, {connection: {downlink: 0.8}},
+        {deviceMemory: 4, source: 3000}]) {
+        const r = reader(Object.assign({pageDisplay: 2, prefetch: 2, blocked: 2}, options));
+        await r.turn(0);
+        assert.deepEqual(r.reads, [0, 1, 2]);
+        // The very first required page can exceed the estimate on small devices.
+        assert.ok(r.stats.inFlightBytes + r.stats.cacheBytes <= r.stats.cacheBudget);
+        await r.settle();
+        assert.equal(r.stats.inFlightBytes, 0);
+        assert.equal(r.reads.length, options.prefetch === 1 || options.connection ? 3 : 4);
+    }
+});
+
 test("user and network limits bound the adaptive window", async () => {
     for (const [options, count] of [
         [{}, 5], [{prefetch: 0}, 0], [{prefetch: 99}, 20],
