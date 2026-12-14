@@ -219,6 +219,26 @@ class GalleryToolbarTest(unittest.TestCase):
         page.locator("#scnd-nav").wait_for()
         self.assertEqual(self.errors, [])
 
+    def test_sidebar_reflows_existing_isotope_book_grid(self):
+        page = self.gallery(touch=False)
+        page.add_script_tag(url="/static/js/libs/plugins.js")
+        page.evaluate("""() => {
+            const pane = document.querySelector(".row-fluid > .col-sm-10");
+            document.body.className = "root blur";
+            pane.innerHTML = '<div class="discover"><div class="row"></div></div>';
+            const row = pane.querySelector(".row");
+            row.innerHTML = '<div class="book" style="width:180px!important;height:100px!important"></div>'.repeat(6);
+            $(row).isotope({itemSelector: ".book", layoutMode: "fitRows", transitionDuration: 0});
+        }""")
+        # The 527px row holds two 180px covers, the 784px row holds four.
+        third = page.locator(".discover .row > .book").nth(2)
+        same_row = "item => item.offsetTop === item.parentElement.firstElementChild.offsetTop"
+        self.assertFalse(third.evaluate(same_row))
+        for first_row in (True, False):
+            page.locator("#gallery-navigation-toggle").click()
+            self.assertEqual(third.evaluate(same_row), first_row)
+        self.assertEqual(self.errors, [])
+
     def test_collapsed_sidebar_respects_account_form_margins(self):
         page = self.gallery()
         for classes in ("me", "edituser admin", "newuser admin"):

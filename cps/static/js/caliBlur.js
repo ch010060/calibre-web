@@ -263,8 +263,16 @@ if ($("body.book").length > 0) {
     }
 
     function setCollapsed(collapsed) {
+        const changed = document.body.classList.contains("sidebar-collapsed") !== collapsed;
         document.body.classList.toggle("sidebar-collapsed", collapsed);
         trigger.setAttribute("aria-expanded", String(useDrawer ? drawer.open : !collapsed));
+        // Sidebar changes resize the content pane without firing a window resize.
+        if (changed) {
+            $(".discover .row, .grid").each(function () {
+                const grid = $(this).data("isotope");
+                if (grid) grid.layout();
+            });
+        }
     }
 
     function createDrawer() {
