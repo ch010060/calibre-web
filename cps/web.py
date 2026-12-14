@@ -19,7 +19,9 @@
 #  along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import base64
 import json
+from urllib.parse import unquote
 import mimetypes
 import chardet  # dependency of requests
 import copy
@@ -44,6 +46,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from . import constants, logger, isoLanguages, services
 from . import db, ub, config, app
+from .config_sql import resolve_unrar_binary
 from . import calibre_db, kobo_sync_status
 from .search import render_search_results, render_adv_search_results
 from .gdriveutils import getFileFromEbooksFolder, do_gdrive_download
@@ -211,54 +214,33 @@ def update_view():
 
 
 @web.route("/ajax/getcomic/<int:book_id>/<book_format>/<int:page>")
-@login_required
+@login_required_if_no_ano
+@viewer_required
 def get_comic_book(book_id, book_format, page):
-    book = calibre_db.get_book(book_id)
+    book = calibre_db.get_filtered_book(book_id)
     if not book:
-        return "", 204
+        abort(404)
+    entry = request.headers.get("X-Comic-Entry")
+    try:
+        names, extract = _open_comic_archive(book, book_format.lower())
+        # The browser may sort filenames differently. Only match known image entries.
+        if entry is not None:
+            page = names.index(unquote(entry))
+        name = names[page]
+        raw = extract(page)
+    except Exception as ex:
+        log.debug("Cannot read comic page %s of book %s: %s", page, book_id, ex)
+        abort(404)
+    mime = PAGE_MIMETYPES[name.rpartition('.')[-1].lower()]
+    if entry is not None:
+        response = make_response(raw)
+        response.mimetype = mime
     else:
-        for bookformat in book.data:
-            if bookformat.format.lower() == book_format.lower():
-                cbr_file = os.path.join(config.config_calibre_dir, book.path, bookformat.name) + "." + book_format
-                if book_format in ("cbr", "rar"):
-                    try:
-                        # Import lazily to avoid hard dependency at module import time
-                        import rarfile  # pylint: disable=import-outside-toplevel
-                        rarfile.UNRAR_TOOL = config.config_rarfile_location
-                        try:
-                            rf = rarfile.RarFile(cbr_file)
-                            names = sort(rf.namelist())
-                            extract = lambda page: rf.read(names[page])
-                        except Exception:
-                            # rarfile not valid
-                            log.error('Unrar binary not found, or unable to decompress file %s', cbr_file)
-                            return "", 204
-                    except (ImportError, SyntaxError):
-                        log.info('Unrar is not supported please install python rarfile extension')
-                        # no support means return nothing
-                        return "", 204
-                elif book_format in ("cbz", "zip"):
-                    zf = zipfile.ZipFile(cbr_file)
-                    names = sort(zf.namelist())
-                    extract = lambda page: zf.read(names[page])
-                elif book_format in ("cbt", "tar"):
-                    import tarfile  # pylint: disable=import-outside-toplevel
-                    tf = tarfile.TarFile(cbr_file)
-                    names = sort(tf.getnames())
-                    extract = lambda page: tf.extractfile(names[page]).read()
-                else:
-                    log.error('unsupported comic format')
-                    return "", 204
-
-                import codecs  # pylint: disable=import-outside-toplevel
-                b64 = codecs.encode(extract(page), 'base64').decode()
-                ext = names[page].rpartition('.')[-1].lower()
-                if ext not in ('png', 'gif', 'jpg', 'jpeg', 'webp', 'avif'):
-                    ext = 'png'
-                extractedfile = "data:image/" + ext + ";base64," + b64
-                fileData = {"name": names[page], "page": page, "last": len(names) - 1, "content": extractedfile}
-                return make_response(json.dumps(fileData))
-        return "", 204
+        content = "data:{};base64,{}".format(mime, base64.b64encode(raw).decode("ascii"))
+        response = jsonify(name=name, page=page, last=len(names) - 1, content=content)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.vary.add("X-Comic-Entry")
+    return response
 
 
 # ################################### Typeahead ##################################################################
@@ -352,7 +334,7 @@ def _open_comic_archive(book, fmt):
     if fmt in ("cbr", "rar"):
         try:
             import rarfile  # pylint: disable=import-outside-toplevel
-            rarfile.UNRAR_TOOL = config.config_rarfile_location
+            rarfile.UNRAR_TOOL = resolve_unrar_binary(config.config_rarfile_location)
             rf = rarfile.RarFile(cbr_file)
             names = comic_page_names(rf.namelist())
             def extract(i):
@@ -510,9 +492,12 @@ def page_count(book_id):
     fs = FileSystem()
     archive_path = _comic_archive_path(book, fmt)
     cached_count = read_cached_page_count(fs, book_id, archive_path)
-    if cached_count is not None:
+    # Older versions cached zero when the optional RAR reader was unavailable.
+    if cached_count is not None and (cached_count > 0 or fmt not in ("cbr", "rar")):
         return jsonify({"count": cached_count})
-    names, _ = _open_comic_archive(book, fmt)
+    names, extract = _open_comic_archive(book, fmt)
+    if extract is None:
+        return jsonify({"count": 0})
     count = len(names)
     try:
         write_cached_page_count(fs, book_id, count)

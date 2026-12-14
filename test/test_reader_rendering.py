@@ -112,6 +112,35 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         return page
 
+    def test_rar_decoder_failure_switches_to_abortable_image_requests(self):
+        page = self.open_reader()
+        requests = []
+
+        def serve_entry(route):
+            requests.append(route.request.headers["x-comic-entry"])
+            route.fulfill(body=b"image", content_type="image/jpeg")
+
+        page.route("**/comic/*", serve_entry)
+        result = page.evaluate("""async () => {
+            let local = 0;
+            const entries = ["1.jpg", "2 章.jpg", "3.SVG", "10.jpg"].map(name => ({
+                name, readData(cb) {
+                    local++;
+                    if (name === "1.jpg") cb(new ArrayBuffer(1));
+                    else if (name === "3.SVG") cb(new ArrayBuffer(3));
+                    else cb(null, new Error("RAR extraction failed"));
+                }
+            }));
+            addRarFallback(entries);
+            const read = (i, signal) => new Promise(resolve => entries[i].readData(
+                (data, error) => resolve(error ? -1 : data.byteLength), signal));
+            const controller = new AbortController();
+            controller.abort();
+            return [await read(0), await read(1), await read(2), await read(3), await read(3, controller.signal), local];
+        }""")
+        self.assertEqual(result, [1, 5, 3, 5, -1, 3])
+        self.assertEqual(requests, ["2%20%E7%AB%A0.jpg", "10.jpg"])
+
     def test_filter_dimensions_persistence_and_preload(self):
         page = self.open_reader()
         self.assertEqual(page.evaluate("pageSlots[0].__kthoomRender.tiles"), 0)
