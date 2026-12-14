@@ -537,23 +537,42 @@ function currentSpreadIncludesLastPage() {
     return getSpreadIndices(currentImage).indexOf(totalImages - 1) !== -1;
 }
 
-function closeReaderWindow() {
-    // The last committed page already owns the bookmark.
-    try { window.close(); } catch(_) {}
+function rememberGalleryModal() {
     try {
-        if (window.history && window.history.length > 1) {
-            window.history.back();
-            return;
+        const launch = JSON.parse(sessionStorage.getItem("comic-modal-launch"));
+        if (!launch) return;
+        sessionStorage.removeItem("comic-modal-launch");
+        if (launch.reader === location.href && launch.source === document.referrer &&
+            launch.book === getElem("closeTab").href) {
+            history.replaceState(Object.assign({}, history.state, {comicModal: launch.book}), "");
         }
-    } catch(_) {}
-    try {
-        if (document.referrer) {
-            window.location.href = document.referrer;
-            return;
-        }
-    } catch(_) {}
-    try { window.location.href = '/'; } catch(_) {}
+    } catch (error) {
+        // Private browsing may disallow tab storage.
+    }
 }
+
+function closeReaderWindow() {
+    const gallery = getElem("closeTab");
+    // Use Back only for a visit from this book. Direct links and new tabs
+    // must stay open and must never send the reader to an arbitrary referrer.
+    const source = document.referrer && new URL(document.referrer);
+    const fromModal = history.state && history.state.comicModal === gallery.href;
+    if (window.history.length > 1 && source && source.origin === location.origin &&
+        (source.pathname === gallery.pathname || fromModal)) {
+        window.history.back();
+    } else {
+        window.location.replace(gallery.href);
+    }
+}
+
+window.addEventListener("pagehide", function() {
+    if (savedPage < 0) return;
+    try {
+        sessionStorage.setItem("comic-page:" + calibre.bookId, String(savedPage + 1));
+    } catch (error) {
+        // The gallery marker is optional when storage is disabled.
+    }
+});
 
 function updateProgress(loadPercentage, statusText) {
     if (settings.direction === 0) {
@@ -804,6 +823,11 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
+        evt.preventDefault();
+        if (!evt.repeat) closeReaderWindow();
+        return;
+    }
     if (evt.target && evt.target.id === "cacheMiB") return;
     var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
     switch (evt.keyCode) {
@@ -909,6 +933,7 @@ function setRead() {
 }
 
 async function init(filename) {
+    rememberGalleryModal();
     var request = new XMLHttpRequest();
     // TouchSwipe may emit a tap before the same gesture's native click.
     let tapHandled = false;
@@ -1139,10 +1164,11 @@ async function init(filename) {
         }
     }
 
-    // Close tab / navigate back (always works with fallbacks)
+    // Keep modified clicks available for opening the gallery separately.
     (function(){
         var $close = $("#closeTab");
         $close.off('click.__close').on('click.__close', function(e){
+            if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.button > 0) return;
             e.preventDefault();
             closeReaderWindow();
         });

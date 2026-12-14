@@ -16,7 +16,7 @@ URL = "http://gallery.test/"
 PREVIEW = ".hover-zoom-window:visible img"
 
 
-def detail_fragment():
+def detail_fragment(formats=None):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     env.filters.update(yesno=lambda value, yes, no: yes if value else no,
                        get_series_srcset=str, get_cover_srcset=str, cache_timestamp=str,
@@ -39,7 +39,7 @@ def detail_fragment():
         is_xhr=True, url_for=url_for, _=str, config={"config_content_thumbs_enabled": True}, page_order_version="v2n",
         g={"user": dict(role_download=lambda: False, role_viewer=lambda: True,
                         role_edit=lambda: False, is_anonymous=True)},
-        entry=dict(id=7, title="Test", reader_list=["cbz"], ratings=[], languages=[], pubdate="0101-01-01"),
+        entry=dict(id=7, title="Test", reader_list=formats or ["cbz"], ratings=[], languages=[], pubdate="0101-01-01"),
     )
 
 
@@ -347,10 +347,10 @@ class GalleryPreviewTest(unittest.TestCase):
                 page = self.gallery()
                 if not caliblur:
                     page.locator('link[href$="caliBlur_override.css"]').evaluate("link => link.disabled = true")
-                # Only same-tab links use the overlay. The normal read button opens a new tab.
+                # Opt an unrelated reader into the legacy same-tab overlay.
                 link = page.locator("#readbtn")
-                self.assertEqual(link.get_attribute("target"), "_blank")
-                link.evaluate("a => a.removeAttribute('target')")
+                self.assertIsNone(link.get_attribute("target"))
+                link.evaluate("a => { a.removeAttribute('data-comic-reader'); a.href = '/read/7/pdf'; }")
                 page.evaluate("""() => {
                     window.fullscreenAttempts = 0;
                     document.documentElement.requestFullscreen = () => {
@@ -395,3 +395,30 @@ class GalleryPreviewTest(unittest.TestCase):
         page.wait_for_url(URL + "read/7/cbz?p=2")
         self.assertFalse(self.errors)
         self.assertFalse(self.previews)
+
+    def test_only_comic_format_links_default_to_current_tab(self):
+        page = self.gallery()
+        page.set_content(detail_fragment(["pdf", "epub", "cbz", "CBR", "cbt"]))
+        formats = page.locator('ul[aria-labelledby="read-in-browser"] a')
+        self.assertEqual(formats.evaluate_all("links => links.map(a => a.target)"),
+                         ["_blank", "_blank", "", "", ""])
+        self.assertEqual(page.locator("a[data-comic-reader]").count(), 3)
+
+    def test_read_and_page_links_stay_in_tab_and_restore_gallery(self):
+        page = self.gallery(touch=True)
+        page.set_viewport_size({"width": 834, "height": 440})
+        page.locator("#readbtn").tap()
+        page.wait_for_url(URL + "read/7/cbz")
+        page.go_back()
+        page.locator("#thumbs-next").tap()
+        link = page.locator("#thumbs-grid a").nth(1)
+        link.scroll_into_view_if_needed()
+        top = page.evaluate("scrollY")
+        self.assertGreater(top, 0)
+        link.tap()
+        page.wait_for_url(URL + "read/7/cbz?p=26")
+        page.go_back()
+        page.locator('#thumbs-grid a[data-page="26"]').wait_for()
+        page.wait_for_function("y => Math.abs(scrollY - y) <= 1", arg=top)
+        self.assertEqual(len(page.context.pages), 1)
+        self.assertFalse(self.errors)

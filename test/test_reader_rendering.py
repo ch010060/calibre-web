@@ -112,6 +112,65 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         return page
 
+    def test_direct_reader_escape_replaces_reader_with_gallery(self):
+        page = self.open_reader()
+        page.route("**/web.show_book", lambda route: route.fulfill(body="Gallery", content_type="text/html"))
+        page.keyboard.press("Escape")
+        page.wait_for_url(self.url + "web.show_book")
+        self.assertEqual(page.evaluate("sessionStorage.getItem('comic-page:1')"), "1")
+        self.assertFalse(self.errors)
+
+    def test_gallery_back_and_escape_do_not_duplicate_history(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        gallery = self.url + "web.show_book"
+        page.route(gallery, lambda route: route.fulfill(body='<a href="/?p=3">Read</a>', content_type="text/html"))
+        page.goto(gallery)
+        page.evaluate("history.replaceState({origin: 'gallery'}, '')")
+        initial_length = page.evaluate("history.length")
+        for action in ("back", "escape"):
+            page.locator("a").click()
+            page.wait_for_function("window.__kthoomRenderStats?.committedPage === 2")
+            if action == "back":
+                page.locator("#closeTab").click()
+            else:
+                page.keyboard.press("Escape")
+            page.wait_for_url(gallery)
+            self.assertEqual(page.evaluate("history.state"), {"origin": "gallery"})
+            self.assertEqual(page.evaluate("history.length"), initial_length + 1)
+            self.assertEqual(page.evaluate("sessionStorage.getItem('comic-page:1')"), "3")
+
+    def test_escape_reopens_same_book_modal_on_search_results(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(5000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        listing = self.url + "search?q=book"
+        html = """<!doctype html>
+            <link rel="stylesheet" href="/static/css/libs/bootstrap.min.css">
+            <div class="has-suggestions"></div>
+            <a href="/web.show_book" data-target="#bookDetailsModal" data-toggle="modal" data-remote="false">Book</a>
+            <div class="modal" id="bookDetailsModal">
+              <div class="modal-dialog"><div class="modal-body"></div></div>
+            </div>
+            <script src="/static/js/libs/jquery.min.js"></script>
+            <script src="/static/js/libs/bootstrap.min.js"></script>
+            <script>$.fn.isotope = $.fn.uploadprogress = function() { return this; };</script>
+            <script src="/static/js/main.js"></script>"""
+        page.route(listing, lambda route: route.fulfill(body=html, content_type="text/html"))
+        page.route(self.url + "web.show_book", lambda route: route.fulfill(
+            body='<div id="thumbs-grid"><a href="/?p=4">Page four</a></div>', content_type="text/html"))
+        page.goto(listing)
+        page.locator('a[data-target]').click()
+        page.locator("#thumbs-grid a").click()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 3")
+        page.keyboard.press("Escape")
+        page.wait_for_url(listing)
+        page.locator("#bookDetailsModal #thumbs-grid a").wait_for()
+        self.assertFalse(errors)
+
     def test_fast_independent_clicks_and_hidden_toc(self):
         page = self.open_reader()
         page.evaluate("""() => {

@@ -69,11 +69,11 @@
                 </button>
                     <ul class="dropdown-menu" aria-labelledby="read-in-browser">
                     {% for format in entry.reader_list %}
-                      <li><a target="_blank" href="{{ url_for('web.read_book', book_id=entry.id, book_format=format) }}">{{format}}</a></li>
+                      <li><a {% if format|lower in ('cbr', 'cbt', 'cbz') %}data-comic-reader{% else %}target="_blank"{% endif %} href="{{ url_for('web.read_book', book_id=entry.id, book_format=format) }}">{{format}}</a></li>
                     {%endfor%}
                     </ul>
                 {% else %}
-                  <a target="_blank" href="{{url_for('web.read_book', book_id=entry.id, book_format=entry.reader_list[0])}}" id="readbtn" class="btn btn-primary" role="button"><span class="glyphicon glyphicon-book"></span> {{_('Read in Browser')}} - {{entry.reader_list[0]}}</a>
+                  <a {% if entry.reader_list[0]|lower in ('cbr', 'cbt', 'cbz') %}data-comic-reader{% else %}target="_blank"{% endif %} href="{{url_for('web.read_book', book_id=entry.id, book_format=entry.reader_list[0])}}" id="readbtn" class="btn btn-primary" role="button"><span class="glyphicon glyphicon-book"></span> {{_('Read in Browser')}} - {{entry.reader_list[0]}}</a>
                 {% endif %}
               </div>
             {% endif %}
@@ -264,14 +264,44 @@
           var baseUrl = grid.getAttribute('data-read-url-base') || '#';
           var perPage = 24;
           var eagerCount = 8;
-          var start = 1; // 1-based
+          var saved = history.state && history.state.comicGallery;
+          if (saved && saved.book !== bookId) saved = null;
+          var start = saved ? saved.start : 1; // 1-based
           var total = 0;
           var rangeEl = document.getElementById('thumbs-range');
           var prevBtn = document.getElementById('thumbs-prev');
           var nextBtn = document.getElementById('thumbs-next');
 
+          // Keep the position on this history entry, including caliBlur's scroll pane.
+          function rememberPosition(e) {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0 ||
+                !grid.isConnected || !e.target.closest('a[data-comic-reader], #thumbs-grid a')) return;
+            var pane = grid.closest('.col-sm-10');
+            var position = {book: bookId, start: start, y: window.scrollY, pane: pane && pane.scrollTop};
+            history.replaceState(Object.assign({}, history.state, {comicGallery: position}), '');
+          }
+          document.addEventListener('click', rememberPosition, true);
+
+          function markProgress() {
+            var page;
+            try { page = sessionStorage.getItem('comic-page:' + bookId); } catch (error) { return; }
+            grid.querySelectorAll('a').forEach(function(link) {
+              if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+              else link.removeAttribute('aria-current');
+            });
+          }
+          window.addEventListener('pageshow', markProgress);
+          var modal = grid.closest('#bookDetailsModal');
+          if (modal && window.jQuery) {
+            jQuery(modal).one('hidden.bs.modal', function() {
+              document.removeEventListener('click', rememberPosition, true);
+              window.removeEventListener('pageshow', markProgress);
+            });
+          }
+
           function render(){
             grid.innerHTML = '';
+            if (start > total) start = 1;
             var end = Math.min(total, start + perPage - 1);
             if (total === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }
             rangeEl.textContent = start + '–' + end + ' / ' + total;
@@ -285,6 +315,7 @@
             col.className = 'thumb-col';
             var a = document.createElement('a');
             a.href = baseUrl + '?p=' + p;
+            a.dataset.page = p;
             var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
             a.setAttribute('data-preview-src', pageUrl + '?w=512&' + revision);
             a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?' + revision);
@@ -304,11 +335,20 @@
             col.appendChild(a);
             grid.appendChild(col);
           }
+          markProgress();
+          if (saved && total) {
+            var restore = saved;
+            saved = null;
+            requestAnimationFrame(function() {
+              var pane = grid.closest('.col-sm-10');
+              if (pane) pane.scrollTop = restore.pane || 0;
+              window.scrollTo(0, restore.y);
+            });
+          }
           }
           function fetchCount(){
             if (cachedTotal > 0) {
               total = cachedTotal;
-              start = 1;
               render();
               return;
             }
@@ -316,10 +356,10 @@
             if (window.fetch) {
               fetch(countUrl, {credentials: 'same-origin'})
                 .then(function(r){ return r.json(); })
-                .then(function(j){ total = (j && j.count) || 0; start = 1; render(); })
+                .then(function(j){ total = (j && j.count) || 0; render(); })
                 .catch(function(){ total = 0; render(); });
             } else if (window.jQuery && jQuery.getJSON) {
-              jQuery.getJSON(countUrl, function(j){ total = (j && j.count) || 0; start = 1; render(); })
+              jQuery.getJSON(countUrl, function(j){ total = (j && j.count) || 0; render(); })
                 .fail(function(){ total = 0; render(); });
             } else {
               total = 0; render();

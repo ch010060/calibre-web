@@ -751,6 +751,7 @@ $(function() {
     $("#bookDetailsModal")
         .on("show.bs.modal", function(e) {
             $("#flash_danger").remove();
+            this.dataset.bookUrl = e.relatedTarget.href;
             var $modalBody = $(this).find(".modal-body");
 
             // Prevent static assets from loading multiple times
@@ -763,11 +764,43 @@ $(function() {
             $.get(e.relatedTarget.href).done(function(content) {
                 $modalBody.html(content);
                 preFilters.remove(useCache);
+                var saved = history.state && history.state.comicModal;
+                if (saved && saved.book === e.relatedTarget.href) {
+                    requestAnimationFrame(function() {
+                        $("#bookDetailsModal").scrollTop(saved.top);
+                        $modalBody.scrollTop(saved.body);
+                    });
+                }
             });
         })
+        .on("click", "a[data-comic-reader], #thumbs-grid a", function(e) {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button > 0) return;
+            var modal = document.getElementById("bookDetailsModal");
+            var saved = {book: modal.dataset.bookUrl, top: modal.scrollTop, body: $(modal).find(".modal-body").scrollTop()};
+            history.replaceState(Object.assign({}, history.state, {comicModal: saved}), "");
+            try {
+                sessionStorage.setItem("comic-modal-launch", JSON.stringify({
+                    book: saved.book, reader: this.href, source: location.href.split("#")[0]
+                }));
+            } catch (error) {
+                // If storage is blocked, the reader still has its book detail link.
+            }
+        })
         .on("hidden.bs.modal", function() {
+            if (history.state && history.state.comicModal) {
+                history.replaceState(Object.assign({}, history.state, {comicModal: null, comicGallery: null}), "");
+            }
             $(this).find(".modal-body").html("...");
         });
+
+    // A history traversal may rebuild the listing instead of resuming it from bfcache.
+    var previousModal = history.state && history.state.comicModal;
+    if (previousModal) {
+        var bookLink = $('a[data-target="#bookDetailsModal"]').filter(function() {
+            return this.href === previousModal.book;
+        }).first();
+        if (bookLink.length) bookLink.trigger("click");
+    }
 
     $("#modal_kobo_token")
         .on("show.bs.modal", function(e) {
