@@ -250,7 +250,7 @@
          original readable link for those books when no comic reader is available. #}
       {% set readable = entry.reader_list|map('lower')|list %}
       {% set stored = entry.data|map(attribute='format')|map('lower')|list %}
-      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored)|first %}
+      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored + readable)|first %}
       {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
       {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
       <span class="gallery-page-count" hidden><span>{{ '頁數' if chinese else _('Pages') }}</span> <span></span></span>
