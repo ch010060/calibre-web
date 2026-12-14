@@ -20,12 +20,13 @@ INDEX = REPO_ROOT / "cps" / "templates" / "index.html"
 class InterfaceImageCacheStaticTest(unittest.TestCase):
     def test_content_thumbnail_cache_is_checked_before_archive_extraction(self):
         source = WEB.read_text(encoding="utf-8")
-        route_start = source.index("def page_thumb")
-        raw_extract = source.index("raw = extract(page-1)", route_start)
-        cache_hit = source.index("existing_content_cache", route_start)
+        renderer = source.index("def _render_content_thumbnail")
+        raw_extract = source.index("raw = extract(page - 1)", renderer)
+        cache_hit = source.index("existing_content_cache", renderer)
 
         self.assertLess(cache_hit, raw_extract)
-        self.assertIn("send_cached_image_from_directory", source[route_start:raw_extract])
+        self.assertIn("cached_preview(preview)", source[renderer:raw_extract])
+        self.assertIn("return cached.read()", source[renderer:raw_extract])
 
     def test_content_thumbnail_cache_hit_returns_before_archive_open(self):
         source = WEB.read_text(encoding="utf-8")
@@ -58,10 +59,11 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
     def test_avif_content_thumbnails_prefer_resized_webp_cache(self):
         source = WEB.read_text(encoding="utf-8")
 
-        self.assertIn("def _create_avif_content_thumbnail", source)
-        self.assertIn("shutil.which('magick')", source)
+        helper = (REPO_ROOT / "cps" / "content_thumbs.py").read_text(encoding="utf-8")
+        self.assertIn("magick_thumbnail(raw, width, avif=True), 'image/webp'", source)
+        self.assertIn("shutil.which('magick')", helper)
         self.assertIn("content_thumb_key(book_id, page, thumb_width, ext)", source)
-        self.assertIn("mimetype='image/webp'", source)
+        self.assertIn("'webp:-' if avif", helper)
 
     def test_content_thumbnail_keys_use_distributed_prefix_with_legacy_fallback(self):
         source = WEB.read_text(encoding="utf-8")

@@ -366,6 +366,29 @@ class GalleryPreviewTest(unittest.TestCase):
                 frame.wait_for(state="detached")
                 self.assertFalse(self.errors)
 
+    def test_only_next_visible_preview_is_warmed_and_reused(self):
+        page = self.gallery()
+        links = page.locator("#thumbs-grid a")
+        links.first.hover()
+        preview = page.locator(PREVIEW)
+        preview.wait_for()
+        page.wait_for_timeout(550)
+        self.assertEqual(self.previews, ["/thumb/7/1", "/thumb/7/2"])
+        links.nth(1).hover()
+        page.wait_for_function("document.querySelector('.hover-zoom-window img')?.src.includes('/thumb/7/2?')")
+        self.assertEqual(self.previews.count("/thumb/7/2"), 1)
+        self.assertFalse(self.originals)
+        self.assertFalse(self.errors)
+
+    def test_data_saver_disables_speculative_previews(self):
+        page = self.gallery()
+        page.evaluate("Object.defineProperty(navigator, 'connection', {value:{saveData:true}})")
+        page.locator("#thumbs-grid a").first.hover()
+        page.locator(PREVIEW).wait_for()
+        page.wait_for_timeout(550)
+        self.assertEqual(self.previews, ["/thumb/7/1"])
+        self.assertFalse(self.originals)
+
     def test_touch_opens_page_directly(self):
         page = self.gallery(touch=True)
         page.locator("#thumbs-grid a").nth(1).tap()
