@@ -214,6 +214,56 @@ def test_content_thumbnail_task_skips_existing_legacy_content_cache():
         fs.FileSystem._cache_dir = old_cache_dir
 
 
+def test_partial_lexical_cache_cannot_override_natural_page_order():
+    from cps import content_thumbs, usermanagement, web
+
+    try:
+        from natsort import natsorted
+    except ImportError:
+        def natsorted(names):
+            return sorted(names, key=lambda name: int(name.split('.')[0]))
+
+    app = Flask(__name__)
+    app.add_url_rule("/thumb/<int:book_id>/<int:page>", view_func=web.page_thumb)
+    app.add_url_rule("/original/<int:book_id>/<int:page>", view_func=web.page_original)
+    client = app.test_client()
+    with tempfile.TemporaryDirectory() as library:
+        second = make_jpeg(100, 200)
+        tenth = make_jpeg(200, 100)
+        with zipfile.ZipFile(os.path.join(library, "sample.cbz"), "w") as archive:
+            archive.writestr("1.jpg", make_jpeg())
+            archive.writestr("10.jpg", tenth)
+            archive.writestr("2.jpg", second)
+
+        book = make_book(17, "", "sample")
+        settings = SimpleNamespace(config_content_thumbs_enabled=True, config_anonbrowse=1,
+                                   config_calibre_dir=library)
+        with patch.object(content_thumbs, "sort", natsorted), patch.object(content_thumbs, "PAGE_ORDER_VERSION", "v2n"), \
+                patch.object(config, "config_calibre_dir", library, create=True), \
+                patch.object(fs.FileSystem, "_cache_dir", library), patch.object(web, "config", settings), \
+                patch.object(usermanagement, "config", settings), patch.object(web, "current_user", Mock()), \
+                patch.object(web, "calibre_db", Mock()) as db:
+            db.get_filtered_book.return_value = book
+            cache = fs.FileSystem()
+            directory = content_book_dir(cache, book.id)
+            old = os.path.join(directory, "p000002_w160.jpg")
+            legacy = cache.get_cache_file_path(legacy_content_thumb_key(book.id, 2, 512, "jpg"), "content_thumbs")
+            for path in (old, legacy, os.path.join(directory, "p000002.jpg")):
+                with open(path, "wb") as output:
+                    output.write(tenth)
+
+            task = TaskGenerateContentThumbnails()
+            assert task.create_book_content_thumbnails(book) == (3, 0, 0)
+            assert task.create_book_content_thumbnails(book) == (0, 3, 0)
+            assert client.get("/original/17/2").data == second
+            for width in (160, 512, 512):
+                with client.get("/thumb/17/2?w={}".format(width)) as response:
+                    assert response.status_code == 200
+                    assert Image.open(BytesIO(response.data)).size == (width, width * 2)
+            with open(old, "rb") as previous:
+                assert previous.read() == tenth
+
+
 def test_legacy_content_key_parser_accepts_plain_and_prefixed_legacy_names():
     assert parse_legacy_content_key("content_b942_p207_w160.jpg") == (942, 207, 160, "jpg")
     assert parse_legacy_content_key("7a_content_b942_p207_w160.jpg") == (942, 207, 160, "jpg")
@@ -246,6 +296,8 @@ def test_migrate_content_thumbnail_cache_moves_legacy_files_to_book_folders():
 
 
 if __name__ == "__main__":
+    test_original_page_requires_viewer_and_returns_exact_image_bytes()
+    test_partial_lexical_cache_cannot_override_natural_page_order()
     test_content_thumbnail_task_groups_archive_rows_without_lazy_book_relationships()
     test_content_thumbnail_task_generates_and_skips_existing_jpeg_thumbnails()
     test_content_thumbnail_task_generates_only_display_webp_for_avif_entries()

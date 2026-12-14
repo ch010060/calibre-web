@@ -61,7 +61,7 @@ from .kobo_sync_status import change_archived_books
 from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
-    write_cached_page_count, comic_page_names, PAGE_MIMETYPES, sort
+    write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, sort
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -477,7 +477,7 @@ def _create_content_thumbnail_with_magick(raw, target_path, width):
                 pass
 
 
-def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width):
+def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path):
     probes = (
         ('avif', 'image/webp'),
         ('jpg', 'image/jpeg'),
@@ -485,7 +485,7 @@ def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_widt
     for source_ext, mimetype in probes:
         key = content_thumb_key(book_id, page, thumb_width, source_ext)
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, source_ext)
-        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key)
+        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -560,14 +560,13 @@ def page_thumb(book_id, page):
     thumb_width = max(40, min(512, thumb_width))
     from .fs import FileSystem
     fs = FileSystem()
-    if page > 0:
-        cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width)
-        if cached_thumb:
-            return cached_thumb
-
     fmt = _first_reader_format(book)
-    if not fmt:
+    if not fmt or page < 1:
         abort(404)
+    archive_path = _comic_archive_path(book, fmt)
+    cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width, archive_path)
+    if cached_thumb:
+        return cached_thumb
     names, extract = _open_comic_archive(book, fmt)
     if page < 1 or page > len(names):
         abort(404)
@@ -577,7 +576,7 @@ def page_thumb(book_id, page):
     if ext == 'avif':
         thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
         legacy_thumb_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key)
+        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -586,7 +585,7 @@ def page_thumb(book_id, page):
             )
         key = content_original_key(book_id, page, ext)
         legacy_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
         if found_key:
             thumb_path = content_cache_file_path(fs, book_id, thumb_key)
             if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
@@ -603,7 +602,7 @@ def page_thumb(book_id, page):
     else:
         key = content_thumb_key(book_id, page, thumb_width, ext)
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -612,7 +611,8 @@ def page_thumb(book_id, page):
             )
         fallback_key = content_original_key(book_id, page, ext)
         legacy_fallback_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, fallback_path = existing_content_cache(fs, book_id, fallback_key, legacy_fallback_key)
+        found_key, found_dir, fallback_path = existing_content_cache(
+            fs, book_id, fallback_key, legacy_fallback_key, archive_path)
         if found_key:
             mime = 'image/jpeg'
             if ext == 'png': mime = 'image/png'
@@ -2043,6 +2043,7 @@ def show_book(book_id):
 
         return render_title_template('detail.html',
                                      entry=entry,
+                                     page_order_version=PAGE_ORDER_VERSION,
                                      cc=cc,
                                      is_xhr=request.headers.get('X-Requested-With') == 'XMLHttpRequest',
                                      title=entry.title,

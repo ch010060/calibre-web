@@ -564,7 +564,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 ext = filename.rpartition('.')[-1].lower()
                 target_key = self._target_key(book.id, page_index, ext)
                 legacy_key = legacy_content_thumb_key(book.id, page_index, CONTENT_THUMB_WIDTH, ext)
-                _, _, cached_path = existing_content_cache(self.cache, book.id, target_key, legacy_key)
+                _, _, cached_path = existing_content_cache(self.cache, book.id, target_key, legacy_key, archive_path)
                 if cached_path:
                     skipped += 1
                     continue

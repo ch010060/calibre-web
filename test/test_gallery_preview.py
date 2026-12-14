@@ -36,7 +36,7 @@ def detail_fragment():
         return "/unused"
 
     return env.get_template("detail.html").render(
-        is_xhr=True, url_for=url_for, _=str, config={"config_content_thumbs_enabled": True},
+        is_xhr=True, url_for=url_for, _=str, config={"config_content_thumbs_enabled": True}, page_order_version="v2n",
         g={"user": dict(role_download=lambda: False, role_viewer=lambda: True,
                         role_edit=lambda: False, is_anonymous=True)},
         entry=dict(id=7, title="Test", reader_list=["cbz"], ratings=[], languages=[], pubdate="0101-01-01"),
@@ -249,8 +249,8 @@ class GalleryPreviewTest(unittest.TestCase):
         normal = preview.bounding_box()
         self.assertFalse(self.originals)
         pending = []
-        page.route("**/original/7/25?c=123", lambda route: pending.append(route))
-        with page.expect_request("**/original/7/25?c=123"):
+        page.route("**/original/7/25?c=123-v2n", lambda route: pending.append(route))
+        with page.expect_request("**/original/7/25?c=123-v2n"):
             page.keyboard.down("Shift")
         enlarged = preview.bounding_box()
         self.assertEqual(preview.evaluate("img => img.naturalWidth"), 512)
@@ -307,7 +307,7 @@ class GalleryPreviewTest(unittest.TestCase):
         self.assertTrue(preview.get_attribute("src").endswith("/cover/og"))
         self.assertFalse(self.previews)
         page.locator("#thumbs-grid a").nth(5).hover()
-        self.assertTrue(preview.get_attribute("src").endswith("/thumb/7/6?w=512&c=123"))
+        self.assertTrue(preview.get_attribute("src").endswith("/thumb/7/6?w=512&c=123-v2n"))
         self.assertEqual(self.previews, ["/thumb/7/6"])
         box = preview.bounding_box()
         self.assertGreater(box["width"], 160)
@@ -318,7 +318,7 @@ class GalleryPreviewTest(unittest.TestCase):
         page.locator("#thumbs-next").click()
         link = page.locator("#thumbs-grid a").first
         link.hover()
-        self.assertTrue(preview.get_attribute("src").endswith("/thumb/7/25?w=512&c=123"))
+        self.assertTrue(preview.get_attribute("src").endswith("/thumb/7/25?w=512&c=123-v2n"))
         link.click()
         page.wait_for_url(URL + "read/7/cbz?p=25")
         self.assertFalse(self.errors)

@@ -275,14 +275,15 @@
             nextBtn.disabled = (end >= total);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
             var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
+            var revision = 'c={{ entry|last_modified }}-{{ page_order_version }}';
           for (var p = start; p <= end; p++){
             var col = document.createElement('div');
             col.className = 'thumb-col';
             var a = document.createElement('a');
             a.href = baseUrl + '?p=' + p;
             var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
-            a.setAttribute('data-preview-src', pageUrl + '?w=512&c={{ entry|last_modified }}');
-            a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?c={{ entry|last_modified }}');
+            a.setAttribute('data-preview-src', pageUrl + '?w=512&' + revision);
+            a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?' + revision);
             var img = document.createElement('img');
             img.loading = 'lazy';
             img.alt = 'Page ' + p;
@@ -291,7 +292,7 @@
               img.loading = 'eager';
               img.fetchPriority = 'high';
             }
-            img.src = pageUrl + '?w=160&c={{ entry|last_modified }}';
+            img.src = pageUrl + '?w=160&' + revision;
             var card = document.createElement('div');
             card.className = 'thumb-card';
             card.appendChild(img);

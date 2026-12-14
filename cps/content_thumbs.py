@@ -2,6 +2,9 @@
 
 import os
 import re
+import tarfile
+import zipfile
+from functools import lru_cache
 
 from . import constants
 
@@ -9,6 +12,9 @@ try:
     from natsort import natsorted as sort
 except ImportError:
     sort = sorted
+
+# Page numbers depend on both metadata filtering and the optional natural sorter.
+PAGE_ORDER_VERSION = 'v2s' if sort is sorted else 'v2n'
 
 PAGE_MIMETYPES = {
     'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
@@ -38,7 +44,7 @@ def content_book_dir(cache, book_id, create=True):
 
 def content_thumb_key(book_id, page, width, source_ext):
     out_ext = content_thumb_extension(source_ext)
-    return 'p{:06d}_w{}.{}'.format(page, width, out_ext)
+    return '{}_p{:06d}_w{}.{}'.format(PAGE_ORDER_VERSION, page, width, out_ext)
 
 
 def legacy_content_thumb_key(book_id, page, width, source_ext):
@@ -46,7 +52,7 @@ def legacy_content_thumb_key(book_id, page, width, source_ext):
 
 
 def content_original_key(book_id, page, source_ext):
-    return 'p{:06d}.{}'.format(page, source_ext)
+    return '{}_p{:06d}.{}'.format(PAGE_ORDER_VERSION, page, source_ext)
 
 
 def legacy_content_original_key(book_id, page, source_ext):
@@ -97,12 +103,50 @@ def write_cached_page_count(cache, book_id, count):
     return path
 
 
-def existing_content_cache(cache, book_id, key, legacy_key=None):
-    path = os.path.join(content_book_dir(cache, book_id, create=False), key)
+@lru_cache(maxsize=1024)
+def _legacy_order_matches(archive_path, mtime_ns, size):
+    """Check an old cache once per archive revision, without decompressing any pages."""
+    ext = os.path.splitext(archive_path)[1].lower()
+    if ext in ('.cbz', '.zip'):
+        with zipfile.ZipFile(archive_path) as archive:
+            names = archive.namelist()
+    elif ext in ('.cbt', '.tar'):
+        with tarfile.open(archive_path) as archive:
+            names = archive.getnames()
+    elif ext in ('.cbr', '.rar'):
+        import rarfile
+        try:
+            with rarfile.RarFile(archive_path) as archive:
+                names = archive.namelist()
+        except rarfile.Error:
+            return False
+    else:
+        return False
+    # Old jobs indexed all files lexically. On-demand extraction used sort()
+    # on all files. Both must select the same entries as the new page list.
+    files = [name for name in names if not name.endswith('/')]
+    pages = comic_page_names(files)
+    return sorted(files)[:len(pages)] == pages and sort(files)[:len(pages)] == pages
+
+
+def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=None):
+    directory = content_book_dir(cache, book_id, create=False)
+    path = os.path.join(directory, key)
     if os.path.isfile(path):
-        return key, content_book_dir(cache, book_id, create=False), path
-    if legacy_key:
-        legacy_path = cache.get_cache_file_path(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS)
-        if os.path.isfile(legacy_path):
-            return legacy_key, cache.get_cache_file_dir(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS), legacy_path
+        return key, directory, path
+    if not archive_path or not legacy_key:
+        return None, None, None
+    old_key = key.partition('_')[2]
+    old_path = os.path.join(directory, old_key)
+    if not os.path.isfile(old_path):
+        old_key = legacy_key
+        old_path = cache.get_cache_file_path(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS)
+        if not os.path.isfile(old_path):
+            return None, None, None
+    try:
+        stat = os.stat(archive_path)
+        if _legacy_order_matches(archive_path, stat.st_mtime_ns, stat.st_size):
+            return old_key, os.path.dirname(old_path), old_path
+    except (OSError, zipfile.BadZipFile, tarfile.TarError, ImportError):
+        pass
     return None, None, None
