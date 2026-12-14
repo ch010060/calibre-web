@@ -4,6 +4,11 @@
 const version = new URL(self.location.href).searchParams.get("filter");
 importScripts("kthoom-halftone.js" + (version && version.startsWith("?") ? version : ""));
 
+// Load in parallel with the first native decode. A missing module is harmless.
+if (self.kthoomHalftone && typeof self.kthoomHalftone.loadWasm === "function") {
+    self.kthoomHalftone.loadWasm("kthoom-halftone.wasm?q=5e37faab");
+}
+
 const layoutVersion = new URL(self.location.href).searchParams.get("layout");
 importScripts("kthoom-layout.js" + (layoutVersion && layoutVersion.startsWith("?") ? layoutVersion : ""));
 
@@ -65,6 +70,7 @@ async function renderBitmap(job) {
     const {rawWidth: width, rawHeight: height, descreen} = size;
     Object.assign(job, {width, height, algorithm: job.view.algorithm, tiled: size.tiled});
     const start = performance.now();
+    const initialBands = self.kthoomHalftone.wasmBands || 0;
     let source = bitmap;
     let tiles = 0;
     try {
@@ -107,7 +113,8 @@ async function renderBitmap(job) {
         const result = target.transferToImageBitmap();
         const elapsedMs = performance.now() - start;
         try {
-            self.postMessage({id, size, decodeMs, bitmap: result, tiles, algorithm, elapsedMs}, [result]);
+            const wasmBands = (self.kthoomHalftone.wasmBands || 0) - initialBands;
+            self.postMessage({id, size, decodeMs, bitmap: result, tiles, algorithm, elapsedMs, wasmBands}, [result]);
         } catch (error) {
             result.close();
             throw error;

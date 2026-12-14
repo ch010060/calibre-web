@@ -338,7 +338,7 @@ class ReaderRenderingTest(unittest.TestCase):
 
     def test_large_scan_tiles_cover_the_output_without_transparent_seams(self):
         page = self.open_reader()
-        result = page.evaluate("""async () => {
+        render = """async () => {
             const source = document.createElement('canvas');
             source.width = 8193;
             source.height = 2051;
@@ -362,15 +362,28 @@ class ReaderRenderingTest(unittest.TestCase):
                 const canvas = await comicRenderer.render({index: 0, view}, {blob, mimeType: 'image/png'});
                 const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
                 const meta = canvas.__kthoomRender;
+                const hash = await crypto.subtle.digest("SHA-256", pixels.data);
                 checks.push([meta.worker, meta.algorithm, meta.tiles,
-                    pixels.data.every((v, i) => i % 4 !== 3 || v === 255)]);
+                    pixels.data.every((v, i) => i % 4 !== 3 || v === 255),
+                    Array.from(new Uint8Array(hash)), meta.wasmBands]);
             }
             return checks;
-        }""")
-        for row, method in zip(result, ["tiled", "tiled-step"]):
+        }"""
+        accelerated = page.evaluate(render)
+        page.route("**/kthoom-halftone.wasm*", lambda route: route.abort())
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        fallback = page.evaluate(render)
+        self.assertEqual(len(accelerated), 2)
+        self.assertEqual(len(fallback), 2)
+        for row, js, method in zip(accelerated, fallback, ["tiled", "tiled-step"]):
             self.assertEqual(row[:2], [True, method])
             self.assertGreater(row[2], 0)
             self.assertTrue(row[3])
+            self.assertGreater(row[5], 0)
+            self.assertEqual(js[5], 0)
+            self.assertEqual(row[:5], js[:5])
+        self.assertEqual(page.evaluate("kthoomRenderStats.workerFallbacks"), 0)
         self.assertFalse(self.errors)
 
     def test_toc_opens_at_current_page_and_preserves_manual_scroll(self):
