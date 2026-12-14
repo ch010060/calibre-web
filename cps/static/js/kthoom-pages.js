@@ -624,17 +624,23 @@ function createPageQueue(entries, slots) {
         pump();
     }
 
-    function refreshThumbs() {
+    let tocTop;
+    function refreshThumbs(fromScroll = false) {
+        // Positioning the active page queues a scroll event after this refresh.
+        // Don't let it cancel the immediate work for the same viewport.
+        if (fromScroll && tocTop === toc.scrollTop) return;
+        tocTop = toc.scrollTop;
         tocGeneration++;
         thumbnails.clear();
         clearTimeout(tocTimer);
         jobs.forEach((job) => {
             if (job.thumb) cancel(job);
         });
-        if (sidebar.classList.contains("open")) tocTimer = setTimeout(visibleThumbs, 100);
+        if (!sidebar.classList.contains("open")) return;
+        if (fromScroll) tocTimer = setTimeout(visibleThumbs, 100);
+        else visibleThumbs();
     }
-    toc.addEventListener("scroll", refreshThumbs);
-    document.getElementById("slider").addEventListener("click", refreshThumbs);
+    toc.addEventListener("scroll", () => refreshThumbs(true));
 
     function request(fromScroll) {
         generation++;
@@ -662,5 +668,5 @@ function createPageQueue(entries, slots) {
         pump();
     }
 
-    return {request};
+    return {request, refreshThumbs};
 }

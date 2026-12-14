@@ -68,10 +68,8 @@ html, body {
 
 #sidebar li img {
   display: block;
-  max-height: 200px;
-  max-width: 100%;
-  height: auto;
-  width: auto;
+  /* The HTML dimensions reserve a stable tile even before src is assigned. */
+  object-fit: scale-down;
   margin: 0 auto;
 }
 
