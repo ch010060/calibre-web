@@ -2,7 +2,23 @@
 /* global comicRenderer, kthoom, settings, getSpreadIndices, currentImage, totalImages,
           kthoomRenderStats, imageFiles, thumbnailReady, setThumbnailFromDecodedImage,
           releaseImageFileData, renderThumbnailFromImageFile, onPageCommitted, isLikelyIOSWebKit */
-/* exported createPageQueue */
+/* exported createPageQueue, normalizeCacheMiB */
+
+function normalizeCacheMiB(value) {
+    return [128, 256, 512].includes(value) ? value : 0;
+}
+
+// An explicit per-origin choice overrides a missing or rounded deviceMemory hint.
+// Canvas dimensions have their own safety checks, independent of queue capacity.
+function readerCapacity(value) {
+    const memory = navigator.deviceMemory || (isLikelyIOSWebKit() ? 2 : 4);
+    const mib = normalizeCacheMiB(value) || (memory <= 2 ? 64 : memory <= 4 ? 128 : memory <= 8 ? 192 : 256);
+    return {
+        budget: mib * 1048576,
+        parallel: mib > 64 ? 2 : 1,
+        paired: mib >= 192 && navigator.hardwareConcurrency >= 4
+    };
+}
 
 /**
  * Each queue belongs to one opened archive snapshot. Cache entries never cross opens.
@@ -18,8 +34,9 @@ function createPageQueue(entries, slots) {
     const failedThumbnails = new Set();
     const thumbnails = new Set();
     const strip = new Set();
-    const memory = navigator.deviceMemory || (isLikelyIOSWebKit() ? 2 : 4);
-    const budget = (memory <= 2 ? 64 : memory <= 4 ? 128 : memory <= 8 ? 192 : 256) * 1048576;
+    let preference = settings.cacheMiB;
+    let capacity = readerCapacity(preference);
+    let budget = capacity.budget;
     stats.cacheBudget = budget;
     let generation = 0;
     let displayed = [];
@@ -52,7 +69,7 @@ function createPageQueue(entries, slots) {
         if (net && net.saveData) return 0;
         const rate = Math.min(bandwidth || Infinity, (net && net.downlink) || Infinity);
         n = Math.min(n, rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
-        if (memory <= 2) n = Math.min(n, 2);
+        if (capacity.parallel === 1) n = Math.min(n, 2);
         // Limit speculative work to roughly one reading interval. In fast bursts
         // concentrate on the next spread, keeping user/network limits absolute.
         const spread = settings.pageDisplay === 2 ? 2 : 1;
@@ -236,6 +253,7 @@ function createPageQueue(entries, slots) {
                 return true;
             }
         }
+        stats.budgetSkips = (stats.budgetSkips || 0) + 1;
         return false;
     }
 
@@ -390,7 +408,7 @@ function createPageQueue(entries, slots) {
     }
 
     async function run(index, thumb) {
-        const job = {index, thumb, view: viewFor(index), key: key(index),
+        const job = {index, thumb, capacity, view: viewFor(index), key: key(index),
             controller: window.AbortController ? new AbortController() : null};
         const amount = estimate(index, thumb);
         if (occupied() + amount > budget) prune(amount);
@@ -441,6 +459,15 @@ function createPageQueue(entries, slots) {
             }
         } catch (err) {
             if (!job.cancelled) {
+                // Retry once at the minimum budget for this book. Do not persist
+                // a transient allocation failure as the user's preference.
+                if (!thumb && err.name === "CanvasAllocationError" && capacity.parallel > 1) {
+                    capacity = {budget: 64 * 1048576, parallel: 1, paired: false};
+                    budget = stats.cacheBudget = capacity.budget;
+                    jobs.forEach(cancel);
+                    prune();
+                    return;
+                }
                 if (thumb) failedThumbnails.add(index);
                 else failed.add(index);
                 if (target.includes(index) && !thumb) {
@@ -464,7 +491,7 @@ function createPageQueue(entries, slots) {
                 if (failed.has(i) || jobs.has(i)) return;
                 // Always permit one required job, even if an oversized page
                 // cannot fit the soft budget. Serialize the rest under pressure.
-                if (jobs.size && (memory <= 2 || occupied() + estimate(i, false) > budget)) return;
+                if (jobs.size && (capacity.parallel === 1 || occupied() + estimate(i, false) > budget)) return;
                 run(i, false);
             });
             return;
@@ -486,7 +513,7 @@ function createPageQueue(entries, slots) {
                 run(warm, false);
                 // Overlap reads and decode only within the same upcoming spread.
                 // The first job has reserved its full cost before testing the second.
-                if (layout.pageDisplay === 2 && memory > 2 && layout.upscaleMode !== "ai" &&
+                if (layout.pageDisplay === 2 && capacity.parallel > 1 && layout.upscaleMode !== "ai" &&
                     (!bandwidth || bandwidth >= 5)) {
                     const partner = warm + direction;
                     if (next.includes(partner) && getSpreadIndices(warm).includes(partner) &&
@@ -542,6 +569,12 @@ function createPageQueue(entries, slots) {
 
     function request(fromScroll) {
         generation++;
+        if (preference !== settings.cacheMiB) {
+            preference = settings.cacheMiB;
+            capacity = readerCapacity(preference);
+            budget = stats.cacheBudget = capacity.budget;
+            jobs.forEach(cancel);
+        }
         clearTimeout(seekTimer);
         seeking = displayed.length > 0 && displayed.every((i) => Math.abs(i - currentImage) > 2);
         scrolling = !!fromScroll;

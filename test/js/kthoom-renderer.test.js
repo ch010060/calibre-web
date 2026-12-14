@@ -38,7 +38,7 @@ test("switching to spreads waits for cancelled native decodes before adding a wo
     };
     vm.runInNewContext(source("kthoom-renderer.js"), env);
     function start(pageDisplay) {
-        const job = {view: {pageDisplay}};
+        const job = {view: {pageDisplay}, capacity: {parallel: 2, paired: true}};
         const result = assert.rejects(env.comicRenderer.render(job, {blob: {}}), /Cancelled/);
         return () => {
             job.cancelled = true;

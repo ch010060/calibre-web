@@ -244,6 +244,17 @@
                   </div>
                 </td>
               </tr>
+              <tr>
+                <th><label for="cacheMiB">{{ _('Cache budget') }}</label></th>
+                <td>
+                  <select id="cacheMiB" name="cacheMiB">
+                    <option value="0">{{ _('Auto') }}</option>
+                    {% for size in (128, 256, 512) %}
+                    <option value="{{ size }}">{{ size }} MiB</option>
+                    {% endfor %}
+                  </select>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

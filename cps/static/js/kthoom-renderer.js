@@ -19,6 +19,7 @@ var comicRenderer = (function() {
         disabled = true;
         workers.forEach((worker) => worker.terminate());
         workers.length = 0;
+        kthoomRenderStats.workerCount = 0;
         twoSlotJobs.clear();
         requests.forEach((request) => request.reject(new Error("Renderer unavailable")));
         requests.clear();
@@ -34,6 +35,7 @@ var comicRenderer = (function() {
             url.searchParams.set("filter", new URL(calibre.halftone, location.href).search);
             const worker = new Worker(url);
             workers[slot] = worker;
+            kthoomRenderStats.workerCount = workers.length;
             worker.onerror = failWorker;
             worker.onmessageerror = failWorker;
             worker.onmessage = function(event) {
@@ -60,11 +62,10 @@ var comicRenderer = (function() {
     function processBitmap(job, blob) {
         const id = ++sequence;
         const limits = getSafeCanvasLimits();
-        const parallel = (navigator.deviceMemory || 4) <= 2 || limits.edge <= 4096 ? 1 : 2;
+        const {parallel, paired: allowPair} = job.capacity || {parallel: 1};
         // Only start a second worker if a spread already has two budgeted jobs.
         // Keep native decodes bounded across both workers, even on cancellation.
-        const paired = parallel === 2 && job.view.pageDisplay === 2 &&
-            navigator.hardwareConcurrency >= 4 && kthoomRenderStats.cacheBudget >= 192 * 1048576;
+        const paired = allowPair && job.view.pageDisplay === 2;
         const busy = paired && Array.from(requests.values()).some((r) => r.worker === workers[0]);
         const worker = busy && !twoSlotJobs.size && startWorker(1) ? workers[1] : workers[0];
         const slots = paired || workers.length === 2 ? 1 : parallel;
@@ -165,7 +166,7 @@ var comicRenderer = (function() {
         canvas.className = "mainImage";
         applyCanvasBackingSize(canvas, size, view.dpr, meta, timing);
         const ctx = canvas.getContext("2d", {willReadFrequently: view.dipMode !== "disabled"});
-        if (!ctx) throw new Error("Canvas unavailable");
+        if (!ctx) throw new DOMException("Canvas unavailable", "CanvasAllocationError");
         const start = performance.now();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";

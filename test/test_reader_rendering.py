@@ -242,6 +242,58 @@ class ReaderRenderingTest(unittest.TestCase):
                              page.evaluate("kthoomRenderStats.cacheBudget"))
         self.assertFalse(self.errors)
 
+    def test_cache_budget_override_is_local_and_keeps_tablet_canvas_limits(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            Object.defineProperty(navigator, 'deviceMemory', {value: undefined});
+            Object.defineProperty(navigator, 'hardwareConcurrency', {value: 8});
+            Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+            Object.defineProperty(navigator, 'maxTouchPoints', {value: 5});
+            if (!sessionStorage.started) {
+                sessionStorage.started = "1";
+                localStorage.kthoomSettings = JSON.stringify({
+                    cacheMiB: 1024, direction: 1, pageDisplay: 2, prefetch: 2
+                });
+            }
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 64 << 20)
+        self.assertEqual(page.locator("#cacheMiB").input_value(), "0")
+        page.locator("#setting").click()
+        for choice, budget in [(128, 128), (512, 512), (0, 64), (256, 256)]:
+            page.select_option("#cacheMiB", str(choice))
+            self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), budget << 20)
+            self.assertEqual(page.evaluate("JSON.parse(localStorage.kthoomSettings).cacheMiB"), choice)
+            self.assertEqual(page.evaluate("getSafeCanvasLimits().edge"), 4096)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.prefetchPrepared >= 2")
+        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 256 << 20)
+        self.assertEqual(page.locator("#cacheMiB").input_value(), "256")
+        self.assertEqual(page.evaluate("kthoomRenderStats.workerCount"), 2)
+        self.assertFalse(self.errors)
+
+    def test_canvas_allocation_failure_limits_only_the_current_book(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            localStorage.kthoomSettings = JSON.stringify({cacheMiB: 512, prefetch: 0, direction: 1});
+            const get = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(...args) {
+                if (this.className === "mainImage" && !window.denied) {
+                    window.denied = true;
+                    return null;
+                }
+                return get.apply(this, args);
+            };
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 64 << 20)
+        self.assertEqual(page.evaluate("JSON.parse(localStorage.kthoomSettings).cacheMiB"), 512)
+        self.assertFalse(self.errors)
+
     def test_secondary_worker_unavailable_keeps_primary_usable(self):
         page = self.open_reader()
         page.add_init_script("""
