@@ -212,10 +212,20 @@ function createPageQueue(entries, slots) {
         const keep = new Set(target.concat(next, displayed));
         if (activeStrip) strip.forEach((i) => keep.add(i));
         const behind = direction > 0 ? target[0] - 1 : target[target.length - 1] + 1;
-        if (behind >= 0 && behind < totalImages) keep.add(behind);
-        // Recently visited pages share a small part of the budget. Never retain
-        // speculative results outside the window solely because there is room.
-        let spare = Math.min(budget * 0.4, 64 * 1048576);
+        if (behind >= 0 && behind < totalImages) {
+            keep.add(behind);
+            // Reversing one turn needs both halves. Never fetch a missing partner here.
+            if (layout.pageDisplay === 2) {
+                getSpreadIndices(behind).forEach((i) => {
+                    if (history.has(i)) keep.add(i);
+                });
+            }
+        }
+        // Allow high-resolution spreads to use their share of larger budgets.
+        // Only committed pages enter history. canWarm reclaims them before any
+        // new prefetch would exceed the total budget.
+        let spare = budget * 0.4;
+        if (layout.pageDisplay !== 2) spare = Math.min(spare, 64 * 1048576);
         Array.from(history).reverse().forEach((i) => {
             if (keep.has(i) || !cache.has(i)) return;
             spare -= cache.get(i).bytes;
