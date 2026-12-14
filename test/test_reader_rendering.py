@@ -200,6 +200,53 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertFalse(page.evaluate("thumbnailReady.some(Boolean)"))
         self.assertFalse(self.errors)
 
+    def test_browser_fullscreen_uses_the_entire_reader_and_restores_on_exit(self):
+        page = self.open_reader()
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.wait_for_function("pageSlots[0].height < 750")
+        original = page.evaluate("pageSlots[0].height")
+        # F11 changes the browser window state without a DOM fullscreen element.
+        devtools = page.context.new_cdp_session(page)
+        window = devtools.send("Browser.getWindowForTarget")["windowId"]
+        devtools.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "fullscreen"}})
+        page.wait_for_function("matchMedia('(display-mode: fullscreen)').matches")
+        self.assertFalse(page.evaluate("!!document.fullscreenElement"))
+        page.wait_for_function("pageSlots[0].height === 750 && mainContent.getBoundingClientRect().top === 0")
+        self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "true")
+        # On reload, auto fullscreen must yield to the existing browser mode.
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0 && pageSlots[0].height === 750")
+        self.assertFalse(page.evaluate("document.body.classList.contains('pseudo-fullscreen')"))
+        devtools.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
+        page.wait_for_function("height => pageSlots[0].height === height", arg=original)
+        self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "false")
+        self.assertFalse(self.errors)
+
+    def test_reader_fullscreen_button_tracks_dom_fullscreen_events(self):
+        page = self.open_reader()
+        page.evaluate("localStorage.kthoomSettings = JSON.stringify({autoFullscreen: 0})")
+        # Headless Chrome can deny even a user-initiated fullscreen request.
+        page.add_init_script("""
+            document.addEventListener("DOMContentLoaded", () => {
+                let element = null;
+                Object.defineProperty(document, "fullscreenElement", {get: () => element});
+                window.screenfull = {isEnabled: true, toggle: async () => {
+                    element = element ? null : document.documentElement;
+                    document.dispatchEvent(new Event("fullscreenchange"));
+                }};
+            });
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        initial = page.evaluate("pageSlots[0].height")
+        page.locator("#fullscreen").click()
+        page.wait_for_function("!!document.fullscreenElement && pageSlots[0].height === 750")
+        self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "true")
+        page.locator("#fullscreen").click()
+        page.wait_for_function("h => !document.fullscreenElement && pageSlots[0].height === h", arg=initial)
+        self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "false")
+        self.assertFalse(self.errors)
+
     def test_near_native_resize_and_fullscreen_rejection(self):
         page = self.open_reader()
         page.keyboard.press("ArrowLeft")
