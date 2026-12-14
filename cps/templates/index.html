@@ -1,5 +1,6 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
+{% set library_controls = g.current_theme == 1 and page != 'discover' %}
 {% block body %}
 {% if g.user.show_detail_random() and page != "discover" %}
 <div class="discover random-books">
@@ -63,7 +64,10 @@
   </div>
 </div>
 {% endif %}
-<div class="discover">
+<div class="discover{% if library_controls %} library-results{% endif %}">
+  {% if library_controls %}
+    {% include 'library_controls.html' %}
+  {% else %}
   <h2 class="{{title}}">{{title}}</h2>
    {% if page != 'discover' %}
     <div class="filterheader hidden-xs">
@@ -89,6 +93,7 @@
     {% endif %}
     </div>
    {% endif %}
+  {% endif %}
   <div class="row display-flex" id="row-grid">
     {% if entries[0] %}
     {% for entry in entries %}
@@ -158,7 +163,7 @@
   {% endif %}
   </div>
 
-  <div class="row display-flex" id="row-list" style="display: none">
+  <div id="row-list" {% if library_controls %}hidden{% else %}class="row display-flex" style="display: none"{% endif %}>
   <template id="row-list-template">
   {% if entries[0] %}
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
@@ -175,7 +180,7 @@
       <div class="meta">
         <td>
         <div class="hover_img">
-        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false and not library_controls %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
           <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>

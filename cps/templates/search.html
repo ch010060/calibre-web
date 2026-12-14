@@ -1,12 +1,17 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
+{% set library_controls = g.current_theme == 1 and entries|length > 0 %}
 {% block body %}
-<div class="discover">
+<div class="discover{% if library_controls %} library-results{% endif %}">
     {% if entries|length < 1 %}
       <h2>{{_('No Results Found')}}</h2>
       <p>{{_('Search Term:')}} {{adv_searchterm}}</p>
     {% else %}
-      <h2>{{result_count}} {{_('Results for:')}} {{adv_searchterm}}</h2>
+      {% if library_controls %}
+        {% include 'library_controls.html' %}
+      {% else %}
+        <h2>{{result_count}} {{_('Results for:')}} {{adv_searchterm}}</h2>
+      {% endif %}
       {% if g.user.is_authenticated %}
         {% if g.user.shelf.all() or g.shelves_access %}
           <div id="shelf-actions" class="btn-toolbar" role="toolbar">
@@ -27,6 +32,7 @@
           </div>
         {% endif %}
       {% endif %}
+      {% if not library_controls %}
       <div class="filterheader hidden-xs"><!-- ToDo: Implement filter for search results -->
         <a id="new" data-toggle="tooltip" title="{{_('Sort according to book date, newest first')}}" class="btn btn-primary{% if order == "new" %} active{% endif%}" href="{{url_for('web.books_list', data=page, sort_param='new', query=query)}}"><span class="glyphicon glyphicon-sort-by-order"></span></a>
         <a id="old" data-toggle="tooltip" title="{{_('Sort according to book date, oldest first')}}" class="btn btn-primary{% if order == "old" %} active{% endif%}" href="{{url_for('web.books_list', data=page, sort_param='old', query=query)}}"><span class="glyphicon glyphicon-sort-by-order-alt"></span></a>
@@ -39,8 +45,8 @@
         <div class="update-view-author btn btn-primary" id="list-button" onclick="changeViewList()">LIST</div>
         <div class="update-view-author btn btn-primary" id="grid-button" onclick="changeViewGrid()" style="display:none">GRID</div>
       </div>
-  {% endif %}
-
+      {% endif %}
+    {% endif %}
   <div class="row display-flex"  id="row-grid">
     {% for entry in entries %}
     <div class="col-sm-3 col-lg-2 col-xs-6 book">
@@ -107,7 +113,7 @@
     {% endfor %}
   </div>
 
-  <div class="row display-flex" id="row-list" style="display: none">
+  <div id="row-list" {% if library_controls %}hidden{% else %}class="row display-flex" style="display: none"{% endif %}>
   <template id="row-list-template">
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
       <thead>
@@ -123,7 +129,7 @@
       <div class="meta">
         <td>
         <div class="hover_img">
-        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false and not library_controls %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
           <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>

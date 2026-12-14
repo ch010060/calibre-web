@@ -14,8 +14,6 @@
  *  You should have received a copy of the GNU General Public License
  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
-// Move advanced search to side-menu
-$("a[href*='advanced']").parent().insertAfter("#nav_new");
 $("body").addClass("blur");
 $("body.stat").addClass("stats");
 $("body.config").addClass("admin");

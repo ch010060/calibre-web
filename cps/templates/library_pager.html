@@ -1,0 +1,71 @@
+{% set zh = (g.user.locale|string).startswith('zh') %}
+{% set icons = {
+  'first': 'M18 5l-7 7 7 7M5 5v14', 'last': 'M6 5l7 7-7 7M19 5v14',
+  'prev': 'M15 5l-7 7 7 7', 'next': 'M9 5l7 7-7 7', 'down': 'M5 9l7 7 7-7',
+  'grid': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'list': 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
+  'sort': 'M6 3v18m-4-4 4 4 4-4M12 5h10M12 10h7m-7 5h4',
+  'check': 'M4 12l5 5L20 6',
+  'random': 'M3 6h2c7 0 7 12 14 12h2m-3-3 3 3-3 3M3 18h2q3 0 5-3m4-6q2-3 5-3h2m-3-3 3 3-3 3'
+} %}
+{% macro icon(name) -%}
+  <svg class="library-icon icon-{{ name }}" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+       stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round">
+    <path d="{{ icons[name] }}"/>
+  </svg>
+{%- endmacro %}
+
+{% macro step(direction, number, label, enabled) %}
+  {% if enabled %}
+    <a class="library-{{ direction }}" href="{{ number|url_for_other_page }}" aria-label="{{ label }}"
+       {% if direction in ('next', 'prev') %}rel="{{ direction }}"{% endif %}>
+  {% else %}
+    <span class="library-{{ direction }}" aria-disabled="true" aria-label="{{ label }}">
+  {% endif %}
+    {% if direction == 'next' %}<span>{{ label }}</span>{% endif %}
+    {{ icon(direction) }}
+    {% if direction == 'prev' %}<span>{{ label }}</span>{% endif %}
+  {% if enabled %}</a>{% else %}</span>{% endif %}
+{% endmacro %}
+
+{% macro pager(bottom=false) %}
+  {% set current = pagination.page %}
+  {% set last = pagination.pages %}
+  <nav class="library-pager{% if bottom %} library-bottom{% endif %}" aria-label="{{ '書庫分頁' if zh else _('Pagination') }}">
+    {{ step('first', 1, '第一頁' if zh else _('First'), pagination.has_prev) }}
+    {{ step('prev', current-1, '上一頁' if zh else _('Previous'), pagination.has_prev) }}
+    <div class="library-numbers">
+      {% for n in pagination.iter_pages(1, [1, current-last+3]|max, [1, 4-current]|max, 1) %}
+        {% if n == current %}
+          <span aria-current="page">{{ n }}</span>
+        {% elif n %}
+          <a href="{{ n|url_for_other_page }}">{{ n }}</a>
+        {% else %}
+          <span class="library-gap" aria-hidden="true">…</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+    <button type="button" class="library-jump" aria-haspopup="dialog" aria-controls="library-jump-dialog">
+      <span class="library-jump-label">{{ '跳頁' if zh else _('Go to page') }}</span>
+      <span class="library-counter"><b>{{ current }}</b> / {{ last }}{% if zh %} 頁{% endif %} {{ icon('down') }}</span>
+    </button>
+    {{ step('next', current+1, '下一頁' if zh else _('Next'), pagination.has_next) }}
+    {{ step('last', last, '最後一頁' if zh else _('Last'), pagination.has_next) }}
+  </nav>
+{% endmacro %}
+
+{% macro jump_dialog() %}
+  <dialog id="library-jump-dialog" aria-labelledby="library-jump-label">
+    <form method="dialog" data-last-url="{{ pagination.pages|url_for_other_page }}">
+      <label id="library-jump-label" for="library-page-number">{{ '跳至指定頁面' if zh else _('Go to page') }}</label>
+      <div><input id="library-page-number" type="number" inputmode="numeric" autofocus required
+                  min="1" max="{{ pagination.pages }}" value="{{ pagination.page }}">
+        <span>/ {{ pagination.pages }}{% if zh %} 頁{% endif %}</span>
+      </div>
+      <div>
+        <button type="button">{{ '取消' if zh else _('Cancel') }}</button>
+        <button type="submit">{{ '前往' if zh else _('Go') }}</button>
+      </div>
+    </form>
+  </dialog>
+{% endmacro %}

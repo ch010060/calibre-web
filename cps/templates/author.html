@@ -1,6 +1,9 @@
 {% extends "layout.html" %}
+{% set library_controls = g.current_theme == 1 %}
 {% block body %}
+{% if not library_controls %}
 <h2>{{title}}</h2>
+{% endif %}
 
 {% if author is not none %}
 <section class="author-bio">
@@ -18,7 +21,10 @@
 <div class="clearfix"></div>
 {% endif %}
 
-<div class="discover">
+<div class="discover{% if library_controls %} library-results{% endif %}">
+  {% if library_controls %}
+    {% include 'library_controls.html' %}
+  {% else %}
   {% if author is not none %}
     <h3>{{_("In Library")}}</h3>
   {% endif %}
@@ -32,6 +38,7 @@
       <div class="update-view-author btn btn-primary" id="list-button" onclick="changeViewList()">LIST</div>
       <div class="update-view-author btn btn-primary" id="grid-button" onclick="changeViewGrid()" style="display:none">GRID</div>
     </div>
+  {% endif %}
   <div class="row display-flex" id="row-grid">
     {% for entry in entries %}
     <div id="books" class="col-sm-3 col-lg-2 col-xs-6 book">
@@ -95,7 +102,7 @@
     {% endfor %}
   </div>
 
-  <div class="row display-flex" id="row-list" style="display: none">
+  <div id="row-list" {% if library_controls %}hidden{% else %}class="row display-flex" style="display: none"{% endif %}>
   <template id="row-list-template">
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
       <thead>
@@ -111,7 +118,7 @@
       <div class="meta">
         <td>
         <div class="hover_img">
-        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false and not library_controls %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
           <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>
