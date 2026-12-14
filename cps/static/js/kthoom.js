@@ -976,7 +976,6 @@ async function init(filename) {
         resizeTimer = setTimeout(pageDisplayUpdate, 90);
     }
     $(window).on("resize orientationchange", resize);
-    $(document).on("fullscreenchange webkitfullscreenchange", resize);
     // Moving a window between displays need not change its CSS dimensions.
     function watchResolution() {
         if (!window.matchMedia) return;
@@ -1038,105 +1037,107 @@ async function init(filename) {
         }
     });
 
-    function setViewportFullscreen(active) {
-        $("body").toggleClass("pseudo-fullscreen", active);
-        $("#fullscreen").toggleClass("icon-resize-small", active).toggleClass("icon-resize-full", !active);
-        $("#mainContent").focus();
-        resize();
+    // F11 changes display-mode without necessarily entering DOM fullscreen.
+    const fullscreenMode = window.matchMedia && window.matchMedia("(display-mode: fullscreen)");
+    const canFullscreen = typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled;
+    const fullscreenButton = $("#fullscreen");
+    let showTitleInBrowserFullscreen = false;
+    function nativeFullscreen() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
     }
-
-    // Even when fullscreenEnabled is true, the browser can reject the request.
-    (function(){
-        var $button = $("#fullscreen");
-        var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
-        $button.off('click.__fs').on('click.__fs', function() {
-            if ($("body").hasClass("pseudo-fullscreen")) {
-                setViewportFullscreen(false);
-            } else if (canFullscreen) {
-                screenfull.toggle().catch(function() {
-                    if (!screenfull.isFullscreen) setViewportFullscreen(true);
-                });
-            } else {
-                setViewportFullscreen(true);
-            }
-			// Focus on main container so you can use up/down keys immediately after fullscreen
-			$("#mainContent").focus();
-        });
-        if (canFullscreen && screenfull.raw) {
-            document.addEventListener(screenfull.raw.fullscreenchange, function() {
-                screenfull.isFullscreen
-                    ? $button.addClass("icon-resize-small").removeClass("icon-resize-full")
-                    : $button.addClass("icon-resize-full").removeClass("icon-resize-small");
+    function syncFullscreen() {
+        const browser = fullscreenMode && fullscreenMode.matches;
+        const native = nativeFullscreen();
+        if (!browser || native) showTitleInBrowserFullscreen = false;
+        if (native || browser) document.body.classList.remove("pseudo-fullscreen");
+        const active = native || (browser && !showTitleInBrowserFullscreen) ||
+            document.body.classList.contains("pseudo-fullscreen");
+        const root = document.documentElement.classList;
+        const changed = root.contains("reader-fullscreen") !== active;
+        root.toggle("reader-fullscreen", active);
+        // On exit the canvas still has its full height until the debounced resize.
+        // Don't let focus scroll the title out of the clipping container.
+        if (changed) getElem("main").scrollTop = 0;
+        fullscreenButton.toggleClass("icon-resize-small", active).toggleClass("icon-resize-full", !active)
+            .attr("aria-pressed", String(active));
+        if (changed && pageQueue) resize();
+    }
+    function setViewportFullscreen(active) {
+        document.body.classList.toggle("pseudo-fullscreen", active);
+        syncFullscreen();
+        getElem("mainContent").focus({preventScroll: true});
+    }
+    $(document).on("fullscreenchange webkitfullscreenchange", syncFullscreen);
+    if (fullscreenMode) {
+        if (fullscreenMode.addEventListener) fullscreenMode.addEventListener("change", syncFullscreen);
+        else fullscreenMode.addListener(syncFullscreen);
+    }
+    syncFullscreen();
+    fullscreenButton.off("click.__fs").on("click.__fs", function() {
+        if (!nativeFullscreen() && fullscreenMode && fullscreenMode.matches) {
+            // Only the browser can leave F11. Let the reader restore its own controls.
+            showTitleInBrowserFullscreen = !showTitleInBrowserFullscreen;
+            syncFullscreen();
+        } else if (document.body.classList.contains("pseudo-fullscreen")) {
+            setViewportFullscreen(false);
+        } else if (canFullscreen) {
+            screenfull.toggle().catch(function() {
+                if (!nativeFullscreen()) setViewportFullscreen(true);
             });
+        } else {
+            setViewportFullscreen(true);
         }
-    })();
+        getElem("mainContent").focus({preventScroll: true});
+    });
 
-    // Auto fullscreen if enabled: try immediately, else on first reader interaction; fallback to pseudo-fullscreen
-    (function(){
-        try {
-            var enabled = (parseInt(settings.autoFullscreen, 10) === 1) || (settings.autoFullscreen === true);
-            if (!enabled) return;
-            var $button = $("#fullscreen");
-            var canFullscreen = (typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled);
-
-            function pseudo(){
-                setViewportFullscreen(true);
-            }
-            function cleanup(){
-                var els = [document.getElementById('mainContent'), document.getElementById('main'), window];
-                ['pointerdown','click','touchstart'].forEach(function(ev){
-                    els.forEach(function(el){ if (el) el.removeEventListener(ev, armOnce, true); });
-                });
-                document.removeEventListener('keydown', armOnce, true);
-            }
-            function armOnce(e){
-                var ig = ['setting','slider','fullscreen','closeTab'];
-                if (e && e.target) {
-                    for (var i = 0; i < ig.length; i++) {
-                        var el = document.getElementById(ig[i]);
-                        if (el && (el === e.target || (el.contains && el.contains(e.target)))) return; // ignore
-                    }
-                    var tb = document.getElementById('titlebar');
-                    if (tb && (tb === e.target || (tb.contains && tb.contains(e.target)))) return; // ignore header
-                }
-                cleanup(); requestNow();
-            }
-            function arm(){
-                var els = [document.getElementById('mainContent'), document.getElementById('main')];
-                ['pointerdown','click','touchstart'].forEach(function(ev){
-                    els.forEach(function(el){ if (el) el.addEventListener(ev, armOnce, true); });
-                });
-                document.addEventListener('keydown', armOnce, true);
-            }
-            function requestNow(){
-                if (canFullscreen) {
-                    try {
-                        var p = screenfull.request(document.documentElement);
-                        if (p && typeof p.then === 'function') {
-                            p.then(function(){ cleanup(); $("#mainContent").focus(); }).catch(pseudo);
-                        }
-                    } catch(_) { pseudo(); }
-                } else {
-                    pseudo();
+    // A rejected automatic request gets one retry on a reading gesture.
+    if (Number(settings.autoFullscreen) === 1 && !nativeFullscreen() && !(fullscreenMode && fullscreenMode.matches)) {
+        if (!canFullscreen) {
+            setViewportFullscreen(true);
+        } else {
+            const content = getElem("mainContent");
+            const events = ["pointerdown", "click", "touchstart"];
+            let cancelled = false;
+            function cleanup() {
+                cancelled = true;
+                events.forEach((type) => content.removeEventListener(type, armOnce, true));
+                document.removeEventListener("keydown", armOnce, true);
+                fullscreenButton.off("click", cleanup);
+                if (fullscreenMode && fullscreenMode.removeEventListener) {
+                    fullscreenMode.removeEventListener("change", cleanup);
                 }
             }
-            if (canFullscreen) {
-                $button.one("click", cleanup);
+            async function armOnce(e) {
+                if (e.key === "Escape" || e.key === "F11" || nativeFullscreen() ||
+                    (fullscreenMode && fullscreenMode.matches)) {
+                    cleanup();
+                    return;
+                }
+                if (e.target.closest && e.target.closest("#titlebar, #closeTab, #settings-modal")) return;
+                cleanup();
                 try {
-                    var attempt = screenfull.request(document.documentElement);
-                    if (attempt && typeof attempt.then === 'function') {
-                        attempt.then(function(){ cleanup(); }).catch(function(){ arm(); });
-                    } else {
-                        arm();
-                    }
-                } catch(e) {
-                    arm();
+                    await screenfull.request(document.documentElement);
+                    content.focus();
+                } catch (_) {
+                    setViewportFullscreen(true);
                 }
-            } else {
-                pseudo();
             }
-        } catch(_) {}
-    })();
+            function arm() {
+                if (cancelled) return;
+                events.forEach((type) => content.addEventListener(type, armOnce, true));
+                document.addEventListener("keydown", armOnce, true);
+            }
+            fullscreenButton.on("click", cleanup);
+            if (fullscreenMode && fullscreenMode.addEventListener) {
+                fullscreenMode.addEventListener("change", cleanup);
+            }
+            try {
+                screenfull.request(document.documentElement).then(cleanup, arm);
+            } catch (_) {
+                arm();
+            }
+        }
+    }
 
     // Close tab / navigate back (always works with fallbacks)
     (function(){
