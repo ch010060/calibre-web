@@ -91,10 +91,11 @@ html, body {
 #progress {
   position: absolute;
   display: inline;
-  top: 0; /* place progress at top edge of titlebar */
+  bottom: 0;
   left: 0;
   right: 0;
-  min-height: 4px;
+  min-height: 3px;
+  cursor: pointer;
   font-family: sans-serif;
   font-size: 10px;
   line-height: 10px;
@@ -138,13 +139,11 @@ html, body {
   padding: 0 5px;
 }
 
-#progress.loading,
-#titlebar:hover #progress {
+#progress.loading {
   min-height: 10px;
 }
 
-#progress.loading .text,
-#titlebar:hover #progress .text {
+#progress.loading .text {
   display: inline-block;
 }
 
@@ -211,10 +210,109 @@ html, body {
 }
 
 #titlebar {
-  min-height: 25px;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
   height: auto;
-  /* Reserve space for the progress bar so it doesn't overlap the title */
-  padding-top: calc(env(safe-area-inset-top) + 12px);
+  padding: calc(4px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 7px max(8px, env(safe-area-inset-left));
+  opacity: 1;
+  background: #1c1d21;
+  font: 500 15px/1.3 system-ui, sans-serif;
+  color: #f3f3f5;
+  transition: opacity 140ms ease;
+}
+
+#titlebar #opener,
+#titlebar #title-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#titlebar #book-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#titlebar #reader-page {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 14px;
+  color: #ffc83d;
+  margin-right: 6px;
+}
+
+#titlebar button, #titlebar #closeTab, #settings-modal .closer {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  width: auto;
+  height: auto;
+  padding: 0;
+  opacity: 1;
+  color: #f8f8fa;
+  background: transparent;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#titlebar #closeTab {
+  padding: 0 12px 0 6px;
+  white-space: nowrap;
+  text-decoration: none;
+  gap: 4px;
+  background: rgba(255, 255, 255, .08);
+}
+
+#titlebar #closeTab:hover,
+#titlebar button:hover, #settings-modal .closer:hover {
+  background: rgba(255, 255, 255, .15);
+}
+
+#titlebar #closeTab:active, #titlebar button:active,
+#titlebar button[aria-expanded=true], #titlebar button[aria-pressed=true] {
+  color: #ffc83d;
+  background: rgba(255, 200, 61, .1);
+}
+
+#titlebar #closeTab:focus-visible, #titlebar button:focus-visible, #settings-modal .closer:focus-visible {
+  outline: 2px solid #ffc83d;
+  outline-offset: 1px;
+}
+
+#titlebar svg, #settings-modal .closer svg {
+  width: 24px;
+  height: 24px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+}
+
+#fullscreen[aria-pressed=false] .collapse,
+#fullscreen[aria-pressed=true] .expand {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  #titlebar { gap: 4px; }
+  #titlebar #closeTab { padding: 0; }
+  #titlebar #closeTab span, #main.closed #closeTab { display: none; }
+  #titlebar #reader-page { font-size: 12px; margin: 0; }
+  #titlebar #opener, #titlebar #title-controls { gap: 2px; }
+}
+
+@media (max-width: 440px) {
+  #titlebar #book-title { display: none; }
 }
 
 /* Two-pages layout: show two canvases side-by-side */
@@ -229,10 +327,6 @@ html, body {
 
 #mainContent.manga-spread > canvas:nth-of-type(odd) {
   order: 1;
-}
-
-#metainfo {
-  max-width: 70%;
 }
 
 th,
@@ -260,6 +354,8 @@ th {
   /* Makes the modal responsive. Note sure if this should be moved to main.css */
   margin: 0;
   max-width: 96%;
+  max-height: 96%;
+  overflow: auto;
   transform: translate(-50%, -50%);
 }
 
@@ -319,16 +415,8 @@ th {
   background-color: #000;
 }
 
-.dark-theme #titlebar {
-  color: #ddd;
-}
-
-.dark-theme #titlebar a:active {
-  color: #fff;
-}
-
-.dark-theme #progress .bar-read {
-  background-color: red;
+#titlebar #progress .bar-read {
+  background-color: #ffc83d;
 }
 
 .dark-theme .overlay {
@@ -354,57 +442,39 @@ html.reader-fullscreen body {
   overflow: hidden;
   background: #000;
 }
-.reader-fullscreen #sidebar { display: none; }
-.reader-fullscreen #titlebar {
-  height: 0;
-  min-height: 0;
-  padding: 0;
-  margin: 0;
-  overflow: hidden;
-}
 .reader-fullscreen #main {
   position: fixed;
   inset: 0;
-  transform: none;
   width: 100%;
   height: 100%;
   box-sizing: border-box;
   background: #000;
   border-radius: 0;
   box-shadow: none;
-  z-index: 9999;
 }
 body.pseudo-fullscreen #main {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-/* Floating exit control remains accessible in fullscreen */
-.reader-fullscreen #titlebar #fullscreen {
-  position: fixed;
-  top: calc(env(safe-area-inset-top) + 8px);
-  right: calc(env(safe-area-inset-right) + 8px);
-  z-index: 10000;
-  opacity: 0.95;
+/* The floating toolbar never participates in the canvas size calculation. */
+.reader-fullscreen #titlebar {
+  position: absolute;
+  inset: 0 0 auto;
+  opacity: 0;
   pointer-events: auto;
-  color: #fff;
-  background: rgba(0, 0, 0, 0.2);
-  border-radius: 8px;
-  padding: 6px;
+  background: rgba(19, 20, 23, .94);
 }
-
-#closeTab {
-  position: fixed;
-  bottom: calc(env(safe-area-inset-bottom) + 12px);
-  right: calc(env(safe-area-inset-right) + 12px);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 0 14px 0 8px;
-  z-index: 10000;
-  color: #fff;
-  background: rgba(18, 18, 20, .8);
-  border-radius: 12px;
-  text-decoration: none;
+.reader-fullscreen #main:not(.closed) #titlebar:not(.controls-visible):not(:focus-within) * {
+  pointer-events: none;
 }
-#closeTab:focus-visible { outline: 2px solid #ffc83d; }
+.reader-fullscreen #titlebar.controls-visible,
+.reader-fullscreen #titlebar:focus-within,
+.reader-fullscreen #main.closed #titlebar {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  #main, #main #titlebar, #titlebar #progress, #progress .bar-read, #progress .bar-load,
+  #settings-modal .md-content, .overlay {
+    transition: none;
+  }
+}
