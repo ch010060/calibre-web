@@ -18,6 +18,7 @@
 
 import os
 import sys
+import shutil
 import json
 
 from sqlalchemy import Column, String, Integer, SmallInteger, Boolean, BLOB, JSON
@@ -457,10 +458,19 @@ def autodetect_unrar_binary():
                         "C:\\program files(x86)\\WinRar\\unRAR.exe"]
     else:
         calibre_path = ["/usr/bin/unrar"]
+        if sys.platform == "darwin":
+            calibre_path.extend(["/opt/homebrew/bin/unrar", "/usr/local/bin/unrar"])
     for element in calibre_path:
         if os.path.isfile(element) and os.access(element, os.X_OK):
             return element
-    return ""
+    return (shutil.which("unrar") or "") if sys.platform != "win32" else ""
+
+
+def resolve_unrar_binary(configured):
+    """Keep a working override and recover from paths saved on a different host."""
+    if configured and shutil.which(configured):
+        return configured
+    return autodetect_unrar_binary() or "unrar"
 
 
 def autodetect_kepubify_binary():

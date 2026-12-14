@@ -44,6 +44,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from . import constants, logger, isoLanguages, services
 from . import db, ub, config, app
+from .config_sql import resolve_unrar_binary
 from . import calibre_db, kobo_sync_status
 from .search import render_search_results, render_adv_search_results
 from .gdriveutils import getFileFromEbooksFolder, do_gdrive_download
@@ -224,7 +225,7 @@ def get_comic_book(book_id, book_format, page):
                     try:
                         # Import lazily to avoid hard dependency at module import time
                         import rarfile  # pylint: disable=import-outside-toplevel
-                        rarfile.UNRAR_TOOL = config.config_rarfile_location
+                        rarfile.UNRAR_TOOL = resolve_unrar_binary(config.config_rarfile_location)
                         try:
                             rf = rarfile.RarFile(cbr_file)
                             names = sort(rf.namelist())
@@ -352,7 +353,7 @@ def _open_comic_archive(book, fmt):
     if fmt in ("cbr", "rar"):
         try:
             import rarfile  # pylint: disable=import-outside-toplevel
-            rarfile.UNRAR_TOOL = config.config_rarfile_location
+            rarfile.UNRAR_TOOL = resolve_unrar_binary(config.config_rarfile_location)
             rf = rarfile.RarFile(cbr_file)
             names = comic_page_names(rf.namelist())
             def extract(i):
@@ -510,9 +511,12 @@ def page_count(book_id):
     fs = FileSystem()
     archive_path = _comic_archive_path(book, fmt)
     cached_count = read_cached_page_count(fs, book_id, archive_path)
-    if cached_count is not None:
+    # Older versions cached zero when the optional RAR reader was unavailable.
+    if cached_count is not None and (cached_count > 0 or fmt not in ("cbr", "rar")):
         return jsonify({"count": cached_count})
-    names, _ = _open_comic_archive(book, fmt)
+    names, extract = _open_comic_archive(book, fmt)
+    if extract is None:
+        return jsonify({"count": 0})
     count = len(names)
     try:
         write_cached_page_count(fs, book_id, count)

@@ -28,6 +28,7 @@ from urllib.request import urlopen
 
 from .. import constants
 from cps import config, db, fs, gdriveutils, logger, ub
+from cps.config_sql import resolve_unrar_binary
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
 from datetime import datetime
 from sqlalchemy import func, text, or_
@@ -623,7 +624,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
             return names, extract, tf.close
         if fmt in ('cbr', 'rar'):
             import rarfile  # pylint: disable=import-outside-toplevel
-            rarfile.UNRAR_TOOL = config.config_rarfile_location
+            rarfile.UNRAR_TOOL = resolve_unrar_binary(config.config_rarfile_location)
             rf = rarfile.RarFile(archive_path)
             names = comic_page_names(rf.namelist())
             return names, lambda index: rf.read(names[index]), rf.close
