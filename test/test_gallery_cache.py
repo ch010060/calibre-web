@@ -130,3 +130,31 @@ class GalleryCacheTest(TestCase):
             extract.assert_called_once_with(0)
             self.db.get_filtered_book.side_effect = [book, None]
             self.assertEqual(self.app.test_client().get("/1?w=512").status_code, 404)
+
+    def test_reader_thumbnails_use_current_archive_cache_without_converting(self):
+        self.app.add_url_rule("/toc/<book_format>", defaults={"book_id": 17}, view_func=web.reader_thumbnails)
+        client = self.app.test_client()
+        with patch.object(web, "current_user", Mock()) as user, \
+                patch.object(web, "magick_thumbnail", side_effect=AssertionError):
+            user.role_viewer.return_value = True
+            response = client.get("/toc/cbz")
+            self.assertTrue(response.cache_control.no_store)
+            self.assertEqual(response.json["names"], ["1.avif"])
+            url = "/toc/cbz?page=1&v=" + response.json["revision"]
+            with patch.object(web, "_open_comic_archive", side_effect=AssertionError):
+                self.assertEqual(client.get(url).status_code, 204)
+                key = thumbs.content_thumb_key(17, 1, 160, "avif")
+                Path(thumbs.content_cache_file_path(fs.FileSystem(), 17, key)).write_bytes(b"cached")
+                with client.get(url) as cached:
+                    self.assertEqual(cached.data, b"cached")
+                    self.assertEqual(cached.mimetype, "image/webp")
+                    self.assertTrue(cached.cache_control.private)
+                self.assertEqual(client.get("/toc/cbz?page=1&v=old").status_code, 404)
+                self.assertEqual(client.get("/toc/cbr").status_code, 404)
+                with patch.object(web.config, "config_content_thumbs_enabled", False):
+                    self.assertEqual(client.get(url).status_code, 404)
+                user.role_viewer.return_value = False
+                self.assertEqual(client.get(url).status_code, 403)
+                user.role_viewer.return_value = True
+                self.db.get_filtered_book.return_value = None
+                self.assertEqual(client.get(url).status_code, 404)
