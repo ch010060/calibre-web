@@ -47,8 +47,16 @@ def book_page(formats, editor=True, download=True):
         <link rel="stylesheet" href="/static/css/caliBlur.css">
         <link rel="stylesheet" href="/static/css/caliBlur_override.css">
         <body class="book blur">
+        <div class="navbar navbar-default navbar-static-top"><div class="container-fluid">
+        <div class="navbar-header"><button class="navbar-toggle" data-toggle="collapse" data-target=".navbar-collapse">
+        <span class="sr-only">Toggle Navigation</span></button><a class="navbar-brand" href="/">Calibre-Web</a></div>
+        <form class="navbar-form navbar-left" role="search"><input type="search" id="query"></form>
+        <div class="navbar-collapse collapse"><ul class="nav navbar-nav navbar-right" id="main-nav"></ul></div>
+        </div></div>
         <div id="loader" hidden></div><div class="container-fluid"><div class="row-fluid">
-        <div class="col-sm-2"></div>
+        <div class="col-sm-2"><nav class="navigation"><ul class="list-unstyled" id="scnd-nav">
+        <li class="nav-head hidden-xs">Browse</li><li id="nav_new"><a href="/books">Books</a></li>
+        </ul></nav></div>
         <div class="col-sm-10">""" + body + """</div></div></div>
         <script src="/static/js/libs/jquery.min.js"></script>
         <script src="/static/js/libs/jquery.form.min.js"></script>
@@ -69,9 +77,9 @@ class GalleryToolbarTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def gallery(self, formats=("cbz",), **roles):
+    def gallery(self, formats=("cbz",), touch=True, **roles):
         html = book_page(formats, **roles)
-        page = self.browser.new_page(viewport=dict(width=834, height=1210), has_touch=True)
+        page = self.browser.new_page(viewport=dict(width=834, height=1210), has_touch=touch)
         self.addCleanup(page.close)
         page.set_default_timeout(2500)
         self.errors = []
@@ -89,6 +97,45 @@ class GalleryToolbarTest(unittest.TestCase):
         page.goto("http://gallery.test/")
         self.assertEqual(self.errors, [])
         return page
+
+    def test_portrait_drawer_and_rotation(self):
+        page = self.gallery()
+        toggle = page.locator("#gallery-navigation-toggle")
+        nav = page.locator("#scnd-nav")
+        drawer = page.locator("#gallery-navigation")
+        self.assertFalse(nav.is_visible())
+        self.assertEqual(page.locator("#gallery-toolbar").bounding_box()["width"], 834)
+        self.assertEqual(page.locator(".single").bounding_box()["width"], 834)
+        self.assertGreater(page.locator("#detailcover").bounding_box()["width"], 140)
+        toggle.focus()
+        page.keyboard.press("Enter")
+        self.assertTrue(nav.is_visible())
+        self.assertTrue(page.evaluate("document.activeElement.closest('dialog') !== null"))
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="hidden")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "gallery-navigation-toggle")
+        toggle.tap()
+        drawer.locator("button").tap()
+        drawer.wait_for(state="hidden")
+        toggle.tap()
+        page.touchscreen.tap(760, 500)
+        drawer.wait_for(state="hidden")
+        toggle.tap()
+        page.set_viewport_size(dict(width=1210, height=834))
+        drawer.wait_for(state="hidden")
+        self.assertTrue(page.locator(".row-fluid > .col-sm-2 #scnd-nav").is_visible())
+        self.assertFalse(toggle.is_visible())
+        page.set_viewport_size(dict(width=1024, height=1366))
+        toggle.wait_for(state="visible")
+        self.assertFalse(nav.is_visible())
+        self.assertEqual(nav.count(), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_desktop_portrait_keeps_navigation_visible(self):
+        page = self.gallery(touch=False)
+        self.assertTrue(page.locator(".row-fluid > .col-sm-2 #scnd-nav").is_visible())
+        self.assertFalse(page.locator("#gallery-navigation-toggle").is_visible())
+        self.assertEqual(page.locator("#gallery-toolbar").bounding_box()["width"], 834 - 240)
 
     def test_touch_actions_keep_reader_and_download_outside_more(self):
         page = self.gallery()
