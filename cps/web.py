@@ -61,7 +61,7 @@ from .kobo_sync_status import change_archived_books
 from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
-    write_cached_page_count
+    write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, sort
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -89,12 +89,6 @@ except ImportError:
     register_user_with_oauth = logout_oauth_user = get_oauth_status = None
 
 from functools import wraps
-
-try:
-    from natsort import natsorted as sort
-except ImportError:
-    sort = sorted  # Just use regular sort then, may cause issues with badly named pages in cbz/cbr files
-
 
 @app.after_request
 def add_security_headers(resp):
@@ -360,7 +354,7 @@ def _open_comic_archive(book, fmt):
             import rarfile  # pylint: disable=import-outside-toplevel
             rarfile.UNRAR_TOOL = config.config_rarfile_location
             rf = rarfile.RarFile(cbr_file)
-            names = sort([n for n in rf.namelist() if not n.endswith('/')])
+            names = comic_page_names(rf.namelist())
             def extract(i):
                 return rf.read(names[i])
             return names, extract
@@ -368,14 +362,14 @@ def _open_comic_archive(book, fmt):
             return [], None
     elif fmt in ("cbz", "zip"):
         zf = zipfile.ZipFile(cbr_file)
-        names = sort([n for n in zf.namelist() if not n.endswith('/')])
+        names = comic_page_names(zf.namelist())
         def extract(i):
             return zf.read(names[i])
         return names, extract
     elif fmt in ("cbt", "tar"):
         import tarfile  # pylint: disable=import-outside-toplevel
         tf = tarfile.TarFile(cbr_file)
-        names = sort([n for n in tf.getnames() if not n.endswith('/')])
+        names = comic_page_names(tf.getnames())
         def extract(i):
             f = tf.extractfile(names[i])
             return f.read() if f else b''
@@ -483,7 +477,7 @@ def _create_content_thumbnail_with_magick(raw, target_path, width):
                 pass
 
 
-def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width):
+def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path):
     probes = (
         ('avif', 'image/webp'),
         ('jpg', 'image/jpeg'),
@@ -491,7 +485,7 @@ def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_widt
     for source_ext, mimetype in probes:
         key = content_thumb_key(book_id, page, thumb_width, source_ext)
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, source_ext)
-        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key)
+        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -519,13 +513,36 @@ def page_count(book_id):
     if cached_count is not None:
         return jsonify({"count": cached_count})
     names, _ = _open_comic_archive(book, fmt)
-    names = [n for n in names if n.rpartition('.')[-1].lower() in ("png","gif","jpg","jpeg","webp","avif")]
     count = len(names)
     try:
         write_cached_page_count(fs, book_id, count)
     except Exception as ex:
         log.debug('Error writing content page count cache for book %s: %s', book_id, ex)
     return jsonify({"count": count})
+
+
+@web.route("/ajax/page_original/<int:book_id>/<int:page>")
+@login_required_if_no_ano
+@viewer_required
+def page_original(book_id, page):
+    """Send one gallery page as stored, without resizing or populating the thumbnail cache."""
+    if not config.config_content_thumbs_enabled or page < 1:
+        abort(404)
+    book = calibre_db.get_filtered_book(book_id)
+    fmt = _first_reader_format(book) if book else None
+    if not fmt:
+        abort(404)
+    try:
+        names, extract = _open_comic_archive(book, fmt)
+        filename = names[page - 1]
+        raw = extract(page - 1)
+    except Exception as ex:
+        log.debug('Cannot read original page %s of book %s: %s', page, book_id, ex)
+        abort(404)
+    response = make_response(raw)
+    response.mimetype = PAGE_MIMETYPES[filename.rpartition('.')[-1].lower()]
+    response.headers['Cache-Control'] = 'private, max-age=3600'
+    return response
 
 
 @web.route("/ajax/page_thumb/<int:book_id>/<int:page>")
@@ -543,16 +560,14 @@ def page_thumb(book_id, page):
     thumb_width = max(40, min(512, thumb_width))
     from .fs import FileSystem
     fs = FileSystem()
-    if page > 0:
-        cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width)
-        if cached_thumb:
-            return cached_thumb
-
     fmt = _first_reader_format(book)
-    if not fmt:
+    if not fmt or page < 1:
         abort(404)
+    archive_path = _comic_archive_path(book, fmt)
+    cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width, archive_path)
+    if cached_thumb:
+        return cached_thumb
     names, extract = _open_comic_archive(book, fmt)
-    names = [n for n in names if n.rpartition('.')[-1].lower() in ("png","gif","jpg","jpeg","webp","avif")]
     if page < 1 or page > len(names):
         abort(404)
     filename = names[page-1]
@@ -561,7 +576,7 @@ def page_thumb(book_id, page):
     if ext == 'avif':
         thumb_key = content_thumb_key(book_id, page, thumb_width, ext)
         legacy_thumb_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key)
+        found_key, found_dir, thumb_path = existing_content_cache(fs, book_id, thumb_key, legacy_thumb_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -570,7 +585,7 @@ def page_thumb(book_id, page):
             )
         key = content_original_key(book_id, page, ext)
         legacy_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
         if found_key:
             thumb_path = content_cache_file_path(fs, book_id, thumb_key)
             if _create_avif_content_thumbnail(path, thumb_path, thumb_width):
@@ -587,7 +602,7 @@ def page_thumb(book_id, page):
     else:
         key = content_thumb_key(book_id, page, thumb_width, ext)
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, ext)
-        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key)
+        found_key, found_dir, path = existing_content_cache(fs, book_id, key, legacy_key, archive_path)
         if found_key:
             return send_cached_image_from_directory(
                 found_dir,
@@ -596,7 +611,8 @@ def page_thumb(book_id, page):
             )
         fallback_key = content_original_key(book_id, page, ext)
         legacy_fallback_key = legacy_content_original_key(book_id, page, ext)
-        found_key, found_dir, fallback_path = existing_content_cache(fs, book_id, fallback_key, legacy_fallback_key)
+        found_key, found_dir, fallback_path = existing_content_cache(
+            fs, book_id, fallback_key, legacy_fallback_key, archive_path)
         if found_key:
             mime = 'image/jpeg'
             if ext == 'png': mime = 'image/png'
@@ -2027,6 +2043,7 @@ def show_book(book_id):
 
         return render_title_template('detail.html',
                                      entry=entry,
+                                     page_order_version=PAGE_ORDER_VERSION,
                                      cc=cc,
                                      is_xhr=request.headers.get('X-Requested-With') == 'XMLHttpRequest',
                                      title=entry.title,
