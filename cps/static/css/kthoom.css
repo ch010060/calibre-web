@@ -7,9 +7,9 @@ body {
   margin: 0;
 }
 
-/* Respect iOS safe areas when running as a standalone web app */
-html, body {
-  padding-top: env(safe-area-inset-top);
+/* The toolbar accounts for the top inset, including in standalone mode.
+   Applying it to both roots as well shifts the entire reader down. */
+body {
   padding-bottom: env(safe-area-inset-bottom);
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
@@ -472,6 +472,26 @@ body.pseudo-fullscreen #main {
 .reader-fullscreen #main.closed #titlebar {
   opacity: 1;
 }
+
+/* Give Home Screen WebKit a solid top edge. Sticky reserves the toolbar's
+   actual height, including the safe area, without offsetting the page twice. */
+@media (display-mode: standalone) {
+  html, body {
+    background-color: #1c1d21;
+  }
+  #main {
+    border-radius: 0;
+  }
+  #titlebar {
+    position: sticky;
+    top: 0;
+  }
+  .reader-fullscreen #titlebar {
+    position: fixed;
+    background-color: #1c1d21;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #main, #main #titlebar, #titlebar #progress, #progress .bar-read, #progress .bar-load,
   #settings-modal .md-content, .overlay {

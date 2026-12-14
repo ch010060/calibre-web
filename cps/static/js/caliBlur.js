@@ -239,14 +239,38 @@ if ($("body.book").length > 0) {
         summary.className = "gallery-summary";
         meta.className = "book-meta";
         toolbar[0].prepend(meta.querySelector("#title"));
-        info.append(meta.querySelector(".author"), meta.querySelector(".bookinfo"));
+        const facts = meta.querySelector(".gallery-facts");
+        const author = meta.querySelector(".author");
+        const publisher = meta.querySelector(".publishers");
+        if (author.textContent.trim()) {
+            facts.querySelector(".gallery-author dd").append(...author.childNodes);
+        } else {
+            facts.querySelector(".gallery-author").remove();
+        }
+        author.remove();
+        if (publisher) {
+            facts.querySelector(".gallery-publisher dd").append(...publisher.lastElementChild.childNodes);
+            publisher.remove();
+        } else {
+            facts.querySelector(".gallery-publisher").remove();
+        }
+        facts.hidden = false;
+        info.append(facts, meta.querySelector(".bookinfo"));
         summary.appendChild(info);
         meta.append(summary, pages);
 
-        // Calibre libraries may already provide a custom page-count field.
-        const customCount = Array.from(info.querySelectorAll(".real_custom_columns > span:first-child"))
-            .some((field) => /^(pages|頁數)$/i.test(field.textContent.trim()));
-        if (customCount) info.querySelector(".gallery-page-count").remove();
+        // render() may have run already, or may still be waiting for the archive count.
+        const count = facts.querySelector(".gallery-page-count");
+        info.querySelectorAll(".real_custom_columns").forEach((field) => {
+            if (!/^(pages|頁數|页数)$/i.test(field.firstElementChild.textContent.trim())) return;
+            const value = field.lastElementChild.textContent.trim();
+            const match = value.match(/^(\d+|\d{1,3}(?:,\d{3})+)\s*(?:頁|页|pages?)?$/i);
+            if (count.hidden && value && !(match && /^0+$/.test(match[1]))) {
+                count.querySelector("dd").textContent = match ? match[1] + count.dataset.unit : value;
+                count.hidden = false;
+            }
+            field.remove();
+        });
     }
 
     // Clone book rating for mobile view.

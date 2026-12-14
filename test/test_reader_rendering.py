@@ -363,6 +363,23 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertEqual(page.evaluate("document.activeElement.id"), "mainContent")
         self.assertFalse(self.errors)
 
+    def test_reader_reserves_top_safe_area_only_once(self):
+        page = self.open_reader()
+        status = page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')
+        self.assertEqual(status.get_attribute("content"), "default")
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.wait_for_function("!document.documentElement.classList.contains('reader-fullscreen')")
+        bar = page.locator("#titlebar")
+        back = page.locator("#closeTab")
+        before = back.bounding_box()["y"]
+        devtools = page.context.new_cdp_session(page)
+        devtools.send("Emulation.setSafeAreaInsetsOverride", {"insets": {"top": 32, "topMax": 32}})
+        page.wait_for_function("getComputedStyle(titlebar).paddingTop === '36px'")
+        self.assertEqual(bar.bounding_box()["y"], 0)
+        self.assertEqual(back.bounding_box()["y"], before + 32)
+        self.assertEqual(bar.bounding_box()["height"], page.locator("#mainContent").bounding_box()["y"])
+        self.assertFalse(self.errors)
+
     def test_browser_fullscreen_uses_the_entire_reader_and_restores_on_exit(self):
         page = self.open_reader()
         page.evaluate("document.querySelector('#fullscreen').click()")

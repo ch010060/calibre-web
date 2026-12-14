@@ -297,12 +297,39 @@ body.book .comic-pane > .single.comic-gallery {
   color: #ddd;
   font-size: 15px;
 }
-body.book .comic-gallery .author {
-  margin: 0 0 4px;
-  max-width: none;
-  font-size: 18px;
+.comic-gallery .gallery-facts:not([hidden]) {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
 }
-.comic-gallery .author a { color: #fff; }
+.comic-gallery .gallery-facts > div:not([hidden]) {
+  display: contents;
+}
+.comic-gallery .gallery-facts dt {
+  min-width: 4em;
+  color: #c5c5cc;
+  font-weight: 500;
+}
+.comic-gallery .gallery-facts dd {
+  padding-block: 3px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.comic-gallery .gallery-facts dd,
+.comic-gallery .gallery-facts a {
+  color: #fafafd;
+  font-weight: 600;
+}
+.comic-gallery .gallery-facts a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .comic-gallery .bookinfo > .hr,
 .comic-gallery .tags .glyphicon-tags,
 .comic-gallery .custom_columns,
@@ -315,25 +342,29 @@ body.book .comic-gallery .author {
 .comic-gallery .bookinfo .tags { order: 1; }
 .comic-gallery .bookinfo .comments,
 .comic-gallery .bookinfo .comments + a { order: 2; }
-.comic-gallery .bookinfo .tags p { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; }
+.comic-gallery .bookinfo .tags p { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 8px; }
 .comic-gallery .bookinfo .tags a {
-  padding: 4px 10px;
-  background: rgba(255,255,255,.09);
-  color: #eee;
-  border: 0;
+  padding: 5px 10px;
+  background: #50586c;
+  color: #fff;
+  border: 1px solid #8892ac;
   max-width: 100%;
   white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 13px;
   border-radius: 5px;
 }
-.comic-gallery .bookinfo .tags a:is(:hover, :focus-visible) { background: rgba(255,255,255,.18); }
-.comic-gallery .bookinfo > div > span:first-child,
-.comic-gallery .gallery-page-count > span:first-child {
+.comic-gallery .bookinfo .tags a:is(:hover, :focus-visible) {
+  background: #616c85;
+  border-color: #bac6df;
+}
+.comic-gallery .bookinfo .tags a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.comic-gallery .bookinfo .tags a:active { background: #394256; }
+.comic-gallery .bookinfo > div > span:first-child {
   width: auto;
   margin-right: 8px;
   color: #bbb;
 }
-.comic-gallery .bookinfo .publishers a { color: #eee; }
 .comic-gallery .page-thumbnails {
   grid-area: pages;
   min-width: 0;
@@ -419,6 +450,7 @@ body.book .comic-gallery .author {
     gap: 12px;
   }
   .comic-gallery #gallery-toolbar #title { font-size: 18px; }
+  .comic-gallery .gallery-facts:not([hidden]) { font-size: 14px; column-gap: 6px; }
   .comic-gallery .gallery-summary > .cover { align-self: start; }
   .comic-gallery .book-meta #gallery-toolbar .gallery-actions { justify-content: center; margin: 0; }
   .comic-gallery .page-thumbnails #thumbs-grid { grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); }
