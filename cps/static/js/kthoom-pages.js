@@ -249,14 +249,13 @@ function createPageQueue(entries, slots) {
         stats.prefetchStale++;
     }
 
-    function canWarm(index) {
-        let deficit = occupied() + estimate(index, false) - budget;
-        if (deficit <= 0) return true;
-        // Reclaim old history only if doing so buys a complete next page.
-        // Never evict another warm page, which would cause endless reloading.
+    // Only discard committed history when the entire job will fit. For
+    // prefetch, protect the lookahead too so we never reload it in a loop.
+    function reclaimHistory(deficit, prefetch) {
         const victims = [];
         for (const i of history) {
-            if (displayed.includes(i) || strip.has(i) || next.includes(i) || !cache.has(i)) continue;
+            if (displayed.includes(i) || target.includes(i) || strip.has(i) ||
+                (prefetch && next.includes(i)) || !cache.has(i)) continue;
             victims.push(i);
             deficit -= cache.get(i).bytes;
             if (deficit <= 0) {
@@ -264,6 +263,12 @@ function createPageQueue(entries, slots) {
                 return true;
             }
         }
+        return false;
+    }
+
+    function canWarm(index) {
+        const deficit = occupied() + estimate(index, false) - budget;
+        if (deficit <= 0 || reclaimHistory(deficit, true)) return true;
         stats.budgetSkips = (stats.budgetSkips || 0) + 1;
         return false;
     }
@@ -500,7 +505,17 @@ function createPageQueue(entries, slots) {
                 if (failed.has(i) || jobs.has(i)) return;
                 // Always permit one required job, even if an oversized page
                 // cannot fit the soft budget. Serialize the rest under pressure.
-                if (jobs.size && (capacity.parallel === 1 || occupied() + estimate(i, false) > budget)) return;
+                if (jobs.size) {
+                    if (capacity.parallel === 1) return;
+                    const deficit = occupied() + estimate(i, false) - budget;
+                    if (deficit > 0) {
+                        // Only the second half of a cold seek may trade history for overlap.
+                        const coldPair = seeking && capacity.paired && layout.pageDisplay === 2 &&
+                            layout.upscaleMode !== "ai" && missing.length === 2 &&
+                            jobs.size === 1 && missing.some((index) => jobs.has(index));
+                        if (!coldPair || !reclaimHistory(deficit, false)) return;
+                    }
+                }
                 run(i, false);
             });
             return;

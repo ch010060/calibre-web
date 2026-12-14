@@ -12,7 +12,7 @@ const script = fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/ktho
 // Drive the actual queue with a controlled clock and a renderer with no native
 // image allocations. Simulated canvas dimensions can exceed a device's budget.
 function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 600,
-    pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false} = {}) {
+    pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false, hardwareConcurrency} = {}) {
     const reads = [];
     const commits = [];
     const frames = [];
@@ -47,7 +47,7 @@ function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 6
     const env = {
         document: {getElementById: node}, window: {devicePixelRatio: 1, IntersectionObserver},
         IntersectionObserver, innerHeight: size,
-        settings, navigator: {connection, deviceMemory}, kthoomRenderStats: stats,
+        settings, navigator: {connection, deviceMemory, hardwareConcurrency}, kthoomRenderStats: stats,
         imageFiles: [], thumbnailReady: [], totalImages: entries.length,
         getSpreadIndices: (i) => pageDisplay === 2 ? [i - (i % 2), i - (i % 2) + 1] : [i],
         performance: {now: () => now}, requestAnimationFrame: manualFrames ? (f) => frames.push(f) : queueMicrotask,
@@ -255,6 +255,35 @@ test("a per-browser budget can uncap prefetch and return to automatic limits", a
     r.settings.cacheMiB = 0;
     await r.turn(4);
     assert.equal(r.stats.cacheBudget, 64 * 1048576);
+});
+
+test("a cold seek reclaims only enough old history to start both halves", async () => {
+    const r = reader({pageDisplay: 2, hardwareConcurrency: 8, size: 1800, source: 2900, prefetch: 0, blocked: 16});
+    r.settings.cacheMiB = 256;
+    for (const page of [0, 2, 4, 6, 16]) await r.turn(page);
+    assert.deepEqual(r.reads.slice(-2), [16, 17]);
+    assert.deepEqual(r.commits, [0, 2, 4, 6]);
+    assert.equal(r.stats.prefetchEvicted, 2);
+    assert.ok(r.stats.estimatedPeakBytes <= r.stats.cacheBudget);
+    await r.settle();
+    await r.turn(6);
+    await r.turn(4);
+    assert.equal(r.reads.length, 10);
+    assert.equal(r.stats.inFlightBytes, 0);
+});
+
+test("history survives when the second decode cannot be admitted", async () => {
+    for (const [hardwareConcurrency, source] of [[2, 2900], [8, 3500]]) {
+        const r = reader({pageDisplay: 2, hardwareConcurrency, source, size: 1800, prefetch: 0, blocked: 16});
+        r.settings.cacheMiB = 256;
+        for (const page of [0, 2, 4, 6, 16]) await r.turn(page);
+        assert.deepEqual(r.reads.slice(-2), [7, 16]);
+        assert.equal(r.stats.prefetchEvicted, 0);
+        await r.turn(0);
+        await r.settle();
+        assert.equal(r.reads.length, 9);
+        assert.equal(r.stats.inFlightBytes, 0);
+    }
 });
 
 test("memory pressure serializes a spread and never blocks required pages", async () => {
