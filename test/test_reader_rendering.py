@@ -373,6 +373,69 @@ class ReaderRenderingTest(unittest.TestCase):
             self.assertTrue(row[3])
         self.assertFalse(self.errors)
 
+    def test_toc_opens_at_current_page_and_preserves_manual_scroll(self):
+        page = self.open_reader()
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.evaluate("document.querySelector('#thumbnails a[data-page=\"7\"]').click()")
+        page.wait_for_function("kthoomRenderStats.committedPage === 6")
+        opened = page.evaluate("""() => {
+            const original = window.fetch;
+            let requested = false;
+            window.fetch = (url, options) => {
+                if (url === calibre.readerThumbsUrl) requested = true;
+                return original(url, options);
+            };
+            document.querySelector('#slider').click();
+            const toc = document.querySelector('#tocView');
+            const item = toc.querySelector('a.active').getBoundingClientRect();
+            const view = toc.getBoundingClientRect();
+            return [document.activeElement.id, requested, item.top >= view.top && item.bottom <= view.bottom];
+        }""")
+        self.assertEqual(opened, ["tocView", True, True])
+        page.wait_for_function("thumbnailReady[6]")
+        self.assertFalse(page.evaluate("!!thumbnailReady[0]"))
+        page.evaluate("document.querySelector('#tocView').scrollTop = 0")
+        page.wait_for_function("thumbnailReady[0]")
+        # Outlast the former delayed focus, scroll and second scroll animation.
+        page.wait_for_timeout(950)
+        self.assertEqual(page.evaluate("document.querySelector('#tocView').scrollTop"), 0)
+        page.evaluate("document.querySelector('#slider').click()")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "mainContent")
+        page.evaluate("document.querySelector('#slider').click()")
+        self.assertGreater(page.evaluate("document.querySelector('#tocView').scrollTop"), 0)
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("kthoomRenderStats.committedPage === 5 && thumbnailReady[5]")
+        self.assertFalse(self.errors)
+
+    def test_toc_reserves_space_before_mixed_thumbnails_load(self):
+        page = self.open_reader()
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        images = {}
+        for number, height in enumerate((80, 300, 160), 1):
+            thumb = io.BytesIO()
+            Image.new("RGB", (160, height), "#215230").save(thumb, "PNG")
+            images[f"{self.url}web.reader_thumbnails?page={number}&v=test"] = thumb.getvalue()
+        page.route("**/web.reader_thumbnails?*", lambda route: route.fulfill(
+            content_type="image/png", body=images[route.request.url]))
+        before = page.evaluate("""() => {
+            const original = window.fetch;
+            window.fetch = (url, options) => url === calibre.readerThumbsUrl ?
+                new Promise(resolve => { window.returnIndex = resolve; }) : original(url, options);
+            document.querySelector('#slider').click();
+            window.tilePositions = () => Array.from(document.querySelectorAll('#thumbnails li'),
+                li => [li.offsetTop, li.offsetHeight]);
+            return tilePositions();
+        }""")
+        page.wait_for_function("typeof returnIndex === 'function'")
+        page.evaluate("""() => returnIndex(new Response(JSON.stringify({
+            names: ["00.png", "01.png", "02.png"], revision: "test"
+        })))""")
+        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1] && thumbnailReady[2]")
+        self.assertEqual(page.evaluate("tilePositions()"), before)
+        self.assertEqual(page.evaluate("""Array.from(document.querySelectorAll('#thumbnails img'))
+            .slice(0, 3).map(img => img.naturalHeight)"""), [80, 300, 160])
+        self.assertFalse(self.errors)
+
     def test_visible_toc_uses_filename_order_and_falls_back_on_cache_miss(self):
         page = self.open_reader()
         requests = []

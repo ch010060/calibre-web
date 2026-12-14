@@ -387,7 +387,7 @@ function openPages(entries) {
     const pages = document.createDocumentFragment();
     for (let i = 0; i < totalImages; i++) {
         const li = document.createElement("li");
-        li.innerHTML = "<a data-page='" + (i + 1) + "'><img alt='' fetchpriority='low'><span>" + (i + 1) + "</span></a>";
+        li.innerHTML = "<a data-page='" + (i + 1) + "'><img width='160' height='200' alt='' fetchpriority='low'><span>" + (i + 1) + "</span></a>";
         thumbs.appendChild(li);
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
@@ -477,17 +477,19 @@ function loadFromArrayBuffer(ab) {
 }
 
 var activeThumbnail = null;
-function scrollTocToActive() {
+function scrollTocToActive(opening) {
     $(".page").text((currentImage + 1) + "/" + totalImages);
     const li = document.getElementById("thumbnails").children[currentImage];
     if (!li) return;
+    // A redraw of the same page must not undo a manual scroll in the TOC.
+    if (!opening && activeThumbnail === li.firstElementChild) return;
     if (activeThumbnail !== li.firstElementChild) {
         if (activeThumbnail) activeThumbnail.classList.remove("active");
         activeThumbnail = li.firstElementChild;
         activeThumbnail.classList.add("active");
     }
     if (document.getElementById("sidebar").classList.contains("open")) {
-        $("#tocView").stop().animate({scrollTop: Math.max(0, li.offsetTop)}, 180);
+        document.getElementById("tocView").scrollTop = li.offsetTop;
     }
 }
 
@@ -1000,13 +1002,10 @@ async function init(filename) {
         $("#main").toggleClass("closed");
         $(this).toggleClass("icon-menu icon-right");
 
-        // We need this in a timeout because if we call it during the CSS transition, IE11 shakes the page ¯\_(ツ)_/¯
-        setTimeout(function() {
-            // Focus on the TOC or the main content area, depending on which is open
-            $("#main:not(.closed) #mainContent, #sidebar.open #tocView").focus();
-            scrollTocToActive();
-            setTimeout(scrollTocToActive, 200);
-        }, 500);
+        const opening = document.getElementById("sidebar").classList.contains("open");
+        if (opening) scrollTocToActive(true);
+        document.getElementById(opening ? "tocView" : "mainContent").focus({preventScroll: true});
+        if (pageQueue) pageQueue.refreshThumbs();
     });
 
     // Open Settings modal
