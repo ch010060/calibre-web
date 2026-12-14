@@ -11,7 +11,11 @@
       </div>
     </div>
     <div class="col-sm-9 col-lg-9 book-meta">
-      <div class="btn-toolbar" role="toolbar">
+      {% set chinese = (g.user.locale|string).startswith('zh') %}
+      <div class="btn-toolbar" role="toolbar"
+           data-read-label="{{ '閱讀' if chinese else _('Read') }}"
+           data-more-label="{{ '更多' if chinese else _('More') }}"
+           data-download-label="{{ _('Download') }}">
         <div class="btn-group" role="group" aria-label="Download, send to E-Reader, reading">
           {% if g.user.role_download() %}
             {% if entry.data|length %}
