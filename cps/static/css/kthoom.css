@@ -461,14 +461,16 @@ body.pseudo-fullscreen #main {
   position: absolute;
   inset: 0 0 auto;
   opacity: 0;
-  pointer-events: none;
+  pointer-events: auto;
   background: rgba(19, 20, 23, .94);
+}
+.reader-fullscreen #main:not(.closed) #titlebar:not(.controls-visible):not(:focus-within) * {
+  pointer-events: none;
 }
 .reader-fullscreen #titlebar.controls-visible,
 .reader-fullscreen #titlebar:focus-within,
 .reader-fullscreen #main.closed #titlebar {
   opacity: 1;
-  pointer-events: auto;
 }
 @media (prefers-reduced-motion: reduce) {
   #main, #main #titlebar, #titlebar #progress, #progress .bar-read, #progress .bar-load,

@@ -259,6 +259,22 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertFalse(page.evaluate("thumbnailReady.some(Boolean)"))
         self.assertFalse(self.errors)
 
+    def test_touch_reveals_the_hidden_bar_without_following_its_back_link(self):
+        page = self.browser.new_page(viewport={"width": 834, "height": 1210}, has_touch=True)
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        page.add_init_script("localStorage.kthoomSettings = JSON.stringify({autoFullscreen:1, prefetch:0})")
+        page.goto(self.url)
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.wait_for_function("getComputedStyle(titlebar).opacity === '0'")
+        box = page.locator("#closeTab").bounding_box()
+        page.touchscreen.tap(box["x"] + 16, box["y"] + 16)
+        page.wait_for_function("getComputedStyle(titlebar).opacity === '1'")
+        self.assertEqual(page.url, self.url)
+        self.assertEqual(page.evaluate("currentImage"), 0)
+        page.locator("#setting").tap()
+        page.locator("#settings-modal.md-show").wait_for()
+
     def test_immersive_controls_hide_without_changing_the_canvas(self):
         page = self.open_reader()
         page.wait_for_function("getComputedStyle(titlebar).opacity === '0'")

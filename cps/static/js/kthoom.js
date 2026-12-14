@@ -1023,6 +1023,10 @@ async function init(filename) {
         else if (query.addListener) query.addListener(changed);
     }
     watchResolution();
+    // A tap on the hidden bar only reveals it, never activates a hidden action.
+    getElem("titlebar").addEventListener("click", function(event) {
+        if (event.target === this) toggleReaderControls(true);
+    });
     document.addEventListener("pointermove", (event) => {
         if (event.pointerType === "mouse" && (event.clientY < 20 || getElem("titlebar").contains(event.target))) {
             toggleReaderControls(true);
