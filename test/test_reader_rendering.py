@@ -112,6 +112,41 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         return page
 
+    def test_fast_independent_clicks_and_hidden_toc(self):
+        page = self.open_reader()
+        page.evaluate("""() => {
+            window.settingsWrites = 0;
+            const save = kthoom.saveSettings;
+            kthoom.saveSettings = () => { settingsWrites++; save(); };
+        }""")
+        box = page.locator(".mainImage:not(.hide)").bounding_box()
+        for _ in range(8):
+            page.mouse.click(box["x"] + box["width"] / 4, box["y"] + box["height"] / 2)
+        self.assertEqual(page.evaluate("currentImage"), 8)
+        page.wait_for_function("kthoomRenderStats.committedPage === 8")
+        self.assertEqual(page.evaluate("settingsWrites"), 0)
+        self.assertEqual(page.locator("#thumbnails a.active").get_attribute("data-page"), "9")
+        self.assertFalse(page.evaluate("$('#tocView').is(':animated')"))
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("kthoomRenderStats.committedPage === 7")
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.wait_for_function("!document.body.classList.contains('pseudo-fullscreen')")
+        page.locator("#slider").click()
+        page.wait_for_function("document.querySelector('#sidebar.open a.active')?.dataset.page === '8'")
+        self.assertFalse(self.errors)
+
+    def test_touch_taps_do_not_also_flip_on_compatibility_click(self):
+        page = self.browser.new_page(viewport={"width": 960, "height": 600}, has_touch=True)
+        self.addCleanup(page.close)
+        page.add_init_script("localStorage.kthoomSettings = JSON.stringify({direction:0, autoFullscreen:1})")
+        page.goto(self.url)
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        box = page.locator(".mainImage:not(.hide)").bounding_box()
+        for i in range(4):
+            page.touchscreen.tap(box["x"] + box["width"] * .75, box["y"] + box["height"] / 2)
+            self.assertEqual(page.evaluate("currentImage"), i + 1)
+        page.wait_for_function("kthoomRenderStats.committedPage === 4")
+
     def test_rar_decoder_failure_switches_to_abortable_image_requests(self):
         page = self.open_reader()
         requests = []
