@@ -253,7 +253,15 @@
       {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored + readable)|first %}
       {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
       {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
-      <span class="gallery-page-count" hidden><span>{{ '頁數' if chinese else _('Pages') }}</span> <span></span></span>
+      {% set simplified = g.user.locale in ('zh_Hans_CN', 'zh_CN', 'zh-Hans-CN') %}
+      <dl class="gallery-facts" hidden>
+        <div class="gallery-author"><dt>{{ '作者' if chinese else _('Author') }}</dt><dd></dd></div>
+        <div class="gallery-publisher"><dt>{{ '出版社' if chinese else _('Publisher') }}</dt><dd></dd></div>
+        <div class="gallery-page-count" data-unit="{{ ' 页' if simplified else ' 頁' if chinese else '' }}" hidden>
+          <dt>{{ '页数' if simplified else '頁數' if chinese else _('Pages') }}</dt>
+          <dd></dd>
+        </div>
+      </dl>
       <div class="page-thumbnails">
         <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
@@ -315,8 +323,11 @@
             if (start > total) start = 1;
             if (gallery) {
               grid.closest('.page-thumbnails').classList.toggle('one-batch', total > 0 && total <= perPage);
-              pageCount.lastElementChild.textContent = total;
-              pageCount.hidden = !total;
+              // Keep the library fallback if the archive count is unavailable.
+              if (total > 0) {
+                pageCount.querySelector('dd').textContent = total + pageCount.dataset.unit;
+                pageCount.hidden = false;
+              }
             }
             var end = Math.min(total, start + perPage - 1);
             if (total === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }

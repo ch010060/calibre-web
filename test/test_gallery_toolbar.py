@@ -186,6 +186,33 @@ class GalleryToolbarTest(unittest.TestCase):
         self.assertEqual(page.get_by_text("Summer issue", exact=True).count(), 1)
         self.assertEqual(self.errors, [])
 
+    def test_gallery_facts_align_and_keep_the_original_links(self):
+        page = self.gallery(thumbnails=True, pages=28)
+        facts = page.locator(".gallery-facts")
+        self.assertEqual(facts.locator("dt").all_inner_texts(), ["作者", "出版社", "頁數"])
+        self.assertEqual(facts.locator("dd").all_inner_texts(), ["Writer", "Publisher", "28 頁"])
+        self.assertEqual(facts.locator("dd a").count(), 2)
+        for width in (390, 834, 1440):
+            page.set_viewport_size(dict(width=width, height=1000))
+            left = facts.locator("dd").evaluate_all("items => items.map(e => e.getBoundingClientRect().left)")
+            self.assertEqual(len(set(left)), 1)
+
+    def test_gallery_custom_count_is_a_fallback_until_the_archive_count_arrives(self):
+        page = self.gallery(thumbnails=True)
+        html = book_page(("cbz",), thumbnails=True, pages=0).replace(
+            '<dl class="gallery-facts"', '<div class="real_custom_columns">PAGES: 1,024 頁</div><dl class="gallery-facts"')
+        pending = []
+        page.route("http://gallery.test/", lambda route: route.fulfill(body=html, content_type="text/html"))
+        page.route("**/web.page_count", lambda route: pending.append(route))
+        page.reload(wait_until="domcontentloaded")
+        count = page.locator(".comic-gallery .gallery-page-count dd")
+        self.assertEqual(count.inner_text(), "1,024 頁")
+        self.assertFalse(page.locator(".real_custom_columns").count())
+        pending[0].fulfill(json={"count": 31})
+        page.locator("#thumbs-grid a").first.wait_for()
+        self.assertEqual(count.inner_text(), "31 頁")
+        self.assertEqual(self.errors, [])
+
     def test_page_numbers_match_reader_links_across_thumbnail_batches(self):
         page = self.gallery(thumbnails=True)
         links = page.locator("#thumbs-grid a")
