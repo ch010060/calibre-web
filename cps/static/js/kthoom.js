@@ -364,7 +364,7 @@ function initProgressClick() {
             var x = e.pageX - offset.left;
             var rate = settings.direction === 0 ? x / $(this).width() : 1 - x / $(this).width();
             currentImage = Math.max(1, Math.ceil(rate * totalImages)) - 1;
-            updatePage();
+            pageDisplayUpdate();
         } catch(err) { console.warn('progress click ignored:', err); }
     });
 }
@@ -471,24 +471,19 @@ function loadFromArrayBuffer(ab) {
     });
 }
 
+var activeThumbnail = null;
 function scrollTocToActive() {
-    try {
-        $(".page").text((currentImage + 1) + "/" + totalImages);
-
-        var $toc = $("#tocView");
-        // Mark the current page in the TOC
-        $("#tocView a[data-page]").removeClass("active");
-        var $link = $("#tocView a[data-page='" + (currentImage + 1) + "']");
-        if ($link.length) {
-            $link.addClass("active");
-            // Align the active item to the top of the visible area to avoid mis-centering during dynamic image loads
-            var li = $link.closest('li')[0];
-            if (li && $toc.length) {
-                var targetTop = li.offsetTop; // relative to the scroll container
-                $toc.stop().animate({ scrollTop: Math.max(0, targetTop) }, 180);
-            }
-        }
-    } catch(err) { /* ignore */ }
+    $(".page").text((currentImage + 1) + "/" + totalImages);
+    const li = document.getElementById("thumbnails").children[currentImage];
+    if (!li) return;
+    if (activeThumbnail !== li.firstElementChild) {
+        if (activeThumbnail) activeThumbnail.classList.remove("active");
+        activeThumbnail = li.firstElementChild;
+        activeThumbnail.classList.add("active");
+    }
+    if (document.getElementById("sidebar").classList.contains("open")) {
+        $("#tocView").stop().animate({scrollTop: Math.max(0, li.offsetTop)}, 180);
+    }
 }
 
 function updatePage() {
@@ -776,7 +771,7 @@ function showPrevPage() {
     const first = getSpreadIndices(currentImage)[0];
     if (first === 0) return;
     currentImage = getSpreadIndices(first - 1)[0];
-    updatePage();
+    pageDisplayUpdate();
 }
 
 function showNextPage() {
@@ -786,7 +781,7 @@ function showNextPage() {
         return;
     }
     currentImage = getSpreadIndices(currentImage).slice(-1)[0] + 1;
-    updatePage();
+    pageDisplayUpdate();
 }
 
 function scrollCurrentImageIntoView() {
@@ -902,12 +897,10 @@ function setRead() {
 
 async function init(filename) {
     var request = new XMLHttpRequest();
-    // Debounce to avoid double-trigger from tap+click on touch devices
-    var lastFlipAt = 0;
+    // TouchSwipe may emit a tap before the same gesture's native click.
+    let tapHandled = false;
     // Helper to map a pointer (mouse/touch) location on the canvas to a flip action
     function flipByPointer(event, target) {
-        var now = Date.now ? Date.now() : (new Date()).getTime();
-        if (now - lastFlipAt < 200) return; // ignore rapid duplicate events
         var evt = event || window.event;
         var canvasEl = (target && target.tagName && target.tagName.toLowerCase() === 'canvas')
             ? target
@@ -957,7 +950,7 @@ async function init(filename) {
         } else {
             if (clickedLeft) { showPrevPage(); } else { showNextPage(); }
         }
-        lastFlipAt = now;
+        return true;
     }
     kthoom.loadSettings();
     setTheme();
@@ -1029,7 +1022,10 @@ async function init(filename) {
     $("#thumbnails").off('click.__kthoomThumb').on('click.__kthoomThumb', 'a', function(ev){
         ev.preventDefault();
         var page = $(this).data("page");
-        if (typeof page === 'number') { currentImage = page - 1; updatePage(); }
+        if (typeof page === "number") {
+            currentImage = page - 1;
+            pageDisplayUpdate();
+        }
     });
 
     function setViewportFullscreen(active) {
@@ -1145,19 +1141,24 @@ async function init(filename) {
     $("#mainContent").focus();
 
 
-    $("#mainContent").swipe({
+    $("#mainContent").on("pointerdown touchstart", function() {
+        tapHandled = false;
+    }).swipe({
         swipeRight: function() { showLeftPage(); },
         swipeLeft: function() { showRightPage(); },
         tap: function(e, target) {
             // Handle taps on touch devices where click may be suppressed
-            flipByPointer(e, target);
+            tapHandled = !!flipByPointer(e, target);
         },
         // Avoid blocking taps/clicks from bubbling when not handled
         allowPageScroll: "auto"
     });
 
-    // Mouse click support
-    $("#mainContent").on('click', function(e) {
+    $("#mainContent").on("click", function(e) {
+        if (tapHandled) {
+            tapHandled = false;
+            if (e.detail) return;
+        }
         flipByPointer(e, e.target);
     });
 

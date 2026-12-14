@@ -808,18 +808,22 @@ class CalibreDB:
                 element += 1
         query = query.filter(db_filter)\
             .filter(self.common_filters(allow_show_archived))
-        if database is Books:
-            query = query.options(
-                selectinload(Books.authors),
-                selectinload(Books.series),
-                selectinload(Books.ratings),
-                selectinload(Books.data)
-            )
         entries = list()
         pagination = list()
         try:
-            pagination = Pagination(page, pagesize,
-                                    len(query.all()))
+            count_query = query
+            if database is Books:
+                # Match ORM row deduplication by book identity AND any selected
+                # archive/read values. Only hydrate relationships for this page.
+                statuses = [col["expr"] for col in query.column_descriptions[1:]]
+                count_query = query.with_entities(Books.id, *statuses)
+                query = query.options(
+                    selectinload(Books.authors),
+                    selectinload(Books.series),
+                    selectinload(Books.ratings),
+                    selectinload(Books.data)
+                )
+            pagination = Pagination(page, pagesize, count_query.distinct().count())
             entries = query.order_by(*order).offset(off).limit(pagesize).all()
         except Exception as ex:
             log.error_or_exception(ex)

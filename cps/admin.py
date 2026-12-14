@@ -30,7 +30,7 @@ import sys
 import string
 from datetime import datetime, timedelta
 from datetime import time as datetime_time
-from functools import wraps
+from functools import lru_cache, wraps
 
 from flask import Blueprint, flash, redirect, url_for, abort, request, make_response, send_from_directory, g, Response
 from flask_login import login_required, current_user, logout_user, confirm_login, login_fresh
@@ -41,6 +41,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError, OperationalError, InvalidRequestError
 from sqlalchemy.sql.expression import func, or_, text
+from werkzeug.local import LocalProxy
 
 from . import constants, logger, helper, services, cli_param
 from . import db, calibre_db, ub, web_server, config, updater_thread, gdriveutils, \
@@ -116,8 +117,16 @@ def before_request():
     g.allow_upload = config.config_uploading
     g.current_theme = config.config_theme
     g.config_authors_max = config.config_authors_max
-    g.shelves_access = ub.session.query(ub.Shelf).filter(
-        or_(ub.Shelf.is_public == 1, ub.Shelf.user_id == current_user.id)).order_by(ub.Shelf.name).all()
+    # Images and Range requests never use the shelf menu. Keep the cache local
+    # to this request, including when OPDS or Jinja reads the list repeatedly.
+    user_id = current_user.id
+
+    @lru_cache(maxsize=1)
+    def accessible_shelves():
+        return ub.session.query(ub.Shelf).filter(
+            or_(ub.Shelf.is_public == 1, ub.Shelf.user_id == user_id)).order_by(ub.Shelf.name).all()
+
+    g.shelves_access = LocalProxy(accessible_shelves)
     # expose Meilisearch enabled flag to templates
     try:
         g.meilisearch_enabled = bool(config.config_meilisearch_enabled and config.config_meilisearch_host)
