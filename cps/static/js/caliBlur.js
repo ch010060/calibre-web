@@ -162,129 +162,71 @@ if ($("body.book").length > 0) {
         $(this).html('<span>' + label + '</span><span class="' + class_value + '"></span>').find('span').last().append(value);
     });
 
-    $(".book-meta h2:first").clone()
-        .prependTo(".book-meta > .btn-toolbar:first");
+    // Keep the original anchors, forms, permission checks and Bootstrap menus together.
+    // Moving a menu outside its button group breaks keyboard navigation and rotation.
+    const toolbar = $(".book-meta > .btn-toolbar:first").attr("id", "gallery-toolbar");
+    const actions = toolbar.children(".btn-group").addClass("gallery-actions");
+    $(".book-meta h2:first").clone().removeAttr("id").prependTo(toolbar);
 
-    // If only one download type exists still put the items into a drop-drown list.
-    downloads = $("a[id^=btnGroupDrop]").get();
-    if ($(downloads).length === 1) {
-        $('<button id="btnGroupDrop1" type="button" class="btn btn-primary dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false"><span class="glyphicon glyphicon-download"></span>Download :<span class="caret"></span></button><ul class="dropdown-menu leramslist aria-labelledby="btnGroupDrop1"></ul>').insertBefore(downloads[downloads.length - 1]);
-        $(downloads).detach();
-        $.each(downloads, function (i, val) {
-            $("<li>" + downloads[i].outerHTML + "</li>").appendTo(".leramslist");
-        });
-        $(".leramslist").find("span").remove();
-        $(".leramslist a").removeClass("btn btn-primary").removeAttr("role");
+    const paths = {
+        shelf: "M4 5h11M4 11h11M4 17h6M17 13v8m-4-4h8",
+        read: "M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1ZM12 6v14",
+        seen: "M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+        download: "M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4",
+        more: "M5 12h.1M12 12h.1M19 12h.1",
+        edit: "M15 5l4 4m-2-6 4 4-13 13-5 1 1-5Z",
+        archive: "M3 4h18v4H3ZM5 8v12h14V8M10 12h4",
+        send: "M3 10 21 3l-7 18-3-8Zm8 3L21 3",
+        listen: "M3 14v-2a9 9 0 1 1 18 0v2M3 13h4v7H3ZM17 13h4v7h-4Z"
+    };
+    function galleryIcon(name) {
+        return $("<svg aria-hidden='true' viewBox='0 0 24 24' width='24' height='24'>" +
+            "<path d='" + paths[name] + "'/></svg>");
+    }
+    function styleGalleryButton(button, name, label) {
+        if (!button.length) return;
+        const text = label || button.text().trim();
+        button.addClass("gallery-action gallery-" + name).attr({"aria-label": text, title: text})
+            .empty().append(galleryIcon(name));
+        if (name === "read") button.append(document.createTextNode(text));
     }
 
-    // Add classes to buttons
-    $("#sendbtn").parent().addClass("sendBtn");
-    $("[id*=btnGroupDrop]").parent().addClass("downloadBtn");
-    $("read-in-browser").parent().addClass("readBtn");
-    $(".downloadBtn button:first").addClass("download-text");
+    // A single download is a direct link. Multiple formats use their own dropdown.
+    $("#Download").remove();
+    styleGalleryButton($("[id^=btnGroupDrop1]", actions), "download", toolbar.attr("data-download-label"));
+    styleGalleryButton($("#sendbtn, #sendbtn2"), "send");
+    styleGalleryButton($("#listenbtn, #listen-in-browser"), "listen");
+    styleGalleryButton($("#readbtn, #read-in-browser"), "read", toolbar.attr("data-read-label"));
+    $("#readbtn, #read-in-browser").parent().appendTo(actions);
 
-    // Move all options in book details page to the same group
-    $("[aria-label*='Delete book']")
-        .prependTo('[aria-label^="Download, send"]')
-        .children().removeClass("btn-sm");
-    $(".custom_columns")
-        .addClass(" btn-group")
-        .attr("role", "group")
-        .removeClass("custom_columns")
-        .prependTo('[aria-label^="Download, send"]');
-    $("#have_read_cb")
-        .after('<label class="block-label readLbl" for="#have_read_cb"></label>');
-    $("#archived_cb")
-        .after('<label class="block-label readLbl" for="#archived_cb"></label>');
-    $("#shelf-actions").prependTo('[aria-label^="Download, send"]');
+    const readForm = $("#have_read_form").prependTo(actions);
+    readForm.find("label").addClass("gallery-action").append(galleryIcon("seen"));
+    $("#have_read_cb").attr("aria-label", readForm.find("span").text());
+    $("#shelf-actions").prependTo(actions);
+    styleGalleryButton($("#add-to-shelf"), "shelf");
 
-
-    // Move dropdown lists higher in dom, replace bootstrap toggle with own toggle.
-    $('ul[aria-labelledby="read-in-browser"]').insertBefore(".blur-wrapper").addClass("readinbrowser-drop");
-    $('ul[aria-labelledby="send-to-kereader"]').insertBefore(".blur-wrapper").addClass("sendtoereader-drop");
-    $(".leramslist").insertBefore(".blur-wrapper");
-    $('ul[aria-labelledby="btnGroupDrop1"]').insertBefore(".blur-wrapper").addClass("leramslist");
-    $("#add-to-shelves").insertBefore(".blur-wrapper");
-
-    $("#read-in-browser").click(function () {
-        $(".readinbrowser-drop").toggle();
-    });
-
-    $(".downloadBtn").click(function () {
-        $(".leramslist").toggle();
-    });
-
-    $("#sendbtn2").click(function () {
-        $(".sendtoereader-drop").toggle();
-    });
-
-
-    $('div[aria-label="Add to shelves"]').click(function () {
-        $("#add-to-shelves").toggle();
-    });
-
-    //Work to reposition dropdowns. Does not currently solve for
-    //screen resizing
-    function dropdownToggle() {
-
-        topPos = $(".book-meta > .btn-toolbar:first").offset().top
-
-        if ($("#read-in-browser").length > 0) {
-            position = $("#read-in-browser").offset().left
-            if (position + $(".readinbrowser-drop").width() > $(window).width()) {
-                positionOff = position + $(".readinbrowser-drop").width() - $(window).width();
-                ribPosition = position - positionOff - 5
-                $(".readinbrowser-drop").attr("style", "left: " + ribPosition + "px !important; right: auto; top: " + topPos + "px");
-            } else {
-                $(".readinbrowser-drop").attr("style", "left: " + position + "px !important; right: auto; top: " + topPos + "px");
-            }
+    const edit = $("#edit_book");
+    const archive = $("#archived_form");
+    if (edit.length || archive.length) {
+        const more = $("<div class='btn-group'></div>");
+        const toggle = $("<button id='gallery-more' class='dropdown-toggle' type='button' " +
+            "data-toggle='dropdown' aria-haspopup='true' aria-expanded='false'></button>").appendTo(more);
+        styleGalleryButton(toggle, "more", toolbar.attr("data-more-label"));
+        const menu = $("<ul class='dropdown-menu' aria-labelledby='gallery-more'></ul>").appendTo(more);
+        if (edit.length) {
+            edit.removeClass("btn btn-sm btn-primary").removeAttr("role").find(".glyphicon").remove();
+            edit.prepend(galleryIcon("edit")).appendTo($("<li></li>").appendTo(menu));
         }
-
-        if ($("#sendbtn2").length > 0) {
-            position = $("#sendbtn2").offset().left
-            if (position + $(".sendtoereader-drop").width() > $(window).width()) {
-                positionOff = position + $(".sendtoereader-drop").width() - $(window).width();
-                ribPosition = position - positionOff - 5
-                $(".sendtoereader-drop").attr("style", "left: " + ribPosition + "px !important; right: auto; top: " + topPos + "px");
-            } else {
-                $(".sendtoereader-drop").attr("style", "left: " + position + "px !important; right: auto; top: " + topPos + "px");
-            }
+        if (archive.length) {
+            archive.find("label").append(galleryIcon("archive"));
+            archive.appendTo($("<li></li>").appendTo(menu));
         }
-
-        if ($(".downloadBtn").length > 0) {
-
-            position = $("#btnGroupDrop1").offset().left
-
-            if (position + $(".leramslist").width() > $(window).width()) {
-                positionOff = position + $(".leramslist").width() - $(window).width();
-                dlPosition = position - positionOff - 5
-                $(".leramslist").attr("style", "left: " + dlPosition + "px !important; right: auto;  top: " + topPos + "px");
-            } else {
-                $(".leramslist").attr("style", "left: " + position + "px !important; right: auto;  top: " + topPos + "px");
-            }
-        }
-
-        if ($('div[aria-label="Add to shelves"]').length > 0) {
-
-            position = $('div[aria-label="Add to shelves"]').offset().left
-
-            if (position + $("#add-to-shelves").width() > $(window).width()) {
-                positionOff = position + $("#add-to-shelves").width() - $(window).width();
-                adsPosition = position - positionOff - 5;
-                $("#add-to-shelves").attr("style", "left: " + adsPosition + "px !important; right: auto;  top: " + topPos + "px");
-            } else {
-                $("#add-to-shelves").attr("style", "left: " + position + "px !important; right: auto;  top: " + topPos + "px");
-            }
-        }
+        const reader = actions.find(".gallery-read").parent();
+        if (reader.length) more.insertBefore(reader);
+        else actions.append(more);
     }
 
-    dropdownToggle();
-
-    $(window).on("resize", function () {
-        dropdownToggle();
-    });
-
-// Clone book rating for mobile view.
+    // Clone book rating for mobile view.
     $(".book-meta > .bookinfo > .rating").clone().insertBefore(".book-meta > .description").addClass("rating-mobile");
 }
 
@@ -299,10 +241,7 @@ if ($("body.book").length > 0) {
 // Hide dropdown and collapse menus on click-off
 $(document).mouseup(function (e) {
     var container = new Array();
-    container.push($('ul[aria-labelledby="read-in-browser"]'));
-    container.push($(".sendtoereader-drop"));
-    container.push($(".leramslist"));
-    container.push($("#add-to-shelves"));
+    container.push($("#add-to-shelves").not("#gallery-toolbar #add-to-shelves"));
     container.push($(".navbar-collapse.collapse.in"));
 
     $.each(container, function (key, value) {
@@ -475,14 +414,14 @@ $(function () { // document ready
 });
 
 // Check if lists are empty and add class to buttons
-if ($.trim($("#add-to-shelves").html()).length === 0) {
+if (!$("#gallery-toolbar").length && $.trim($("#add-to-shelves").html()).length === 0) {
     $("#add-to-shelf").addClass("empty-ul");
 }
 
 shelfLength = $("#add-to-shelves li").length;
 emptyLength = 0;
 
-$("#add-to-shelves").on("click", "li a", function () {
+$("#add-to-shelves").not("#gallery-toolbar #add-to-shelves").on("click", "li a", function () {
     console.log("#remove-from-shelves change registered");
     emptyLength++;
 
@@ -586,7 +525,7 @@ $("#btn-upload").attr({
 
 $("#add-to-shelf").attr({
     "data-toggle-two": "tooltip",
-    "title": $("#add-to-shelf").text(),            // "Add to Shelf"
+    "title": $("#add-to-shelf").attr("aria-label") || $("#add-to-shelf").text(),
     "data-placement": "bottom",
     "data-viewport": ".btn-toolbar"
 })
@@ -666,7 +605,7 @@ $("#sendbtn").attr({
 
 $("#sendbtn2").attr({
     "data-toggle-two": "tooltip",
-    "title": $("#sendbtn2").text(),                 // "Send to E-Reader",
+    "title": $("#sendbtn2").attr("aria-label") || $("#sendbtn2").text(),
     "data-placement": "bottom",
     "data-viewport": ".btn-toolbar"
 })
@@ -682,7 +621,7 @@ $("#read-in-browser").attr({
 
 $("#btnGroupDrop1").attr({
     "data-toggle-two": "tooltip",
-    "title": $("#btnGroupDrop1").text(),
+    "title": $("#btnGroupDrop1").attr("aria-label") || $("#btnGroupDrop1").text(),
     "data-placement": "bottom",
     "data-viewport": ".btn-toolbar"
 });

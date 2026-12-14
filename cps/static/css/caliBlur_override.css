@@ -81,19 +81,146 @@ body {
 .page-thumbnails #thumbs-grid .thumb-card { position: relative !important; width: 100% !important; padding-top: 143.75% !important; background: #fff !important; border: 1px solid rgba(255,255,255,0.2) !important; border-radius: 4px !important; overflow: hidden !important; box-sizing: border-box !important; }
 .page-thumbnails #thumbs-grid .thumb-card img { position: absolute !important; inset: 0 !important; margin: auto !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; background: #fff !important; display: block !important; }
 
-.book-meta .btn-toolbar [aria-label^="Download, send"] #archived_form {
-  float: none !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  height: 60px !important;
-  margin: 0 0 0 4px !important;
+/* Keep each hit area inside its menu group, including on touch layouts. */
+.book-meta #gallery-toolbar {
+  --gallery-accent: #ffcd49;
+  --gallery-gap: 8px;
+  align-items: center;
+  padding-right: 14px;
+  z-index: 1010;
 }
-
-.book-meta .btn-toolbar [aria-label^="Download, send"] #archived_cb {
-  width: 50px !important;
-  height: 60px !important;
-  margin: 0 !important;
-  display: block !important;
+.book-meta #gallery-toolbar::before,
+.book-meta #gallery-toolbar::after,
+.gallery-actions #shelf-actions::before,
+.gallery-actions #shelf-actions::after { display: none; }
+.book-meta #gallery-toolbar > h2 { min-width: 0; }
+.book-meta #gallery-toolbar > .gallery-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--gallery-gap);
+  margin: 0 0 0 auto;
+}
+#gallery-toolbar .gallery-actions .btn-group,
+#gallery-toolbar #shelf-actions {
+  width: auto;
+  margin: 0;
+  pointer-events: auto;
+}
+#gallery-toolbar .gallery-actions .gallery-action,
+#gallery-toolbar #have_read_form > label {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  height: 48px;
+  width: 48px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 12px !important;
+  background: rgba(0, 0, 0, .24);
+  color: #fafafa;
+  font: 600 16px/1.3 system-ui, sans-serif;
+  cursor: pointer;
+  text-decoration: none;
+  text-transform: none;
+  pointer-events: auto;
+  transition: background-color 140ms, color 140ms;
+}
+#gallery-toolbar .gallery-actions .gallery-read {
+  width: auto;
+  min-width: 108px;
+  padding: 0 16px;
+  color: #26200e;
+  background: var(--gallery-accent);
+}
+#gallery-toolbar svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+#gallery-toolbar .gallery-more svg { stroke-width: 3.5; }
+#gallery-toolbar #have_read_cb,
+#gallery-toolbar #archived_cb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  z-index: 1;
+}
+#gallery-toolbar input:checked ~ svg { color: var(--gallery-accent); }
+#gallery-toolbar .gallery-actions .gallery-action:is(:hover, :active, [aria-expanded="true"]),
+#gallery-toolbar #have_read_form > label:hover { background-color: rgba(255, 255, 255, .17); }
+#gallery-toolbar .gallery-actions .gallery-read:is(:hover, :active, [aria-expanded="true"]) {
+  color: #201700;
+  background-color: #ffdf82;
+}
+#gallery-toolbar .gallery-action:focus-visible,
+#gallery-toolbar label:focus-within,
+#gallery-toolbar .dropdown-menu a:focus-visible {
+  outline: 2px solid white !important;
+  outline-offset: 2px;
+}
+#gallery-toolbar .gallery-actions .dropdown-menu {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto auto !important;
+  width: max-content;
+  min-width: 190px;
+  max-width: min(250px, 90vw);
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px !important;
+  pointer-events: auto;
+}
+#gallery-toolbar #add-to-shelves { max-height: min(60vh, 480px); }
+#gallery-toolbar #shelf-actions:not(:has([data-shelf-action="add"])) { display: none; }
+#gallery-toolbar #archived_form { display: block; float: none; margin: 0; }
+#gallery-toolbar .gallery-actions .dropdown-menu li a,
+#gallery-toolbar #archived_form > label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  height: auto;
+  min-height: 48px;
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: #fafafa;
+  font: 500 15px/1.4 system-ui, sans-serif;
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#gallery-toolbar #archived_form span { display: block; order: 1; }
+#gallery-toolbar #archived_form > label:hover { background-color: rgba(255, 255, 255, .08); }
+#gallery-toolbar .dropdown-menu svg { flex: none; width: 20px; height: 20px; }
+.page-thumbnails #thumbs-nav .btn { min-height: 48px; min-width: 48px; }
+@media (max-width: 768px) {
+  .book-meta #gallery-toolbar { padding: 0 6px; }
+  .book-meta #gallery-toolbar > .gallery-actions { margin: auto; flex-wrap: wrap; justify-content: center; flex: 1; }
+  .col-sm-10 .book-meta > div#gallery-toolbar { height: auto; min-height: 60px; }
+  #gallery-toolbar .gallery-actions, #gallery-toolbar .gallery-actions .btn-group { position: static; }
+  #gallery-toolbar .gallery-actions .dropdown-menu {
+    inset: 100% 0 auto !important;
+    margin: 0 auto;
+  }
+}
+@media (max-width: 360px) {
+  .book-meta #gallery-toolbar { --gallery-gap: 4px; }
+  #gallery-toolbar .gallery-actions .gallery-read { min-width: 90px; padding: 0 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #gallery-toolbar .gallery-actions .gallery-action,
+  #gallery-toolbar #have_read_form > label { transition: none; }
 }
 
 /* No page-load fade-in of the main content (caliBlur default: fadeIn 1s on every navigation) */
