@@ -109,22 +109,22 @@ function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 6
     };
 }
 
-test("encode thumbnails after paint and discard stale callbacks without rereading", async () => {
+test("closed TOC never schedules thumbnail work for displayed or prefetched pages", async () => {
     const r = reader({prefetch: 0, manualFrames: true});
     await r.turn(0);
     r.frames.shift()();
     assert.deepEqual(r.commits, [0]);
     assert.equal(r.thumbs.length, 0);
     await r.turn(1);
-    r.frames.shift()(); // Superseded thumbnail.
-    assert.equal(r.thumbs.length, 0);
-    r.frames.shift()(); // New commit.
+    r.frames.shift()();
     assert.deepEqual(r.commits, [0, 1]);
     assert.equal(r.thumbs.length, 0);
-    r.frames.shift()(); // Thumbnail for page 1.
-    assert.ok(r.thumbs[1]);
     assert.deepEqual(r.reads, [0, 1]);
     assert.equal(r.frames.length, 0);
+    const warm = reader({prefetch: 2});
+    await warm.turn(0);
+    assert.equal(warm.stats.prefetchPrepared, 2);
+    assert.equal(warm.thumbs.length, 0);
 });
 
 test("visible long-strip neighbors remain required under data saver", async () => {

@@ -453,7 +453,7 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
             return data, mimetype
 
 
-def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path):
+def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path, min_mtime_ns=None):
     probes = (
         ('avif', 'image/webp'),
         ('jpg', 'image/jpeg'),
@@ -461,14 +461,50 @@ def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_widt
     for source_ext, mimetype in probes:
         key = content_thumb_key(book_id, page, thumb_width, source_ext)
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, source_ext)
-        found_key, found_dir, __ = existing_content_cache(cache, book_id, key, legacy_key, archive_path)
+        found_key, found_dir, path = existing_content_cache(cache, book_id, key, legacy_key, archive_path)
         if found_key:
+            if min_mtime_ns is not None and os.stat(path).st_mtime_ns < min_mtime_ns:
+                continue
             return send_cached_image_from_directory(
                 found_dir,
                 found_key,
                 mimetype=mimetype
             )
     return None
+
+
+@web.route("/ajax/reader_thumbnails/<int:book_id>/<book_format>")
+@login_required_if_no_ano
+@viewer_required
+def reader_thumbnails(book_id, book_format):
+    """Resolve the gallery's page order once, then serve only existing 160px thumbnails."""
+    if not config.config_content_thumbs_enabled:
+        abort(404)
+    book = calibre_db.get_filtered_book(book_id)
+    # The disk cache belongs to the gallery's preferred format only.
+    if not book or _first_reader_format(book) != book_format:
+        abort(404)
+    path = _comic_archive_path(book, book_format)
+    try:
+        stat = os.stat(path)
+        revision = '{}-{}-{}'.format(PAGE_ORDER_VERSION, stat.st_mtime_ns, stat.st_size)
+        if "page" not in request.args:
+            names, _extract = _open_comic_archive(book, book_format)
+            if not names or len(set(names)) != len(names):
+                return "", 204
+            response = jsonify(names=names, revision=revision)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        page = request.args.get("page", 0, type=int)
+        if page < 1 or request.args.get("v") != revision:
+            abort(404)
+        from .fs import FileSystem
+        hit = _send_cached_content_thumbnail_if_available(FileSystem(), book_id, page, 160, path,
+                                                          min_mtime_ns=stat.st_mtime_ns)
+        return hit if hit else ("", 204)
+    except (OSError, zipfile.BadZipFile) as ex:
+        log.debug("Cannot access reader thumbnails for book %s: %s", book_id, ex)
+        return "", 204
 
 
 @web.route("/ajax/page_count/<int:book_id>")
@@ -1891,7 +1927,8 @@ def read_book(book_id, book_format):
                         title = title + " #" + '{0:.2f}'.format(book.series_index).rstrip('0').rstrip('.')
                 log.debug(u"Start comic reader for %d", book_id)
                 return render_title_template('readcbr.html', comicfile=all_name, title=title,
-                                             extension=fileExt, bookmark=bookmark)
+                                             extension=fileExt, bookmark=bookmark,
+                                             reader_thumbs=config.config_content_thumbs_enabled)
         log.debug(u"Oops! Selected book title is unavailable. File does not exist or is not accessible")
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),
               category="error")

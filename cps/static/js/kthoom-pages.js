@@ -1,5 +1,5 @@
 /* eslint-env es6 */
-/* global comicRenderer, kthoom, settings, getSpreadIndices, currentImage, totalImages,
+/* global comicRenderer, calibre, kthoom, settings, getSpreadIndices, currentImage, totalImages,
           kthoomRenderStats, imageFiles, thumbnailReady, setThumbnailFromDecodedImage,
           releaseImageFileData, renderThumbnailFromImageFile, onPageCommitted, isLikelyIOSWebKit */
 /* exported createPageQueue, normalizeCacheMiB */
@@ -28,6 +28,7 @@ function createPageQueue(entries, slots) {
     "use strict";
     const stats = kthoomRenderStats;
     const content = document.getElementById("mainContent");
+    const sidebar = document.getElementById("sidebar");
     const cache = new Map();
     const jobs = new Map();
     const failed = new Set();
@@ -360,7 +361,7 @@ function createPageQueue(entries, slots) {
         stats.committedPage = currentImage;
         onPageCommitted(scrolling);
         prune();
-        if (displayed.some((i) => !thumbnailReady[i])) scheduleThumbnails();
+        if (sidebar.classList.contains("open")) refreshThumbs();
     }
 
     function thumbnailFromCache(index) {
@@ -373,8 +374,7 @@ function createPageQueue(entries, slots) {
         }
     }
 
-    // JPEG encoding is synchronous. Coalesce the current spread into one
-    // callback after paint and never retain a stale canvas in the closure.
+    // A visible cache miss can reuse an existing canvas. Encode at most one per frame.
     function scheduleThumbnails() {
         if (thumbnailScheduled) return;
         thumbnailScheduled = true;
@@ -386,8 +386,7 @@ function createPageQueue(entries, slots) {
                 scheduleThumbnails();
                 return;
             }
-            displayed.forEach(thumbnailFromCache);
-            if (document.getElementById("sidebar").classList.contains("open")) {
+            if (sidebar.classList.contains("open")) {
                 const visible = Array.from(thumbnails).find((i) =>
                     cache.has(i) && !thumbnailReady[i] && !failedThumbnails.has(i));
                 if (visible >= 0) thumbnailFromCache(visible);
@@ -421,7 +420,8 @@ function createPageQueue(entries, slots) {
                 return;
             }
             if (thumb) {
-                await new Promise((resolve) => renderThumbnailFromImageFile(file, index, resolve));
+                await new Promise((resolve) => renderThumbnailFromImageFile(file, index, resolve,
+                    () => !job.cancelled && thumbnails.has(index) && sidebar.classList.contains("open")));
                 if (!job.cancelled && !thumbnailReady[index]) failedThumbnails.add(index);
                 return;
             }
@@ -455,7 +455,6 @@ function createPageQueue(entries, slots) {
                 stats.prefetchPrepared++;
                 canvas.prefetched = true;
                 if (layout.pageDisplay === 1 && committed === generation) install(index);
-                thumbnailFromCache(index);
             }
         } catch (err) {
             if (!job.cancelled) {
@@ -522,7 +521,7 @@ function createPageQueue(entries, slots) {
                 return;
             }
         }
-        if (document.getElementById("sidebar").classList.contains("open")) {
+        if (sidebar.classList.contains("open")) {
             const thumb = Array.from(thumbnails).find((i) =>
                 !thumbnailReady[i] && !failed.has(i) && !failedThumbnails.has(i));
             if (thumb >= 0) {
@@ -549,20 +548,80 @@ function createPageQueue(entries, slots) {
     }, {root: content, rootMargin: "100px"});
 
     const toc = document.getElementById("tocView");
-    function visibleThumbs() {
-        thumbnails.clear();
+    let indexPromise;
+    let tocGeneration = 0;
+    let tocTimer;
+
+    async function thumbnailIndex() {
+        if (!calibre.readerThumbsUrl || !window.AbortController || !entries.some((entry) => entry.name)) return null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 4000);
+        try {
+            const response = await fetch(calibre.readerThumbsUrl, {signal: controller.signal});
+            if (response.status !== 200) return null;
+            const {names, revision} = await response.json();
+            // Browser and server sort and filter archive members differently.
+            const pages = new Map();
+            names.forEach((name, i) => pages.set(name, i + 1));
+            return {pages, revision};
+        } catch (err) {
+            return null;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function visibleThumbs() {
+        const ticket = tocGeneration;
+        if (!sidebar.classList.contains("open") || !toc.clientHeight) return;
+        if (!indexPromise) indexPromise = thumbnailIndex();
+        const index = await indexPromise;
+        if (ticket !== tocGeneration || !sidebar.classList.contains("open")) return;
         const rect = toc.getBoundingClientRect();
-        Array.from(toc.querySelectorAll("a[data-page]")).forEach((link) => {
+        const visible = Array.from(toc.querySelectorAll("a[data-page]")).filter((link) => {
             const r = link.getBoundingClientRect();
-            if (r.bottom >= rect.top && r.top <= rect.bottom) thumbnails.add(Number(link.dataset.page) - 1);
+            return r.bottom > rect.top && r.top < rect.bottom;
+        });
+        visible.forEach((link) => {
+            const i = Number(link.dataset.page) - 1;
+            const img = link.querySelector("img");
+            if (thumbnailReady[i] || img.hasAttribute("src")) return;
+            const name = entries[i].name;
+            if (!index || !index.pages.has(name)) {
+                thumbnails.add(i);
+                return;
+            }
+            img.onload = () => {
+                img.onload = img.onerror = null;
+                thumbnailReady[i] = true;
+            };
+            img.onerror = () => {
+                img.onload = img.onerror = null;
+                img.removeAttribute("src");
+                index.pages.delete(name);
+                if (ticket === tocGeneration && sidebar.classList.contains("open")) {
+                    thumbnails.add(i);
+                    pump();
+                } else {
+                    refreshThumbs();
+                }
+            };
+            const url = new URL(calibre.readerThumbsUrl, location.href);
+            url.searchParams.set("page", index.pages.get(name));
+            url.searchParams.set("v", index.revision);
+            img.src = url.href;
         });
         pump();
     }
 
-    let tocTimer;
     function refreshThumbs() {
+        tocGeneration++;
+        thumbnails.clear();
         clearTimeout(tocTimer);
-        tocTimer = setTimeout(visibleThumbs, 100);
+        jobs.forEach((job) => {
+            if (job.thumb) cancel(job);
+        });
+        if (sidebar.classList.contains("open")) tocTimer = setTimeout(visibleThumbs, 100);
     }
     toc.addEventListener("scroll", refreshThumbs);
     document.getElementById("slider").addEventListener("click", refreshThumbs);

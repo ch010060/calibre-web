@@ -299,6 +299,7 @@
       halftone: {{ url_for('static', filename='js/kthoom-halftone.js') | tojson }},
       srUrl: {{ url_for('web.api_super_resolution', book_id=comicfile) | tojson }},
       comicPageUrl: {{ url_for('web.get_comic_book', book_id=comicfile, book_format=extension.lower(), page=0) | tojson }}.replace(/0$/, ''),
+      readerThumbsUrl: {{ (url_for('web.reader_thumbnails', book_id=comicfile, book_format=extension.lower()) if reader_thumbs else none) | tojson }},
       filePath: "{{ url_for('static', filename='js/libs/') }}",
       cssPath: "{{ url_for('static', filename='css/') }}",
       bookUrl: "{{ url_for('static', filename=comicfile) }}/",

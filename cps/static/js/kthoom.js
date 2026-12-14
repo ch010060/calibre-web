@@ -387,7 +387,7 @@ function openPages(entries) {
     const pages = document.createDocumentFragment();
     for (let i = 0; i < totalImages; i++) {
         const li = document.createElement("li");
-        li.innerHTML = "<a data-page='" + (i + 1) + "'><img alt=''><span>" + (i + 1) + "</span></a>";
+        li.innerHTML = "<a data-page='" + (i + 1) + "'><img alt='' fetchpriority='low'><span>" + (i + 1) + "</span></a>";
         thumbs.appendChild(li);
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
@@ -610,7 +610,7 @@ function setThumbnailFromDecodedImage(pageIndex, img, cleanupImage) {
     }
 }
 
-function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
+function renderThumbnailFromImageFile(imageFile, pageIndex, done, isCurrent) {
     function finish() {
         releaseImageFileData(imageFile);
         if (typeof done === 'function') done();
@@ -630,7 +630,7 @@ function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
         var img = new Image();
         img.onload = function() {
             try {
-                setThumbnailFromDecodedImage(pageIndex, img);
+                if (isCurrent()) setThumbnailFromDecodedImage(pageIndex, img);
             } catch (error) {
                 // Leave thumbnailReady unset so the queue skips this broken thumbnail.
             } finally {
@@ -644,6 +644,11 @@ function renderThumbnailFromImageFile(imageFile, pageIndex, done) {
     if (imageFile && imageFile.blob && canUseImageBitmap(imageFile.mimeType)) {
         createImageBitmap(imageFile.blob).then(function(bitmap) {
             kthoomRenderStats.imageBitmapsOpened++;
+            if (!isCurrent()) {
+                closeImageBitmap(bitmap);
+                finish();
+                return;
+            }
             setThumbnailFromDecodedImage(pageIndex, bitmap, function() {
                 closeImageBitmap(bitmap);
             });

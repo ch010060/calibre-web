@@ -57,7 +57,7 @@ def fixture(book, bookmarks):
             return "/" + endpoint
 
         return render_template(
-            "readcbr.html", title="Regression", comicfile="1", extension="cbz",
+            "readcbr.html", title="Regression", comicfile="1", extension="cbz", reader_thumbs=True,
             bookmark=None, g={"user": {"is_authenticated": False}}, url_for=url, _=str,
             csrf_token=lambda: "",
         ), {"Permissions-Policy": "fullscreen=()"}
@@ -179,14 +179,12 @@ class ReaderRenderingTest(unittest.TestCase):
     def test_filter_dimensions_persistence_and_preload(self):
         page = self.open_reader()
         self.assertEqual(page.evaluate("pageSlots[0].__kthoomRender.tiles"), 0)
-        page.wait_for_function("thumbnailReady[0]")
         page.keyboard.press("ArrowLeft")
         page.wait_for_function("kthoomRenderStats.committedPage === 1")
         self.assertTrue(page.evaluate("pageSlots[1].__kthoomRender.worker"))
         self.assertGreater(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
         self.assertEqual(page.evaluate("pageSlots[1].height"), 750)
-        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1]")
-        self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
+        self.assertFalse(page.evaluate("thumbnailReady.some(Boolean)"))
         page.evaluate("document.querySelector('#descreen').click()")
         page.wait_for_function("pageSlots[1].__kthoomRender.descreen === false")
         self.assertEqual(page.evaluate("pageSlots[1].__kthoomRender.tiles"), 0)
@@ -199,8 +197,7 @@ class ReaderRenderingTest(unittest.TestCase):
             el.dispatchEvent(new Event('change', {bubbles: true}));
         }""")
         page.wait_for_function("kthoomRenderStats.prefetchPrepared === 1")
-        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1]")
-        self.assertEqual(page.evaluate("thumbnailReady.filter(Boolean).length"), 2)
+        self.assertFalse(page.evaluate("thumbnailReady.some(Boolean)"))
         self.assertFalse(self.errors)
 
     def test_near_native_resize_and_fullscreen_rejection(self):
@@ -376,6 +373,59 @@ class ReaderRenderingTest(unittest.TestCase):
             self.assertTrue(row[3])
         self.assertFalse(self.errors)
 
+    def test_visible_toc_uses_filename_order_and_falls_back_on_cache_miss(self):
+        page = self.open_reader()
+        requests = []
+        thumb = io.BytesIO()
+        Image.new("RGB", (160, 200), "#215230").save(thumb, "PNG")
+
+        def cached(route):
+            url = route.request.url
+            requests.append(url)
+            if "?" not in url:
+                # Different sort order, plus metadata skipped by the ZIP reader.
+                names = ["._00.png"] + [f"{i:02}.png" for i in reversed(range(12))]
+                route.fulfill(json={"names": names, "revision": "v1"})
+            elif "page=12&" in url:
+                route.fulfill(status=204)
+            else:
+                route.fulfill(content_type="image/png", body=thumb.getvalue())
+
+        page.route("**/web.reader_thumbnails*", cached)
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.locator("#slider").click()
+        page.wait_for_function("thumbnailReady[0] && thumbnailReady[1] && thumbnailReady[2]")
+        first = page.locator("#thumbnails a[data-page='1'] img")
+        self.assertIn("page=13&v=v1", first.get_attribute("src"))
+        self.assertTrue(page.locator("#thumbnails a[data-page='2'] img")
+                        .get_attribute("src").startswith("data:image/jpeg"))
+        self.assertFalse(page.locator("#thumbnails a[data-page='12'] img").get_attribute("src"))
+        page.evaluate("document.querySelector('#thumbnails a[data-page=\"12\"]').click()")
+        page.wait_for_function("kthoomRenderStats.committedPage === 11 && thumbnailReady[11]")
+        self.assertEqual(requests.count(self.url + "web.reader_thumbnails"), 1)
+        self.assertFalse(self.errors)
+
+    def test_closing_toc_before_manifest_returns_defers_images_until_reopen(self):
+        page = self.open_reader()
+        page.evaluate("document.querySelector('#fullscreen').click()")
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.fetch = (url, options) => url === calibre.readerThumbsUrl ?
+                new Promise(resolve => { window.returnIndex = resolve; }) : original(url, options);
+        }""")
+        slider = page.locator("#slider")
+        slider.click()
+        page.wait_for_function("typeof returnIndex === 'function'")
+        slider.click()
+        page.evaluate("""() => returnIndex(new Response(JSON.stringify({
+            names: ["00.png"], revision: "test"
+        })))""")
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        self.assertEqual(page.locator("#thumbnails img[src]").count(), 0)
+        slider.click()
+        page.wait_for_function("thumbnailReady[0]")
+        self.assertFalse(self.errors)
+
     def test_bad_thumbnail_does_not_starve_later_pages(self):
         page = self.open_reader()
         damaged = sample_book(broken_page=1)
@@ -383,6 +433,7 @@ class ReaderRenderingTest(unittest.TestCase):
             status=200, body=damaged, content_type="application/zip"))
         page.reload()
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        page.evaluate("document.querySelector('#fullscreen').click()")
         page.evaluate("document.getElementById('slider').click()")
         page.wait_for_function("thumbnailReady[2]", timeout=2500)
         self.assertEqual(page.evaluate("kthoomRenderStats.objectUrlsCreated"), 1)
