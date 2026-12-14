@@ -112,3 +112,21 @@ class GalleryCacheTest(TestCase):
             self.db.get_filtered_book.assert_called_with(17)
             self.assertEqual(self.get(), (b"retry", "image/webp"))
         self.assertEqual(self.app.test_client().get("/2?w=512").status_code, 404)
+
+    def test_failed_resize_reuses_extraction_only_after_original_access_checks(self):
+        extract = Mock(return_value=b"original")
+        book = self.db.get_filtered_book.return_value
+        with patch.object(web, "current_user", Mock()) as user, \
+                patch.object(web, "_open_comic_archive", return_value=(["1.avif"], extract)) as opened, \
+                patch.object(web, "magick_thumbnail", side_effect=FileNotFoundError):
+            user.role_viewer.return_value = True
+            with self.app.test_client().get("/1?w=512") as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, b"original")
+                self.assertEqual(response.mimetype, "image/avif")
+                self.assertTrue(response.cache_control.private)
+                self.assertEqual(response.cache_control.max_age, 3600)
+            opened.assert_called_once_with(book, "cbz")
+            extract.assert_called_once_with(0)
+            self.db.get_filtered_book.side_effect = [book, None]
+            self.assertEqual(self.app.test_client().get("/1?w=512").status_code, 404)

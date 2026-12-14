@@ -433,13 +433,16 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
         except OSError as ex:
             log.debug('Cannot read thumbnail cache: %s', ex)
         with render_slots:
-            if raw is None:
+            from_cache = raw is not None
+            if not from_cache:
                 raw = extract(page - 1)
             try:
                 data, mimetype = _resize_content(raw, thumb_width, ext)
             except Exception as ex:
                 log.debug('Cannot resize page %s of book %s: %s', page, book_id, ex)
-                return None
+                # A damaged cached source must not replace the actual archive page.
+                # A missing MIME type signals an original requiring viewer checks.
+                return (extract(page - 1) if from_cache else raw), None
             if path:
                 try:
                     publish_thumbnail(path, data)
@@ -500,7 +503,7 @@ def page_count(book_id):
 @web.route("/ajax/page_original/<int:book_id>/<int:page>")
 @login_required_if_no_ano
 @viewer_required
-def page_original(book_id, page):
+def page_original(book_id, page, original=None):
     """Send one gallery page as stored, without resizing or populating the thumbnail cache."""
     if not config.config_content_thumbs_enabled or page < 1:
         abort(404)
@@ -508,13 +511,18 @@ def page_original(book_id, page):
     fmt = _first_reader_format(book) if book else None
     if not fmt:
         abort(404)
-    try:
-        names, extract = _open_comic_archive(book, fmt)
-        filename = names[page - 1]
-        raw = extract(page - 1)
-    except Exception as ex:
-        log.debug('Cannot read original page %s of book %s: %s', page, book_id, ex)
-        abort(404)
+    if original is not None:
+        archive_path, filename, raw = original
+        if archive_path != _comic_archive_path(book, fmt):
+            abort(404)
+    else:
+        try:
+            names, extract = _open_comic_archive(book, fmt)
+            filename = names[page - 1]
+            raw = extract(page - 1)
+        except Exception as ex:
+            log.debug('Cannot read original page %s of book %s: %s', page, book_id, ex)
+            abort(404)
     response = make_response(raw)
     response.mimetype = PAGE_MIMETYPES[filename.rpartition('.')[-1].lower()]
     response.headers['Cache-Control'] = 'private, max-age=3600'
@@ -563,9 +571,10 @@ def page_thumb(book_id, page):
         log.debug('Cannot preview page %s of book %s: %s', page, book_id, ex)
         abort(404)
     # A failed resize must obey the same permissions and caching as Shift preview.
-    if result is None:
-        return page_original(book_id, page)
-    return _preview_response(*result)
+    data, mimetype = result
+    if mimetype is None:
+        return page_original(book_id, page, original=(archive_path, names[page - 1], data))
+    return _preview_response(data, mimetype)
 
 
 def generate_char_list(entries): # data_colum, db_link):
