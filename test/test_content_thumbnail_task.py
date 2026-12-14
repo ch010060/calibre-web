@@ -90,6 +90,39 @@ def test_cbr_page_count_recovers_after_reader_becomes_available():
                 reader.RarFile.assert_called_once()
 
 
+def test_cbr_reader_filters_metadata_and_matches_browser_entries_by_name():
+    from cps import usermanagement, web
+
+    app = Flask(__name__)
+    app.add_url_rule("/comic/<int:book_id>/<book_format>/<int:page>", view_func=web.get_comic_book)
+    client = app.test_client()
+    book = make_book(7, "", "sample")
+    book.data[0].format = "CBR"
+    settings = SimpleNamespace(config_calibre_dir="", config_anonbrowse=1, config_rarfile_location=None)
+    reader = Mock()
+    archive = reader.RarFile.return_value
+    archive.namelist.return_value = ["000.xml", "1.jpg", "2.png", "notes.txt"]
+    archive.read.side_effect = {"1.jpg": b"first", "2.png": b"second"}.__getitem__
+    with patch.object(web, "config", settings), patch.object(usermanagement, "config", settings), \
+            patch.object(web, "current_user", Mock()) as user, patch.object(web, "calibre_db", Mock()) as db, \
+            patch.dict(sys.modules, {"rarfile": reader}):
+        db.get_filtered_book.return_value = book
+        user.role_viewer.return_value = False
+        assert client.get("/comic/7/cbr/0").status_code == 403
+        user.role_viewer.return_value = True
+        first = client.get("/comic/7/cbr/0").get_json()
+        assert first["name"] == "1.jpg" and first["last"] == 1 and first["page"] == 0
+        assert first["content"] == "data:image/jpeg;base64,Zmlyc3Q="
+        raw = client.get("/comic/7/cbr/0", headers={"X-Comic-Entry": "2.png"})
+        assert raw.data == b"second" and raw.mimetype == "image/png"
+        assert raw.cache_control.private and raw.cache_control.no_store
+        assert client.get("/comic/7/cbr/2").status_code == 404
+        assert client.get("/comic/7/cbr/0", headers={"X-Comic-Entry": "000.xml"}).status_code == 404
+        assert archive.read.call_count == 2
+        db.get_filtered_book.return_value = None
+        assert client.get("/comic/7/cbr/0").status_code == 404
+
+
 def test_original_page_requires_viewer_and_returns_exact_image_bytes():
     from cps import usermanagement, web
 
@@ -354,6 +387,7 @@ if __name__ == "__main__":
     test_unrar_tool_prefers_valid_override_and_recovers_after_migration()
     test_unrar_autodetection_on_mac_without_homebrew_on_path()
     test_cbr_page_count_recovers_after_reader_becomes_available()
+    test_cbr_reader_filters_metadata_and_matches_browser_entries_by_name()
     test_original_page_requires_viewer_and_returns_exact_image_bytes()
     test_partial_lexical_cache_cannot_override_natural_page_order()
     test_content_thumbnail_task_groups_archive_rows_without_lazy_book_relationships()

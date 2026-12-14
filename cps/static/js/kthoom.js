@@ -418,6 +418,35 @@ function tryServerComicFallback() {
     }).catch(() => openPages([]));
 }
 
+// libunrar can list a RAR5 archive and still abort while inflating an image.
+// After the first failure leave that decoder alone for the rest of this book.
+function addRarFallback(entries) {
+    let useServer = false;
+    entries.forEach((entry, index) => {
+        const localRead = entry.readData;
+        entry.readData = function(cb, signal) {
+            function fromServer() {
+                if (signal && signal.aborted) return cb(null, new Error("Cancelled"));
+                fetch(calibre.comicPageUrl + index, {
+                    signal,
+                    headers: {"X-Comic-Entry": encodeURIComponent(entry.name)}
+                }).then((response) => {
+                    if (!response.ok || !/^image\//i.test(response.headers.get("Content-Type"))) {
+                        throw new Error("Page unavailable");
+                    }
+                    return response.arrayBuffer();
+                }).then((data) => cb(data), (error) => cb(null, error));
+            }
+            if (useServer) return fromServer();
+            localRead.call(entry, (data, error) => {
+                if (data && !error) return cb(data);
+                useServer = true;
+                fromServer();
+            }, signal);
+        };
+    });
+}
+
 function loadFromArrayBuffer(ab) {
     const ext = calibre.archiveType.toLowerCase();
     const formats = {cbz: "zip", cbr: "rar", cbt: "tar"};
@@ -430,10 +459,12 @@ function loadFromArrayBuffer(ab) {
                 return;
             }
             const collator = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
-            openPages(archive.entries.filter((entry) =>
+            const entries = archive.entries.filter((entry) =>
                 !/(^|[/\\])(__MACOSX[/\\]|\._)/i.test(entry.name) &&
                 /\.(jpe?g|gif|png|webp|avif|svg)$/i.test(entry.name))
-                .sort((a, b) => collator.compare(a.name, b.name)));
+                .sort((a, b) => collator.compare(a.name, b.name));
+            if (ext === "cbr" || ext === "rar") addRarFallback(entries);
+            openPages(entries);
         });
     });
 }
