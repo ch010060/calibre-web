@@ -36,7 +36,8 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
         is_xhr=True, url_for=url_for, _=str, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
         g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
-        entry=dict(id=7, title=title, reader_list=formats, ratings=[], languages=[],
+        entry=dict(id=7, title=title, ratings=[], languages=[],
+                   reader_list=[f for f in formats if f.lower() not in ("zip", "rar", "tar")],
                    ordered_authors=[dict(id=2, name="Writer")], publishers=[dict(id=3, name="Publisher")],
                    tags=[dict(id=4, name="Summer")],
                    data=[dict(format=f, uncompressed_size=3000) for f in formats], pubdate="0101-01-01"),
@@ -116,6 +117,16 @@ class GalleryToolbarTest(unittest.TestCase):
         mixed = self.gallery(formats=("epub", "cbt", "cbz"), thumbnails=True)
         self.assertEqual(mixed.locator("#thumbs-grid a").first.get_attribute("href"),
                          "/web.read_book/cbz?p=1")
+
+    def test_preview_archives_keep_the_existing_readable_format(self):
+        for archive in ("ZIP", "RAR", "TAR"):
+            with self.subTest(archive=archive):
+                page = self.gallery(formats=(archive, "epub"), thumbnails=True)
+                first = page.locator("#thumbs-grid a").first
+                self.assertEqual(page.locator("#thumbs-grid a").count(), 28)
+                self.assertEqual(first.get_attribute("href"), "/web.read_book/epub?p=1")
+                self.assertEqual(first.locator("img").get_attribute("src").split("?")[0],
+                                 "/web.page_thumb/7/1")
 
     def test_batch_change_reveals_first_thumbnail_below_sticky_toolbar(self):
         page = self.gallery(thumbnails=True, touch=False, pages=60, title="Archive")

@@ -246,13 +246,16 @@
       {% endif %}
 
 
-      {# Use the archive preference of web._first_reader_format, even when an ebook is listed first. #}
+      {# ZIP/RAR/TAR support previews but cannot be passed to read_book. Keep the
+         original readable link for those books when no comic reader is available. #}
       {% set readable = entry.reader_list|map('lower')|list %}
-      {% set comic_format = ('cbz', 'cbr', 'cbt')|select('in', readable)|first %}
-      {% if config.config_content_thumbs_enabled and comic_format and g.user.role_viewer() %}
+      {% set stored = entry.data|map(attribute='format')|map('lower')|list %}
+      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored)|first %}
+      {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
+      {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
       <span class="gallery-page-count" hidden><span>{{ '頁數' if chinese else _('Pages') }}</span> <span></span></span>
       <div class="page-thumbnails">
-        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=comic_format) }}"></div>
+        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
           <button id="thumbs-prev" class="btn btn-default btn-sm" disabled>&laquo; {{_('Previous')}}</button>
           <span id="thumbs-range"></span>
