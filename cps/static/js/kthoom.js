@@ -351,27 +351,29 @@ kthoom.ImageFile = function(file) {
 };
 
 function initProgressClick() {
-    $("#progress").off('click.__kthoom').on('click.__kthoom', function(e) {
-        try {
-            var clientX = e.clientX || (e.originalEvent && e.originalEvent.clientX) || e.pageX;
-            if (clientX == null) return;
-            // Ignore clicks that fall under left/right controls or title area
-            var ignore = false;
-            ['#opener', '#title-controls', '#metainfo', '#book-title'].forEach(function(sel){
-                var el = document.querySelector(sel);
-                if (!el) return;
-                var r = el.getBoundingClientRect();
-                if (clientX >= r.left && clientX <= r.right) ignore = true;
-            });
-            if (ignore) return; // do not seek when tapping near controls/title
-
-            var offset = $(this).offset();
-            var x = e.pageX - offset.left;
-            var rate = settings.direction === 0 ? x / $(this).width() : 1 - x / $(this).width();
-            currentImage = Math.max(1, Math.ceil(rate * totalImages)) - 1;
-            pageDisplayUpdate();
-        } catch(err) { console.warn('progress click ignored:', err); }
+    $("#progress").on("click", function(event) {
+        if (!totalImages) return;
+        const rect = this.getBoundingClientRect();
+        const ratio = (event.clientX - rect.left) / rect.width;
+        const rate = settings.direction === 0 ? ratio : 1 - ratio;
+        currentImage = Math.max(1, Math.ceil(rate * totalImages)) - 1;
+        pageDisplayUpdate();
     });
+}
+
+let hideControlsTimer;
+function toggleReaderControls(show) {
+    clearTimeout(hideControlsTimer);
+    const bar = getElem("titlebar");
+    const immersive = document.documentElement.classList.contains("reader-fullscreen");
+    if (!immersive) {
+        bar.classList.remove("controls-visible");
+        return false;
+    }
+    const visible = typeof show === "boolean" ? show : !bar.classList.contains("controls-visible");
+    bar.classList.toggle("controls-visible", visible);
+    if (visible) hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
+    return true;
 }
 
 function openPages(entries) {
@@ -608,6 +610,11 @@ function updateProgress(loadPercentage, statusText) {
     const progress = totalImages ? Math.round((currentImage + 1) / totalImages * 100) : 0;
     $("#progress").attr("aria-valuenow", progress);
     $("#progress .bar-read").css({width: progress + "%"});
+    if (totalImages) {
+        const pages = getSpreadIndices(currentImage);
+        const label = pages.map((index) => index + 1).join("–") + " / " + totalImages;
+        getElem("reader-page").textContent = label;
+    }
 }
 
 function setThumbnailFromDecodedImage(pageIndex, img, cleanupImage) {
@@ -828,7 +835,8 @@ function keyHandler(evt) {
         if (!evt.repeat) closeReaderWindow();
         return;
     }
-    if (evt.target && evt.target.id === "cacheMiB") return;
+    // Let focused controls handle Space and arrow keys natively.
+    if (evt.target && evt.target.closest && evt.target.closest("button, input, select, #settings-modal")) return;
     var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
     switch (evt.keyCode) {
         case kthoom.Key.LEFT:
@@ -1015,6 +1023,11 @@ async function init(filename) {
         else if (query.addListener) query.addListener(changed);
     }
     watchResolution();
+    document.addEventListener("pointermove", (event) => {
+        if (event.pointerType === "mouse" && (event.clientY < 20 || getElem("titlebar").contains(event.target))) {
+            toggleReaderControls(true);
+        }
+    });
     $("#reader-retry").on("click", function() {
         if (pageQueue) updatePage();
         else window.location.reload();
@@ -1024,9 +1037,9 @@ async function init(filename) {
     $("#slider").click(function() {
         $("#sidebar").toggleClass("open");
         $("#main").toggleClass("closed");
-        $(this).toggleClass("icon-menu icon-right");
-
         const opening = document.getElementById("sidebar").classList.contains("open");
+        $(this).attr("aria-expanded", String(opening));
+        toggleReaderControls(true);
         if (opening) scrollTocToActive(true);
         document.getElementById(opening ? "tocView" : "mainContent").focus({preventScroll: true});
         if (pageQueue) pageQueue.refreshThumbs();
@@ -1034,7 +1047,10 @@ async function init(filename) {
 
     // Open Settings modal
     $("#setting").click(function() {
-        $("#settings-modal").toggleClass("md-show");
+        $("#settings-modal").addClass("md-show");
+        getElem("main").inert = true;
+        getElem("sidebar").inert = true;
+        document.querySelector("#settings-modal .closer").focus({preventScroll: true});
     });
 
     $("#settings input, #cacheMiB").on("change", function() {
@@ -1048,8 +1064,11 @@ async function init(filename) {
 
     // Close modal
     $(".closer, .overlay").click(function() {
-        $(".md-show").removeClass("md-show");
-		$("#mainContent").focus(); // focus back on the main container so you use up/down keys without having to click on it
+        $("#settings-modal").removeClass("md-show");
+        getElem("main").inert = false;
+        getElem("sidebar").inert = false;
+        getElem("mainContent").focus({preventScroll: true});
+        toggleReaderControls(true);
     });
 
     // TOC thumbnail pagination
@@ -1057,6 +1076,10 @@ async function init(filename) {
         ev.preventDefault();
         var page = $(this).data("page");
         if (typeof page === "number") {
+            if (document.documentElement.classList.contains("reader-fullscreen") &&
+                getElem("sidebar").classList.contains("open")) {
+                getElem("slider").click();
+            }
             currentImage = page - 1;
             pageDisplayUpdate();
         }
@@ -1083,8 +1106,8 @@ async function init(filename) {
         // On exit the canvas still has its full height until the debounced resize.
         // Don't let focus scroll the title out of the clipping container.
         if (changed) getElem("main").scrollTop = 0;
-        fullscreenButton.toggleClass("icon-resize-small", active).toggleClass("icon-resize-full", !active)
-            .attr("aria-pressed", String(active));
+        fullscreenButton.attr("aria-pressed", String(active));
+        if (changed) toggleReaderControls(true);
         if (changed && pageQueue) resize();
     }
     function setViewportFullscreen(active) {
