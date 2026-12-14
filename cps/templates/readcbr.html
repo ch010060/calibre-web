@@ -263,8 +263,11 @@
     </div>
   </div>
   <div class="overlay"></div>
-  <!-- Close reader button -->
-  <a id="closeTab" class="icon-cancel-circled" aria-label="{{ _('Close Reader') }}" title="{{ _('Close Reader') }}"></a>
+  {% set gallery_label = '返回畫廊' if g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Back to gallery') %}
+  <a id="closeTab" href="{{ url_for('web.show_book', book_id=comicfile) }}" aria-label="{{ gallery_label }}" aria-keyshortcuts="Escape" title="{{ gallery_label }} (Esc)">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    <span>{{ gallery_label }}</span>
+  </a>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <script>
     var updateArrows = function () {

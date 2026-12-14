@@ -515,3 +515,8 @@ div.log {
 .hover_img a { position:relative; }
 .hover_img a span { position:absolute; display:none; z-index:99; }
 .hover_img a:hover span { display:block; }
+
+#thumbs-grid a[aria-current="page"] .thumb-card {
+    outline: 3px solid #ffc83d;
+    outline-offset: 1px;
+}

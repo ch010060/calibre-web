@@ -458,7 +458,7 @@ $("#archived_cb").on("change", function() {
         // The delegated listener runs on document. Use the actual link it
         // passed in, and keep gallery page links as direct navigation.
         var a = this;
-        if (a.hasAttribute("data-preview-src")) return;
+        if (a.hasAttribute("data-preview-src") || a.hasAttribute("data-comic-reader")) return;
         var href = a && a.getAttribute('href');
         if (!href) return;
         // Normalize href

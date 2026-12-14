@@ -112,6 +112,35 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         return page
 
+    def test_direct_reader_escape_replaces_reader_with_gallery(self):
+        page = self.open_reader()
+        page.route("**/web.show_book", lambda route: route.fulfill(body="Gallery", content_type="text/html"))
+        page.keyboard.press("Escape")
+        page.wait_for_url(self.url + "web.show_book")
+        self.assertEqual(page.evaluate("sessionStorage.getItem('comic-page:1')"), "1")
+        self.assertFalse(self.errors)
+
+    def test_gallery_back_and_escape_do_not_duplicate_history(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        gallery = self.url + "web.show_book"
+        page.route(gallery, lambda route: route.fulfill(body='<a href="/?p=3">Read</a>', content_type="text/html"))
+        page.goto(gallery)
+        page.evaluate("history.replaceState({origin: 'gallery'}, '')")
+        initial_length = page.evaluate("history.length")
+        for action in ("back", "escape"):
+            page.locator("a").click()
+            page.wait_for_function("window.__kthoomRenderStats?.committedPage === 2")
+            if action == "back":
+                page.locator("#closeTab").click()
+            else:
+                page.keyboard.press("Escape")
+            page.wait_for_url(gallery)
+            self.assertEqual(page.evaluate("history.state"), {"origin": "gallery"})
+            self.assertEqual(page.evaluate("history.length"), initial_length + 1)
+            self.assertEqual(page.evaluate("sessionStorage.getItem('comic-page:1')"), "3")
+
     def test_fast_independent_clicks_and_hidden_toc(self):
         page = self.open_reader()
         page.evaluate("""() => {

@@ -538,22 +538,26 @@ function currentSpreadIncludesLastPage() {
 }
 
 function closeReaderWindow() {
-    // The last committed page already owns the bookmark.
-    try { window.close(); } catch(_) {}
-    try {
-        if (window.history && window.history.length > 1) {
-            window.history.back();
-            return;
-        }
-    } catch(_) {}
-    try {
-        if (document.referrer) {
-            window.location.href = document.referrer;
-            return;
-        }
-    } catch(_) {}
-    try { window.location.href = '/'; } catch(_) {}
+    const gallery = getElem("closeTab");
+    // Use Back only for a visit from this book. Direct links and new tabs
+    // must stay open and must never send the reader to an arbitrary referrer.
+    const source = document.referrer && new URL(document.referrer);
+    if (window.history.length > 1 && source && source.origin === location.origin &&
+        source.pathname === gallery.pathname) {
+        window.history.back();
+    } else {
+        window.location.replace(gallery.href);
+    }
 }
+
+window.addEventListener("pagehide", function() {
+    if (savedPage < 0) return;
+    try {
+        sessionStorage.setItem("comic-page:" + calibre.bookId, String(savedPage + 1));
+    } catch (error) {
+        // The gallery marker is optional when storage is disabled.
+    }
+});
 
 function updateProgress(loadPercentage, statusText) {
     if (settings.direction === 0) {
@@ -804,6 +808,11 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
+        evt.preventDefault();
+        if (!evt.repeat) closeReaderWindow();
+        return;
+    }
     if (evt.target && evt.target.id === "cacheMiB") return;
     var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
     switch (evt.keyCode) {
@@ -1138,10 +1147,11 @@ async function init(filename) {
         } catch(_) {}
     })();
 
-    // Close tab / navigate back (always works with fallbacks)
+    // Keep modified clicks available for opening the gallery separately.
     (function(){
         var $close = $("#closeTab");
         $close.off('click.__close').on('click.__close', function(e){
+            if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.button > 0) return;
             e.preventDefault();
             closeReaderWindow();
         });
