@@ -166,7 +166,6 @@ if ($("body.book").length > 0) {
     // Moving a menu outside its button group breaks keyboard navigation and rotation.
     const toolbar = $(".book-meta > .btn-toolbar:first").attr("id", "gallery-toolbar");
     const actions = toolbar.children(".btn-group").addClass("gallery-actions");
-    $(".book-meta h2:first").clone().removeAttr("id").prependTo(toolbar);
 
     const paths = {
         shelf: "M4 5h11M4 11h11M4 17h6M17 13v8m-4-4h8",
@@ -224,6 +223,30 @@ if ($("body.book").length > 0) {
         const reader = actions.find(".gallery-read").parent();
         if (reader.length) more.insertBefore(reader);
         else actions.append(more);
+    }
+
+    // Keep one title, one set of actions and one grid across rotation and resizing.
+    // Move the original nodes to preserve reader, preview and shelf handlers.
+    const meta = toolbar.parent()[0];
+    const pages = meta && meta.querySelector(".page-thumbnails");
+    if (pages) {
+        const single = meta.closest(".single");
+        const summary = single.querySelector(".cover").parentElement;
+        const info = document.createElement("div");
+        info.className = "gallery-info";
+        single.classList.add("comic-gallery");
+        single.closest(".col-sm-10").classList.add("comic-pane");
+        summary.className = "gallery-summary";
+        meta.className = "book-meta";
+        toolbar[0].prepend(meta.querySelector("#title"));
+        info.append(meta.querySelector(".author"), meta.querySelector(".bookinfo"));
+        summary.appendChild(info);
+        meta.append(summary, pages);
+
+        // Calibre libraries may already provide a custom page-count field.
+        const customCount = Array.from(info.querySelectorAll(".real_custom_columns > span:first-child"))
+            .some((field) => /^(pages|頁數)$/i.test(field.textContent.trim()));
+        if (customCount) info.querySelector(".gallery-page-count").remove();
     }
 
     // Clone book rating for mobile view.

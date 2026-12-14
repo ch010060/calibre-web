@@ -223,6 +223,210 @@ body {
   #gallery-toolbar #have_read_form > label { transition: none; }
 }
 
+/* Full-page comics only. The XHR book modal keeps the original Bootstrap flow. */
+body.book > div.container-fluid > div.row-fluid > div.col-sm-10.comic-pane {
+  top: 0;
+  height: 100%;
+  width: calc(100% - var(--sidebar-offset, 240px));
+  background: rgba(33, 33, 39, .72);
+}
+body.book .comic-pane > .single.comic-gallery {
+  width: 100%;
+  padding: 0 !important;
+}
+.comic-gallery > .row { margin: 0; }
+.comic-gallery .book-meta {
+  --inset: 28px;
+  display: grid;
+  grid-template-columns: clamp(240px, 23vw, 430px) minmax(0, 1fr);
+  grid-template-areas: "toolbar toolbar" "summary pages";
+  align-items: start;
+  gap: 24px 32px;
+  padding: 0 var(--inset) 24px;
+  overflow-wrap: anywhere;
+}
+.comic-gallery .book-meta > #gallery-toolbar {
+  grid-area: toolbar;
+  display: flex;
+  position: sticky;
+  top: 0;
+  height: auto;
+  min-height: 60px;
+  width: auto;
+  margin: 0 calc(-1 * var(--inset));
+  padding: 6px var(--inset);
+  background: #262629;
+  gap: 12px;
+}
+.comic-gallery #gallery-toolbar #title {
+  display: block;
+  height: auto;
+  max-height: 30vh;
+  overflow: auto;
+  white-space: normal;
+  text-overflow: clip;
+  padding: 0;
+  margin: 0;
+  color: #fafafa;
+  font: 600 21px/1.35 system-ui, sans-serif;
+}
+.comic-gallery .gallery-summary { grid-area: summary; min-width: 0; }
+.comic-gallery .gallery-summary > .cover {
+  grid-area: cover;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+.comic-gallery .gallery-summary #detailcover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: auto 320 / 460;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  border-radius: inherit;
+}
+.comic-gallery .gallery-info {
+  grid-area: info;
+  min-width: 0;
+  margin-top: 16px;
+  color: #ddd;
+  font-size: 15px;
+}
+body.book .comic-gallery .author {
+  margin: 0 0 4px;
+  max-width: none;
+  font-size: 18px;
+}
+.comic-gallery .author a { color: #fff; }
+.comic-gallery .bookinfo > .hr,
+.comic-gallery .tags .glyphicon-tags,
+.comic-gallery .custom_columns,
+.comic-gallery .page-thumbnails.one-batch #thumbs-nav { display: none; }
+.comic-gallery .bookinfo { display: flex; flex-direction: column; gap: 5px; }
+.comic-gallery #remove-from-shelves { margin: 0; }
+.comic-gallery #remove-from-shelves:not(:has(a)) { display: none; }
+.comic-gallery #remove-from-shelves > a:last-of-type { margin-bottom: 0; }
+.comic-gallery #remove-from-shelves + div { margin-top: 0; }
+.comic-gallery .bookinfo .tags { order: 1; }
+.comic-gallery .bookinfo .comments,
+.comic-gallery .bookinfo .comments + a { order: 2; }
+.comic-gallery .bookinfo .tags p { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; }
+.comic-gallery .bookinfo .tags a {
+  padding: 4px 10px;
+  background: rgba(255,255,255,.09);
+  color: #eee;
+  border: 0;
+  max-width: 100%;
+  white-space: normal;
+  font-size: 13px;
+  border-radius: 5px;
+}
+.comic-gallery .bookinfo .tags a:is(:hover, :focus-visible) { background: rgba(255,255,255,.18); }
+.comic-gallery .bookinfo > div > span:first-child,
+.comic-gallery .gallery-page-count > span:first-child {
+  width: auto;
+  margin-right: 8px;
+  color: #bbb;
+}
+.comic-gallery .bookinfo .publishers a { color: #eee; }
+.comic-gallery .page-thumbnails {
+  grid-area: pages;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.comic-gallery .page-thumbnails #thumbs-grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(98px, 5.4vw, 128px), 1fr));
+  gap: 14px 12px !important;
+}
+.comic-gallery #thumbs-grid .thumb-card {
+  border: 0 !important;
+  background: #222 !important;
+}
+.comic-gallery #thumbs-grid .thumb-card img { width: 100%; height: 100%; }
+.comic-gallery .thumb-page-number {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  padding: 1px 5px;
+  color: white;
+  background: rgba(0, 0, 0, .72);
+  border-radius: 4px;
+  font: 500 12px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.comic-gallery #thumbs-grid a[aria-current="page"] .thumb-page-number {
+  background: #ffcd49;
+  color: #161616;
+}
+.comic-gallery #thumbs-grid a:focus-visible { outline: 2px solid #ffcd49; outline-offset: 2px; }
+@media (min-width: 768px) and (max-width: 990px) {
+  .comic-gallery .book-meta { --inset: 18px; column-gap: 18px; }
+  .comic-gallery .page-thumbnails #thumbs-grid { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); }
+}
+
+/* On a portrait tablet the same title, details and controls sit beside the cover. */
+@media (orientation: portrait) and (pointer: coarse) and (min-width: 768px), (max-width: 767px) {
+  .comic-gallery .book-meta {
+    --inset: 24px;
+    grid-template-columns: clamp(200px, 27vw, 270px) minmax(0, 1fr);
+    grid-template-areas: "cover title" "cover info" "cover actions" "pages pages";
+    grid-template-rows: 1fr auto 1fr auto;
+    gap: 12px 28px;
+    padding-top: var(--inset);
+  }
+  .comic-gallery .gallery-summary,
+  .comic-gallery .book-meta > #gallery-toolbar { display: contents; }
+  .comic-gallery #gallery-toolbar #title {
+    grid-area: title;
+    align-self: end;
+    max-height: none;
+    font-size: 25px;
+  }
+  .comic-gallery .gallery-summary > .cover { align-self: center; }
+  .comic-gallery .gallery-info { margin: 0; }
+  .comic-gallery .book-meta #gallery-toolbar .gallery-actions {
+    grid-area: actions;
+    position: relative;
+    z-index: 1;
+    margin: 8px 0 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+  .comic-gallery #gallery-toolbar .gallery-actions .btn-group { position: static; }
+  .comic-gallery #gallery-toolbar .gallery-actions .dropdown-menu { inset: 100% auto auto 0 !important; }
+  .comic-gallery .page-thumbnails {
+    margin-top: 10px !important;
+    border-top: 1px solid rgba(255,255,255,.14) !important;
+    padding-top: 22px !important;
+  }
+  .comic-gallery .page-thumbnails #thumbs-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  body.book > div.container-fluid > div.row-fluid > div.col-sm-10.comic-pane { width: 100%; }
+  .comic-gallery .book-meta {
+    --inset: 12px;
+    grid-template-columns: 32% minmax(0, 1fr);
+    grid-template-areas: "cover title" "cover info" "actions actions" "pages pages";
+    grid-template-rows: auto auto auto auto;
+    gap: 12px;
+  }
+  .comic-gallery #gallery-toolbar #title { font-size: 18px; }
+  .comic-gallery .gallery-summary > .cover { align-self: start; }
+  .comic-gallery .book-meta #gallery-toolbar .gallery-actions { justify-content: center; margin: 0; }
+  .comic-gallery .page-thumbnails #thumbs-grid { grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); }
+}
+@media (max-width: 360px) {
+  .comic-gallery .book-meta #gallery-toolbar .gallery-actions { margin-inline: -6px; }
+}
+
 /* Keep the brand slot in flow: the theme positions search relative to it. */
 #gallery-navigation-toggle { display: none; }
 body.sidebar-collapsed {

@@ -14,15 +14,17 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
-def book_page(formats, editor=True, download=True, thumbnails=False):
+def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     env.filters.update(yesno=lambda value, yes, no: yes if value else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
-                       content_page_count=lambda book: 32)
+                       content_page_count=lambda book: pages)
 
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
+        if endpoint in ("web.page_thumb", "web.page_original"):
+            return f"/{endpoint}/{values['book_id']}/{values['page']}"
         if "book_format" in values:
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint
@@ -33,8 +35,10 @@ def book_page(formats, editor=True, download=True, thumbnails=False):
     page = env.get_template("detail.html").render(
         is_xhr=True, url_for=url_for, _=str, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
-        g=dict(user=user, shelves_access=[dict(id=1, name="Bookshelf")]),
-        entry=dict(id=7, title="Book " * 30, reader_list=formats, ratings=[], languages=[],
+        g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
+        entry=dict(id=7, title=title, reader_list=formats, ratings=[], languages=[],
+                   ordered_authors=[dict(id=2, name="Writer")], publishers=[dict(id=3, name="Publisher")],
+                   tags=[dict(id=4, name="Summer")],
                    data=[dict(format=f, uncompressed_size=3000) for f in formats], pubdate="0101-01-01"),
     )
     body, scripts = page.split('<script type="text/template"', 1)
@@ -92,6 +96,10 @@ class GalleryToolbarTest(unittest.TestCase):
                 return route.fulfill(body=html, content_type="text/html")
             if path.startswith("/static/"):
                 return route.fulfill(path=ROOT / path.lstrip("/"))
+            if path == "/web.get_cover" or path.startswith("/web.page_thumb/"):
+                return route.fulfill(content_type="image/svg+xml", body=(
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="460">'
+                    '<rect width="320" height="460" fill="#456"/></svg>'))
             return route.fulfill(status=204)
 
         page.route("**/*", serve)
@@ -99,8 +107,111 @@ class GalleryToolbarTest(unittest.TestCase):
         self.assertEqual(self.errors, [])
         return page
 
-    def test_portrait_scroll_is_restored_after_late_toolbar_layout(self):
+    def test_only_comics_use_the_gallery_and_its_preferred_format(self):
+        page = self.gallery(formats=("epub",), thumbnails=True, title="Novel")
+        self.assertFalse(page.locator(".comic-gallery, #thumbs-grid").count())
+        self.assertTrue(page.locator("#title").is_visible())
+        self.assertEqual(page.get_by_text("Novel", exact=True).count(), 1)
+        self.assertEqual(page.locator("#readbtn").get_attribute("target"), "_blank")
+        mixed = self.gallery(formats=("epub", "cbt", "cbz"), thumbnails=True)
+        self.assertEqual(mixed.locator("#thumbs-grid a").first.get_attribute("href"),
+                         "/web.read_book/cbz?p=1")
+
+    def test_batch_change_reveals_first_thumbnail_below_sticky_toolbar(self):
+        page = self.gallery(thumbnails=True, touch=False, pages=60, title="Archive")
+        page.set_viewport_size(dict(width=1024, height=768))
+        for button, number in (("#thumbs-next", "29"), ("#thumbs-prev", "1")):
+            page.locator(button).click()
+            first = page.locator("#thumbs-grid a").first
+            self.assertEqual(first.get_attribute("data-page"), number)
+            toolbar = page.locator("#gallery-toolbar").bounding_box()
+            self.assertGreaterEqual(first.bounding_box()["y"], toolbar["y"] + toolbar["height"])
+            self.assertLess(first.bounding_box()["y"], 768)
+
+    def test_large_cover_and_thumb_grid_share_desktop_baseline(self):
+        page = self.gallery(thumbnails=True, touch=False, title="Summer issue")
+        page.set_viewport_size(dict(width=1440, height=920))
+        self.assertTrue(page.locator(".single.comic-gallery").is_visible())
+        self.assertEqual(page.get_by_text("Summer issue", exact=True).count(), 1)
+        self.assertTrue(page.locator("#gallery-toolbar #title").is_visible())
+        columns = []
+        for collapsed in (False, True):
+            if collapsed:
+                page.locator("#gallery-navigation-toggle").click()
+            cover = page.locator("#detailcover").bounding_box()
+            first = page.locator("#thumbs-grid a").first.bounding_box()
+            self.assertAlmostEqual(cover["y"], first["y"], delta=2)
+            self.assertGreater(first["x"], cover["x"] + cover["width"])
+            self.assertGreater(cover["width"], first["width"] * 2)
+            self.assertGreaterEqual(page.get_by_text("Writer", exact=True).bounding_box()["y"],
+                                    cover["y"] + cover["height"])
+            columns.append(page.locator("#thumbs-grid a").evaluate_all(
+                "links => links.map(a => a.getBoundingClientRect().y).filter((y, i, rows) => y === rows[0]).length"))
+        self.assertGreater(columns[1], columns[0])
+        self.assertEqual(self.errors, [])
+
+    def test_portrait_metadata_sits_beside_cover_and_grid_spans_below(self):
+        page = self.gallery(thumbnails=True, title="Summer issue", pages=28)
+        page.set_viewport_size(dict(width=834, height=1112))
+        cover = page.locator("#detailcover").bounding_box()
+        grid = page.locator("#thumbs-grid").bounding_box()
+        for selector in ("#title", "#readbtn", "#btnGroupDrop1cbz"):
+            box = page.locator(selector).bounding_box()
+            self.assertGreaterEqual(box["x"], cover["x"] + cover["width"], selector)
+            self.assertLessEqual(box["y"] + box["height"], grid["y"], selector)
+        self.assertGreater(grid["y"], cover["y"] + cover["height"])
+        self.assertGreater(grid["width"], 750)
+        self.assertLessEqual(grid["y"] + grid["height"], 1112)
+        links = page.locator("#thumbs-grid a")
+        self.assertEqual(links.count(), 28)
+        self.assertIn("28", page.locator(".gallery-page-count").inner_text())
+        self.assertFalse(page.locator("#thumbs-nav").is_visible())
+        rows = links.evaluate_all("links => links.map(a => Math.round(a.getBoundingClientRect().y))")
+        self.assertEqual([rows.count(y) for y in sorted(set(rows))], [7, 7, 7, 7])
+        page.set_viewport_size(dict(width=1210, height=834))
+        page.locator(".row-fluid > .col-sm-2 #scnd-nav").wait_for()
+        self.assertAlmostEqual(page.locator("#detailcover").bounding_box()["y"],
+                               links.first.bounding_box()["y"], delta=2)
+        self.assertEqual(page.get_by_text("Summer issue", exact=True).count(), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_page_numbers_match_reader_links_across_thumbnail_batches(self):
         page = self.gallery(thumbnails=True)
+        links = page.locator("#thumbs-grid a")
+        self.assertTrue(page.locator("#thumbs-nav").is_visible())
+        page.evaluate("sessionStorage.setItem('comic-page:7', '31')")
+        for button, numbers in ((None, range(1, 29)), ("#thumbs-next", range(29, 33)),
+                                ("#thumbs-prev", range(1, 29))):
+            if button:
+                page.locator(button).tap()
+            self.assertEqual(links.locator(".thumb-page-number").all_text_contents(), list(map(str, numbers)))
+            self.assertEqual(links.evaluate_all("links => links.map(a => a.search)"),
+                             [f"?p={n}" for n in numbers])
+            self.assertEqual(links.locator("img").evaluate_all("images => images.map(i => new URL(i.src).pathname)"),
+                             [f"/web.page_thumb/7/{n}" for n in numbers])
+            current = page.locator("#thumbs-grid a[aria-current='page']")
+            self.assertEqual(current.evaluate_all("links => links.map(a => a.dataset.page)"),
+                             ["31"] if 31 in numbers else [])
+        self.assertEqual(self.errors, [])
+
+    def test_long_title_and_reader_actions_fit_narrow_gallery(self):
+        title = "夏日特刊" * 25
+        page = self.gallery(thumbnails=True, title=title, editor=False, download=False)
+        for width in (834, 390, 320):
+            page.set_viewport_size(dict(width=width, height=1024))
+            self.assertEqual(page.get_by_text(title, exact=True).count(), 1)
+            self.assertTrue(page.locator("#title").is_visible())
+            self.assertFalse(page.locator("#gallery-more, #edit_book, [id^=btnGroupDrop]").count())
+            for selector in ("#title", "#readbtn", "#thumbs-grid"):
+                box = page.locator(selector).bounding_box()
+                self.assertGreaterEqual(box["x"], 0, selector)
+                self.assertLessEqual(box["x"] + box["width"], width, selector)
+        self.assertEqual(self.errors, [])
+
+    def test_portrait_scroll_is_restored_after_late_toolbar_layout(self):
+        page = self.gallery(thumbnails=True, title="Summer issue")
+        # Keep the denser portrait grid tall enough to exercise scroll restoration.
+        page.set_viewport_size(dict(width=834, height=850))
         page.route("**/web.read_book/*", lambda route: route.fulfill(body="Reader", content_type="text/html"))
         page.evaluate("document.querySelector('.col-sm-10').scrollTop = 320")
         page.locator('#thumbs-grid a[data-page="11"]').tap()
@@ -162,6 +273,9 @@ class GalleryToolbarTest(unittest.TestCase):
 
     def test_desktop_portrait_keeps_navigation_visible(self):
         page = self.gallery(touch=False)
+        self.assertEqual(page.get_by_text(("Book " * 30).strip(), exact=True).count(), 1)
+        self.assertTrue(page.locator("#title").is_visible())
+        self.assertFalse(page.locator(".comic-gallery").count())
         nav = page.locator(".row-fluid > .col-sm-2 #scnd-nav")
         toggle = page.locator(".navbar #gallery-navigation-toggle")
         self.assertTrue(nav.is_visible())
