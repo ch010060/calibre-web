@@ -206,6 +206,45 @@ class ReaderRenderingTest(unittest.TestCase):
             self.assertEqual(page.evaluate("currentImage"), i + 1)
         page.wait_for_function("kthoomRenderStats.committedPage === 4")
 
+    def test_center_taps_toggle_once_without_a_render_or_bookmark(self):
+        for mode in (0, 2, 1):
+            with self.subTest(mode=mode):
+                page = self.browser.new_page(viewport={"width": 960, "height": 600}, has_touch=True)
+                self.addCleanup(page.close)
+                page.set_default_timeout(5000)
+                page.add_init_script("""localStorage.kthoomSettings = JSON.stringify({
+                    direction:1, autoFullscreen:1, prefetch:0, pageDisplay:%d
+                })""" % mode)
+                page.goto(self.url)
+                page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+                self.assertEqual(page.evaluate("settings.pageDisplay"), mode)
+                page.evaluate("toggleReaderControls(false)")
+                before = page.evaluate("[currentImage, savedPage, kthoomRenderStats.commits]")
+                # In a spread the binding is the center, not the center of each leaf.
+                for x, visible in ((475, True), (485, False)):
+                    page.touchscreen.tap(x, 310)
+                    self.assertEqual(page.evaluate("titlebar.classList.contains('controls-visible')"), visible)
+                    self.assertEqual(page.evaluate("[currentImage, savedPage, kthoomRenderStats.commits]"), before)
+                if mode != 1:
+                    page.touchscreen.tap(365 if mode == 0 else 220, 220)
+                    self.assertEqual(page.evaluate("currentImage"), 1 if mode == 0 else 2)
+
+    def test_rotated_mouse_uses_visible_page_and_restores_normal_clicks(self):
+        page = self.open_reader()
+        page.keyboard.press("r")
+        page.wait_for_function("pageSlots[0].__kthoomRender?.rotateTimes === 1")
+        page.evaluate("toggleReaderControls(false)")
+        page.mouse.click(480, 300)
+        self.assertTrue(page.evaluate("titlebar.classList.contains('controls-visible')"))
+        self.assertEqual(page.evaluate("currentImage"), 0)
+        page.mouse.click(480, 140)
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        page.evaluate("document.getElementById('fullscreen').click()")
+        page.wait_for_function("!document.documentElement.classList.contains('reader-fullscreen')")
+        page.locator(".mainImage:not(.hide)").click()
+        self.assertNotEqual(page.evaluate("currentImage"), 1)
+        self.assertFalse(self.errors)
+
     def test_rar_decoder_failure_switches_to_abortable_image_requests(self):
         page = self.open_reader()
         requests = []

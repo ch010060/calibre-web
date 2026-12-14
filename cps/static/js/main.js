@@ -796,7 +796,7 @@ $(function() {
     // A history traversal may rebuild the listing instead of resuming it from bfcache.
     var previousModal = history.state && history.state.comicModal;
     if (previousModal) {
-        var bookLink = $('a[data-target="#bookDetailsModal"]').filter(function() {
+        var bookLink = $("a[data-target='#bookDetailsModal']").filter(function() {
             return this.href === previousModal.book;
         }).first();
         if (bookLink.length) bookLink.trigger("click");

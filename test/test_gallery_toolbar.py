@@ -14,7 +14,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
-def book_page(formats, editor=True, download=True):
+def book_page(formats, editor=True, download=True, thumbnails=False):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     env.filters.update(yesno=lambda value, yes, no: yes if value else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
@@ -31,7 +31,8 @@ def book_page(formats, editor=True, download=True):
                 is_anonymous=False, is_authenticated=True, locale="zh_Hant_TW",
                 check_visibility=lambda mask: editor, shelf=dict(all=lambda: [1]))
     page = env.get_template("detail.html").render(
-        is_xhr=True, url_for=url_for, _=str, csrf_token=lambda: "", config={},
+        is_xhr=True, url_for=url_for, _=str, csrf_token=lambda: "",
+        config={"config_content_thumbs_enabled": thumbnails},
         g=dict(user=user, shelves_access=[dict(id=1, name="Bookshelf")]),
         entry=dict(id=7, title="Book " * 30, reader_list=formats, ratings=[], languages=[],
                    data=[dict(format=f, uncompressed_size=3000) for f in formats], pubdate="0101-01-01"),
@@ -97,6 +98,24 @@ class GalleryToolbarTest(unittest.TestCase):
         page.goto("http://gallery.test/")
         self.assertEqual(self.errors, [])
         return page
+
+    def test_portrait_scroll_is_restored_after_late_toolbar_layout(self):
+        page = self.gallery(thumbnails=True)
+        page.route("**/web.read_book/*", lambda route: route.fulfill(body="Reader", content_type="text/html"))
+        page.evaluate("document.querySelector('.col-sm-10').scrollTop = 320")
+        page.locator('#thumbs-grid a[data-page="11"]').tap()
+        page.wait_for_url("**/web.read_book/cbz?p=11")
+        # Make sure the first paint happens before portrait layout is applied.
+        pending = []
+        page.route("**/js/caliBlur.js", lambda route: pending.append(route))
+        page.go_back(wait_until="commit")
+        page.wait_for_function("document.querySelector('#thumbs-grid a') !== null")
+        page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        self.assertEqual(page.evaluate("history.state.comicGallery.pane"), 320)
+        pending[0].fulfill(path=ROOT / "static/js/caliBlur.js")
+        page.wait_for_function("document.body.classList.contains('gallery-portrait')")
+        page.wait_for_function("document.querySelector('.col-sm-10').scrollTop === 320")
+        self.assertFalse(self.errors)
 
     def test_portrait_drawer_and_rotation(self):
         page = self.gallery()

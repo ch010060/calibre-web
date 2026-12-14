@@ -340,11 +340,21 @@
           if (saved && total) {
             var restore = saved;
             saved = null;
-            requestAnimationFrame(function() {
+            // caliBlur sets the scroll pane width after the grid script runs.
+            // Earlier restoration can be clamped to the old layout's scroll range.
+            var restorePosition = function() {
+              if (!grid.isConnected) return;
               var pane = grid.closest('.col-sm-10');
               if (pane) pane.scrollTop = restore.pane || 0;
               window.scrollTo(0, restore.y);
-            });
+            };
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', function() {
+                requestAnimationFrame(restorePosition);
+              }, {once: true});
+            } else {
+              requestAnimationFrame(restorePosition);
+            }
           }
           }
           function fetchCount(){

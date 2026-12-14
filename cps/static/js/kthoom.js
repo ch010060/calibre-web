@@ -964,6 +964,28 @@ async function init(filename) {
         if (clientX == null && typeof evt.pageX === 'number') clientX = evt.pageX;
         if (clientY == null && typeof evt.pageY === 'number') clientY = evt.pageY;
         if (clientX == null || clientY == null) return;
+        if (document.documentElement.classList.contains("reader-fullscreen")) {
+            // Use one center zone across a whole spread. Clip zoomed pages to
+            // the visible area so the toolbar is reachable even while panned.
+            const viewport = getElem("mainContent").getBoundingClientRect();
+            const strip = settings.pageDisplay === 1;
+            const vertical = !strip && settings.rotateTimes % 2 === 1;
+            const paper = settings.pageDisplay === 2 ? viewport : rect;
+            const start = vertical ? Math.max(paper.top, viewport.top) : Math.max(paper.left, viewport.left);
+            const end = vertical ? Math.min(paper.bottom, viewport.bottom) : Math.min(paper.right, viewport.right);
+            const fraction = ((vertical ? clientY : clientX) - start) / (end - start);
+            if (fraction >= 0.35 && fraction <= 0.65) {
+                getElem("mainContent").focus({preventScroll: true});
+                toggleReaderControls();
+                return true;
+            }
+            if (!strip && end > start) {
+                const left = settings.rotateTimes >= 2 ? fraction > 0.5 : fraction < 0.5;
+                if (left) showLeftPage();
+                else showRightPage();
+                return true;
+            }
+        }
         var clickX = clientX - (rect.left || 0);
         var clickY = clientY - (rect.top || 0);
         if (isFinite(comicWidth) && comicWidth > 0) {
