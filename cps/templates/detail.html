@@ -246,9 +246,16 @@
       {% endif %}
 
 
-      {% if config.config_content_thumbs_enabled and entry.reader_list and g.user.role_viewer() %}
+      {# ZIP/RAR/TAR support previews but cannot be passed to read_book. Keep the
+         original readable link for those books when no comic reader is available. #}
+      {% set readable = entry.reader_list|map('lower')|list %}
+      {% set stored = entry.data|map(attribute='format')|map('lower')|list %}
+      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored + readable)|first %}
+      {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
+      {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
+      <span class="gallery-page-count" hidden><span>{{ '頁數' if chinese else _('Pages') }}</span> <span></span></span>
       <div class="page-thumbnails">
-        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{% if entry.reader_list|length > 0 %}{{ url_for('web.read_book', book_id=entry.id, book_format=entry.reader_list[0]) }}{% else %}#{% endif %}"></div>
+        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
           <button id="thumbs-prev" class="btn btn-default btn-sm" disabled>&laquo; {{_('Previous')}}</button>
           <span id="thumbs-range"></span>
@@ -263,11 +270,14 @@
           var bookId = grid.getAttribute('data-book-id');
           var cachedTotal = parseInt(grid.getAttribute('data-page-count') || '0', 10) || 0;
           var baseUrl = grid.getAttribute('data-read-url-base') || '#';
-          var perPage = 24;
+          // Only the standalone caliBlur gallery uses four rows of seven on a portrait tablet.
+          var gallery = document.body.matches('body.book.blur') && !grid.closest('#bookDetailsModal');
+          var pageCount = grid.closest('.book-meta').querySelector('.gallery-page-count');
+          var perPage = gallery ? 28 : 24;
           var eagerCount = 8;
           var saved = history.state && history.state.comicGallery;
           if (saved && saved.book !== bookId) saved = null;
-          var start = saved ? saved.start : 1; // 1-based
+          var start = saved ? Math.floor((saved.start - 1) / perPage) * perPage + 1 : 1;
           var total = 0;
           var rangeEl = document.getElementById('thumbs-range');
           var prevBtn = document.getElementById('thumbs-prev');
@@ -303,6 +313,11 @@
           function render(){
             grid.innerHTML = '';
             if (start > total) start = 1;
+            if (gallery) {
+              grid.closest('.page-thumbnails').classList.toggle('one-batch', total > 0 && total <= perPage);
+              pageCount.lastElementChild.textContent = total;
+              pageCount.hidden = !total;
+            }
             var end = Math.min(total, start + perPage - 1);
             if (total === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }
             rangeEl.textContent = start + '–' + end + ' / ' + total;
@@ -332,6 +347,13 @@
             var card = document.createElement('div');
             card.className = 'thumb-card';
             card.appendChild(img);
+            if (gallery) {
+              var number = document.createElement('span');
+              number.className = 'thumb-page-number';
+              number.setAttribute('aria-hidden', 'true');
+              number.textContent = p;
+              card.appendChild(number);
+            }
             a.appendChild(card);
             col.appendChild(a);
             grid.appendChild(col);
@@ -376,8 +398,23 @@
               total = 0; render();
             }
           }
-          prevBtn.addEventListener('click', function(){ if (start > 1){ start = Math.max(1, start - perPage); render(); }});
-          nextBtn.addEventListener('click', function(){ if (start + perPage <= total){ start = start + perPage; render(); }});
+          function changeBatch(offset) {
+            var next = start + offset;
+            if (next < 1 || next > total) return;
+            start = next;
+            render();
+            // A manual batch change starts at its first page. Browser Back still
+            // restores the saved position in render(), including the selected batch.
+            var pane = grid.closest('.comic-pane');
+            if (!pane) return;
+            var toolbar = pane.querySelector('#gallery-toolbar');
+            var top = pane.getBoundingClientRect().top + toolbar.getBoundingClientRect().height + 8;
+            var delta = grid.getBoundingClientRect().top - top;
+            if (delta < 0) pane.scrollTop += delta;
+            grid.querySelector('a').focus({preventScroll: true});
+          }
+          prevBtn.addEventListener('click', function(){ changeBatch(-perPage); });
+          nextBtn.addEventListener('click', function(){ changeBatch(perPage); });
           fetchCount();
         } catch(e) {}
       })();
