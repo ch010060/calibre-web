@@ -537,13 +537,28 @@ function currentSpreadIncludesLastPage() {
     return getSpreadIndices(currentImage).indexOf(totalImages - 1) !== -1;
 }
 
+function rememberGalleryModal() {
+    try {
+        const launch = JSON.parse(sessionStorage.getItem("comic-modal-launch"));
+        if (!launch) return;
+        sessionStorage.removeItem("comic-modal-launch");
+        if (launch.reader === location.href && launch.source === document.referrer &&
+            launch.book === getElem("closeTab").href) {
+            history.replaceState(Object.assign({}, history.state, {comicModal: launch.book}), "");
+        }
+    } catch (error) {
+        // Private browsing may disallow tab storage.
+    }
+}
+
 function closeReaderWindow() {
     const gallery = getElem("closeTab");
     // Use Back only for a visit from this book. Direct links and new tabs
     // must stay open and must never send the reader to an arbitrary referrer.
     const source = document.referrer && new URL(document.referrer);
+    const fromModal = history.state && history.state.comicModal === gallery.href;
     if (window.history.length > 1 && source && source.origin === location.origin &&
-        source.pathname === gallery.pathname) {
+        (source.pathname === gallery.pathname || fromModal)) {
         window.history.back();
     } else {
         window.location.replace(gallery.href);
@@ -918,6 +933,7 @@ function setRead() {
 }
 
 async function init(filename) {
+    rememberGalleryModal();
     var request = new XMLHttpRequest();
     // TouchSwipe may emit a tap before the same gesture's native click.
     let tapHandled = false;

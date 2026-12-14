@@ -269,13 +269,14 @@
           var nextBtn = document.getElementById('thumbs-next');
 
           // Keep the position on this history entry, including caliBlur's scroll pane.
-          document.addEventListener('click', function(e) {
+          function rememberPosition(e) {
             if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0 ||
                 !grid.isConnected || !e.target.closest('a[data-comic-reader], #thumbs-grid a')) return;
             var pane = grid.closest('.col-sm-10');
             var position = {book: bookId, start: start, y: window.scrollY, pane: pane && pane.scrollTop};
             history.replaceState(Object.assign({}, history.state, {comicGallery: position}), '');
-          }, true);
+          }
+          document.addEventListener('click', rememberPosition, true);
 
           function markProgress() {
             var page;
@@ -286,6 +287,13 @@
             });
           }
           window.addEventListener('pageshow', markProgress);
+          var modal = grid.closest('#bookDetailsModal');
+          if (modal && window.jQuery) {
+            jQuery(modal).one('hidden.bs.modal', function() {
+              document.removeEventListener('click', rememberPosition, true);
+              window.removeEventListener('pageshow', markProgress);
+            });
+          }
 
           function render(){
             grid.innerHTML = '';
