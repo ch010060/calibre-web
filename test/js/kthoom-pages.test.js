@@ -174,6 +174,21 @@ test("prefetch follows book indices in both directions, including reverse spread
     assert.equal(r.stats.prefetchUsed, 2);
 });
 
+test("a larger budget retains visited spreads across a short reread, without extra prefetch", async () => {
+    const r = reader({pageDisplay: 2, prefetch: 0, size: 1800, source: 2600});
+    r.settings.cacheMiB = 512;
+    for (let i = 0; i <= 16; i += 2) await r.turn(i);
+    assert.equal(r.reads.length, 18);
+    for (let i = 6; i <= 16; i += 2) await r.turn(i);
+    assert.equal(r.reads.length, 18);
+    assert.equal(r.stats.prefetchPrepared, 0);
+    r.settings.cacheMiB = 128;
+    await r.turn(16);
+    assert.ok(r.stats.cacheBytes <= r.stats.cacheBudget);
+    await r.turn(6);
+    assert.equal(r.reads.length, 20);
+});
+
 test("start both halves of the next spread but keep a partial result off screen", async () => {
     const r = reader({pageDisplay: 2, prefetch: 4, blocked: 2});
     await r.turn(0);
