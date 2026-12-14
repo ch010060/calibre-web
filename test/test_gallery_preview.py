@@ -31,6 +31,8 @@ def detail_fragment():
             return "/read/7/cbz"
         if endpoint == "web.page_thumb":
             return "/thumb/{book_id}/{page}".format(**values)
+        if endpoint == "web.page_original":
+            return "/original/{book_id}/{page}".format(**values)
         return "/unused"
 
     return env.get_template("detail.html").render(
@@ -63,6 +65,7 @@ class GalleryPreviewTest(unittest.TestCase):
         self.addCleanup(page.close)
         page.set_default_timeout(3000)
         self.previews = []
+        self.originals = []
         self.errors = []
         page.on("pageerror", lambda error: self.errors.append(str(error)))
 
@@ -72,6 +75,10 @@ class GalleryPreviewTest(unittest.TestCase):
                 return route.fulfill(body=self.html, content_type="text/html")
             if url.path.startswith("/static/"):
                 return route.fulfill(path=ROOT / url.path.lstrip("/"))
+            if url.path.startswith("/original/"):
+                self.originals.append(url.path)
+                return route.fulfill(content_type="image/svg+xml",
+                                     body='<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2400"/>')
             if url.path.startswith(("/thumb/", "/cover/")):
                 width = int(parse_qs(url.query).get("w", ["300"])[0])
                 if width == 512:
@@ -149,12 +156,14 @@ class GalleryPreviewTest(unittest.TestCase):
         page.keyboard.down("Shift")
         target.hover()
         self.assertEqual(preview.bounding_box()["height"], 1920)
+        self.assertEqual(preview.evaluate("img => img.naturalWidth"), 1600)
         page.keyboard.up("Shift")
         normal = preview.bounding_box()
         self.assertEqual((normal["width"], normal["height"], normal["y"]), (594, 891, 515))
         page.keyboard.down("Shift")
         self.assertEqual(preview.bounding_box()["height"], 1920)
-        self.assertEqual(self.previews, ["/thumb/7/5"])
+        self.assertEqual(self.originals, ["/original/7/5"])
+        self.assertFalse(self.previews)
         page.evaluate("window.dispatchEvent(new Event('blur'))")
         preview.wait_for(state="hidden")
         page.keyboard.up("Shift")
@@ -165,6 +174,9 @@ class GalleryPreviewTest(unittest.TestCase):
 
     def test_ultrawide_caps_landscape_and_shift_restores_full_width(self):
         page = self.gallery()
+        page.route("**/original/7/5?*", lambda route: route.fulfill(
+            content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1600"/>'))
         page.route("**/thumb/7/5?w=512*", lambda route: route.fulfill(
             content_type="image/svg+xml",
             body='<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"/>'))
@@ -179,6 +191,7 @@ class GalleryPreviewTest(unittest.TestCase):
             target.hover(position={"x": 32, "y": 12})
             self.assertEqual(preview.bounding_box(), normal)
             page.keyboard.down("Shift")
+            page.locator(".hover-zoom-window img[src*='/original/']").wait_for()
             full = preview.bounding_box()
             self.assertEqual((full["x"], full["width"]), (0, width))
             page.keyboard.up("Shift")
@@ -212,6 +225,9 @@ class GalleryPreviewTest(unittest.TestCase):
 
     def test_tall_spread_can_pan_from_top_to_bottom(self):
         page = self.gallery()
+        page.route("**/original/7/1?*", lambda route: route.fulfill(
+            content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1920"/>'))
         page.route("**/thumb/7/1?w=512*", lambda route: route.fulfill(
             content_type="image/svg+xml",
             body='<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="960"/>'))
@@ -220,9 +236,69 @@ class GalleryPreviewTest(unittest.TestCase):
         preview = page.locator(PREVIEW)
         self.assertLessEqual(preview.bounding_box()["width"], target.bounding_box()["x"])
         page.keyboard.down("Shift")
+        page.locator(".hover-zoom-window img[src*='/original/']").wait_for()
         self.assertEqual(preview.bounding_box(), dict(x=0, y=0, width=1200, height=960))
         target.hover(position={"x": 10, "y": target.bounding_box()["height"] - 2})
         self.assertEqual(preview.bounding_box(), dict(x=0, y=-160, width=1200, height=960))
+
+    def test_shift_upgrades_in_place_then_reuses_the_original(self):
+        page = self.gallery()
+        page.locator("#thumbs-next").click()
+        page.locator("#thumbs-grid a").first.hover()
+        preview = page.locator(PREVIEW)
+        normal = preview.bounding_box()
+        self.assertFalse(self.originals)
+        pending = []
+        page.route("**/original/7/25?c=123", lambda route: pending.append(route))
+        with page.expect_request("**/original/7/25?c=123"):
+            page.keyboard.down("Shift")
+        enlarged = preview.bounding_box()
+        self.assertEqual(preview.evaluate("img => img.naturalWidth"), 512)
+        pending[0].fulfill(content_type="image/svg+xml",
+                           body='<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2404"/>')
+        page.wait_for_function("() => document.querySelector('.hover-zoom-window img')?.naturalWidth === 1600")
+        self.assertEqual(preview.bounding_box(), enlarged)
+        page.keyboard.up("Shift")
+        self.assertEqual(preview.bounding_box(), normal)
+        page.keyboard.down("Shift")
+        self.assertEqual(preview.evaluate("img => img.naturalWidth"), 1600)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(self.previews, ["/thumb/7/25"])
+        self.assertFalse(self.errors)
+
+    def test_release_or_move_while_original_is_pending(self):
+        page = self.gallery()
+        links = page.locator("#thumbs-grid a")
+        preview = page.locator(PREVIEW)
+        pending = []
+        page.route("**/original/7/1?*", lambda route: pending.append(route))
+        links.first.hover()
+        normal = preview.bounding_box()
+        with page.expect_request("**/original/7/1?*"):
+            page.keyboard.down("Shift")
+        page.keyboard.up("Shift")
+        pending[0].fulfill(content_type="image/svg+xml",
+                           body='<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"/>')
+        self.assertEqual(preview.bounding_box(), normal)
+        self.assertIn("/thumb/7/1?", preview.get_attribute("src"))
+        page.route("**/original/7/3?*", lambda route: pending.append(route))
+        links.nth(2).hover()
+        self.assertIn("/thumb/7/3?", preview.get_attribute("src"))
+        with page.expect_request("**/original/7/3?*"):
+            page.keyboard.down("Shift")
+        links.nth(1).hover()
+        self.assertIn("/original/7/2?", preview.get_attribute("src"))
+        pending[1].abort()
+        self.assertIn("/original/7/2?", preview.get_attribute("src"))
+        self.assertFalse(self.errors)
+
+    def test_unavailable_original_falls_back_to_preview(self):
+        page = self.gallery()
+        page.route("**/original/**", lambda route: route.fulfill(status=404, body=""))
+        page.keyboard.down("Shift")
+        page.locator("#thumbs-grid a").first.hover()
+        self.assertIn("/thumb/7/1?w=512", page.locator(PREVIEW).get_attribute("src"))
+        self.assertFalse(self.errors)
 
     def test_cover_and_paginated_previews_keep_page_links(self):
         page = self.gallery()

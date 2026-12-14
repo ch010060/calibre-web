@@ -5,6 +5,22 @@ import re
 
 from . import constants
 
+try:
+    from natsort import natsorted as sort
+except ImportError:
+    sort = sorted
+
+PAGE_MIMETYPES = {
+    'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png',
+    'gif': 'image/gif', 'webp': 'image/webp', 'avif': 'image/avif',
+}
+
+
+def comic_page_names(entries):
+    """Filter before assigning page indices so metadata never offsets the extracted page."""
+    return sort([name for name in entries if name.rpartition('.')[-1].lower() in PAGE_MIMETYPES])
+
+
 LEGACY_CONTENT_RE = re.compile(r'^(?:[0-9a-f]{2}_)?content_b(\d+)_p(\d+)(?:_w(\d+))?\.([A-Za-z0-9]+)$')
 
 

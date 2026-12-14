@@ -274,6 +274,7 @@
             prevBtn.disabled = (start <= 1);
             nextBtn.disabled = (end >= total);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
+            var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
           for (var p = start; p <= end; p++){
             var col = document.createElement('div');
             col.className = 'thumb-col';
@@ -281,6 +282,7 @@
             a.href = baseUrl + '?p=' + p;
             var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
             a.setAttribute('data-preview-src', pageUrl + '?w=512&c={{ entry|last_modified }}');
+            a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?c={{ entry|last_modified }}');
             var img = document.createElement('img');
             img.loading = 'lazy';
             img.alt = 'Page ' + p;

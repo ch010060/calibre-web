@@ -34,7 +34,7 @@ from sqlalchemy import func, text, or_
 from flask_babel import lazy_gettext as N_
 
 from ..content_thumbs import content_book_dir, content_cache_file_path, content_thumb_key, existing_content_cache, \
-    migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count
+    migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count, comic_page_names
 
 try:
     from wand.image import Image
@@ -50,7 +50,6 @@ except ImportError:
 
 
 CONTENT_THUMB_WIDTH = 160
-CONTENT_IMAGE_EXTENSIONS = {'png', 'gif', 'jpg', 'jpeg', 'webp', 'avif'}
 
 
 def get_resize_height(resolution):
@@ -552,12 +551,8 @@ class TaskGenerateContentThumbnails(CalibreTask):
             return 0, 0, 1
 
         archive_path, fmt = archive
-        names, extract, close_archive = self._open_archive(archive_path, fmt)
+        image_names, extract, close_archive = self._open_archive(archive_path, fmt)
         try:
-            image_names = [
-                name for name in names
-                if name.rpartition('.')[-1].lower() in CONTENT_IMAGE_EXTENSIONS
-            ]
             try:
                 write_cached_page_count(self.cache, book.id, len(image_names))
             except Exception as ex:
@@ -615,11 +610,11 @@ class TaskGenerateContentThumbnails(CalibreTask):
     def _open_archive(self, archive_path, fmt):
         if fmt in ('cbz', 'zip'):
             zf = zipfile.ZipFile(archive_path)
-            names = sorted([name for name in zf.namelist() if not name.endswith('/')])
+            names = comic_page_names(zf.namelist())
             return names, lambda index: zf.read(names[index]), zf.close
         if fmt in ('cbt', 'tar'):
             tf = tarfile.open(archive_path)
-            names = sorted([name for name in tf.getnames() if not name.endswith('/')])
+            names = comic_page_names(tf.getnames())
 
             def extract(index):
                 extracted = tf.extractfile(names[index])
@@ -630,7 +625,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
             import rarfile  # pylint: disable=import-outside-toplevel
             rarfile.UNRAR_TOOL = config.config_rarfile_location
             rf = rarfile.RarFile(archive_path)
-            names = sorted([name for name in rf.namelist() if not name.endswith('/')])
+            names = comic_page_names(rf.namelist())
             return names, lambda index: rf.read(names[index]), rf.close
         raise ValueError('Unsupported comic archive format {}'.format(fmt))
 

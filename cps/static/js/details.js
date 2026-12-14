@@ -120,7 +120,7 @@ $("#archived_cb").on("change", function() {
     var win = document.createElement("div");
     win.className = "hover-zoom-window visible";
     win.setAttribute("aria-hidden", "true");
-    var active, img, timer, x, y, landscape, size, space, start, end, fullSize;
+    var active, img, pending, timer, x, y, landscape, size, space, start, end, fullSize;
     var cardWidth, offset = 16;
 
     function clamp(value, min, max) {
@@ -190,11 +190,19 @@ $("#archived_cb").on("change", function() {
         position();
     }
 
+    function cancelPending() {
+        if (!pending) return;
+        pending.onload = pending.onerror = null;
+        pending.removeAttribute("src");
+        pending = null;
+    }
+
     function hide() {
         if (!active) return;
         active.classList.remove("preview-active");
         active = null;
         clearTimeout(timer);
+        cancelPending();
         if (img) {
             img.onload = img.onerror = null;
             if (img.parentNode) win.removeChild(img);
@@ -214,11 +222,66 @@ $("#archived_cb").on("change", function() {
         if (e.target !== cover) hide();
     }
 
+    // Keep the displayed image in place until its replacement has decoded.
+    function loadPreview(src, fallback) {
+        if (pending && pending.getAttribute("src") === src) return;
+        cancelPending();
+        var next = new Image();
+        pending = next;
+        next.alt = "";
+        next.decoding = "async";
+        function display() {
+            if (pending !== next) return;
+            if (!document.body.contains(active)) return hide();
+            pending = null;
+            next.onload = next.onerror = null;
+            if (img) {
+                // Keep the existing box: thumbnail dimensions are rounded to whole pixels.
+                win.replaceChild(next, img);
+                img = next;
+                if (landscape !== (img.naturalWidth > img.naturalHeight)) layout();
+                return;
+            }
+            win.appendChild(next);
+            img = next;
+            if (active !== cover) active.classList.add("preview-active");
+            layout();
+            document.body.appendChild(win);
+        }
+        function failed() {
+            if (pending !== next) return;
+            cancelPending();
+            if (img) return;
+            if (fallback) loadPreview(fallback);
+            else hide();
+        }
+        next.onload = function() {
+            if (fallback && next.decode) next.decode().then(display, failed);
+            else display();
+        };
+        next.onerror = failed;
+        next.src = src;
+    }
+
+    function updatePageSource() {
+        var preview = active.getAttribute("data-preview-src");
+        var original = active.getAttribute("data-original-src");
+        // A loaded original can also serve the smaller view on Shift release.
+        if (img && (!fullSize || img.getAttribute("src") === original)) {
+            cancelPending();
+        } else if (fullSize && original) {
+            loadPreview(original, preview);
+        } else {
+            loadPreview(preview);
+        }
+    }
+
     function onPreviewKey(e) {
         if (e.key === "Escape" && e.type === "keydown") return hide();
         if (e.key !== "Shift" || x === null || fullSize === e.shiftKey) return;
         fullSize = e.shiftKey;
         layout();
+        if (active !== cover && !timer) updatePageSource();
     }
 
     function show(target, src, e) {
@@ -234,21 +297,11 @@ $("#archived_cb").on("change", function() {
         document.addEventListener("click", dismiss, true);
 
         function load() {
+            timer = null;
             if (!document.body.contains(target)) return hide();
             window.addEventListener("scroll", hide, true);
-            img = new Image();
-            img.alt = "";
-            img.decoding = "async";
-            img.onload = function() {
-                if (this !== img) return;
-                if (!document.body.contains(target)) return hide();
-                if (target !== cover) target.classList.add("preview-active");
-                layout();
-                win.appendChild(img);
-                document.body.appendChild(win);
-            };
-            img.onerror = hide;
-            img.src = src;
+            if (target === cover) loadPreview(src);
+            else updatePageSource();
         }
         // Do not request a large image for every page crossed by the pointer.
         if (target === cover) load();
