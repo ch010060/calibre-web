@@ -612,6 +612,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
                                              adv_searchterm=term,
                                              entries=entries,
                                              result_count=total,
+                                             relevance_order=True,
                                              title=_(u"Search"),
                                              page="search",
                                              order=order_name)

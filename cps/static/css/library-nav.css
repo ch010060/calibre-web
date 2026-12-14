@@ -1,0 +1,159 @@
+/* caliBlur's 60px header is also the offset for the library and sidebar. */
+#library-nav {
+  background-color: #101114 !important;
+  border-bottom: 1px solid #ffffff20;
+}
+#library-nav .nav-caption, #library-nav svg { display: none; }
+#library-nav svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (min-width: 768px) {
+  #library-nav > .container-fluid,
+  #library-nav .navbar-collapse,
+  #library-nav .navbar-nav {
+    display: flex !important;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    margin: 0;
+    float: none !important;
+  }
+  #library-nav > .container-fluid { height: 60px; padding-inline: clamp(12px, 2vw, 48px); }
+  #library-nav .navbar-collapse { flex: 1 0 auto; }
+  #library-nav .navbar-nav > li { display: flex; align-items: center; }
+  #library-nav #main-nav { margin-left: auto; }
+  #library-nav #main-nav > .dropdown { margin: 0; }
+  #library-nav :is(.container-fluid, .navbar-nav, .navbar-collapse, .navbar-header)::before,
+  #library-nav :is(.container-fluid, .navbar-nav, .navbar-collapse, .navbar-header)::after,
+  #library-nav :is(.home-btn, .plexBack) a::before,
+  #library-nav :is(.navbar-left, .input-group-btn, #query_submit)::before,
+  #library-nav .navbar-nav > li > a > :is(.glyphicon, .emoji),
+  #library-nav .profileDrop > span { display: none; }
+  #library-nav .navbar-header .navbar-brand { position: absolute; left: 0; top: 0; }
+  #library-nav #gallery-navigation-toggle { position: static; }
+  #library-nav :is(.home-btn, .plexBack) { position: static; width: auto; height: auto; }
+  #library-nav :is(.home-btn, .plexBack) a,
+  #library-nav .navbar-nav > li > a,
+  #library-nav .profileDropli > li > a,
+  #library-nav #query_submit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: auto;
+    height: 48px;
+    min-width: 48px;
+    padding: 0 11px;
+    color: #f2f3f6;
+    font: 500 16px/1.3 system-ui, sans-serif;
+    background-color: transparent;
+    border-radius: 11px;
+    white-space: nowrap;
+  }
+  #library-nav :is(a, button):not(.navbar-brand):is(:hover, :focus-visible, :active) {
+    background-color: #ffffff18;
+    color: #ffcb50;
+  }
+  #library-nav :is(a, button):focus-visible { outline: 2px solid #ffcb50; outline-offset: -2px; }
+  #library-nav .nav-caption,
+  #library-nav :is(#top_admin, #top_tasks, #advanced_search, #ai_lucky_btn) .hidden-sm {
+    display: inline !important;
+  }
+  #library-nav .plexBack.noBack a { opacity: .5; }
+  #library-nav svg { display: block; }
+  #library-nav .profileDrop svg {
+    box-sizing: border-box;
+    width: 36px;
+    height: 36px;
+    padding: 6px;
+    border: 1px solid;
+    border-radius: 50%;
+    background: #ffcb501a;
+  }
+  #library-nav .profileDrop::after {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  #library-nav .profileDropli > li > a { justify-content: start; width: 100%; }
+  #library-nav .profileDropli > li { float: none !important; }
+  #library-nav .profileDrop svg, #library-nav #ai_lucky_btn svg { color: #ffcb50; }
+  #library-nav .navbar-left {
+    flex: 1 1 540px;
+    max-width: 540px;
+    min-width: 120px;
+    margin: 0 10px;
+  }
+  #library-nav .navbar-left .form-group,
+  #library-nav #query { display: block; width: 100% !important; height: 48px; }
+  #library-nav #query {
+    float: none;
+    padding-inline: 48px 12px;
+    font: 400 16px/1.4 system-ui, sans-serif !important;
+    color: #fff !important;
+    border-radius: 11px;
+    background-color: #2b2d33 !important;
+    box-shadow: inset 0 0 0 1px #ffffff28;
+  }
+  #library-nav #query:focus { box-shadow: inset 0 0 0 2px #ffcb50; }
+  #library-nav #query::placeholder { color: #bcc1cc; }
+  #library-nav .input-group-btn {
+    inset: 0 auto auto 0;
+    width: 48px;
+    height: 48px;
+    z-index: 3;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  #library-nav #query_submit { font-size: 0; padding: 0; gap: 0; margin: 0; }
+  #library-nav #search-suggest {
+    width: max(100%, 280px);
+    top: calc(100% + 6px);
+    border: 1px solid #ffffff28;
+    overflow-wrap: anywhere;
+  }
+  #library-nav .suggest-item { min-height: 48px; color: #fafafa; }
+  #library-nav .suggest-item img { margin: 0 10px 0 0; flex: none; }
+  #library-nav .suggest-item .meta { flex: 1; min-width: 0; }
+  #library-nav #search-suggest .author { width: auto; line-height: 1.5; color: #bcc1cc; }
+  #library-nav #search-suggest :is(.active, .suggest-item:hover) {
+    background: #ffcb5024;
+    color: #ffcb50;
+  }
+}
+@media (min-width: 768px) and (max-width: 1280px) {
+  #library-nav :is(.home-btn, .plexBack) a, #library-nav .navbar-nav > li > a {
+    padding-inline: 7px;
+    gap: 6px;
+  }
+  #library-nav .navbar-left { margin: 0 4px; }
+  #library-nav:has(#btn-upload) .nav-caption,
+  html:not([lang^="zh"]) #library-nav .nav-caption { display: none !important; }
+}
+@media (max-width: 767px) {
+  #library-nav .home-btn { right: 2px; }
+  #library-nav .home-btn, #library-nav .home-btn a,
+  #library-nav .navbar-left:not(.search-focus) :is(.form-group, #query) { width: 48px !important; }
+  #library-nav #main-nav > li { width: 100%; }
+  #library-nav #main-nav > :is(.top_tasks, .top_admin) { height: 48px; }
+  #library-nav :is(#advanced_search, #ai_lucky_btn, #top_admin, #top_tasks) {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    height: 48px;
+    padding-inline: 15px;
+    color: white;
+  }
+  #library-nav #main-nav > li > a > :is(.glyphicon, .emoji):not(.glyphicon-user) { display: none; }
+  #library-nav #main-nav > li > a:not(.profileDrop) svg { display: block; width: 18px; height: 18px; }
+}

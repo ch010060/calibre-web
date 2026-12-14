@@ -26,9 +26,14 @@
     {% block header %}{% endblock %}
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet" media="screen">
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
+    {% if library_controls %}
+      <link href="{{ url_for('static', filename='css/library.css') }}" rel="stylesheet" media="screen">
+      <script defer src="{{ url_for('static', filename='js/library.js') }}"></script>
+    {% endif %}
     {% if g.current_theme == 1 %}
        <link href="{{ url_for('static', filename='css/caliBlur.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/caliBlur_override.css') }}" rel="stylesheet" media="screen">
+       <link href="{{ url_for('static', filename='css/library-nav.css') }}" rel="stylesheet" media="screen">
     {% endif %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->
     <!-- WARNING: Respond.js doesn't work if you view the page via file:// -->
@@ -37,9 +42,11 @@
       <script src="https://oss.maxcdn.com/libs/respond.js/1.3.0/respond.min.js"></script>
     <![endif]-->
   </head>
-  <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{_('Back')}}">
+  {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
+  {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+  <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{ '返回' if nav_tw else _('Back') }}">
     <!-- Static navbar -->
-    <div class="navbar navbar-default navbar-static-top" role="navigation">
+    <div class="navbar navbar-default navbar-static-top" role="navigation"{% if library_nav %} id="library-nav"{% endif %}>
       <div class="container-fluid">
         <div class="navbar-header">
           <button type="button" class="navbar-toggle" data-toggle="collapse" data-target=".navbar-collapse">
@@ -54,7 +61,7 @@
           <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}" method="GET" autocomplete="off">
             <div class="form-group input-group input-group-sm has-suggestions">
               <label for="query" class="sr-only">{{_('Search')}}</label>
-              <input type="text" class="form-control" id="query" name="query" placeholder="{{_('Search Library')}}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox">
+              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜尋書名、作者、標籤' if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox">
               <span class="input-group-btn">
                 <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
               </span>
@@ -66,7 +73,7 @@
           {% if g.user.is_authenticated or g.allow_anonymous %}
           <ul class="nav navbar-nav ">
             {% if g.meilisearch_enabled %}
-            <li><a href="#" id="ai_lucky_btn" title="AI Search"><span class="emoji" aria-hidden="true">💡</span><span class="hidden-sm"> {{_('AI Lucky')}}</span></a></li>
+            <li><a href="#" id="ai_lucky_btn" title="{{ _('AI Lucky') if library_nav else 'AI Search' }}"><span class="emoji" aria-hidden="true">💡</span><span class="hidden-sm"> {{ 'AI 好手氣' if nav_tw else _('AI Lucky') }}</span></a></li>
             {% endif %}
             <li><a href="{{url_for('search.advanced_search')}}" id="advanced_search"><span class="glyphicon glyphicon-search"></span><span class="hidden-sm"> {{_('Advanced Search')}}</span></a></li>
           </ul>
@@ -85,10 +92,10 @@
                   </li>
               {% endif %}
               {% if not g.user.is_anonymous and not simple%}
-                <li><a id="top_tasks" href="{{url_for('tasks.get_tasks_status')}}"><span class="glyphicon glyphicon-tasks"></span> <span class="hidden-sm">{{_('Tasks')}}</span></a></li>
+                <li><a id="top_tasks" href="{{url_for('tasks.get_tasks_status')}}"><span class="glyphicon glyphicon-tasks"></span> <span class="hidden-sm">{{ '任務' if nav_tw else _('Tasks') }}</span></a></li>
               {% endif %}
               {% if g.user.role_admin() %}
-                <li><a id="top_admin" data-text="{{_('Settings')}}" href="{{url_for('admin.admin')}}"><span class="glyphicon glyphicon-dashboard"></span> <span class="hidden-sm">{{_('Admin')}}</span></a></li>
+                <li><a id="top_admin" data-text="{{_('Settings')}}" href="{{url_for('admin.admin')}}"><span class="glyphicon glyphicon-dashboard"></span> <span class="hidden-sm">{{ '管理' if nav_tw else _('Admin') }}</span></a></li>
               {% endif %}
               <li><a id="top_user" data-text="{{_('Account')}}" href="{{url_for('web.profile')}}"><span class="glyphicon glyphicon-user"></span> <span class="hidden-sm">{{g.user.name}}</span></a></li>
               {% if not g.user.is_anonymous %}
@@ -163,7 +170,11 @@
         {% endif %}
         <div class="col-sm-10">
           {% block body %}{% endblock %}
-          {% if pagination and (pagination.has_next or pagination.has_prev) %}
+          {% if library_controls and pagination and pagination.pages > 1 %}
+            {% from 'library_pager.html' import pager, jump_dialog with context %}
+            {{ pager(true) }}
+            {{ jump_dialog() }}
+          {% elif pagination and (pagination.has_next or pagination.has_prev) %}
             <div class="pagination">
                 <form class="navbar-left" role="search" onsubmit="return gotoPage(this.toPageNum.value);">
                     <input class="query" id="toPageNum" type="number" step="1" min="1" max="{{ pagination.pages }}" placeholder="{{_('Goto')}}" value="{{searchterm}}">
@@ -250,6 +261,9 @@
       <script src="{{ url_for('static', filename='js/libs/compromise.min.js') }}"></script>
       <script src="{{ url_for('static', filename='js/libs/readmore.min.js') }}"></script>
       <script src="{{ url_for('static', filename='js/caliBlur.js') }}"></script>
+      {% if library_nav %}
+        <script src="{{ url_for('static', filename='js/library-nav.js') }}"></script>
+      {% endif %}
     {% endif %}
     {% block js %}{% endblock %}
     <script>
