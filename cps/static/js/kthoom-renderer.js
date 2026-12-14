@@ -221,7 +221,7 @@ var comicRenderer = (function() {
                 pageDisplay: view.pageDisplay, fitMode: view.fitMode, rotateTimes: view.rotation,
                 hflip: view.hflip, vflip: view.vflip, dispScale: size.scale, isUpscale: size.scale > 1.0001,
                 upscaleMode: view.upscaleMode, algorithm: result ? result.algorithm : "native", descreen: view.descreen,
-                tiles: result ? result.tiles : 0, worker: !!result, timing
+                tiles: result ? result.tiles : 0, wasmBands: (result && result.wasmBands) || 0, worker: !!result, timing
             };
             if (meta.isUpscale && view.upscaleMode === "ai" && calibre.srUrl &&
                 /^(cbz|zip)$/i.test(calibre.archiveType) && window.AbortController && window.createImageBitmap) {

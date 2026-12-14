@@ -4,6 +4,46 @@
 // Shared by the reader fallback and the classic render worker.
 (function () {
     const TILE = 16;
+    let kernel = null;
+    let wasmBands = 0;
+
+    /** Optional worker optimization. Never make a frame wait for the download. */
+    async function loadWasm(url) {
+        try {
+            if (typeof WebAssembly === "undefined") return;
+            const response = await fetch(url);
+            if (!response.ok) return;
+            const moduleBytes = await response.arrayBuffer();
+            // Validate the actual SIMD module, including its bulk memory instructions.
+            if (!WebAssembly.validate(moduleBytes)) return;
+            const {instance} = await WebAssembly.instantiate(moduleBytes);
+            kernel = instance.exports;
+        } catch (error) {
+            // Older browsers, a blocked request or CSP can all leave us on JS.
+            kernel = null;
+        }
+    }
+
+    /** The worker serializes bands. Keep one reusable scratch buffer per worker. */
+    function filterBand(data, width, height, firstRow, endRow, blend) {
+        const {memory, screen} = kernel;
+        const start = kernel.__heap_base.value;
+        const cells = (Math.floor(width / TILE) + 2) * (Math.floor(height / TILE) + 2);
+        // RGBA, green samples and two padded masks. See scripts/halftone/kernel.c.
+        const needed = start + (5 * width * height) + (2 * cells);
+        if (needed > memory.buffer.byteLength) {
+            memory.grow(Math.ceil((needed - memory.buffer.byteLength) / 65536));
+        }
+        const scratch = new Uint8Array(memory.buffer, start, data.length);
+        scratch.set(data);
+        const count = screen(start, width, height, firstRow, endRow, blend);
+        if (count < 0) throw new Error("Invalid descreen band");
+        // Publish only after success so a trap can retry the original input on JS.
+        if (count) data.set(scratch);
+        wasmBands++;
+        return count;
+    }
+
     // Match a packed opaque gray pixel on either byte order.
     const OPAQUE = new Uint32Array(new Uint8Array([0, 0, 0, 255]).buffer)[0];
     const GRAY = (0xffffffff - OPAQUE) / 255;
@@ -156,6 +196,13 @@
         const stride = cols + 2;
         // Q8 blend ranges from 53% near native size to 91% at half size.
         const blend = Math.round(136 + (96 * Math.min(1, Math.max(0, (1 - scale) * 2))));
+        if (kernel && width * height <= 4 * 1024 * 1024 && firstRow % TILE === 0) {
+            try {
+                return filterBand(data, width, height, firstRow, endRow, scale ? blend : 0);
+            } catch (error) {
+                kernel = null;
+            }
+        }
         const gray = new Uint8Array(width * height);
         const candidates = new Uint8Array(stride * (rows + 2));
         const mask = new Uint8Array(candidates.length);
@@ -287,5 +334,12 @@
         }
     }
 
-    self.kthoomHalftone = {apply: descreenTiles, drawTiled};
+    self.kthoomHalftone = {
+        apply: descreenTiles,
+        drawTiled,
+        loadWasm,
+        get wasmBands() {
+            return wasmBands;
+        }
+    };
 }());
