@@ -1763,7 +1763,7 @@ body > div.container-fluid > div > div.col-sm-10 > div.discover > div.isotope {
 
 body > div.container-fluid > div > div.col-sm-10 > div.discover {
     height: auto;
-    width: calc(100vw - var(--sidebar-offset, 240px) - 17px);
+    width: var(--library-list-width, calc(100vw - 257px));
     margin: 40px 0 !important;
     padding: 0 10px 0 40px !important
 }

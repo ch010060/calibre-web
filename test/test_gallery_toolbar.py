@@ -219,6 +219,19 @@ class GalleryToolbarTest(unittest.TestCase):
         page.locator("#scnd-nav").wait_for()
         self.assertEqual(self.errors, [])
 
+    def test_collapsed_sidebar_respects_account_form_margins(self):
+        page = self.gallery()
+        for classes in ("me", "edituser admin", "newuser admin"):
+            with self.subTest(classes=classes):
+                page.evaluate("""classes => {
+                    document.body.className = "blur sidebar-collapsed " + classes;
+                    document.querySelector(".row-fluid > .col-sm-10").innerHTML =
+                        '<div class="discover"><form><input class="form-control"></form></div>';
+                }""", classes)
+                form = page.locator(".discover").bounding_box()
+                self.assertGreater(form["x"], 100)
+                self.assertLessEqual(form["x"] + form["width"], 834)
+
     def test_sidebar_and_bootstrap_meet_at_768(self):
         page = self.gallery(touch=False)
         page.set_viewport_size(dict(width=767, height=1024))

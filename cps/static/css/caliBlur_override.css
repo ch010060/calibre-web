@@ -225,12 +225,15 @@ body {
 
 /* Keep the brand slot in flow: the theme positions search relative to it. */
 #gallery-navigation-toggle { display: none; }
-body.sidebar-collapsed { --sidebar-offset: 0px; }
+body.sidebar-collapsed {
+  --sidebar-offset: 0px;
+  /* Only the generic list uses this width. Account forms reserve their own left margin. */
+  --library-list-width: 100%;
+}
 body.sidebar-collapsed > .navbar .navbar-header > .navbar-brand { visibility: hidden; }
 body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-2 { display: none; }
 body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10,
-body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10 > .single,
-body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10 > .discover { width: 100%; }
+body.sidebar-collapsed > .container-fluid > .row-fluid > .col-sm-10 > .single { width: 100%; }
 body.sidebar-collapsed .row-fluid .col-sm-10 .single .col-sm-3.col-lg-3 { max-width: calc(25% - 8px); }
 body.sidebar-collapsed #gallery-toolbar { background: rgba(28, 28, 30, .95); }
 @media (min-width: 768px) {
