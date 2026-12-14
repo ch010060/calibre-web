@@ -17,7 +17,7 @@
 */
 /* eslint-env es6 */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
-/* global createPageQueue, ZipStream, calibre, setBookmark */
+/* global createPageQueue, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
             onPageCommitted, renderThumbnailFromImageFile, applyLightSharpen, applyAutoContrast, applyAutoLevels */
 
@@ -84,6 +84,7 @@ var settings = {
     descreen: true,
     resampling: "auto",
     prefetch: 5, // number of pages to prefetch ahead
+    cacheMiB: 0,
     upscaleMode: 'best', // 'best' | 'ai' (legacy crisp/smooth/sharpened map to best)
     dipMode: 'disabled' // 'disabled' | 'autocontrast' | 'autolevels'
 };
@@ -93,6 +94,8 @@ var KTHOOM_CANVAS_PIXEL_LIMIT = 16777216; // ~16MP
 var kthoomCanvasLimits = null;
 
 var kthoomRenderStats = {
+    workerCount: 0,
+    budgetSkips: 0,
     objectUrlsCreated: 0,
     objectUrlsRevoked: 0,
     imageBitmapsOpened: 0,
@@ -204,6 +207,7 @@ kthoom.loadSettings = function() {
         }
 
         $.extend(settings, JSON.parse(localStorage.kthoomSettings));
+        settings.cacheMiB = normalizeCacheMiB(settings.cacheMiB);
         settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
 
         kthoom.setSettings();
@@ -216,6 +220,7 @@ kthoom.setSettings = function() {
     normalizeUpscaleControls();
     settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
     // Set settings control values
+    $("#cacheMiB").val(settings.cacheMiB);
     $.each(settings, function(key, value) {
         if (typeof value === "boolean") {
             $("input[name=" + key + "]").prop("checked", value);
@@ -792,6 +797,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (evt.target && evt.target.id === "cacheMiB") return;
     var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
     switch (evt.keyCode) {
         case kthoom.Key.LEFT:
@@ -1003,7 +1009,7 @@ async function init(filename) {
         $("#settings-modal").toggleClass("md-show");
     });
 
-    $("#settings input").on("change", function() {
+    $("#settings input, #cacheMiB").on("change", function() {
         const value = this.type === "checkbox" ? this.checked : this.value;
         settings[this.name] = /^\d+$/.test(value) ? Number(value) : value;
         if (this.name === "prefetch") {

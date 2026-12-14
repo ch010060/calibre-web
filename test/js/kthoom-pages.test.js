@@ -228,6 +228,20 @@ test("user and network limits bound the adaptive window", async () => {
     assert.deepEqual(r.reads.slice(-5), [31, 32, 33, 34, 35]);
 });
 
+test("a per-browser budget can uncap prefetch and return to automatic limits", async () => {
+    const r = reader({deviceMemory: 2, pageDisplay: 2, prefetch: 5});
+    await r.turn(0);
+    assert.equal(r.stats.cacheBudget, 64 * 1048576);
+    assert.equal(r.peak(), 1);
+    r.settings.cacheMiB = 256;
+    await r.turn(2);
+    assert.equal(r.stats.cacheBudget, 256 * 1048576);
+    assert.equal(r.peak(), 2);
+    r.settings.cacheMiB = 0;
+    await r.turn(4);
+    assert.equal(r.stats.cacheBudget, 64 * 1048576);
+});
+
 test("memory pressure serializes a spread and never blocks required pages", async () => {
     const r = reader({deviceMemory: 4, pageDisplay: 2, size: 2400, source: 4400});
     await r.turn(2);
