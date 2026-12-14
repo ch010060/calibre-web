@@ -142,19 +142,165 @@ class GalleryToolbarTest(unittest.TestCase):
         toggle.tap()
         page.set_viewport_size(dict(width=1210, height=834))
         drawer.wait_for(state="hidden")
-        self.assertTrue(page.locator(".row-fluid > .col-sm-2 #scnd-nav").is_visible())
-        self.assertFalse(toggle.is_visible())
+        page.locator(".row-fluid > .col-sm-2 #scnd-nav").wait_for()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        toggle.tap()
+        nav.wait_for(state="hidden")
         page.set_viewport_size(dict(width=1024, height=1366))
-        toggle.wait_for(state="visible")
+        page.locator("#gallery-navigation #scnd-nav").wait_for(state="attached")
         self.assertFalse(nav.is_visible())
+        toggle.tap()
+        drawer.wait_for()
+        page.set_viewport_size(dict(width=1210, height=834))
+        drawer.wait_for(state="hidden")
+        page.locator(".row-fluid > .col-sm-2 #scnd-nav").wait_for(state="attached")
+        self.assertFalse(nav.is_visible())
+        toggle.tap()
+        nav.wait_for()
         self.assertEqual(nav.count(), 1)
         self.assertEqual(self.errors, [])
 
     def test_desktop_portrait_keeps_navigation_visible(self):
         page = self.gallery(touch=False)
-        self.assertTrue(page.locator(".row-fluid > .col-sm-2 #scnd-nav").is_visible())
-        self.assertFalse(page.locator("#gallery-navigation-toggle").is_visible())
+        nav = page.locator(".row-fluid > .col-sm-2 #scnd-nav")
+        toggle = page.locator(".navbar #gallery-navigation-toggle")
+        self.assertTrue(nav.is_visible())
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
         self.assertEqual(page.locator("#gallery-toolbar").bounding_box()["width"], 834 - 240)
+        toggle.click()
+        nav.wait_for(state="hidden")
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+        for selector in (".row-fluid > .col-sm-10", ".single", "#gallery-toolbar"):
+            self.assertEqual(page.locator(selector).bounding_box()["width"], 834, selector)
+        page.set_viewport_size(dict(width=1440, height=900))
+        nav.wait_for()
+        page.set_viewport_size(dict(width=834, height=1210))
+        nav.wait_for(state="hidden")
+        page.reload()
+        self.assertFalse(nav.is_visible())
+        page.locator("#query").press("Control+b")
+        self.assertFalse(nav.is_visible())
+        toggle.press("Control+b")
+        nav.wait_for()
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "true")
+        self.assertEqual(self.errors, [])
+
+    def test_sidebar_preference_follows_navigation_to_books(self):
+        page = self.gallery(touch=False)
+        # Reuse the site's outer layout without any detail page markup or scripts.
+        header, detail = book_page(("cbz",)).split('<div class="col-sm-10">', 1)
+        scripts = detail.split('<script src=', 1)[1].split('<script type="text/template"', 1)[0]
+        books = (header.replace('class="book blur"', 'class="root blur"') +
+                 '<div class="col-sm-10"><div class="discover"><h2>Books</h2></div></div></div></div>'
+                 '<script src=' + scripts)
+        page.route("**/books", lambda route: route.fulfill(body=books, content_type="text/html"))
+        toggle = page.locator(".navbar #gallery-navigation-toggle")
+        toggle.click()
+        page.goto("http://gallery.test/books")
+        self.assertFalse(page.locator("#scnd-nav").is_visible())
+        self.assertEqual(page.locator(".discover").bounding_box()["width"], 834)
+        self.assertEqual(page.locator(".discover h2").bounding_box()["x"], 0)
+        toggle.click()
+        page.locator("#scnd-nav").wait_for()
+        page.goto("http://gallery.test/")
+        self.assertTrue(page.locator("#scnd-nav").is_visible())
+        self.assertEqual(self.errors, [])
+
+    def test_shortcut_returns_focus_even_without_storage(self):
+        page = self.gallery(touch=False)
+        page.add_init_script("""Object.defineProperty(window, "localStorage", {
+            get() { throw new DOMException("Storage disabled", "SecurityError"); }
+        })""")
+        page.reload()
+        page.locator("#nav_new a").press("Control+b")
+        page.locator("#scnd-nav").wait_for(state="hidden")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "gallery-navigation-toggle")
+        page.keyboard.press("Control+b")
+        page.locator("#scnd-nav").wait_for()
+        self.assertEqual(self.errors, [])
+
+    def test_sidebar_reflows_existing_isotope_book_grid(self):
+        page = self.gallery(touch=False)
+        page.add_script_tag(url="/static/js/libs/plugins.js")
+        page.evaluate("""() => {
+            const pane = document.querySelector(".row-fluid > .col-sm-10");
+            document.body.className = "root blur";
+            pane.innerHTML = '<div class="discover"><div class="row"></div></div>';
+            const row = pane.querySelector(".row");
+            row.innerHTML = '<div class="book" style="width:180px!important;height:100px!important"></div>'.repeat(6);
+            $(row).isotope({itemSelector: ".book", layoutMode: "fitRows", transitionDuration: 0});
+        }""")
+        # The 527px row holds two 180px covers, the 784px row holds four.
+        third = page.locator(".discover .row > .book").nth(2)
+        same_row = "item => item.offsetTop === item.parentElement.firstElementChild.offsetTop"
+        self.assertFalse(third.evaluate(same_row))
+        for first_row in (True, False):
+            page.locator("#gallery-navigation-toggle").click()
+            self.assertEqual(third.evaluate(same_row), first_row)
+        self.assertEqual(self.errors, [])
+
+    def test_collapsed_sidebar_respects_account_form_margins(self):
+        page = self.gallery()
+        for classes in ("me", "edituser admin", "newuser admin"):
+            with self.subTest(classes=classes):
+                page.evaluate("""classes => {
+                    document.body.className = "blur sidebar-collapsed " + classes;
+                    document.querySelector(".row-fluid > .col-sm-10").innerHTML =
+                        '<div class="discover"><form><input class="form-control"></form></div>';
+                }""", classes)
+                form = page.locator(".discover").bounding_box()
+                self.assertGreater(form["x"], 100)
+                self.assertLessEqual(form["x"] + form["width"], 834)
+
+    def test_sidebar_and_bootstrap_meet_at_768(self):
+        page = self.gallery(touch=False)
+        page.set_viewport_size(dict(width=767, height=1024))
+        page.locator(".navbar-collapse #scnd-nav").wait_for(state="attached")
+        self.assertTrue(page.locator(".navbar-toggle").is_visible())
+        page.set_viewport_size(dict(width=768, height=1024))
+        nav = page.locator(".row-fluid > .col-sm-2 #scnd-nav")
+        nav.wait_for()
+        self.assertFalse(page.locator(".navbar-toggle").is_visible())
+        page.locator("#gallery-navigation-toggle").click()
+        nav.wait_for(state="hidden")
+        self.assertEqual(page.locator("#gallery-toolbar").bounding_box()["width"], 768)
+        self.assertEqual(self.errors, [])
+
+    def test_phone_uses_existing_bootstrap_menu(self):
+        page = self.gallery()
+        page.set_viewport_size(dict(width=390, height=844))
+        nav = page.locator(".navbar-collapse #scnd-nav")
+        nav.wait_for(state="attached")
+        self.assertFalse(page.locator("#gallery-navigation-toggle").is_visible())
+        page.locator(".navbar-toggle").tap()
+        nav.wait_for()
+        self.assertEqual(page.locator("#scnd-nav").count(), 1)
+        self.assertEqual(self.errors, [])
+
+    def test_phone_to_tablet_keeps_the_real_navigation_list(self):
+        # Include Intention and the unmodified navbar from layout.html. Its mobile
+        # breakpoint used to detach the list from the drawer on a narrow resize.
+        env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+        env.filters.update(shortentitle=lambda text, length: text, url_for_other_page=str,
+                           get_series_srcset=str, get_cover_srcset=str, cache_timestamp=str, last_modified=str)
+        user = dict(is_authenticated=True, is_anonymous=False, role_upload=lambda: False,
+                    role_admin=lambda: False, check_visibility=lambda mask: True)
+        html = env.get_template("layout.html").render(
+            g=dict(user=user, current_theme=1), page="root", instance="Library", _=str,
+            csrf_token=lambda: "", get_flashed_messages=lambda **kwargs: [],
+            url_for=lambda endpoint, **kwargs: "/static/" + kwargs.get("filename", endpoint),
+            sidebar=[dict(id="new", text="Books", public=True, link="books")])
+        page = self.gallery()
+        page.set_viewport_size(dict(width=390, height=844))
+        page.route("**/library", lambda route: route.fulfill(body=html, content_type="text/html"))
+        page.goto("http://gallery.test/library")
+        page.locator(".navbar-toggle").tap()
+        page.locator(".navbar-collapse.in #nav_new a").wait_for()
+        page.set_viewport_size(dict(width=834, height=1112))
+        page.locator("#gallery-navigation-toggle").tap()
+        page.locator("dialog[open] #scnd-nav #nav_new a").wait_for()
+        self.assertEqual(page.locator("#scnd-nav").count(), 1)
+        self.assertEqual(self.errors, [])
 
     def test_touch_actions_keep_reader_and_download_outside_more(self):
         page = self.gallery()
