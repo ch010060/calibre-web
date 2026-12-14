@@ -12,11 +12,14 @@ var comicRenderer = (function() {
     let singleWorker = false;
     let sequence = 0;
     const requests = new Map();
+    // A cancelled two-slot job can still be decoding after its promise rejects.
+    const twoSlotJobs = new Set();
 
     function failWorker() {
         disabled = true;
         workers.forEach((worker) => worker.terminate());
         workers.length = 0;
+        twoSlotJobs.clear();
         requests.forEach((request) => request.reject(new Error("Renderer unavailable")));
         requests.clear();
     }
@@ -35,6 +38,7 @@ var comicRenderer = (function() {
             worker.onmessageerror = failWorker;
             worker.onmessage = function(event) {
                 const result = event.data;
+                twoSlotJobs.delete(result.id);
                 const request = requests.get(result.id);
                 if (!request) {
                     if (result.bitmap) result.bitmap.close();
@@ -62,7 +66,8 @@ var comicRenderer = (function() {
         const paired = parallel === 2 && job.view.pageDisplay === 2 &&
             navigator.hardwareConcurrency >= 4 && kthoomRenderStats.cacheBudget >= 192 * 1048576;
         const busy = paired && Array.from(requests.values()).some((r) => r.worker === workers[0]);
-        const worker = busy && startWorker(1) ? workers[1] : workers[0];
+        const worker = busy && !twoSlotJobs.size && startWorker(1) ? workers[1] : workers[0];
+        const slots = paired || workers.length === 2 ? 1 : parallel;
         return new Promise((resolve, reject) => {
             const timeout = setTimeout(failWorker, 15000);
             job.cancelWorker = function() {
@@ -76,8 +81,8 @@ var comicRenderer = (function() {
                 job.cancelWorker = null;
                 requests.delete(id);
             };
-            worker.postMessage({id, blob, view: job.view, limits, keys: kthoom.Key,
-                parallel: paired || workers.length === 2 ? 1 : parallel});
+            worker.postMessage({id, blob, view: job.view, limits, keys: kthoom.Key, parallel: slots});
+            if (slots === 2) twoSlotJobs.add(id);
         }).finally(() => job.clearWorker());
     }
 
