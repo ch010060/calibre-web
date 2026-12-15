@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/libs/normalize.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom.css') }}" type="text/css"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-toolbar.css') }}" type="text/css"/>
 
   <script src="{{ url_for('static', filename='js/libs/jquery.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
@@ -28,6 +29,7 @@
   <script src="{{ url_for('static', filename='js/kthoom-renderer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-pages.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-navigation.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/kthoom-toolbar.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
 </head>
 <body>
@@ -121,6 +123,7 @@
           <button type="submit">{{ '跳至此頁' if traditional else _('Go to page') }}</button>
         </form>
       </div>
+      {% include 'reader_toolbar.html' %}
     </nav>
     <button type="button" id="reader-retry" hidden>{{ _('Page unavailable. Retry') }}</button>
     <div id="left" class="arrow" onclick="showLeftPage()">‹</div>
@@ -391,6 +394,7 @@
     </script>
   <script>
     $(window).on('wheel', function(event){
+      if (event.target.closest && event.target.closest("#reader-navigation")) return;
       // Only react to vertical wheel movement
       var dy = event && event.originalEvent ? event.originalEvent.deltaY : 0;
       if (dy === 0) return;
