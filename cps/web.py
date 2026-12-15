@@ -575,6 +575,42 @@ def page_favorites_api(book_id, book_format):
     return page_favorites.book_state(book_id, book_format.lower())
 
 
+@web.route("/page-favorites")
+@login_required
+@viewer_required
+def favorite_gallery():
+    from . import page_gallery
+    response = make_response(render_title_template(
+        'page_favorites.html', payload=page_gallery.gallery_payload(),
+        page='page_favorites', title=_(u"Favorite pages")))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route("/ajax/page-favorites/thumb/<int:favorite_id>")
+@login_required
+@viewer_required
+def favorite_thumb(favorite_id):
+    from . import page_gallery
+    return page_gallery.media(favorite_id)
+
+
+@web.route("/ajax/page-favorites/remove", methods=["POST"])
+@login_required
+@viewer_required
+def remove_favorite_page():
+    from . import page_gallery
+    return page_gallery.remove()
+
+
+@web.route("/ajax/page-favorites/undo", methods=["POST"])
+@login_required
+@viewer_required
+def undo_favorite_page():
+    from . import page_gallery
+    return page_gallery.restore()
+
+
 @web.route("/ajax/reader_thumbnails/<int:book_id>/<book_format>")
 @login_required_if_no_ano
 @viewer_required
@@ -2042,7 +2078,9 @@ def read_book(book_id, book_format):
                 if "favorite" in request.args and not revision:
                     abort(404)
                 favorites = dict(url=url_for("web.page_favorites_api", book_id=book_id,
-                                             book_format=fileExt), revision=revision) if revision else None
+                                             book_format=fileExt), revision=revision,
+                                 detail=config.config_content_thumbs_enabled and
+                                 _first_reader_format(book) == fileExt) if revision else None
                 return render_title_template('readcbr.html', comicfile=all_name, title=title,
                                              page_favorites_config=favorites,
                                              reader_visit=home_history.new_visit(),
@@ -2086,7 +2124,13 @@ def show_book(book_id):
             if media_format.format.lower() in constants.EXTENSIONS_AUDIO:
                 entry.audio_entries.append(media_format.format.lower())
 
+        fmt = _first_reader_format(entry)
+        favorites_url = None
+        if (fmt in ('cbz', 'cbr', 'cbt') and fmt in entry.reader_list and not archived_book
+                and current_user.is_authenticated and not current_user.is_anonymous and current_user.role_viewer()):
+            favorites_url = url_for('web.page_favorites_api', book_id=book_id, book_format=fmt)
         return render_title_template('detail.html',
+                                     page_favorites_url=favorites_url,
                                      entry=entry,
                                      page_order_version=PAGE_ORDER_VERSION,
                                      cc=cc,

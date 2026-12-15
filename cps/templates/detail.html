@@ -265,7 +265,21 @@
           <dd></dd>
         </div>
       </dl>
+      {% set page_stars = page_favorites_url and archive == gallery_reader and archive in ('cbz', 'cbr', 'cbt') %}
+      {% if page_stars %}
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
+      <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
+      {% endif %}
       <div class="page-thumbnails">
+        {% if page_stars %}
+        <div id="favorite-pages" hidden data-url="{{ page_favorites_url }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if chinese else 0 }}">
+          <div role="group" aria-label="{{ '頁面篩選' if chinese else _('Filter pages') }}">
+            <button type="button" aria-pressed="true">{{ '全部頁面' if chinese else _('All pages') }}</button>
+            <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
+          </div>
+          <div role="status"></div>
+        </div>
+        {% endif %}
         <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
           <button id="thumbs-prev" class="btn btn-default btn-sm" disabled>&laquo; {{_('Previous')}}</button>
@@ -293,6 +307,15 @@
           var rangeEl = document.getElementById('thumbs-range');
           var prevBtn = document.getElementById('thumbs-prev');
           var nextBtn = document.getElementById('thumbs-next');
+
+          var bar = grid.parentNode.querySelector('#favorite-pages');
+          var favorites = bar && window.createDetailFavorites && window.createDetailFavorites(bar, grid, function(reset) {
+            if (reset) start = 1;
+            render();
+          });
+          function listLength() {
+            return favorites && favorites.filtered ? favorites.pages.length : total;
+          }
 
           // Keep the position on this history entry, including caliBlur's scroll pane.
           function rememberPosition(e) {
@@ -323,24 +346,26 @@
 
           function render(){
             grid.innerHTML = '';
-            if (start > total) start = 1;
+            var length = listLength();
+            if (length && start > length) start = Math.floor((length - 1) / perPage) * perPage + 1;
             if (gallery) {
-              grid.closest('.page-thumbnails').classList.toggle('one-batch', total > 0 && total <= perPage);
+              grid.closest('.page-thumbnails').classList.toggle('one-batch', length <= perPage);
               // Keep the library fallback if the archive count is unavailable.
               if (total > 0) {
                 pageCount.querySelector('dd').textContent = total + pageCount.dataset.unit;
                 pageCount.hidden = false;
               }
             }
-            var end = Math.min(total, start + perPage - 1);
-            if (total === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }
-            rangeEl.textContent = start + '–' + end + ' / ' + total;
+            var end = Math.min(length, start + perPage - 1);
+            if (length === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }
+            rangeEl.textContent = start + '–' + end + ' / ' + length;
             prevBtn.disabled = (start <= 1);
-            nextBtn.disabled = (end >= total);
+            nextBtn.disabled = (end >= length);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
             var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
             var revision = 'c={{ entry|last_modified }}-{{ page_order_version }}';
-          for (var p = start; p <= end; p++){
+          for (var i = start; i <= end; i++){
+            var p = favorites && favorites.filtered ? favorites.pages[i - 1].page : i;
             var col = document.createElement('div');
             col.className = 'thumb-col';
             var a = document.createElement('a');
@@ -353,15 +378,21 @@
             img.loading = 'lazy';
             img.alt = 'Page ' + p;
             img.decoding = 'async';
-            if (p < start + eagerCount) {
+            if (i < start + eagerCount) {
               img.loading = 'eager';
               img.fetchPriority = 'high';
             }
-            img.src = pageUrl + '?w=160&' + revision;
+            var thumbnailUrl = pageUrl + '?w=160&' + revision;
+            {% if page_stars %}
+            if (favorites && favorites.filtered) {
+              thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
+            }
+            {% endif %}
+            img.src = thumbnailUrl;
             var card = document.createElement('div');
             card.className = 'thumb-card';
             card.appendChild(img);
-            if (gallery) {
+            if (gallery || favorites) {
               var number = document.createElement('span');
               number.className = 'thumb-page-number';
               number.setAttribute('aria-hidden', 'true');
@@ -372,8 +403,9 @@
             col.appendChild(a);
             grid.appendChild(col);
           }
+          if (favorites) favorites.decorate();
           markProgress();
-          if (saved && total) {
+          if (saved && length) {
             var restore = saved;
             saved = null;
             // caliBlur sets the scroll pane width after the grid script runs.
@@ -414,7 +446,7 @@
           }
           function changeBatch(offset) {
             var next = start + offset;
-            if (next < 1 || next > total) return;
+            if (next < 1 || next > listLength()) return;
             start = next;
             render();
             // A manual batch change starts at its first page. Browser Back still
@@ -430,6 +462,7 @@
           prevBtn.addEventListener('click', function(){ changeBatch(-perPage); });
           nextBtn.addEventListener('click', function(){ changeBatch(perPage); });
           fetchCount();
+          if (favorites) favorites.load();
         } catch(e) {}
       })();
       </script>

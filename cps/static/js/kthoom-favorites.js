@@ -90,7 +90,9 @@ function createPageFavorites(config, entries, slots) {
         try {
             const response = await fetch(config.url, {...options, signal: controller.signal});
             if (!response.ok || response.redirected) throw new Error("Cannot sync saved pages");
-            apply(await response.json());
+            const data = await response.json();
+            apply(data);
+            return data.undo;
         } finally {
             clearTimeout(timeout);
         }
@@ -122,18 +124,19 @@ function createPageFavorites(config, entries, slots) {
                 if (!entry.server && byName.get(entry.name) !== index) throw new Error("Ambiguous page");
                 return {name: entry.server ? null : entry.name, page: index + 1};
             });
-            await request({
+            const token = await request({
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                     "X-CSRFToken": document.querySelector("input[name=csrf_token]").value
                 },
-                body: JSON.stringify({revision: config.revision, active, pages})
+                body: JSON.stringify(typeof undo === "string" ?
+                    {revision: config.revision, undo} : {revision: config.revision, active, pages})
             });
             const numbers = indices.map((i) => i + 1).join(zh ? "、" : ", ");
             const label = zh ? "第 " + numbers + " 頁" : "Page " + numbers;
             const action = active ? (zh ? "已加入收藏" : " saved") : (zh ? "已從收藏移除" : " removed");
-            feedback(label + action, undo ? null : () => change(indices, !active, true));
+            feedback(label + action, undo ? null : () => change(indices, !active, token || true));
         } catch {
             ready = false;
             feedback(zh ? "收藏更新失敗，請重新載入本書。" : "Could not update saved pages. Reload this book.");
