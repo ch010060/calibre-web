@@ -99,8 +99,10 @@ def _sort(sort, rules):
     if sort in ("new", "old") and source in ("personal-later", "personal-favorite"):
         model = ub.PersonalShelf
         date = model.later_at if source == "personal-later" else model.favorite_at
-        stamp = (calibre_db.session.query(date).filter(model.user_id == current_user.id,
-                 model.book_id == db.Books.id).correlate(db.Books).scalar_subquery())
+        query = (calibre_db.session.query(date)
+                 .filter(model.user_id == current_user.id, model.book_id == db.Books.id)
+                 .correlate(db.Books))
+        stamp = query.scalar_subquery() if hasattr(query, "scalar_subquery") else query.as_scalar()
     return [stamp.desc(), db.Books.id.desc()] if sort.endswith("new") else [stamp, db.Books.id]
 
 

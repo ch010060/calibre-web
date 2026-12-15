@@ -1,7 +1,7 @@
 """End-to-end shelf lifecycle with isolated accounts, temporary storage and invented metadata."""
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
@@ -71,6 +71,20 @@ class ShelfCenterTest(unittest.TestCase):
         self.assertEqual(self.client.post("/manage", json=dict(data, id=key)).status_code, 404)
         self.assertEqual(self.client.post("/manage", json=dict(target, action="delete")).status_code, 404)
         self.assertEqual(self.client.post("/manage", json=data).status_code, 200)
+
+    def test_personal_sort(self):
+        for kind in ("personal-later", "personal-favorite"):
+            rules = {"source": {"kind": kind}}
+            for order in ("new", "old"):
+                response = self.client.post("/preview", json=dict(rules=rules, sort=order))
+                self.assertEqual(response.json["covers"], ["/book/1"])
+                # The 1.3 query interface only exposes as_scalar().
+                legacy = Mock(spec=["as_scalar"])
+                legacy.as_scalar.return_value = db.Books.timestamp
+                with patch.object(self.sql, "query") as query:
+                    query.return_value.filter.return_value.correlate.return_value = legacy
+                    self.assertEqual(len(shelf_center._sort(order, rules)), 2)
+                    legacy.as_scalar.assert_called_once_with()
 
     def test_operations(self):
         def change(op, **kwargs):
