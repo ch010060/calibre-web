@@ -1,14 +1,27 @@
 """Isolated cross-book preview with synthetic pages and a real gallery shell."""
 import unittest
 from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from flask import Flask, Response
 from PIL import Image
 
 if __package__:
     from .test_favorite_gallery_ui import SITE, gallery_page, serve_library, sync_playwright
+    from .test_page_favorites import web
 else:
     from test_favorite_gallery_ui import SITE, gallery_page, serve_library, sync_playwright
+    from test_page_favorites import web
+
+
+def gallery_policy():
+    app = Flask(__name__)
+    app.add_url_rule("/", "web.favorite_gallery", web.favorite_gallery)
+    config = SimpleNamespace(config_trustedhosts="", config_use_google_drive=False)
+    with app.test_request_context("/"), patch.object(web, "config", config):
+        return web.add_security_headers(Response()).headers["Content-Security-Policy"]
 
 
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
@@ -35,13 +48,15 @@ class FavoritePreviewUITest(unittest.TestCase):
         ]
         self.requests = []
         self.changes = []
+        policy = gallery_policy()
         if fallback:
             page.add_init_script("window.Worker = undefined")
 
         def serve(route):
             path = urlsplit(route.request.url).path
             if path == "/":
-                return route.fulfill(body=gallery_page(items), content_type="text/html")
+                return route.fulfill(body=gallery_page(items), content_type="text/html",
+                                     headers={"Content-Security-Policy": policy})
             if route.request.method == "POST":
                 self.changes.append((path, route.request.post_data_json))
             if path.startswith("/original/"):

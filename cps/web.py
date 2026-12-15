@@ -106,6 +106,9 @@ def add_security_headers(resp):
     if request.path.startswith("/author/") and config.config_use_goodreads:
         csp += "images.gr-assets.com i.gr-assets.com s.gr-assets.com"
     csp += " data:"
+    if request.endpoint == "web.favorite_gallery":
+        # Native preview fallback displays a verified original via an object URL.
+        csp += " blob:"
     resp.headers['Content-Security-Policy'] = csp
     if request.endpoint == "edit-book.show_edit_book" or config.config_use_google_drive:
         resp.headers['Content-Security-Policy'] += " *"
