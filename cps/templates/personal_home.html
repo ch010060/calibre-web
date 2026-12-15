@@ -1,0 +1,83 @@
+{% extends "layout.html" %}
+{% from 'library_pager.html' import zh with context %}
+
+{% block header %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-home.css') }}">
+  <script defer src="{{ url_for('static', filename='js/personal-home.js') }}"></script>
+{% endblock %}
+
+{% block body %}
+  {% set words = {
+    'home': '首頁' if zh else _('Home'),
+    'reading': '繼續閱讀' if zh else _('Continue reading'),
+    'added': '最近入庫' if zh else _('Recently added'),
+    'recent': '最近閱讀' if zh else _('Recently read'),
+    'suggested': '你可能感興趣' if zh else _('You might like'),
+    'favorite': '我的最愛' if zh else _('Favorites'),
+    'later': '想讀' if zh else _('Want to read'),
+    'history': '完整閱讀紀錄' if zh else _('Reading history'),
+    'settings': '自訂首頁' if zh else _('Customize home'),
+    'all': '查看全部' if zh else _('View all'),
+    'refresh': '換一批' if zh else _('Refresh'),
+    'previous': '上一組' if zh else _('Previous'),
+    'next': '下一組' if zh else _('Next'),
+    'more': '更多操作' if zh else _('More actions'),
+    'gallery': '查看畫廊' if zh else _('Book details'),
+    'resume': '從第 {n} 頁繼續' if zh else _('Resume at page {n}'),
+    'restart': '從頭閱讀' if zh else _('Read from start'),
+    'reread': '重新閱讀' if zh else _('Read again'),
+    'hide': '從首頁隱藏' if zh else _('Hide from home'),
+    'unhide': '放回繼續閱讀' if zh else _('Restore to Continue reading'),
+    'hidden': '已從首頁隱藏，閱讀進度仍保留。' if zh else _('Hidden from home. Your progress is saved.'),
+    'undo': '復原' if zh else _('Undo'),
+    'done': '標記為已讀' if zh else _('Mark as read'),
+    'read': '已讀' if zh else _('Read'),
+    'progress': '閱讀中' if zh else _('In progress'),
+    'byAuthor': '更多同作者作品' if zh else _('More from this author'),
+    'similar': '更多相似作品' if zh else _('Similar books'),
+    'reduce': '減少此作者推薦' if zh else _('Suggest this author less often'),
+    'dismiss': '不感興趣' if zh else _('Not interested'),
+    'empty': '目前沒有書籍' if zh else _('No books yet'),
+    'noMore': '目前沒有其他推薦' if zh else _('No other suggestions right now'),
+    'updated': '已更新推薦偏好' if zh else _('Recommendation preferences updated'),
+    'error': '更新失敗，請重新整理後再試。' if zh else _('Could not update. Refresh the page and retry.'),
+    'shelves': '首頁書架' if zh else _('Home shelves'),
+    'order': '用上下箭頭調整順序，開關決定是否顯示。' if zh else _('Move shelves with the arrows and switch them on or off.'),
+    'up': '上移' if zh else _('Move up'),
+    'down': '下移' if zh else _('Move down'),
+    'density': '封面密度' if zh else _('Cover density'),
+    'compact': '緊湊' if zh else _('Compact'),
+    'standard': '標準' if zh else _('Standard'),
+    'large': '舒適' if zh else _('Comfortable'),
+    'focus': '上次閱讀焦點大圖' if zh else _('Feature last book'),
+    'focusTip': '有多本續讀時，將上次閱讀的作品獨立放大。' if zh else _('Feature the latest book when several are in progress.'),
+    'tip': '關閉「最近閱讀」只會隱藏首頁書架，完整閱讀紀錄仍會保留。' if zh else _('Hiding recently read books keeps your full history.'),
+    'choose': '請至少保留一個首頁書架。' if zh else _('Choose at least one shelf.'),
+    'reset': '還原預設' if zh else _('Restore defaults'),
+    'cancel': '取消' if zh else _('Cancel'),
+    'save': '儲存設定' if zh else _('Save settings'),
+    'close': '關閉' if zh else _('Close'),
+    'search': '搜尋書名、作者、社團' if zh else _('Search title, author or publisher'),
+    'state': '全部狀態' if zh else _('All statuses'),
+    'type': '全部類型' if zh else _('All types'),
+    'date': '不限日期' if zh else _('All dates'),
+    'today': '今天' if zh else _('Today'),
+    'yesterday': '昨天' if zh else _('Yesterday'),
+    'week': '最近 7 天' if zh else _('Last 7 days'),
+    'month': '最近 30 天' if zh else _('Last 30 days'),
+    'unknown': '較早的紀錄（日期不詳）' if zh else _('Earlier records (date unknown)'),
+    'clear': '清除篩選' if zh else _('Clear filters'),
+    'none': '沒有符合的閱讀紀錄' if zh else _('No matching history'),
+    'load': '載入更多' if zh else _('Load more'),
+    'count': '{n} 筆' if zh else _('{n} entries'),
+    'pages': '{n} 頁' if zh else _('{n} pages'),
+    'books': '{n} 本' if zh else _('{n} books')
+  } %}
+  <main id="personal-home" data-csrf="{{ csrf_token() }}">
+    <noscript><a href="{{ payload.booksUrl }}">{{ _('Books') }}</a></noscript>
+    <div id="ph-content"></div>
+    <dialog aria-labelledby="ph-title" closedby="any"></dialog>
+    <div id="ph-toast" role="status" hidden></div>
+  </main>
+  <script type="application/json" id="ph-state">{{ {'payload': payload, 'words': words}|tojson }}</script>
+{% endblock %}

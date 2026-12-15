@@ -49,7 +49,8 @@
   {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
   <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{ '返回' if nav_tw else _('Back') }}">
     <!-- Static navbar -->
-    <div class="navbar navbar-default navbar-static-top" role="navigation"{% if library_nav %} id="library-nav"{% endif %}>
+    <div class="navbar navbar-default navbar-static-top" role="navigation"{% if library_nav %} id="library-nav"{% endif %}
+         {% if page == 'personal_home' %}data-books="{{ payload.booksUrl }}" data-books-label="{{ '書籍' if nav_tw else _('Books') }}"{% endif %}>
       <div class="container-fluid">
         <div class="navbar-header">
           <button type="button" class="navbar-toggle" data-toggle="collapse" data-target=".navbar-collapse">

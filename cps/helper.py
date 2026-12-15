@@ -312,7 +312,9 @@ def get_sorted_author(value):
     return value2
 
 
-def edit_book_read_status(book_id, read_status=None):
+def edit_book_read_status(book_id, read_status=None, *, from_reader=False):
+    from . import home_history
+
     if not config.config_read_column:
         book = ub.session.query(ub.ReadBook).filter(and_(ub.ReadBook.user_id == int(current_user.id),
                                                          ub.ReadBook.book_id == book_id)).first()
@@ -326,7 +328,8 @@ def edit_book_read_status(book_id, read_status=None):
                 book.read_status = ub.ReadBook.STATUS_FINISHED if read_status else ub.ReadBook.STATUS_UNREAD
         else:
             read_book = ub.ReadBook(user_id=current_user.id, book_id=book_id)
-            read_book.read_status = ub.ReadBook.STATUS_FINISHED
+            read_book.read_status = (ub.ReadBook.STATUS_UNREAD if read_status is False
+                                     else ub.ReadBook.STATUS_FINISHED)
             book = read_book
         if not book.kobo_reading_state:
             kobo_reading_state = ub.KoboReadingState(user_id=current_user.id, book_id=book_id)
@@ -334,6 +337,10 @@ def edit_book_read_status(book_id, read_status=None):
             kobo_reading_state.statistics = ub.KoboStatistics()
             book.kobo_reading_state = kobo_reading_state
         ub.session.merge(book)
+        # The reader's own final-spread bookmark may still be in flight. Only
+        # explicit actions (including the table editor) should supersede it.
+        if not from_reader and book.read_status == ub.ReadBook.STATUS_FINISHED:
+            home_history.finish(int(current_user.id), book_id)
         ub.session_commit("Book {} readbit toggled".format(book_id))
     else:
         try:
@@ -345,18 +352,23 @@ def edit_book_read_status(book_id, read_status=None):
                     book_read_status[0].value = not book_read_status[0].value
                 else:
                     book_read_status[0].value = read_status is True
-                calibre_db.session.commit()
+                finished = bool(book_read_status[0].value)
             else:
                 cc_class = db.cc_classes[config.config_read_column]
-                new_cc = cc_class(value=read_status or 1, book=book_id)
+                finished = read_status is not False
+                new_cc = cc_class(value=finished, book=book_id)
                 calibre_db.session.add(new_cc)
-                calibre_db.session.commit()
+            calibre_db.session.commit()
+            if finished and not from_reader:
+                home_history.finish(int(current_user.id), book_id)
+                ub.session.commit()
         except (KeyError, AttributeError, IndexError):
             log.error(
                 "Custom Column No.{} does not exist in calibre database".format(config.config_read_column))
             return "Custom Column No.{} does not exist in calibre database".format(config.config_read_column)
         except (OperationalError, InvalidRequestError) as ex:
             calibre_db.session.rollback()
+            ub.session.rollback()
             log.error(u"Read status could not set: {}".format(ex))
             return _("Read status could not set: {}".format(ex.orig))
     return ""
