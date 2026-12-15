@@ -1,0 +1,132 @@
+"""Personal home layout and account-scoped, responsive cover sizing."""
+from datetime import datetime, timedelta
+from unittest import TestCase, skipUnless
+from urllib.parse import urlsplit
+
+if __package__:
+    from . import test_personal_home as fixture
+    from .test_library_controls import SITE, serve_library, sync_playwright
+else:
+    import test_personal_home as fixture
+    from test_library_controls import SITE, serve_library, sync_playwright
+
+from cps import ub
+
+
+@skipUnless(sync_playwright, "Browser probes need Playwright")
+class HomeDensityTest(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.base = fixture.HomeTest()
+        self.addCleanup(self.base.doCleanups)
+        self.base.setUp()
+        self.posts = []
+        self.fail = False
+        for key in range(1, 13):
+            self.base.session.add(ub.ComicHistory(
+                user_id=1, book_id=key, format="cbz", visit=key, sequence=key, page=key + 1,
+                total=48, finished=False, updated_at=datetime.utcnow() - timedelta(minutes=key)))
+        self.base.session.commit()
+
+    def serve(self, route):
+        path = urlsplit(route.request.url).path
+        if path == "/ajax/personal-home":
+            body = route.request.post_data_json
+            self.posts.append(body)
+            if self.fail and body["action"] == "size":
+                return route.fulfill(status=409, json={})
+            reply = self.base.client.post(path, json=body)
+            return route.fulfill(status=reply.status_code, json=reply.json)
+        if path in ("/", "/reading-history"):
+            return route.fulfill(body=self.base.client.get(path).data, content_type="text/html")
+        return serve_library(route, "")
+
+    def visit(self, width, height, touch=False):
+        page = self.browser.new_page(viewport=dict(width=width, height=height), has_touch=touch)
+        self.addCleanup(page.close)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        self.addCleanup(self.assertEqual, errors, [])
+        page.set_default_timeout(4000)
+        page.add_init_script("localStorage.setItem('caliBlur.sidebar.1.landscape', 'collapsed')")
+        page.route("**/*", self.serve)
+        page.goto(SITE)
+        page.locator(".ph-count").wait_for()
+        return page
+
+    def test_preview_and_persistence(self):
+        page = self.visit(1440, 900)
+        button = page.locator(".ph-count")
+        slider = page.locator(".ph-range input")
+        rail = page.locator(".ph-rail").first
+        card = rail.locator("article").first
+        button.click()
+        original = int(slider.input_value())
+        slider.press("End")
+        maximum = int(slider.input_value())
+        self.assertGreater(maximum, original)
+        self.assertLessEqual(maximum, 12)
+        self.assertAlmostEqual(card.bounding_box()["width"], 125, delta=2)
+        self.assertTrue(card.locator(".ph-status").is_visible())
+        self.assertGreaterEqual(card.locator(".ph-btn").bounding_box()["height"], 44)
+        slider.press("Escape")
+        self.assertFalse(slider.is_visible())
+        self.assertFalse(any(p["action"] == "size" for p in self.posts))
+        button.click()
+        self.assertEqual(int(slider.input_value()), original)
+        slider.press("End")
+        self.fail = True
+        page.locator(".ph-size-actions .ph-resume").click()
+        page.locator("#ph-toast").wait_for()
+        self.assertTrue(slider.is_visible())
+        self.fail = False
+        page.locator(".ph-size-actions .ph-resume").click()
+        slider.wait_for(state="hidden")
+        page.reload()
+        button.click()
+        self.assertEqual(int(slider.input_value()), maximum)
+        self.assertEqual(self.base.payload(uid=2)["sizes"], {})
+        self.assertEqual(set(self.base.payload()["sizes"]), {"desktop"})
+        page.locator(".ph-size-actions button").first.click()
+        self.assertEqual(int(slider.input_value()), original)
+        page.locator(".ph-size-actions .ph-resume").click()
+        slider.wait_for(state="hidden")
+        self.assertEqual(self.base.payload()["sizes"], {"desktop": 0})
+        page.goto(SITE + "/reading-history")
+        self.assertEqual(button.count(), 0)
+        self.assertTrue(page.locator(".ph-thumb img").first.get_attribute("src"))
+
+    def test_touch_and_rotation(self):
+        for w, h, limit, device in [(1024, 1366, 8, "tablet"), (390, 844, 3, "phone")]:
+            page = self.visit(w, h, True)
+            page.locator(".ph-count").tap()
+            slider = page.locator(".ph-range input")
+            slider.press("End")
+            self.assertEqual(int(slider.input_value()), limit)
+            page.locator(".ph-range button").first.tap()
+            self.assertEqual(int(slider.input_value()), limit - 1)
+            page.locator(".ph-range button").last.tap()
+            page.locator(".ph-size-actions .ph-resume").tap()
+            slider.wait_for(state="hidden")
+            self.assertIn(device, self.base.payload()["sizes"])
+            page.set_viewport_size(dict(width=h, height=w))
+            page.locator(".ph-count").tap()
+            page.wait_for_function("n => Number(document.querySelector('.ph-range input').max) > n", arg=limit)
+            self.assertGreater(int(slider.input_value()), limit)
+            self.assertGreaterEqual(page.locator(".ph-rail article").first.bounding_box()["width"], 111.5)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.locator(".ph-size-actions button").nth(1).tap()
+            page.locator(".ph-settings").tap()
+            page.locator(".ph-panel .ph-range input").press("Home")
+            with page.expect_navigation():
+                page.locator(".ph-footer .ph-resume").tap()
+            saved = next(p for p in reversed(self.posts) if p["action"] == "settings")
+            self.assertEqual(saved["size"]["device"], device)
+            self.assertGreater(self.base.payload()["sizes"][device], 150)
+        self.assertEqual(set(self.base.payload()["sizes"]), {"tablet", "phone"})

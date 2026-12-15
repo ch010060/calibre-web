@@ -8,6 +8,8 @@
     const toast = root.querySelector("#ph-toast");
     const {payload: data, words: t} = JSON.parse(document.getElementById("ph-state").textContent);
     const icons = {
+        columns: "M3 4h4v16H3zm7 0h4v16h-4zm7 0h4v16h-4z",
+        minus: "M5 12h14", plus: "M5 12h14m-7-7v14",
         reading: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14",
         added: "M4 4v16M8 4v16M12 4v16M16 5l5 14",
         recent: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
@@ -119,12 +121,26 @@
         }
     }
 
-    function cover(book, cls = "") {
-        const img = node("img", cls);
+    // Native lazy loading can fetch an entire 24-book horizontal rail.
+    const nearShelf = new IntersectionObserver((entries) => {
+        for (const {target, isIntersecting} of entries) {
+            if (!isIntersecting || !target.isConnected) continue;
+            target.src = target.dataset.cover;
+            nearShelf.unobserve(target);
+        }
+    }, {rootMargin: "350px 0px", scrollMargin: "180px"});
+
+    function cover(book, defer = false) {
+        const img = node("img");
         img.alt = "";
         img.loading = "lazy";
         img.decoding = "async";
-        img.src = book.cover;
+        if (defer) {
+            img.dataset.cover = book.cover;
+            nearShelf.observe(img);
+        } else {
+            img.src = book.cover;
+        }
         return img;
     }
 
@@ -139,7 +155,9 @@
         if (!book.reader) return link(book.gallery, "ph-btn", t.gallery);
         return link(reader(book, book.finished), "ph-btn " + (book.finished ? "" : "ph-resume"),
             icon(book.finished ? "refresh" : "reading"),
-            book.finished ? t.reread : book.page > 1 ? count("resume", book.page) : t.start);
+            book.finished ? t.reread : book.page > 1 ?
+                node("span", "ph-resume-label", node("span", "", count("resume", book.page)),
+                    node("span", "ph-short", t.reading)) : t.start);
     }
 
     function status(book) {
@@ -218,7 +236,7 @@
 
     function tile(book, kind, feature = false) {
         const reading = kind === "reading";
-        const a = link((reading && book.reader) || book.gallery, "ph-cover", cover(book));
+        const a = link((reading && book.reader) || book.gallery, "ph-cover", cover(book, kind && !feature));
         a.setAttribute("aria-label", (reading && book.reader ? t.reading : t.gallery) + " · " + book.title);
         a.append(icon(reading && book.reader ? "reading" : "gallery"));
         const title = node("div", "ph-title", titleLink(book));
@@ -277,7 +295,9 @@
         const rail = previous.querySelector(".ph-rail");
         if (rail) size.unobserve(rail);
         exposures.disconnect();
+        previous.querySelectorAll("img[data-cover]").forEach((img) => nearShelf.unobserve(img));
         previous.replaceWith(shelf("suggested", previous === content.firstElementChild));
+        mountSize();
     }
 
     function actions(book, kind) {
@@ -338,6 +358,162 @@
         steps.lastChild.disabled = rail.scrollLeft >= end - 1;
     }
 
+    // Use the physical screen for the preference bucket, and the actual shelf
+    // for layout. Rotating a tablet or opening the sidebar must not switch profiles.
+    function deviceType() {
+        const shortSide = Math.min(screen.width, screen.height);
+        const touch = matchMedia("(pointer: coarse)").matches;
+        if (/iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+            return "tablet";
+        }
+        if (/iPhone|iPod/.test(navigator.userAgent)) return "phone";
+        if (touch || /Android/.test(navigator.userAgent)) return shortSide < 600 ? "phone" : "tablet";
+        return "desktop";
+    }
+
+    const device = deviceType();
+    let sizing;
+    let columns;
+    let preview;
+    let customSize;
+    let saving = false;
+    const preferredWidth = () => data.sizes?.[device];
+
+    function measure() {
+        const style = getComputedStyle(content);
+        const space = content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const standard = Number(style.getPropertyValue("--standard"));
+        const legacy = Number(style.getPropertyValue("--columns"));
+        const min = Math.max(2, standard - 1);
+        // A compact slot requires a 112px cover and at least 8px between books.
+        const max = Math.max(min, Math.min(12, standard + 5, Math.floor((space + 8) / 120)));
+        const normalGap = Math.min(26, Math.max(14, innerWidth * 0.015));
+        const options = [];
+        for (let n = min; n <= max; n++) {
+            const gap = n <= standard ? normalGap :
+                Math.max(8, Math.min(16, Math.floor(space / n * 0.085), Math.floor((space - (112 * n)) / (n - 1))));
+            const width = Math.round(((space + gap) / n) - gap);
+            options.push({n, gap, width});
+        }
+        return {min, max, options, legacy, standard, normalGap, space};
+    }
+
+    function choice(width) {
+        const {options, legacy, standard} = sizing;
+        if (typeof width === "undefined") {
+            const {normalGap: gap, space} = sizing;
+            return {n: legacy, gap, width: Math.round(((space + gap) / legacy) - gap)};
+        }
+        if (!width) return options[standard - sizing.min] || options[0];
+        return options.reduce((best, item) =>
+            Math.abs(item.width - width) < Math.abs(best.width - width) ? item : best);
+    }
+
+    function sizeControl(initial, onChange) {
+        let width = initial;
+        const label = node("strong");
+        const detail = node("small");
+        const range = node("input");
+        range.type = "range";
+        range.setAttribute("aria-label", t.density);
+        const minus = button(t.less, () => select(Number(range.value) - 1), "minus", "ph-icon");
+        const plus = button(t.moreBooks, () => select(Number(range.value) + 1), "plus", "ph-icon");
+        const restore = button(t.standard, () => change(0));
+        const tools = node("div", "ph-size-actions", restore);
+        const element = node("div", "ph-sizer", node("div", "ph-measure", label, detail),
+            node("div", "ph-range", minus, range, plus), tools);
+
+        function update() {
+            const item = choice(width);
+            range.min = sizing.min;
+            range.max = sizing.max;
+            range.value = item.n;
+            range.disabled = sizing.min === sizing.max;
+            minus.disabled = item.n <= sizing.min;
+            plus.disabled = item.n >= sizing.max;
+            label.textContent = count("columns", item.n);
+            range.setAttribute("aria-valuetext", label.textContent);
+            detail.textContent = t[device] + " · " + count("size", item.width);
+        }
+        function change(value) {
+            width = value;
+            update();
+            onChange(width);
+        }
+        function select(n) {
+            const item = sizing.options[n - sizing.min];
+            change(Math.max(112, Math.min(4096, item.width)));
+        }
+        range.oninput = () => select(Number(range.value));
+        update();
+        return {element, tools, range, update, change};
+    }
+
+    function paintSize() {
+        const item = choice(preview ? preview.width : preferredWidth());
+        columns = item.n;
+        content.style.setProperty("--visible", columns);
+        content.style.setProperty("--gap", item.gap + "px");
+        content.querySelector(".ph-count span").textContent = count("columns", columns);
+        const limit = Math.max(6, columns);
+        content.querySelectorAll("[data-suggestion]").forEach((card, i) => {
+            card.hidden = i >= limit;
+        });
+        content.querySelectorAll(".ph-rail").forEach(updateSteps);
+    }
+
+    function closeSize() {
+        if (!preview || saving) return;
+        preview.element.remove();
+        preview = null;
+        const trigger = content.querySelector(".ph-count");
+        trigger.setAttribute("aria-expanded", "false");
+        trigger.focus({preventScroll: true});
+        paintSize();
+    }
+
+    function toggleSize() {
+        if (preview) return closeSize();
+        const trigger = content.querySelector(".ph-count");
+        const width = preferredWidth();
+        preview = sizeControl(width, (value) => {
+            preview.width = value;
+            paintSize();
+        });
+        preview.width = width;
+        const apply = button(t.apply, async () => {
+            if (saving || preview.width === width) return closeSize();
+            const current = preview;
+            saving = true;
+            current.element.inert = true;
+            try {
+                await post("size", {device, width: current.width});
+                data.sizes = {...data.sizes, [device]: current.width};
+                saving = false;
+                closeSize();
+            } catch {
+                current.element.inert = false;
+                saving = false;
+                notify(t.error);
+            }
+        }, null, "ph-btn ph-resume");
+        preview.tools.append(button(t.cancel, closeSize), apply);
+        trigger.closest(".ph-heading").after(preview.element);
+        trigger.setAttribute("aria-expanded", "true");
+        preview.range.focus({preventScroll: true});
+    }
+
+    function mountSize() {
+        const trigger = content.querySelector(".ph-count");
+        const heading = trigger.closest(".ph-heading");
+        if (preview && heading.nextElementSibling !== preview.element) heading.after(preview.element);
+        trigger.setAttribute("aria-expanded", String(!!preview));
+        sizing = measure();
+        if (preview) preview.update();
+        if (customSize?.element.isConnected) customSize.update();
+        paintSize();
+    }
+
     function shelf(key, first) {
         const books = data.shelves[key] || [];
         const custom = data.custom?.[key];
@@ -358,14 +534,16 @@
             }
         }
         if (first) {
-            tools.append(link(data.historyUrl, "ph-history", icon("recent"), node("span", "", t.history)),
+            const history = link(data.historyUrl, "ph-history", icon("recent"), node("span", "", t.history));
+            history.setAttribute("aria-label", t.history);
+            tools.append(history, button("", toggleSize, "columns", "ph-btn ph-count"),
                 button(t.settings, settings, "settings", "ph-btn ph-settings"));
         }
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
         if (key === "suggested") {
             tools.append(button(t.refresh, (event) => submit(event.currentTarget, async () => {
                 // Reuse the visible previews rather than re-running every smart shelf.
-                const exclude = new Set(books.map((b) => b.id));
+                const exclude = new Set(books.slice(0, Math.max(6, columns)).map((b) => b.id));
                 for (const key of data.settings.order) {
                     if (data.custom?.[key]) data.shelves[key].forEach((b) => exclude.add(b.id));
                 }
@@ -417,6 +595,7 @@
 
     function home() {
         size.disconnect();
+        nearShelf.disconnect();
         exposures.disconnect();
         const settings = data.settings;
         const active = settings.order.filter((k) => settings.enabled[k] && (data.custom?.[k] || data.shelves[k]?.length));
@@ -426,6 +605,7 @@
             content.append(shelf(settings.order.find((k) => settings.enabled[k]), true),
                 link(data.booksUrl, "ph-btn", t.all));
         }
+        mountSize();
     }
 
     // Refill capped rails after a change, including the item after the preview limit.
@@ -451,6 +631,8 @@
     }
 
     function settings() {
+        if (saving) return;
+        closeSize();
         let draft = JSON.parse(JSON.stringify(data.settings));
         const custom = data.custom || {};
         const previous = draft.order.filter((key) => custom[key]);
@@ -460,7 +642,11 @@
         hint.setAttribute("role", "status");
         const rows = node("div", "ph-order");
         const picker = node("div", "ph-picker");
-        const density = node("div", "ph-density");
+        let changeSize;
+        const density = sizeControl(preferredWidth(), (width) => {
+            changeSize = {device, width};
+        });
+        customSize = density;
         const focus = node("div", "ph-focus");
         const save = button(t.save, (event) => {
             if (!draft.order.some((key) => draft.enabled[key])) {
@@ -469,7 +655,7 @@
                 return;
             }
             submit(event.currentTarget, async () => {
-                await post("settings", {settings: draft, previous});
+                await post("settings", {settings: draft, previous, size: changeSize});
                 location.reload();
             });
         }, null, "ph-btn ph-resume");
@@ -477,8 +663,9 @@
             draft = {
                 order: ["reading", "later", "suggested", "added", "favorite", "recent"],
                 enabled: {reading: true, added: true, recent: false, suggested: true, favorite: false, later: true},
-                focus: false, density: "standard"
+                focus: false, density: data.settings.density
             };
+            density.change(0);
             redraw();
         });
         let dragging;
@@ -559,19 +746,11 @@
                 row.append(toggle(draft.enabled, key));
                 rows.append(row);
             });
-            density.replaceChildren();
-            ["compact", "standard", "large"].forEach((key) => {
-                const btn = button(t[key], () => {
-                    draft.density = key;
-                    Array.from(density.children).forEach((el) => el.setAttribute("aria-pressed", String(el === btn)));
-                });
-                btn.setAttribute("aria-pressed", String(key === draft.density));
-                density.append(btn);
-            });
             focus.replaceChildren(node("div", "", node("h3", "", t.focus), node("p", "", t.focusTip)), toggle(draft, "focus"));
             hint.textContent = t.order;
         }
-        panel.append(node("h3", "", t.shelves), hint, picker, rows, node("h3", "", t.density), density, focus, node("p", "", t.tip));
+        panel.append(node("h3", "", t.shelves), hint, picker, rows, node("h3", "", t.density),
+            node("p", "", t.sizeTip), density.element, focus, node("p", "", t.tip));
         redraw();
         openPanel(t.settings, "ph-custom", panel, node("div", "ph-footer", reset,
             button(t.cancel, () => dialog.close(), null, "ph-btn"), save));
@@ -666,8 +845,20 @@
         if (dialog.open && dialog.classList.contains("ph-sheet")) dialog.close();
         syncShelves();
     });
-    if (data.view === "history") showHistory();
-    else home();
+    if (data.view === "history") {
+        showHistory();
+    } else {
+        home();
+        let lastWidth;
+        new ResizeObserver(([entry]) => {
+            if (entry.contentRect.width === lastWidth) return;
+            lastWidth = entry.contentRect.width;
+            mountSize();
+        }).observe(content);
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && !dialog.open) closeSize();
+        });
+    }
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) syncShelves();
     });

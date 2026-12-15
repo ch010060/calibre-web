@@ -49,13 +49,17 @@ class ShelfHomeTest(TestCase):
         self.assertEqual(self.queries.call_args.args[0]["kind"], "manual")
         self.assertEqual(set(data["custom"]["smart-4"]), {"kind", "name", "url"})
         self.assertNotIn("smart-4", data["settings"]["order"])
-        self.assertEqual([b["id"] for b in data["shelves"]["manual-4"]], list(range(32, 20, -1)))
+        self.assertEqual([b["id"] for b in data["shelves"]["manual-4"]], list(range(32, 8, -1)))
         self.assertEqual(self.base.payload(uid=2)["custom"], {})
         self.assertEqual(self.base.post("settings", uid=2, settings=data["settings"]).status_code, 400)
         self.assertEqual(self.base.payload("/reading-history")["custom"], {})
         self.assertEqual(self.base.post("refresh").status_code, 200)
         self.assertEqual(self.base.post("similar", id=3).status_code, 200)
         self.assertEqual(self.queries.call_count, 1)
+        refreshed = self.base.post("refresh", exclude=list(range(100, 160)))
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertEqual(self.queries.call_count, 2)
+        self.assertTrue(set(range(9, 33)).isdisjoint(b["id"] for b in refreshed.json["books"]))
 
     def test_visibility_and_settings(self):
         layout = self.base.payload()["settings"]

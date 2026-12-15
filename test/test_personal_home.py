@@ -161,6 +161,78 @@ class HomeTest(TestCase):
         with patch.object(web, "render_books_list", return_value="books"):
             self.assertEqual(self.client.get("/?sort=stored").data, b"books")
 
+    def test_home_size_is_scoped_to_device_and_account(self):
+        self.assertEqual(self.payload()["sizes"], {})
+        layout = self.payload()["settings"]
+        layout["density"] = "large"
+        self.assertEqual(self.post("size", device="desktop", width=165).status_code, 200)
+        self.assertEqual(self.post("settings", settings=layout,
+                                   size={"device": "tablet", "width": 112}).status_code, 200)
+        self.assertEqual(self.post("size", device="phone", width=4096).status_code, 200)
+        self.assertEqual(self.post("size", device="desktop", width=0).status_code, 200)
+        # A client still sending only the old layout must preserve all devices.
+        self.assertEqual(self.post("settings", settings=layout).status_code, 200)
+        self.assertEqual(self.post("size", uid=2, device="tablet", width=185).status_code, 200)
+        self.assertEqual(self.payload(uid=2)["sizes"], {"tablet": 185})
+        saved = {"desktop": 0, "tablet": 112, "phone": 4096}
+        self.assertEqual(self.payload()["sizes"], saved)
+        self.assertEqual(self.payload()["settings"], layout)
+        self.assertEqual(self.post("shelves").json["sizes"], saved)
+
+    def test_home_size_rejects_invalid_device_or_width_before_saving_layout(self):
+        initial = self.payload()["settings"]
+        layout = dict(initial, density="compact")
+        for width in (None, False, True, -1, 1, 111, 4097, 128.5, "128", [], {}):
+            self.assertEqual(self.post("size", device="phone", width=width).status_code, 400)
+        for device in (None, [], "tablet.x", "default", "all"):
+            self.assertEqual(self.post("size", device=device, width=112).status_code, 400)
+        for invalid in (None, False, {}, {"device": "phone"}, {"device": "phone", "width": -1}):
+            self.assertEqual(self.post("settings", settings=layout, size=invalid).status_code, 400)
+        self.assertEqual(self.payload()["settings"], initial)
+        self.assertEqual(self.payload()["sizes"], {})
+
+    def test_home_preview_limits(self):
+        self.session.add_all(ub.PersonalShelf(user_id=1, book_id=i, favorite_at=datetime.utcnow(),
+                                              later_at=datetime.utcnow()) for i in range(1, 30))
+        self.session.commit()
+        layout = self.payload()["settings"]
+        layout["enabled"].update(favorite=True, suggested=False)
+        self.assertEqual(self.post("settings", settings=layout).status_code, 200)
+        page = self.payload()
+        for name in ("later", "favorite", "added"):
+            self.assertEqual(len(page["shelves"][name]), 24)
+        self.assertEqual(page["counts"]["favorite"], 29)
+        self.assertEqual(page["counts"]["later"], 28)
+        self.assertNotIn(1, [b["id"] for b in page["shelves"]["later"]])
+
+    def test_size_updates_do_not_overwrite_a_newer_user_profile(self):
+        account = self.session.query(ub.User).filter_by(id=1).one()
+        self.assertEqual(account.view_settings, {})
+        with self.session.get_bind().begin() as connection:
+            connection.execute(ub.User.__table__.update().where(ub.User.id == 1).values(
+                view_settings={"other": {"sort": "new"}, "personal_home": {"sizes": {"phone": 155}}}))
+        self.assertEqual(account.view_settings, {})
+        self.assertEqual(self.post("size", device="desktop", width=184).status_code, 200)
+        self.assertEqual(self.payload()["sizes"], {"desktop": 184, "phone": 155})
+        self.assertEqual(account.view_settings["other"], {"sort": "new"})
+
+    def test_wide_home_recommendations_and_refresh(self):
+        with self.engine.begin() as conn:
+            for key in range(34, 100):
+                conn.execute(text("INSERT INTO books VALUES(:k,:title,:k)"),
+                             {"k": key, "title": "Example %d journal" % key})
+                conn.execute(text("INSERT INTO data VALUES(:k,'CBZ')"), {"k": key})
+        shelves = self.payload()["shelves"]
+        first = {b["id"] for b in shelves["suggested"]}
+        added = {b["id"] for b in shelves["added"]}
+        self.assertEqual(len(added), 24)
+        self.assertEqual(len(first), 12)
+        self.assertFalse(first & added)
+        fresh = self.post("refresh", exclude=list(first), offset=1).json["books"]
+        self.assertEqual(len(fresh), 12)
+        self.assertFalse({b["id"] for b in fresh} & (first | added))
+        self.assertEqual(len(self.post("similar", id=1).json["books"]), 6)
+
     def test_public_shelves_do_not_become_another_accounts_preferences(self):
         for uid in (1, 2):
             shelf = ub.Shelf(user_id=uid, name="Favorites", is_public=1)
@@ -184,7 +256,8 @@ class HomeTest(TestCase):
         self.assertEqual(page["settings"]["order"][:4], ["reading", "later", "suggested", "added"])
         self.assertEqual(page["counts"]["later"], 14)
         self.assertEqual(page["counts"]["started"], 1)
-        self.assertEqual(len(page["shelves"]["later"]), 12)
+        self.assertEqual(len(page["shelves"]["later"]), 14)
+        self.assertGreaterEqual(len(page["shelves"]["added"]), 12)
         self.assertFalse(self.payload(uid=2)["shelves"]["later"])
         prefs = page["settings"]
         prefs["enabled"]["later"] = False
