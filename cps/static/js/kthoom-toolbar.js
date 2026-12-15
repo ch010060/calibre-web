@@ -149,6 +149,13 @@ function createReaderToolbar() {
             });
         }
         tabStop(modes[0]);
+        const contents = getElem("reader-contents");
+        const compact = window.matchMedia("(any-pointer: coarse), (max-width: 760px)");
+        compact.addEventListener("change", () => {
+            if (compact.matches && contents.tabIndex === 0) {
+                tabStop(toolbar.querySelector("[data-mode][aria-pressed=true]") || modes[0]);
+            }
+        });
         toolbar.addEventListener("focusin", (event) => tabStop(event.target));
         toolbar.addEventListener("keydown", (event) => {
             move(event, buttons.filter((item) => item.offsetWidth), "ArrowLeft", "ArrowRight");

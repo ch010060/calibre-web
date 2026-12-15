@@ -111,6 +111,20 @@ class ReaderToolbarTest(unittest.TestCase):
         page.locator("#sidebar.open").wait_for(state="detached")
         self.assertEqual(page.evaluate("[currentImage, savedPage]"), [0, 0])
 
+    def test_tab_still_reaches_toolbar_after_desktop_contents_is_hidden(self):
+        page = self.open_reader()
+        page.add_init_script("delete HTMLElement.prototype.focusGroup")
+        page.reload()
+        self.wait_page(page, 1)
+        page.locator("#reader-contents").focus()
+        self.assertEqual(page.locator('#reader-toolbar [tabindex="0"]').get_attribute("id"), "reader-contents")
+        page.set_viewport_size({"width": 720, "height": 960})
+        page.locator("#reader-contents").wait_for(state="hidden")
+        page.locator("#reader-seek").focus()
+        page.keyboard.press("Tab")
+        self.assertTrue(page.evaluate("document.activeElement.matches('#reader-toolbar [data-mode]')"))
+        self.assertEqual(page.locator('#reader-toolbar [tabindex="0"]').count(), 1)
+
     def test_tablet_groups_fit_and_outside_tap_only_dismisses(self):
         page = self.open_reader(touch=True)
         for w, h in ((834, 1194), (1194, 834), (1032, 1376)):
