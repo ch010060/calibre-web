@@ -1,6 +1,7 @@
 """Exercise the library list handlers against an isolated, read-only SQLite fixture."""
 
 import unittest
+from datetime import datetime
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,7 +26,7 @@ class LibraryQueryTest(unittest.TestCase):
         with engine.begin() as con:
             con.execute(text("ATTACH ':memory:' AS calibre"))
             db.Base.metadata.create_all(con)
-            for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads):
+            for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads, ub.PersonalShelf):
                 model.__table__.create(con)
             con.execute(ub.User.__table__.insert(), dict(id=7, name="Reader"))
             names = ["海 10", "海 ２", "海 01", "海 2", "海 11", "海 12", "海 13", "海 14"]
@@ -56,6 +57,10 @@ class LibraryQueryTest(unittest.TestCase):
                 for uid, bid, key in [(7, 1, 5), (7, 3, 7), (8, 4, 1), (7, 5, 0)]])
             con.execute(ub.Downloads.__table__.insert(), [
                 dict(user_id=7, book_id=i) for i in (1, 1, 2, 3, 4, 5, 7, 8)])
+            con.execute(ub.PersonalShelf.__table__.insert(), [
+                dict(user_id=uid, book_id=i, later_at=datetime(2026, 1, i),
+                     favorite_at=datetime(2026, 1, i) if i == 2 else None)
+                for uid, i in [(7, 1), (7, 2), (7, 3), (7, 7), (7, 8), (8, 4)]])
             con.execute(text("PRAGMA query_only = ON"))
 
         self.library = db.CalibreDB()
@@ -63,7 +68,8 @@ class LibraryQueryTest(unittest.TestCase):
         self.addCleanup(self.library.session.close)
         config = self.library.config = SimpleNamespace(config_books_per_page=10, config_restricted_column=0,
                                                        config_use_goodreads=False, config_read_column=0)
-        user = SimpleNamespace(id=7, is_authenticated=True, check_visibility=lambda *_: True,
+        user = SimpleNamespace(id=7, is_authenticated=True, is_anonymous=False, locale="en",
+                               check_visibility=lambda *_: True,
                                role_admin=lambda: False,
                                show_detail_random=lambda: False, filter_language=lambda: "all",
                                list_denied_tags=lambda: ["Hidden"], list_allowed_tags=lambda: [""],
@@ -93,6 +99,24 @@ class LibraryQueryTest(unittest.TestCase):
             self.assertEqual(self.results(section), ([3, 2], 6))
             self.assertEqual(self.results(section, page=2), ([4, 1], 6))
             self.assertEqual(self.results(section, "zyx", page=2), ([1, 4], 6))
+
+    def test_personal_shelf_scope_filters_and_order_before_pagination(self):
+        self.library.config.config_books_per_page = 2
+        with patch.object(web, "render_title_template", lambda template, **kw: {
+                "keys": [row.Books.id for row in kw["entries"]], "total": kw["pagination"].total_count}):
+            def results(kind, sort="stored", page=1, **filters):
+                with self.app.test_request_context("/", query_string=filters):
+                    response = web.render_books_list("personal-" + kind, sort, "1", page)
+                self.assertIn("private", response.headers["Cache-Control"])
+                return response.json
+
+            self.assertEqual(results("later"), {"keys": [3, 2], "total": 3})
+            self.assertEqual(results("later", "old")["keys"], [1, 2])
+            self.assertEqual(results("later", "abc", 2)["keys"], [1])
+            self.assertEqual(results("later", quick="01", stars=5)["keys"], [3])
+            self.assertEqual(results("favorite")["keys"], [2])
+            with patch("cps.personal_shelves.reading_ids", return_value=[3, 1, 2]):
+                self.assertEqual(results("reading")["keys"], [3, 1])
 
     def test_named_columns_and_ties(self):
         self.assertEqual(self.results(sort="seriesasc")[0], [5, 6, 4, 3, 2, 1])

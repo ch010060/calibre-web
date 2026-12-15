@@ -100,10 +100,11 @@
     const end = document.getElementById("library-end");
     let pending;
     let timer;
-    async function refresh() {
-        const url = new URL(filter.action);
+    async function refresh(keepPage = false) {
+        const url = new URL(keepPage ? window.location.href : filter.action);
         for (const [key, value] of new FormData(filter)) {
             if (value) url.searchParams.set(key, value);
+            else if (keepPage) url.searchParams.delete(key);
         }
         const request = new AbortController();
         pending = request;
@@ -125,6 +126,7 @@
             list.replaceWith(nextList);
             grid = nextGrid;
             list = nextList;
+            window.PersonalShelves?.mount(root);
             showLibraryView(view);
             feedback.firstElementChild.hidden = !nextGrid.querySelector(".book");
             toolbar.querySelector(".library-title").replaceWith(next.querySelector(".library-title"));
@@ -144,12 +146,26 @@
                 grid.before(shelf);
             }
             updateShelf();
-            root.closest(".col-sm-10").scrollTop = 0;
+            if (!keepPage) root.closest(".col-sm-10").scrollTop = 0;
         } catch (error) {
             if (!request.signal.aborted) feedback.lastElementChild.hidden = false;
         } finally {
             if (pending === request) root.removeAttribute("aria-busy");
         }
+    }
+    if (["personal-favorite", "personal-later", "personal-reading"].includes(collection)) {
+        const kind = collection.slice("personal-".length);
+        let membership = window.PersonalShelves?.get()?.[kind].join(",") ?? null;
+        document.addEventListener("personal-shelves", ({detail}) => {
+            const next = detail[kind].join(",");
+            if (membership !== null && membership !== next) {
+                // Membership changes can affect paging as well as the count.
+                clearTimeout(timer);
+                if (pending) pending.abort();
+                refresh(true);
+            }
+            membership = next;
+        });
     }
     function schedule(delay) {
         clearTimeout(timer);
@@ -215,6 +231,14 @@
         preview.querySelector(".library-preview-fields").replaceChildren(
             book.querySelector(".library-credits").cloneNode(true)
         );
+        if (window.PersonalShelves) {
+            const id = Number(book.dataset.bookId);
+            preview.querySelector(".library-preview-fields").append(
+                window.PersonalShelves.button(id, "favorite", true),
+                window.PersonalShelves.button(id, "later", true),
+                window.PersonalShelves.customSelect(id)
+            );
+        }
         preview.showModal();
     }
     function hideCover() {

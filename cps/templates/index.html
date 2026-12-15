@@ -2,7 +2,7 @@
 {% extends "layout.html" %}
 {% set library_controls = g.current_theme == 1 and page != 'discover' %}
 {% block body %}
-{% if g.user.show_detail_random() and page != "discover" %}
+{% if g.user.show_detail_random() and page not in ("discover", "personal-favorite", "personal-later", "personal-reading") %}
 <div class="discover random-books">
   <h2 class="random-books">{{_('Discover (Random Books)')}}</h2>
   <div class="row display-flex">

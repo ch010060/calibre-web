@@ -135,7 +135,7 @@ class Index:
             for q in recent(self.by_type[label], 20):
                 yield q, 45, '相近類型'
 
-    def recommend(self, seeds, exclude, *, exposures=None, reduced=None, offset=0, limit=6):
+    def recommend(self, seeds, exclude, *, exposures=None, reduced=None, offset=0, limit=6, weights=None):
         """Return (id, display reason, score) for distinct books from permitted seeds.
 
         The caller must exclude inaccessible books and any previously shown batches.
@@ -155,7 +155,8 @@ class Index:
                 if not points:
                     related.add(q)
                     continue
-                score = points * (1 - pos * .1)
+                strength = weights[seed] if weights is not None else 1 - pos * .1
+                score = points * strength
                 if q not in scores or scores[q][0] < score:
                     scores[q] = (score, reason)
 

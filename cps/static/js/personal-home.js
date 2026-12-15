@@ -1,4 +1,4 @@
-/* global Set */
+/* eslint-env es6 */
 (function () {
     "use strict";
 
@@ -136,7 +136,8 @@
     function resume(book) {
         if (!book.reader) return link(book.gallery, "ph-btn", t.gallery);
         return link(reader(book, book.finished), "ph-btn " + (book.finished ? "" : "ph-resume"),
-            icon(book.finished ? "refresh" : "reading"), book.finished ? t.reread : count("resume", book.page));
+            icon(book.finished ? "refresh" : "reading"),
+            book.finished ? t.reread : book.page > 1 ? count("resume", book.page) : t.start);
     }
 
     function status(book) {
@@ -220,14 +221,15 @@
         a.append(icon(reading && book.reader ? "reading" : "gallery"));
         const title = node("div", "ph-title", titleLink(book));
         const caption = node("div", "ph-caption", title);
-        const item = node("article", reading ? "ph-reading" : "", a, caption);
-        if (reading || kind === "suggested" || kind === "recent") {
-            title.append(more(book, kind));
-            longPress(a, book, kind);
+        const item = node("article", reading || feature ? "ph-reading" : "", a, caption);
+        title.append(more(book, kind));
+        longPress(a, book, kind);
+        if (window.PersonalShelves) {
+            item.append(node("div", "ph-quick", window.PersonalShelves.button(book.id, "favorite"),
+                window.PersonalShelves.button(book.id, "later")));
         }
-        if (reading) {
+        if (reading || feature) {
             if (feature) {
-                item.prepend(cover(book, "ph-scene"));
                 caption.append(details(book));
             }
             if (book.when) {
@@ -238,7 +240,8 @@
             }
             const controls = node("div", "ph-buttons", resume(book));
             if (feature && book.reader) controls.append(link(book.gallery, "ph-btn", t.gallery));
-            caption.append(status(book), controls);
+            if (reading) caption.append(status(book));
+            caption.append(controls);
         } else {
             caption.append(node("div", "ph-meta", book.author || "", tag(book)));
             if (kind === "suggested" && book.reason) caption.append(node("small", "ph-reason", icon("suggested"), book.reason));
@@ -268,6 +271,7 @@
     function replaceSuggestions(items) {
         data.shelves.suggested = items;
         const previous = content.querySelector("[data-kind=suggested]");
+        if (!previous) return;
         const rail = previous.querySelector(".ph-rail");
         if (rail) size.unobserve(rail);
         exposures.disconnect();
@@ -289,11 +293,8 @@
             }
             dialog.close();
             if (key === "hide" && data.view !== "history") {
-                data.shelves.reading = data.shelves.reading.filter((item) => item.id !== book.id);
-                for (const item of data.shelves.recent || []) {
-                    if (item.id === book.id) item.hidden = true;
-                }
-                home();
+                window.PersonalShelves?.refresh();
+                await syncShelves();
                 notify(t.hidden, (event) => submit(event.currentTarget, async () => {
                     await post("unhide", {id: book.id});
                     location.reload();
@@ -305,7 +306,12 @@
                 location.reload();
             }
         }));
-        if (book.reader && kind !== "suggested") list.append(resume(book));
+        if (window.PersonalShelves) {
+            list.append(window.PersonalShelves.button(book.id, "favorite", true),
+                window.PersonalShelves.button(book.id, "later", true),
+                window.PersonalShelves.customSelect(book.id));
+        }
+        if (book.reader) list.append(resume(book));
         list.append(link(book.gallery, "", icon("gallery"), t.gallery));
         if (book.authorUrl) list.append(link(book.authorUrl, "", t.byAuthor));
         list.append(apply("similar"));
@@ -313,8 +319,9 @@
             if (book.authorUrl) list.append(apply("reduce"));
             list.append(apply("dismiss"));
         } else if (!book.finished) {
-            list.append(apply(book.hidden ? "unhide" : "hide"), apply("done"));
-            if (book.reader) list.append(link(reader(book, true), "", t.restart));
+            if (book.page > 1) list.append(apply(book.hidden ? "unhide" : "hide"));
+            list.append(apply("done"));
+            if (book.reader && book.page > 1) list.append(link(reader(book, true), "", t.restart));
         }
         openPanel(book.title, "ph-sheet", list);
     }
@@ -336,7 +343,15 @@
         const section = node("section", "ph-shelf", node("div", "ph-heading", heading, tools));
         section.dataset.kind = key;
         section.setAttribute("aria-label", t[key]);
-        if (key === "reading" && books.length) heading.append(node("small", "", count("books", books.length)));
+        if (data.lists[key] && books.length) {
+            const label = key === "later" && data.counts.started ?
+                count("pending", data.counts.later) + " · " + count("started", data.counts.started) :
+                count("books", data.counts[key]);
+            heading.append(node("small", "", label));
+            if (key !== "reading" || data.counts[key] > books.length) {
+                tools.append(link(data.lists[key], "ph-all", t.all, icon("next")));
+            }
+        }
         if (first) {
             tools.append(link(data.historyUrl, "ph-history", icon("recent"), node("span", "", t.history)),
                 button(t.settings, settings, "settings", "ph-btn ph-settings"));
@@ -358,7 +373,8 @@
             section.append(node("p", "ph-empty", key === "suggested" ? t.noMore : t.empty));
             return section;
         }
-        const countFeatured = key !== "reading" ? 0 : books.length <= 2 ? books.length : Number(data.settings.focus);
+        const countFeatured = (key === "later" || key === "reading") && books.length <= 2 ?
+            books.length : Number(key === "reading" && data.settings.focus);
         if (countFeatured) {
             const row = node("div", "ph-feature");
             books.slice(0, countFeatured).forEach((book) => row.append(tile(book, key, true)));
@@ -393,10 +409,35 @@
         size.disconnect();
         exposures.disconnect();
         const settings = data.settings;
-        const active = settings.order.filter((k) => settings.enabled[k] && (k !== "reading" || data.shelves.reading.length));
+        const active = settings.order.filter((k) => settings.enabled[k] && data.shelves[k]?.length);
         content.dataset.density = settings.density;
         content.replaceChildren(...active.map((k, index) => shelf(k, index === 0)));
-        if (!active.length) content.append(shelf("reading", true), link(data.booksUrl, "ph-btn", t.all));
+        if (!active.length) {
+            content.append(shelf(settings.order.find((k) => settings.enabled[k]), true),
+                link(data.booksUrl, "ph-btn", t.all));
+        }
+    }
+
+    // Refill capped rails after a change, including the item after the preview limit.
+    let revision = 0;
+    async function syncShelves() {
+        if (data.view === "history") return;
+        const requested = ++revision;
+        try {
+            const response = await post("shelves");
+            const updated = await response.json();
+            if (requested !== revision) return;
+            const offsets = Array.from(content.querySelectorAll(".ph-rail"),
+                (rail) => [rail.closest("section").dataset.kind, rail.scrollLeft]);
+            Object.assign(data, updated);
+            home();
+            offsets.forEach(([key, left]) => {
+                const rail = content.querySelector("[data-kind=" + key + "] .ph-rail");
+                if (rail) rail.scrollLeft = left;
+            });
+        } catch {
+            if (requested === revision) notify(t.error);
+        }
     }
 
     function settings() {
@@ -420,8 +461,8 @@
         }, null, "ph-btn ph-resume");
         const reset = button(t.reset, () => {
             draft = {
-                order: ["reading", "added", "recent", "suggested", "favorite", "later"],
-                enabled: {reading: true, added: true, recent: false, suggested: true, favorite: false, later: false},
+                order: ["reading", "later", "suggested", "added", "favorite", "recent"],
+                enabled: {reading: true, added: true, recent: false, suggested: true, favorite: false, later: true},
                 focus: false, density: "standard"
             };
             redraw();
@@ -580,8 +621,15 @@
     }
 
     root.addEventListener("pointerdown", () => dialog.setAttribute("closedby", "any"), true);
+    document.addEventListener("personal-shelves-changed", () => {
+        if (dialog.open && dialog.classList.contains("ph-sheet")) dialog.close();
+        syncShelves();
+    });
     if (data.view === "history") showHistory();
     else home();
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) syncShelves();
+    });
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) location.reload();
     });

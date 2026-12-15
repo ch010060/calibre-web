@@ -1,0 +1,124 @@
+{# Keep book actions independent from user-created shelves, even when names match. #}
+{% set paths = {
+  'home': 'M3 10l9-7 9 7M5 9v11h5v-7h4v7h5V9',
+  'newest': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'history': 'M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l3 1.5',
+  'favorite': 'M12 21 3.8 13C-2 6.4 6.5-.5 12 5.8 17.5-.5 26 6.4 20.2 13Z',
+  'later': 'M6 3h12v18l-6-4-6 4z',
+  'reading': 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
+  'shelf': 'M3 21h18M5 17V5h4v12zm5-15h4v15h-4zm5 4 3-1 3 11-3 1Z',
+  'recent': 'M3 9h18v11H3zM5 5h14M8 2h8M10 13h4',
+  'unread': 'M5 19V5q0-2 3-2h11v14H8q-5 0-2 4h13M9 3v14',
+  'read': 'M4 12l5 5 11-11',
+  'author': 'M4 21a8 7 0 0 1 16 0M17 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+  'publisher': 'M4 21V4h11v17m0-12h5v12M8 8h3m-3 4h3m-3 4h3',
+  'category': 'M3 3h9l9 9-9 9-9-9zM8 7a1 1 0 1 0 .1 0',
+  'series': 'M4 3h16v18H4zM8 7h8M8 11h8M8 15h4',
+  'rating': 'M12 3l3 6 6 1-4.5 4.5 1 6.5-5.5-3-5.5 3 1-6.5L3 10l6-1z',
+  'discover': 'M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18M16 8l-2.5 5.5L8 16l2.5-5.5z',
+  'list': 'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
+  'more': 'M4 12h1m6 0h1m6 0h1',
+  'create': 'M12 4v16M4 12h16'
+} %}
+{% macro symbol(key) -%}
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[key] }}"/></svg>
+{%- endmacro %}
+{% macro item(key, label, href, active=false, count='') -%}
+  <li id="nav_{{ key }}">
+    <a href="{{ href }}"{% if active %} aria-current="page"{% endif %}>
+      {% if key in paths %}{{ symbol(key) }}{% elif count %}{{ symbol('shelf') }}{% endif %}
+      <span>{{ label }}</span>
+      {% if count %}<small data-count="{{ count }}"></small>{% endif %}
+    </a>
+  </li>
+{%- endmacro %}
+{% set available = {} %}
+{% for entry in sidebar if entry.public and g.user.check_visibility(entry.visibility) %}
+  {% set key = entry.page|default('newest') %}
+  {% set _ = available.update({key:entry}) %}
+{% endfor %}
+{% set extra = ['language', 'format', 'rated', 'hot', 'download', 'archived'] %}
+{% set names = {'publisher':'社團／出版社', 'series':'類型', 'category':'分類', 'format':'文件格式'} if nav_tw else {} %}
+{% set aliases = {'catlist':'category', 'langlist':'language', 'book_table':'list',
+                  'ratings':'rating', 'ratingslist':'rating', 'formats':'format', 'formatslist':'format'} %}
+{% set current = aliases.get(page, page) %}
+{% macro browse(key) -%}
+  {% set entry = available[key] %}
+  {{ item(key, names.get(key, entry.text), url_for(entry.link, data=key, sort_param='stored'),
+          current == key or current == key ~ 'list') }}
+{%- endmacro %}
+{% set accessible = g.shelves_access|default([])|list %}
+{% set private = accessible|rejectattr('is_public')|list %}
+{% set public = accessible|selectattr('is_public')|list %}
+{% if private %}
+  <template id="ps-custom">
+    <select class="ps-custom" aria-label="{{ '加入自訂書架' if nav_tw else _('Add to a custom shelf') }}">
+      <option value="" disabled selected>{{ '加入自訂書架' if nav_tw else _('Add to a custom shelf') }}</option>
+      {% for entry in private %}
+        <option value="{{ url_for('shelf.add_to_shelf', shelf_id=entry.id, book_id=0) }}" data-shelf="{{ entry.id }}">{{ entry.name }}</option>
+      {% endfor %}
+    </select>
+  </template>
+{% endif %}
+{% macro shelf_link(entry) -%}
+  {{ item('shelf-' ~ entry.id, entry.name, url_for('shelf.show_shelf', shelf_id=entry.id),
+          page == 'shelf' and shelf is defined and shelf.id == entry.id,
+          '' if entry.is_public else 'custom-' ~ entry.id) }}
+{%- endmacro %}
+<ul id="scnd-nav" class="list-unstyled library-sidebar">
+  {{ item('home', '首頁' if nav_tw else _('Home'), url_for('web.index'), page == 'personal_home') }}
+  {% if 'newest' in available %}
+    <li id="nav_new"><a href="{{ url_for('web.books_list', data='newest', sort_param='stored') }}"{% if page == 'newest' %} aria-current="page"{% endif %}>
+      {{ symbol('newest') }}<span>{{ '所有書籍' if nav_tw else _('All Books') }}</span>
+    </a></li>
+  {% endif %}
+  {{ item('history', '閱讀紀錄' if nav_tw else _('Reading History'), url_for('web.reading_history'), page == 'reading_history') }}
+  <li class="ls-group ls-personal">
+    <a class="ls-create" aria-label="{{ _('Create a Shelf') }}" href="{{ url_for('shelf.create_shelf') }}">{{ symbol('create') }}</a>
+    <details data-group="personal"{% if private or page in ['personal-favorite','personal-later','personal-reading'] %} open{% endif %}>
+      <summary>{{ '我的書架' if nav_tw else _('My Shelves') }}</summary>
+      <ul>
+        {% for key, label in [('favorite','我的最愛' if nav_tw else _('Favorites')),
+                              ('later','想讀' if nav_tw else _('Want to read')),
+                              ('reading','繼續閱讀' if nav_tw else _('Continue reading'))] %}
+          {{ item(key, label, url_for('web.books_list', data='personal-' ~ key, sort_param='stored'), page == 'personal-' ~ key, key) }}
+        {% endfor %}
+      </ul>
+      {% if private %}
+        <ul class="ls-custom">{% for entry in private %}{{ shelf_link(entry) }}{% endfor %}</ul>
+      {% endif %}
+    </details>
+  </li>
+  {% if available %}
+    <li class="ls-group">
+      <details data-group="browse" open>
+        <summary>{{ '瀏覽書庫' if nav_tw else _('Browse') }}</summary>
+        <ul>
+          {% if 'newest' in available %}
+            {{ item('recent', '最近入庫' if nav_tw else _('Recently Added'), url_for('web.books_list', data='newest', sort_param='new')) }}
+          {% endif %}
+          {% for key in ['unread','read','author','publisher','category','series','rating','discover','list'] if key in available %}
+            {{ browse(key) }}
+          {% endfor %}
+          {% if extra|select('in', available)|list %}
+            <li>
+              <details data-group="more">
+                <summary>{{ symbol('more') }}{{ '更多分類' if nav_tw else _('More categories') }}</summary>
+                <ul>{% for key in extra if key in available %}{{ browse(key) }}{% endfor %}</ul>
+              </details>
+            </li>
+          {% endif %}
+        </ul>
+      </details>
+    </li>
+  {% endif %}
+  {% if public %}
+    <li class="ls-group">
+      <details data-group="public">
+        <summary>{{ '公開書架' if nav_tw else _('Public Shelves') }}</summary>
+        <ul>{% for entry in public %}{{ shelf_link(entry) }}{% endfor %}</ul>
+      </details>
+    </li>
+  {% endif %}
+  <li id="nav_about"><a href="{{ url_for('about.stats') }}"><span class="glyphicon glyphicon-info-sign"></span> {{ _('About') }}</a></li>
+</ul>

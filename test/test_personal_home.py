@@ -1,6 +1,7 @@
 """Exercise the home routes using only synthetic metadata and isolated accounts."""
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import SimpleNamespace
@@ -165,10 +166,47 @@ class HomeTest(TestCase):
             shelf = ub.Shelf(user_id=uid, name="Favorites", is_public=1)
             shelf.books.append(ub.BookShelf(book_id=uid + 3))
             self.session.add(shelf)
+        self.session.add(ub.PersonalShelf(user_id=1, book_id=9, favorite_at=datetime.utcnow()))
         self.session.commit()
         for uid in (1, 2):
             settings = self.payload(uid=uid)["settings"]
             settings["enabled"]["favorite"] = True
             self.assertEqual(self.post("settings", uid=uid, settings=settings).status_code, 200)
             cards = self.payload(uid=uid)["shelves"]["favorite"]
-            self.assertEqual([item["id"] for item in cards], [uid + 3])
+            self.assertEqual([item["id"] for item in cards], [9] if uid == 1 else [])
+
+    def test_full_membership_excludes_hidden_and_offscreen_books_from_recommendations(self):
+        for key in range(1, 16):
+            self.session.add(ub.PersonalShelf(user_id=1, book_id=key, later_at=datetime.utcnow()))
+        self.session.add(ub.PersonalShelf(user_id=1, book_id=16, favorite_at=datetime.utcnow()))
+        self.session.commit()
+        page = self.payload()
+        self.assertEqual(page["settings"]["order"][:4], ["reading", "later", "suggested", "added"])
+        self.assertEqual(page["counts"]["later"], 14)
+        self.assertEqual(page["counts"]["started"], 1)
+        self.assertEqual(len(page["shelves"]["later"]), 12)
+        self.assertFalse(self.payload(uid=2)["shelves"]["later"])
+        prefs = page["settings"]
+        prefs["enabled"]["later"] = False
+        self.post("settings", settings=prefs)
+        updated = self.post("shelves").json
+        self.assertEqual(updated["shelves"]["later"], [])
+        self.assertTrue(updated["shelves"]["suggested"])
+        self.assertTrue(all(b["id"] > 16 for b in updated["shelves"]["suggested"]))
+
+    def test_later_tracks_progress_without_duplicating_the_resume_card(self):
+        self.session.add(ub.PersonalShelf(user_id=1, book_id=1, later_at=datetime.utcnow()))
+        self.session.commit()
+        payload = self.payload()
+        self.assertFalse(payload["shelves"]["later"])
+        prefs = payload["settings"]
+        prefs["enabled"]["reading"] = False
+        self.post("settings", settings=prefs)
+        self.assertEqual(self.payload()["shelves"]["later"][0]["id"], 1)
+        self.session.query(ub.Bookmark).update({"bookmark_key": "0"})
+        self.session.commit()
+        prefs["enabled"]["reading"] = True
+        self.post("settings", settings=prefs)
+        shelves = self.payload()["shelves"]
+        self.assertFalse(shelves["reading"])
+        self.assertEqual(shelves["later"][0]["id"], 1)

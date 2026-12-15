@@ -73,11 +73,14 @@ def save(user_id, book_id, fmt, state):
     row.total = state["total"]
     row.page = row.total if row.finished else state["page"]
     row.updated_at = datetime.datetime.utcnow()
+    if row.finished:
+        ub.set_personal_membership(user_id, book_id, "later", False)
     return True
 
 
 def finish(user_id, book_id):
     """Complete active rows when the user explicitly marks a book read."""
+    ub.set_personal_membership(user_id, book_id, "later", False)
     model = ub.ComicHistory
     ub.session.query(model).filter_by(user_id=user_id, book_id=book_id, finished=False).update({
         model.finished: True, model.page: model.total, model.updated_at: datetime.datetime.utcnow(),
@@ -85,7 +88,7 @@ def finish(user_id, book_id):
     }, synchronize_session=False)
 
 
-def records(user_id, visible_books):
+def records(user_id, visible_books, *, resume_only=False):
     """Return only currently visible formats. Legacy dates stay unknown."""
     if not visible_books or user_id is None:
         return []
@@ -94,6 +97,10 @@ def records(user_id, visible_books):
     model = ub.ComicHistory
     rows = ub.session.query(model).filter_by(user_id=user_id).order_by(
         model.updated_at.desc(), model.visit.desc(), model.book_id)
+    bookmarks = ub.session.query(ub.Bookmark).filter(comic_bookmark_filter(user_id)).order_by(ub.Bookmark.id)
+    if resume_only and len(visible_books) <= 800:
+        rows = rows.filter(model.book_id.in_(list(visible_books)))
+        bookmarks = bookmarks.filter(ub.Bookmark.book_id.in_(list(visible_books)))
     for row in rows:
         if row.book_id not in visible_books or row.format not in visible_books[row.book_id]["formats"]:
             continue
@@ -101,15 +108,21 @@ def records(user_id, visible_books):
                            total=row.total, when=row.updated_at, finished=row.finished))
         seen.add(row.book_id)
 
-    finished = set(completed_ids(user_id))
     positions = {}
-    bookmarks = ub.session.query(ub.Bookmark).filter(comic_bookmark_filter(user_id)).order_by(ub.Bookmark.id)
     for mark in bookmarks:
         if mark.book_id not in visible_books or mark.book_id in seen:
             continue
         fmt = mark.format.lower()
         if fmt in visible_books[mark.book_id]["formats"]:
             positions[mark.book_id] = (fmt, int(mark.bookmark_key) + 1)
+    if resume_only:
+        # Sidebar counts need neither legacy page totals nor synthetic history.
+        if positions:
+            finished = set(completed_ids(user_id))
+            result.extend(dict(book_id=key, page=value[1], finished=False)
+                          for key, value in positions.items() if key not in finished)
+        return result
+    finished = set(completed_ids(user_id))
     for book_id in sorted(finished.intersection(visible_books) - seen - positions.keys()):
         fmt = next((f for f in FORMATS if f in visible_books[book_id]["formats"]), None)
         if fmt:

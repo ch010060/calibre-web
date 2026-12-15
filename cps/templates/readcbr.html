@@ -19,6 +19,14 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-toolbar.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-spreads.css') }}">
+  {% set traditional = g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+  {% set personal = g.user.is_authenticated and not g.user.is_anonymous %}
+  {% if personal %}
+    <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
+          data-zh="{{ 1 if traditional else 0 }}" data-csrf="{{ csrf_token() }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-shelves.css') }}">
+    <script defer src="{{ url_for('static', filename='js/personal-shelves.js') }}"></script>
+  {% endif %}
 
   <script src="{{ url_for('static', filename='js/libs/jquery.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
@@ -44,7 +52,6 @@
     </div>
   </div>
 
-  {% set traditional = g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
   {% set gallery_label = '返回畫廊' if traditional else _('Back to gallery') %}
   {% set contents_label = '頁面目錄' if traditional else _('Table of Contents') %}
   {% set settings_label = '閱讀設定' if traditional else _('Settings') %}
@@ -68,6 +75,7 @@
       <span id="book-title" title="{{ title }}">{{ title | shortentitle }}</span>
       <div id="title-controls">
         <button type="button" id="reader-page" title="{{ jump_label }}" aria-controls="reader-exact" aria-expanded="false" disabled></button>
+        {% if personal %}<span class="ps-reader" data-ps-pair="{{ comicfile }}"></span>{% endif %}
         <button type="button" id="setting" aria-haspopup="dialog" aria-controls="settings-modal" aria-label="{{ settings_label }}" title="{{ settings_label }}">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>

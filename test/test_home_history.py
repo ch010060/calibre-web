@@ -21,7 +21,7 @@ class HomeHistoryTest(TestCase):
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
         for model in (ub.ComicHistory, ub.Bookmark, ub.ReadBook, ub.KoboReadingState,
-                      ub.KoboBookmark, ub.KoboStatistics, ub.HomeSignal):
+                      ub.KoboBookmark, ub.KoboStatistics, ub.HomeSignal, ub.PersonalShelf):
             model.__table__.create(engine)
         self.session = scoped_session(sessionmaker(bind=engine))
         self.addCleanup(self.session.remove)
