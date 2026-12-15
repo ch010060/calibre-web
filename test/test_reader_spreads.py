@@ -101,6 +101,42 @@ class ReaderSpreadsTest(unittest.TestCase):
         self.wait_page(page, 1)
         self.assertTrue(page.locator("#reader-jump-back").is_hidden())
 
+    def test_preview_without_server_thumbnails(self):
+        page = self.open_reader(pageDisplay=2)
+        page.evaluate("calibre.readerThumbsUrl = null")
+        self.jump(page, 6)
+        self.check_spread(page, 6, 7)
+        page.keyboard.press("p")
+        for selector, count in [("#reader-pair-choices", 4), ("#reader-pair-strip", 6)]:
+            page.wait_for_function("""([selector, count]) => {
+                const images = Array.from(document.querySelectorAll(selector + " img"));
+                return images.length === count && images.every(img => !img.hidden &&
+                    img.naturalWidth === 160 && img.src.startsWith("data:image/jpeg") &&
+                    img.src === document.querySelector("#thumbnails").children[+img.dataset.index]
+                        .querySelector("img").src);
+            }""", arg=[selector, count])
+            if count == 4:
+                page.locator("#reader-pair-local").click()
+        page.keyboard.press("Escape")
+        page.locator("#reader-pair-dialog").wait_for(state="hidden")
+        self.check_spread(page, 6, 7)
+        self.assertFalse([r for r in self.requests if r.path == "/web.reader_thumbnails"])
+
+    def test_preview_falls_back_only_for_missing_images(self):
+        page = self.open_reader(pageDisplay=2)
+        self.jump(page, 6)
+        # Page 6 maps to position 8 in the reversed server manifest.
+        page.route("**/web.reader_thumbnails?page=8&*", lambda route: route.fulfill(status=404))
+        page.keyboard.press("p")
+        page.wait_for_function("""() => {
+            const images = Array.from(document.querySelectorAll("#reader-pair-choices img"));
+            return images.length === 4 && images.every(img => !img.hidden && img.naturalWidth === 160);
+        }""")
+        images = page.locator("#reader-pair-choices img")
+        self.assertEqual(images.evaluate_all("""imgs => imgs.filter(img =>
+            img.src.startsWith("data:")).map(img => +img.dataset.index)"""), [5, 5])
+        self.check_spread(page, 6, 7)
+
     def test_local_cut_is_reversible_without_missing_the_previous_singleton(self):
         page = self.open_reader(pageDisplay=2)
         self.jump(page, 6)

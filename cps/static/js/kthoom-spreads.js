@@ -143,8 +143,17 @@ function createSpreadControls() {
         const index = await pageQueue.getThumbnailIndex();
         if (!dialog.open || container.hidden) return;
         for (const img of container.querySelectorAll("img:not([src])")) {
-            const url = pageQueue.thumbnailUrl(index, Number(img.dataset.index));
-            if (url) img.src = url;
+            const i = Number(img.dataset.index);
+            const url = pageQueue.thumbnailUrl(index, i);
+            if (url) {
+                img.onerror = () => {
+                    img.onerror = null;
+                    if (dialog.open && !container.hidden && img.isConnected) pageQueue.previewThumbnail(i, img);
+                };
+                img.src = url;
+            } else {
+                pageQueue.previewThumbnail(i, img);
+            }
         }
     }
 
@@ -258,6 +267,7 @@ function createSpreadControls() {
         if (saving) event.preventDefault();
     });
     dialog.addEventListener("close", () => {
+        pageQueue.clearPreviews();
         if (!saving) toggleReaderControls(true);
     });
     if (!("closedBy" in dialog)) {
