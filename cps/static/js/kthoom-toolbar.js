@@ -92,7 +92,7 @@ function createReaderToolbar() {
             close();
             if (button.hasAttribute("data-mode")) {
                 apply("pageDisplay", button.dataset.mode, !event.detail);
-            } else {
+            } else if (button.id === "reader-contents") {
                 getElem("slider").click();
             }
         }
@@ -149,13 +149,13 @@ function createReaderToolbar() {
             });
         }
         tabStop(modes[0]);
-        const contents = getElem("reader-contents");
-        const compact = window.matchMedia("(any-pointer: coarse), (max-width: 760px)");
-        compact.addEventListener("change", () => {
-            if (compact.matches && contents.tabIndex === 0) {
+        // A Tab press can precede the media-query change notification. The
+        // contents and alignment buttons can also disappear independently.
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Tab" && buttons.some((button) => button.tabIndex === 0 && !button.offsetWidth)) {
                 tabStop(toolbar.querySelector("[data-mode][aria-pressed=true]") || modes[0]);
             }
-        });
+        }, true);
         toolbar.addEventListener("focusin", (event) => tabStop(event.target));
         toolbar.addEventListener("keydown", (event) => {
             move(event, buttons.filter((item) => item.offsetWidth), "ArrowLeft", "ArrowRight");

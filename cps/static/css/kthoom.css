@@ -662,8 +662,9 @@ body {
   gap: 0; /* No gutter */
 }
 
-#mainContent.manga-spread > canvas:nth-of-type(odd) {
-  order: 1;
+/* A corrected pair can start on either parity. Move its second page left. */
+#mainContent.manga-spread > canvas:not(.hide) ~ canvas:not(.hide) {
+  order: -1;
 }
 
 th,

@@ -35,6 +35,11 @@
       <span>{{ label }}</span>
     </button>
     {% endfor %}
+    <button type="button" id="reader-adjust" hidden aria-haspopup="dialog" aria-controls="reader-pair-dialog"
+            aria-keyshortcuts="P" title="{{ pair_label }} (P)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h6v13H3zM15 7h6v13h-6zM12 2v3m0 3v3m0 3v3m0 3v2"/></svg>
+      <span>{{ pair_label }}</span>
+    </button>
   </div>
   <span role="separator" aria-orientation="vertical"></span>
   <div class="reader-views" role="group" aria-label="{{ '顯示方式' if traditional else _('Settings') }}">

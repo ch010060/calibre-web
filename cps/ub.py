@@ -394,6 +394,17 @@ class ReadBook(Base):
     times_started_reading = Column(Integer, default=0, nullable=False)
 
 
+class ComicSpread(Base):
+    __tablename__ = 'comic_spread'
+
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    format = Column(String, primary_key=True)
+    archive = Column(String, nullable=False)
+    version = Column(Integer, nullable=False)
+    rule = Column(JSON)
+
+
 class Bookmark(Base):
     __tablename__ = 'bookmark'
 

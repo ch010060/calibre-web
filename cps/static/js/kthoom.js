@@ -17,7 +17,7 @@
 */
 /* eslint-env es6 */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
-/* global createPageQueue, createReaderNavigation, createReaderToolbar, normalizeCacheMiB, ZipStream, calibre, setBookmark */
+/* global createPageQueue, createReaderNavigation, createReaderToolbar, createSpreadControls, spreadIndices, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
             onPageCommitted, renderThumbnailFromImageFile, applyLightSharpen, applyAutoContrast, applyAutoLevels */
 
@@ -66,6 +66,7 @@ var imageFiles = [];
 var pageQueue = null;
 var readerNavigation;
 var readerToolbar;
+var readerSpreads;
 var pageSlots = [];
 var prevScrollPosition = 0;
 var thumbnailReady = [];
@@ -368,7 +369,7 @@ function toggleReaderControls(show) {
     const bar = getElem("titlebar");
     const visible = typeof show === "boolean" ? show : !bar.classList.contains("controls-visible");
     bar.classList.toggle("controls-visible", visible);
-    if (visible && !readerNavigation.active() && !readerToolbar.active()) {
+    if (visible && !readerNavigation.active() && !readerToolbar.active() && !readerSpreads.active()) {
         hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
     }
     return true;
@@ -498,6 +499,7 @@ function updatePage() {
     $("#left, #right").toggle(!!settings.arrow);
     kthoom.setSettings();
     readerToolbar.sync();
+    readerSpreads.sync();
     kthoom.saveSettings();
     pageDisplayUpdate();
 }
@@ -527,10 +529,7 @@ function pageDisplayUpdate() {
 
 function getSpreadIndices(idx) {
     if (settings.pageDisplay !== 2) return [idx];
-    const cover = settings.direction === 0 ? 1 : 0;
-    if (idx < cover) return [idx];
-    const base = idx - ((idx - cover) % 2);
-    return base + 1 < totalImages ? [base, base + 1] : [base];
+    return spreadIndices(idx, totalImages, readerSpreads.rule(), settings.direction);
 }
 
 function currentSpreadIncludesLastPage() {
@@ -830,6 +829,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (readerSpreads.handleKey(evt)) return;
     if (readerToolbar.handleKey(evt) || readerNavigation.handleKey(evt)) return;
     if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
         evt.preventDefault();
@@ -1025,6 +1025,7 @@ async function init(filename) {
     setTheme();
     readerNavigation = createReaderNavigation();
     readerToolbar = createReaderToolbar();
+    readerSpreads = createSpreadControls();
     initProgressClick();
     document.body.classList.toggle("webkit", /AppleWebKit/.test(navigator.userAgent));
     $(document).keydown(keyHandler);
@@ -1190,7 +1191,8 @@ async function init(filename) {
                     cleanup();
                     return;
                 }
-                if (e.target.closest && e.target.closest("#titlebar, #reader-navigation, #closeTab, #settings-modal")) return;
+                if (e.key === "p" || e.key === "P" || (e.target.closest &&
+                    e.target.closest("#titlebar, #reader-navigation, #closeTab, #settings-modal, #reader-pair-dialog, #reader-pair-toast"))) return;
                 cleanup();
                 try {
                     await screenfull.request(document.documentElement);
