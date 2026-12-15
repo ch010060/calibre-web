@@ -1,0 +1,132 @@
+#reader-toolbar #reader-favorite {
+  background: transparent;
+  color: #ffda82;
+  border-radius: 10px;
+}
+#reader-toolbar #reader-favorite:is([aria-pressed=true], [aria-pressed=mixed]) {
+  background: #443724;
+}
+#reader-favorite:not([aria-pressed=false]) svg,
+#reader-favorite-pair [aria-pressed=true] svg { fill: currentColor; }
+.favorite-mark {
+  position: absolute;
+  top: 11px;
+  width: 5px;
+  height: 5px;
+  margin-inline-start: -2.5px;
+  background: var(--gold);
+  border-radius: 50%;
+  pointer-events: none;
+}
+#reader-filmstrip .favorite span::before {
+  content: "★ ";
+  color: var(--gold);
+}
+#reader-favorite-dialog, #reader-favorite-notice {
+  box-sizing: border-box;
+  position: fixed;
+  background: #202128;
+  color: #f8f8fb;
+  font: 600 16px/1.4 system-ui, sans-serif;
+  border: 1px solid #52545e;
+  border-radius: 16px;
+  box-shadow: 0 10px 34px #0008;
+}
+#reader-favorite-dialog {
+  inset: auto max(14px, calc(50vw - 450px)) calc(148px + env(safe-area-inset-bottom)) auto;
+  width: min(398px, calc(100vw - 28px));
+  max-width: none;
+  max-height: 92dvh;
+  padding: 0;
+  margin: 0;
+}
+#reader-favorite-dialog::backdrop { background: #0003; }
+#reader-favorite-dialog :is(header, footer),
+#reader-favorite-pair, #reader-favorite-pair button, #reader-favorite-pair span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#reader-favorite-dialog header { padding: 6px 8px 6px 18px; justify-content: space-between; }
+#reader-favorite-dialog footer { padding: 10px 15px; border-top: 1px solid #ffffff20; }
+#reader-favorite-dialog button, #reader-favorite-notice button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  background: #303139;
+  border: 1px solid #53555f;
+  border-radius: 9px;
+  padding: 6px 12px;
+  min-height: 44px;
+  min-width: 44px;
+}
+#reader-favorite-dialog #reader-favorite-close {
+  font-size: 22px;
+  background: transparent;
+  border: none;
+}
+#reader-favorite-pair { padding: 0 15px 14px; }
+#reader-favorite-pair button {
+  flex-direction: column;
+  flex: 1;
+  padding: 8px 6px;
+  background: #14151a;
+}
+#reader-favorite-dialog button:hover, #reader-favorite-dialog button:focus-visible,
+#reader-favorite-pair [aria-pressed=true] {
+  border-color: #ffda82;
+  background: #413727;
+  color: #ffda82;
+}
+#reader-favorite-pair svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+}
+#reader-favorite-pair canvas { width: 100%; height: clamp(90px, 22vh, 192px); object-fit: contain; }
+#reader-favorite-notice {
+  z-index: 15;
+  bottom: calc(154px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  width: max-content;
+  padding: 8px 12px;
+}
+#reader-favorite-notice button { margin-left: 10px; color: #ffda82; }
+@media (min-width: 1051px) and (max-width: 1550px) and (pointer: fine) {
+  #reader-toolbar:has(#reader-favorite) button {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+  #reader-toolbar:has(#reader-favorite) .reader-views { gap: 4px; }
+}
+@media (any-pointer: coarse), (max-width: 760px) {
+  #reader-favorite-dialog, #reader-favorite-notice { bottom: calc(178px + env(safe-area-inset-bottom)); }
+  /* With alignment and favorites enabled each side holds four actions. */
+  #reader-navigation #reader-toolbar:has(#reader-favorite) [role=group] {
+    max-width: calc(50% - 4px);
+  }
+}
+@media (max-width: 410px) {
+  #reader-toolbar:has(#reader-favorite) {
+    left: 2px;
+    right: 2px;
+    gap: 2px;
+  }
+  #reader-navigation #reader-toolbar:has(#reader-favorite) [role=group] {
+    gap: 0;
+    padding-inline: 0;
+    max-width: calc(50% - 1px);
+  }
+  #reader-toolbar:has(#reader-favorite) [role=group] button {
+    min-width: min(44px, calc(12.5vw - 2px));
+    padding-inline: 0;
+  }
+}
+@media (max-height: 650px) {
+  #reader-favorite-dialog { bottom: 8px; }
+}
