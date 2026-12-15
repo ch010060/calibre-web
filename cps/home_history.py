@@ -55,6 +55,10 @@ def save(user_id, book_id, fmt, state):
     row = ub.session.query(model).filter_by(**key).order_by(model.visit.desc()).first()
     if row and (state["visit"], state["sequence"]) <= (row.visit, row.sequence):
         return False
+    # A newly queued re-read can finish directly on the final spread without
+    # creating another history row. Only accepted updates may clear the queue.
+    if state["finished"]:
+        ub.set_personal_membership(user_id, book_id, "later", False)
     if row is None:
         # Preserve a legacy completion on first re-read. No invented date.
         if not state["finished"] and completed_ids(user_id, book_id):
@@ -73,8 +77,6 @@ def save(user_id, book_id, fmt, state):
     row.total = state["total"]
     row.page = row.total if row.finished else state["page"]
     row.updated_at = datetime.datetime.utcnow()
-    if row.finished:
-        ub.set_personal_membership(user_id, book_id, "later", False)
     return True
 
 

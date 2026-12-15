@@ -115,6 +115,16 @@ class LibraryQueryTest(unittest.TestCase):
             self.assertEqual(results("later", "abc", 2)["keys"], [1])
             self.assertEqual(results("later", quick="01", stars=5)["keys"], [3])
             self.assertEqual(results("favorite")["keys"], [2])
+            for page, filters, expected in [(3, {}, 2), (2, {"quick": "01", "stars": "5"}, 1),
+                                            (2, {"quick": "missing"}, 1)]:
+                with self.app.test_request_context("/", query_string=filters):
+                    response = web.render_books_list("personal-later", "abc", "1", page)
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("private", response.headers["Cache-Control"])
+                self.assertIn("page=%d" % expected, response.location)
+                self.assertIn("sort_param=abc", response.location)
+                for key, value in filters.items():
+                    self.assertIn(key + "=" + value, response.location)
             with patch("cps.personal_shelves.reading_ids", return_value=[3, 1, 2]):
                 self.assertEqual(results("reading")["keys"], [3, 1])
 

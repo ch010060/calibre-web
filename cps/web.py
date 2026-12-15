@@ -826,9 +826,15 @@ def _personal_list(data, page, order):
             fields = [stamp.desc(), db.Books.id.desc()] if sort == "new" else [stamp, db.Books.id]
     entries, _random, pagination = calibre_db.fill_indexpage(
         page, 0, db.Books, predicate, fields, True, config.config_read_column, *joins)
-    response = make_response(render_title_template(
-        "index.html", entries=entries, random=[], pagination=pagination,
-        title=titles[data], page=data, order=sort))
+    if pagination and page > max(1, pagination.pages):
+        # Removing the final entry on a page can invalidate a filtered shelf URL.
+        filters = {key: request.args[key] for key in ("quick", "read_state", "stars") if key in request.args}
+        response = redirect(url_for("web.books_list", data=data, sort_param=sort,
+                                    book_id=1, page=max(1, pagination.pages), **filters))
+    else:
+        response = make_response(render_title_template(
+            "index.html", entries=entries, random=[], pagination=pagination,
+            title=titles[data], page=data, order=sort))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 

@@ -139,7 +139,7 @@
             if (pager) toolbar.append(pager);
             end.replaceChildren(...next.querySelector("#library-end").childNodes);
             initPager();
-            history.replaceState(history.state, "", url);
+            history.replaceState(history.state, "", response.redirected ? response.url : url);
             const shelf = next.querySelector("#shelf-actions");
             if (shelf) {
                 document.getElementById("shelf-actions")?.remove();
