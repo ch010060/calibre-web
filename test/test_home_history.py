@@ -1,0 +1,135 @@
+"""Exercise comic progress with the real Flask route and isolated SQLite."""
+from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from flask import Flask
+from flask_login import LoginManager
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+
+import cps
+from cps import home_history, ub
+
+with NamedTemporaryFile() as mapping, patch.object(cps.cli_param, "gd_path", mapping.name, create=True):
+    from cps import web
+
+
+class HomeHistoryTest(TestCase):
+    def setUp(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        for model in (ub.ComicHistory, ub.Bookmark, ub.ReadBook):
+            model.__table__.create(engine)
+        self.session = scoped_session(sessionmaker(bind=engine))
+        self.addCleanup(self.session.remove)
+        app = Flask(__name__)
+        login = LoginManager(app)
+
+        @login.request_loader
+        def user(req):
+            uid = int(req.headers.get("X-Test-User"))
+            return SimpleNamespace(id=uid, is_authenticated=True, is_anonymous=uid == 3,
+                                   role_viewer=lambda: uid != 4)
+
+        app.add_url_rule("/<int:book_id>/<book_format>", "web.set_bookmark",
+                         web.set_bookmark, methods=["POST"])
+        app.add_url_rule("/toggle/<int:book_id>", "web.toggle_read", web.toggle_read, methods=["POST"])
+        self.client = app.test_client()
+        book = SimpleNamespace(data=[SimpleNamespace(format="CBZ"), SimpleNamespace(format="CBR")])
+        db = SimpleNamespace(get_filtered_book=lambda k: book if k == 1 else None,
+                             get_book_read_archived=lambda k, column: (book, ub.ReadBook.STATUS_FINISHED))
+        for obj, attr, value in ((ub, "session", self.session), (web, "calibre_db", db),
+                                 (web, "config", SimpleNamespace(config_read_column=0)),
+                                 (home_history, "_page_counts", lambda ids: {1: 24})):
+            p = patch.object(obj, attr, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.visible = {1: {"formats": ["cbz", "cbr"]}, 2: {"formats": ["cbz"]}}
+
+    def submit(self, url="/1/CBZ", uid=1, **values):
+        data = dict(visit=100, sequence=1, total=24, bookmark=0, finished=0)
+        data.update(values)
+        return self.client.post(url, data=data, headers={"X-Test-User": str(uid)}).status_code
+
+    def rows(self, uid=1):
+        return home_history.records(uid, self.visible)
+
+    def test_stale_request_preserves_newer_position_and_bookmark(self):
+        self.assertEqual(self.submit(sequence=3, bookmark=7), 201)
+        self.assertEqual(self.submit(sequence=2, bookmark=18), 204)
+        self.assertEqual(self.submit(visit=90, sequence=4, bookmark=12), 204)
+        self.assertEqual(self.session.query(ub.Bookmark).one().bookmark_key, "7")
+        self.assertEqual(self.rows()[0]["page"], 8)
+        self.assertEqual(self.submit(visit=101, bookmark=2), 201)
+        self.assertEqual([r["page"] for r in self.rows()], [3])
+
+    def test_final_spread_and_revisit_then_reread(self):
+        self.submit(bookmark=5)
+        self.submit(sequence=2, bookmark=22, finished=1)
+        completion = self.rows()[0]
+        self.assertEqual(completion["page"], 24)
+        self.assertTrue(completion["finished"])
+        self.assertEqual(self.session.query(ub.Bookmark).one().bookmark_key, "22")
+        self.submit(visit=101, bookmark=22, finished=1)
+        self.assertEqual(self.rows(), [completion])
+        self.submit(visit=102, bookmark=1)
+        self.assertEqual(self.rows()[1:], [completion])
+        self.assertFalse(self.rows()[0]["finished"])
+        home_history.finish(1, 1)
+        self.session.commit()
+        self.assertTrue(all(r["finished"] for r in self.rows()))
+        self.assertEqual(self.submit(visit=102, sequence=2, bookmark=2), 204)
+
+    def test_access_and_account_boundaries(self):
+        self.submit(bookmark=3)
+        self.submit("/1/cbr", bookmark=6)
+        self.assertEqual(self.rows(uid=2), [])
+        self.assertEqual(self.submit(uid=2, bookmark=12), 201)
+        self.assertEqual(self.rows(uid=2)[0]["page"], 13)
+        self.assertEqual(len(self.rows()), 2)
+        self.visible[1]["formats"] = ["cbz"]
+        self.assertEqual([r["page"] for r in self.rows()], [4])
+        self.visible.pop(1)
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.submit("/2/CBZ"), 404)
+        self.assertEqual(self.submit("/1/CBT"), 404)
+        self.assertEqual(self.submit(uid=3), 403)
+        self.assertEqual(self.submit(uid=4), 403)
+
+    def test_reader_toggle_before_bookmark_and_manual_mark_read(self):
+        headers = {"X-Test-User": "1"}
+        self.submit(bookmark=2)
+        with patch.object(web, "edit_book_read_status", return_value=""):
+            response = self.client.post("/toggle/1?from_reader=1", headers=headers, data={"read_status": "true"})
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(self.rows()[0]["finished"])
+            self.assertEqual(self.submit(sequence=2, bookmark=22, finished=1), 201)
+            self.assertEqual(self.session.query(ub.Bookmark).one().bookmark_key, "22")
+            self.assertTrue(self.rows()[0]["finished"])
+            self.submit(visit=101, bookmark=4)
+            self.assertFalse(self.rows()[0]["finished"])
+            self.assertEqual(self.client.post("/toggle/1", headers=headers).status_code, 200)
+            self.assertTrue(self.rows()[0]["finished"])
+
+    def test_legacy_finished_without_bookmark_and_unknown_totals(self):
+        self.session.add(ub.ReadBook(user_id=1, book_id=1, read_status=ub.ReadBook.STATUS_FINISHED))
+        self.session.add(ub.Bookmark(user_id=1, book_id=2, format="CBZ", bookmark_key="6"))
+        self.session.commit()
+        rows = self.rows()
+        self.assertEqual([(r["page"], r["total"], r["when"]) for r in rows],
+                         [(7, None, None), (24, 24, None)])
+        self.submit(bookmark=2)
+        self.assertEqual([r["page"] for r in self.rows() if r["book_id"] == 1], [3, 24])
+        self.assertIsNone(self.rows()[1]["when"])
+
+    def test_invalid_payload_leaves_progress_intact_and_epub_is_unchanged(self):
+        self.submit(bookmark=3)
+        for values in (dict(total=0), dict(bookmark=24), dict(bookmark=-1), dict(sequence=0),
+                       dict(visit="bad"), dict(visit=10**30), dict(finished="bad")):
+            self.assertEqual(self.submit(**values), 400)
+        self.assertEqual(self.session.query(ub.Bookmark).one().bookmark_key, "3")
+        self.assertEqual(self.client.post("/1/EPUB", data={"bookmark": "epubcfi(/2)"},
+                                          headers={"X-Test-User": "1"}).status_code, 201)
+        self.assertEqual([r["page"] for r in self.rows()], [4])

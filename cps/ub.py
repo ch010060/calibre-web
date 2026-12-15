@@ -318,6 +318,18 @@ class Anonymous(AnonymousUserMixin, UserBase):
             flask_session['view'][page] = dict()
         flask_session['view'][page][prop] = value
 
+class HomeSignal(Base):
+    __tablename__ = 'home_signal'
+
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    hidden = Column(Boolean, nullable=False, default=False)
+    dismissed = Column(Boolean, nullable=False, default=False)
+    reduced = Column(Boolean, nullable=False, default=False)
+    impressions = Column(Integer, nullable=False, default=0)
+    last_shown = Column(DateTime)
+
+
 class User_Sessions(Base):
     __tablename__ = 'user_session'
 
@@ -403,6 +415,21 @@ class ComicSpread(Base):
     archive = Column(String, nullable=False)
     version = Column(Integer, nullable=False)
     rule = Column(JSON)
+
+
+class ComicHistory(Base):
+    """One row for each read-through, including later re-reads."""
+    __tablename__ = 'comic_history'
+
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    format = Column(String, primary_key=True)
+    visit = Column(Integer, primary_key=True)
+    sequence = Column(Integer, nullable=False)
+    page = Column(Integer, nullable=False)
+    total = Column(Integer, nullable=False)
+    finished = Column(Boolean, nullable=False)
+    updated_at = Column(DateTime)
 
 
 class Bookmark(Base):

@@ -57,6 +57,7 @@ from .helper import check_valid_domain, check_email, check_username, \
     edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
 from .library_query import column_order
+from . import home_history
 from .redirect import redirect_back
 from .babel import get_available_locale
 from .usermanagement import login_required_if_no_ano
@@ -161,9 +162,24 @@ def get_email_status_json():
 @login_required
 def set_bookmark(book_id, book_format):
     bookmark_key = request.form["bookmark"]
+    fmt = book_format.lower()
+    state = None
+    if fmt in home_history.FORMATS and "visit" in request.form:
+        if current_user.is_anonymous or not current_user.role_viewer():
+            abort(403)
+        state = home_history.position(request.form)
+        if not state:
+            abort(400)
+        book = calibre_db.get_filtered_book(book_id)
+        if not book or not any(item.format.lower() == fmt for item in book.data):
+            abort(404)
+        bookmark_key = str(state["page"] - 1)
     ub.session.query(ub.Bookmark).filter(and_(ub.Bookmark.user_id == int(current_user.id),
                                               ub.Bookmark.book_id == book_id,
                                               ub.Bookmark.format == book_format)).delete()
+    if state and not home_history.save(int(current_user.id), book_id, fmt, state):
+        ub.session.rollback()
+        return "", 204
     if not bookmark_key:
         ub.session_commit()
         return "", 204
@@ -181,17 +197,17 @@ def set_bookmark(book_id, book_format):
 @login_required
 def toggle_read(book_id):
     ub.session_commit("Set read status")
-    try:
-        read_status = request.form["read_status"]
-        if (read_status):
-            message = edit_book_read_status(book_id, read_status=True)
-    except:
-        message = edit_book_read_status(book_id)
-
+    message = edit_book_read_status(book_id, read_status=True if request.form.get("read_status") else None)
     if message:
         return message, 400
-    else:
-        return message
+    # The reader saves its final spread in a separate bookmark request. Only
+    # manual actions may supersede that request and close an active visit.
+    if request.args.get("from_reader") != "1":
+        book = calibre_db.get_book_read_archived(book_id, config.config_read_column)
+        if book and book[1] == ub.ReadBook.STATUS_FINISHED:
+            home_history.finish(int(current_user.id), book_id)
+            ub.session.commit()
+    return message
 
 
 @web.route("/ajax/togglearchived/<int:book_id>", methods=['POST'])
@@ -1105,8 +1121,29 @@ def render_archived_books(page, sort_param):
 @web.route('/page/<int:page>')
 @login_required_if_no_ano
 def index(page):
+    from flask import g
+    if (page == 1 and not request.args and g.current_theme == 1
+            and current_user.is_authenticated and not current_user.is_anonymous):
+        from . import personal_home
+        response = personal_home.render()
+        if response is not None:
+            return response
     sort_param = (request.args.get('sort') or 'stored').lower()
     return render_books_list("newest", sort_param, 1, page)
+
+
+@web.route('/reading-history')
+@login_required
+def reading_history():
+    from . import personal_home
+    return personal_home.render(history=True)
+
+
+@web.route('/ajax/personal-home', methods=['POST'])
+@login_required
+def home_action():
+    from . import personal_home
+    return personal_home.action()
 
 
 @web.route('/<data>/<sort_param>', defaults={'page': 1, 'book_id': 1})
@@ -1947,6 +1984,7 @@ def read_book(book_id, book_format):
                         title = title + " #" + '{0:.2f}'.format(book.series_index).rstrip('0').rstrip('.')
                 log.debug(u"Start comic reader for %d", book_id)
                 return render_title_template('readcbr.html', comicfile=all_name, title=title,
+                                             reader_visit=home_history.new_visit(),
                                              extension=fileExt, bookmark=bookmark,
                                              spread_config=_reader_spread_config(book, fileExt),
                                              reader_thumbs=config.config_content_thumbs_enabled)

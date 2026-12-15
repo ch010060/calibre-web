@@ -26,7 +26,16 @@
     }
 
     decorate(".home-btn a", "M2 11 12 3l10 8M5 9v11h5v-6h4v6h5V9", document.body.dataset.text);
-    decorate(".plexBack a", "M20 12H4m7-7-7 7 7 7", document.body.dataset.textback);
+    if (nav.dataset.books) {
+        const books = nav.querySelector(".plexBack a");
+        books.parentElement.classList.remove("noBack");
+        books.href = nav.dataset.books;
+        books.title = nav.dataset.booksLabel;
+        books.removeAttribute("data-original-title");
+        decorate(".plexBack a", "M4 4v16M8 4v16M12 4v16M16 4l5 16", nav.dataset.booksLabel);
+    } else {
+        decorate(".plexBack a", "M20 12H4m7-7-7 7 7 7", document.body.dataset.textback);
+    }
     decorate("#query_submit", "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5");
     decorate("#advanced_search", "M3 7h5m5 0h8M3 17h9m5 0h4M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0");
     decorate("#ai_lucky_btn", "M10 3Q9 11 2 12q7 1 8 9 1-8 8-9-7-1-8-9ZM19 2v6m-3-3h6");

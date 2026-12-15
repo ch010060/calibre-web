@@ -347,7 +347,11 @@
     };
   </script>
   <script>
+    let visitSequence = 0;
+    let visitFinished = false;
     function setBookmark() {
+      // Carry completion forward even if rapid page turns arrive out of order.
+      visitFinished = visitFinished || currentSpreadIncludesLastPage();
       // get csrf_token
       let csrf_token = $("input[name='csrf_token']").val();
       //This sends a bookmark update to calibreweb.
@@ -355,7 +359,11 @@
         method: "post",
         data: {
           csrf_token: csrf_token,
-          bookmark: currentImage
+          bookmark: currentImage,
+          visit: {{ reader_visit|default(0)|tojson }},
+          sequence: ++visitSequence,
+          total: totalImages,
+          finished: visitFinished ? 1 : 0
         }
       }).fail(function (xhr, status, error) {
         console.error(error);
@@ -376,7 +384,7 @@
       bookmarkUrl: "{{ url_for('web.set_bookmark', book_id=comicfile, book_format=extension.upper()) }}",
       bookmark: "{{ bookmark.bookmark_key if bookmark != None }}",
       useBookmarks: "{{ g.user.is_authenticated | tojson }}",
-      togglereadUrl: "{{ url_for('web.toggle_read', book_id=comicfile) }}",
+      togglereadUrl: {{ url_for('web.toggle_read', book_id=comicfile, from_reader=1)|tojson }},
       archiveType: "{{ extension.lower() }}",
       bookId: "{{ comicfile }}"
     };

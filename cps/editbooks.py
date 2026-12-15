@@ -767,6 +767,8 @@ def delete_whole_book(book_id, book):
     ub.session.query(ub.BookShelf).filter(ub.BookShelf.book_id == book_id).delete()
     ub.session.query(ub.ReadBook).filter(ub.ReadBook.book_id == book_id).delete()
     ub.session.query(ub.ComicSpread).filter_by(book_id=book_id).delete()
+    ub.session.query(ub.ComicHistory).filter_by(book_id=book_id).delete()
+    ub.session.query(ub.HomeSignal).filter_by(book_id=book_id).delete()
     ub.delete_download(book_id)
     ub.session_commit()
 
@@ -863,6 +865,7 @@ def delete_book_from_table(book_id, book_format, json_response):
                         kobo_sync_status.remove_synced_book(book.id, True)
                     if book_format.lower() in ('cbz', 'cbr', 'cbt'):
                         ub.session.query(ub.ComicSpread).filter_by(book_id=book_id, format=book_format.lower()).delete()
+                        ub.session.query(ub.ComicHistory).filter_by(book_id=book_id, format=book_format.lower()).delete()
                         ub.session_commit()
                 calibre_db.session.commit()
             except Exception as ex:
