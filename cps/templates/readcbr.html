@@ -57,6 +57,12 @@
   </div>
 
   {% set gallery_label = '返回畫廊' if traditional else _('Back to gallery') %}
+  {% if return_to_favorites %}
+    {% set gallery_label = '返回收藏' if traditional else _('Back to favorites') %}
+    {% set gallery_url = url_for('web.favorite_gallery') %}
+  {% else %}
+    {% set gallery_url = url_for('web.show_book', book_id=comicfile) %}
+  {% endif %}
   {% set contents_label = '頁面目錄' if traditional else _('Table of Contents') %}
   {% set settings_label = '閱讀設定' if traditional else _('Settings') %}
   {% set fullscreen_label = '全螢幕' if traditional else _('Fullscreen') %}
@@ -66,7 +72,7 @@
   <div id="main" class="main">
     <nav id="titlebar" aria-label="{{ _('Comic Reader') }}">
       <div id="opener">
-        <a id="closeTab" href="{{ url_for('web.show_book', book_id=comicfile) }}" aria-label="{{ gallery_label }}" aria-keyshortcuts="Escape" title="{{ gallery_label }} (Esc)">
+        <a id="closeTab" href="{{ gallery_url }}" aria-label="{{ gallery_label }}" aria-keyshortcuts="Escape" title="{{ gallery_label }} (Esc)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
           <span>{{ gallery_label }}</span>
         </a>

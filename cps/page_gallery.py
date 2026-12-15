@@ -64,8 +64,9 @@ def gallery_payload():
             cover=url_for('web.get_cover', book_id=book.id),
             gallery=url_for('web.show_book', book_id=book.id),
             thumb=url_for('web.favorite_thumb', favorite_id=row.id) if number else None,
+            original=url_for('web.favorite_original', favorite_id=row.id) if number else None,
             reader=url_for('web.read_book', book_id=book.id, book_format=row.format,
-                           favorite=row.id) if number else None,
+                           favorite=row.id, source='favorites') if number else None,
             unresolved=not number))
     return dict(items=items, remove=url_for('web.remove_favorite_page'), undo=url_for('web.undo_favorite_page'))
 
@@ -83,10 +84,10 @@ def _resize(raw, ext):
         return web._resize_content(raw, 160, ext)
 
 
-def media(favorite_id):
+def media(favorite_id, original=False):
     from . import web
 
-    if not 0 < favorite_id < 2**63 or not web.config.config_content_thumbs_enabled:
+    if not 0 < favorite_id < 2**63 or (not original and not web.config.config_content_thumbs_enabled):
         abort(404)
     row = _owned().filter_by(id=favorite_id).first()
     if not row:
@@ -100,7 +101,7 @@ def media(favorite_id):
     # Legacy thumbnails have no format or source digest. Only reuse previews
     # rendered from a verified member, even when the preferred format changes.
     key = ('favorite', row.digest, 160)
-    cached = web.cached_preview(key)
+    cached = None if original else web.cached_preview(key)
     if cached:
         data, mime = cached
     else:
@@ -110,11 +111,14 @@ def media(favorite_id):
             if not raw or hashlib.sha256(raw).hexdigest() != row.digest:
                 abort(404)
             ext = row.name.rpartition('.')[-1].lower()
-            if web.gevent and isinstance(web.gevent.getcurrent(), web.gevent.Greenlet):
+            if original:
+                data, mime = raw, web.PAGE_MIMETYPES[ext]
+            elif web.gevent and isinstance(web.gevent.getcurrent(), web.gevent.Greenlet):
                 data, mime = web.gevent.get_hub().threadpool.apply(_resize, (raw, ext))
             else:
                 data, mime = _resize(raw, ext)
-            web.remember_preview(key, data, mime)
+            if not original:
+                web.remember_preview(key, data, mime)
         except Exception:
             abort(404)
     if version != page_favorites.revision(book, fmt):

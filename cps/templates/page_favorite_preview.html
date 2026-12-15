@@ -1,0 +1,41 @@
+{% from 'library_pager.html' import icon, zh with context %}
+{% if payload['items']|selectattr('original')|first %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorite-preview.css') }}">
+<dialog id="favorite-preview" aria-labelledby="fp-title"
+        data-worker="{{ url_for('static', filename='js/kthoom-render-worker.js') }}"
+        data-layout="{{ url_for('static', filename='js/kthoom-layout.js') }}"
+        data-filter="{{ url_for('static', filename='js/kthoom-halftone.js') }}" data-page="{{ '第 {n} 頁' if zh else _('Page {n}') }}">
+  <div class="fp-toolbar">
+    <button type="button" data-close autofocus>{{ icon('prev') }} {{ '返回收藏' if zh else _('Back to favorites') }}</button>
+    <span id="fp-count"></span>
+    <button type="button" id="fp-remove" aria-label="{{ '取消收藏' if zh else _('Remove page') }}" title="{{ '取消收藏' if zh else _('Remove page') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.4l3 6.1 6.7 1-4.9 4.7 1.2 6.7-6-3.1-6 3.1 1.2-6.7-4.9-4.7 6.7-1z"/></svg>
+      <span>{{ '已收藏' if zh else _('Saved') }}</span>
+    </button>
+    <button type="button" data-close aria-label="{{ '關閉預覽' if zh else _('Close preview') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19L19 5"/></svg>
+    </button>
+  </div>
+  <div class="fp-stage">
+    <div id="fp-original"></div>
+    <span id="fp-loading" role="status" hidden>{{ '載入原圖中' if zh else _('Loading original') }}</span>
+    <button type="button" id="fp-retry" hidden>{{ '載入失敗，重試' if zh else _('Retry loading') }}</button>
+    <button type="button" id="fp-prev" aria-label="{{ '上一張' if zh else _('Previous image') }}">{{ icon('prev') }}</button>
+    <button type="button" id="fp-next" aria-label="{{ '下一張' if zh else _('Next image') }}">{{ icon('next') }}</button>
+  </div>
+  <div class="fp-meta">
+    <div class="fp-source" aria-live="polite" aria-atomic="true">
+      <div id="fp-title"><strong></strong><span></span></div>
+      <small></small>
+    </div>
+    <small class="fp-hint">{{ '預覽不改變閱讀進度' if zh else _('Preview leaves reading progress unchanged') }}</small>
+    <a id="fp-gallery">{{ icon('grid') }} {{ '本書畫廊' if zh else _('Book details') }}</a>
+    <a id="fp-reader">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5Q17 3 12 6v15"/></svg>
+      {{ '從這頁續讀' if zh else _('Read from here') }}
+    </a>
+  </div>
+  <div id="fp-film" role="group" aria-label="{{ '收藏縮圖' if zh else _('Saved thumbnails') }}"><div></div></div>
+</dialog>
+<script src="{{ url_for('static', filename='js/page-favorite-preview.js') }}"></script>
+{% endif %}
