@@ -471,7 +471,7 @@
         const requested = ++revision;
         const sizeRevision = densityControl.revision;
         try {
-            const response = await post("shelves");
+            const response = await post("shelves", {account: densityControl.account});
             const updated = await response.json();
             if (requested !== revision) return;
             const offsets = Array.from(content.querySelectorAll(".ph-rail"),

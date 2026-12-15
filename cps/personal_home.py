@@ -354,8 +354,8 @@ def action():
     if not isinstance(data, dict):
         abort(400)
     command = data.get("action")
-    # A tab opened before an account switch must not save the old user's preferences.
-    if command in ("size", "settings", "sizes") and data.get("account", current_user.id) != current_user.id:
+    # A tab opened before an account switch must not read or write the new user's preferences.
+    if command in ("size", "settings", "sizes", "shelves") and data.get("account", current_user.id) != current_user.id:
         abort(409)
     if command == "sizes":
         return jsonify(sizes=_sizes())

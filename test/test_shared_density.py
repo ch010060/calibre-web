@@ -128,6 +128,26 @@ class SharedDensityTest(TestCase):
         self.assertEqual(self.base.payload()["sizes"], {"desktop": 0})
         self.assertEqual(self.base.payload(uid=2)["sizes"], {})
 
+    def test_stale_home_cannot_refresh_from_another_account(self):
+        self.assertEqual(self.base.post("size", uid=2, device="desktop", width=125).status_code, 200)
+        home = self.density_tab(self.density_context(), "/")
+        self.expected_columns(home, 5)
+
+        def switched_account(route):
+            body = route.request.post_data_json
+            if body["action"] != "shelves":
+                return route.fallback()
+            reply = self.base.post(uid=2, **body)
+            return route.fulfill(status=reply.status_code, body=reply.data, content_type=reply.content_type)
+
+        home.route("**/ajax/personal-home", switched_account)
+        with home.expect_response(lambda r: r.url.endswith("/ajax/personal-home") and
+                                  r.request.post_data_json["action"] == "shelves") as refresh:
+            home.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.assertEqual(refresh.value.status, 409)
+        self.expected_columns(home, 5)
+        self.assertEqual(self.base.payload(uid=2)["sizes"], {"desktop": 125})
+
     def test_list_height_and_filtered_grid_survive_navigation(self):
         self.assertEqual(self.base.post("size", device="desktop", width=125).status_code, 200)
         page = self.density_tab(self.density_context(), "/author")
