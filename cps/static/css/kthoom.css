@@ -315,6 +315,343 @@ body {
   #titlebar #book-title { display: none; }
 }
 
+/* Overlay controls must never change the canvas viewport or the strip offset. */
+#reader-navigation {
+  --gold: #ffce57;
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 9px max(20px, env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border-top: 1px solid #ffffff24;
+  color: #eeeef2;
+  background: #191a1ffa;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#main.closed #reader-navigation, #reader-navigation[hidden], #reader-navigation [hidden] {
+  display: none !important;
+}
+#titlebar.controls-visible ~ #reader-navigation,
+#reader-navigation:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+#titlebar.controls-visible #progress:not(.loading) {
+  visibility: hidden;
+}
+#titlebar button#reader-page {
+  color: #ffc83d;
+  font-weight: 600;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+#reader-navigation button, #reader-page-input {
+  border: 1px solid #ffffff24;
+  border-radius: 10px;
+  background: #36373d;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-height: 46px;
+  min-width: 46px;
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+#reader-navigation button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+#reader-navigation button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+#reader-navigation button:not(:disabled):hover {
+  filter: brightness(1.18);
+}
+#reader-navigation :focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+#reader-navigation svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+#reader-navigation #reader-jump-back {
+  background: #3b3222;
+  border-color: #947a45;
+  color: #ffda83;
+  white-space: nowrap;
+}
+#reader-navigation #reader-dismiss, #reader-navigation #reader-reveal {
+  position: absolute;
+  inset: auto 0 100%;
+  height: 100vh;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+#reader-navigation #reader-reveal {
+  display: none;
+}
+/* A touch device has no mouse hover to summon the collapsed timeline.
+   Keep the original centre tap gesture in fullscreen. */
+@media (any-pointer: coarse) {
+  html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) {
+    opacity: 1;
+    background: none;
+    border-color: transparent;
+  }
+  html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) > :not(#reader-reveal) {
+    opacity: 0;
+  }
+  html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) #reader-reveal {
+    display: flex;
+    bottom: env(safe-area-inset-bottom);
+    height: 52px;
+    pointer-events: auto;
+  }
+  #reader-reveal::before {
+    content: "";
+    width: 64px;
+    height: 5px;
+    border-radius: 6px;
+    background: var(--gold);
+    box-shadow: 0 0 0 4px #191a1fca;
+  }
+}
+#reader-timeline, #reader-track {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#reader-track {
+  position: relative;
+  margin: 0 10px;
+  height: 48px;
+}
+#reader-track::before, #reader-track::after {
+  content: "";
+  position: absolute;
+  border-radius: 6px;
+}
+#reader-track::before {
+  width: 100%;
+  height: 5px;
+  background: linear-gradient(to right, var(--gold) var(--read), #64656d var(--read));
+}
+#reader-track::after {
+  background: #fff;
+  box-shadow: 0 0 0 2px #191a1f;
+  inset-inline-start: calc(var(--read) - 5px);
+  width: 10px;
+  height: 10px;
+}
+#reader-timeline[dir=rtl] #reader-track::before,
+#reader-exact [dir=rtl] svg {
+  transform: scaleX(-1);
+}
+#reader-seek {
+  position: absolute;
+  z-index: 1;
+  width: calc(100% + 20px);
+  left: -10px;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+#reader-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  background: var(--gold);
+  border-radius: 50%;
+  box-shadow: 0 0 0 5px #ffcd5530, 0 1px 8px #0007;
+}
+#reader-seek::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  background: var(--gold);
+  border: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 5px #ffcd5530, 0 1px 8px #0007;
+}
+#reader-preview {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1c1d22fa;
+  box-shadow: 0 8px 32px #0009;
+  border: 1px solid #54555c;
+  border-radius: 14px;
+  padding: 15px 16px 10px;
+  max-width: calc(100% - 20px);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+#reader-preview.hover, #reader-preview.keyboard {
+  width: min(164px, 44vh);
+  padding: 8px;
+  border-color: #dbb96b;
+  left: clamp(96px, var(--anchor), 100% - 96px);
+}
+#reader-filmstrip {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+#reader-filmstrip > div {
+  min-width: 0;
+  width: min(100px, 10vw, 19vh);
+  color: #c9c9d1;
+  font-size: 14px;
+}
+#reader-filmstrip img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 7 / 10;
+  object-fit: contain;
+  margin-bottom: 7px;
+  border-radius: 5px;
+  background: #0e0f12;
+  opacity: .84;
+}
+#reader-filmstrip img:not(.loaded) {
+  visibility: hidden;
+}
+#reader-filmstrip .selected {
+  width: 100%;
+  color: var(--gold);
+}
+#reader-preview.drag .selected {
+  width: min(126px, 13vw, 23vh);
+}
+#reader-preview.drag .selected img {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  margin-bottom: 10px;
+}
+#reader-filmstrip .selected img {
+  opacity: 1;
+}
+#reader-preview.exact {
+  pointer-events: auto;
+  width: min(282px, 100% - 20px);
+  left: auto;
+  right: max(12px, env(safe-area-inset-right));
+  transform: none;
+  padding: 14px;
+}
+#reader-preview.exact img {
+  max-height: 38vh;
+}
+#reader-exact, #reader-exact > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+#reader-exact {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+#reader-exact > div {
+  flex: 1 0 100%;
+}
+#reader-exact button[type=submit] {
+  flex: 1;
+  background: var(--gold);
+  color: #211e17;
+}
+#reader-exact > div button {
+  padding: 0;
+}
+#reader-exact #reader-page-input {
+  width: 0;
+  flex: 1;
+  text-align: center;
+  font-size: 18px;
+  padding: 0;
+  background: #101114;
+  appearance: textfield;
+  direction: ltr;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#reader-page-input::-webkit-inner-spin-button {
+  appearance: none;
+}
+@media (pointer: coarse), (max-height: 650px) {
+  #reader-preview.exact {
+    width: min(380px, 100% - 20px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 190px;
+    align-items: center;
+    gap: 12px;
+  }
+  #reader-exact {
+    margin-top: 0;
+  }
+  #reader-exact button[type=submit] {
+    flex-basis: 100%;
+    order: 1;
+  }
+  #reader-navigation #reader-cancel {
+    flex: 1;
+    order: 2;
+  }
+  #reader-navigation {
+    padding-block: 13px calc(13px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 600px) {
+  #reader-navigation {
+    gap: 8px;
+    padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
+    font-size: 12px;
+  }
+  #reader-timeline, #reader-navigation #reader-jump-back {
+    gap: 4px;
+  }
+  #reader-navigation #reader-jump-back {
+    padding: 0 6px;
+  }
+  #reader-filmstrip > div {
+    width: 17vw;
+    font-size: 12px;
+  }
+  #reader-preview.drag .selected {
+    width: 21vw;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #reader-navigation {
+    transition: opacity 140ms ease;
+  }
+}
+
 /* Two-pages layout: show two canvases side-by-side */
 #mainContent.two-pages {
   display: flex;

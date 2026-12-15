@@ -27,6 +27,7 @@
   <script src="{{ url_for('static', filename='js/kthoom-layout.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-renderer.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-pages.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/kthoom-navigation.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
 </head>
 <body>
@@ -44,6 +45,8 @@
   {% set contents_label = '頁面目錄' if traditional else _('Table of Contents') %}
   {% set settings_label = '閱讀設定' if traditional else _('Settings') %}
   {% set fullscreen_label = '全螢幕' if traditional else _('Fullscreen') %}
+  {% set jump_label = '跳至指定頁' if traditional else _('Go to page') %}
+  {% set preview_label = '預覽' if traditional else _('Preview') %}
   <div id="main" class="main">
     <nav id="titlebar" aria-label="{{ _('Comic Reader') }}">
       <div id="opener">
@@ -59,7 +62,7 @@
       </div>
       <span id="book-title" title="{{ title }}">{{ title | shortentitle }}</span>
       <div id="title-controls">
-        <span id="reader-page"></span>
+        <button type="button" id="reader-page" title="{{ jump_label }}" aria-controls="reader-exact" aria-expanded="false" disabled></button>
         <button type="button" id="setting" aria-haspopup="dialog" aria-controls="settings-modal" aria-label="{{ settings_label }}" title="{{ settings_label }}">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
@@ -87,6 +90,38 @@
     <div id="mainContent" tabindex="-1">
       <div id="mainText" style="display:none"></div>
     </div>
+    <nav id="reader-navigation" aria-label="{{ jump_label }}" hidden>
+      <button type="button" id="reader-reveal" aria-label="{{ jump_label }}" tabindex="-1"></button>
+      <button type="button" id="reader-jump-back" hidden aria-keyshortcuts="Backspace"
+              data-label="{{ '回到第 {page} 頁' if traditional else _('Back to page {page}') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h12a5 5 0 0 1 0 10h-3"/></svg>
+        <span></span>
+      </button>
+      <div id="reader-timeline">
+        <span>1</span>
+        <div id="reader-track">
+          <input id="reader-seek" type="range" min="1" step="1" aria-label="{{ jump_label }}" aria-controls="reader-preview">
+        </div>
+        <span id="reader-total"></span>
+      </div>
+      <button type="button" id="reader-dismiss" aria-label="{{ '取消' if traditional else _('Cancel') }}" tabindex="-1" hidden></button>
+      <div id="reader-preview" data-label="{{ preview_label }}" hidden>
+        <div id="reader-filmstrip"></div>
+        <form id="reader-exact" hidden>
+          <div>
+            <button id="reader-step-prev" type="button" aria-label="{{ '上一頁' if traditional else _('Previous page') }}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+            </button>
+            <input id="reader-page-input" type="number" inputmode="numeric" min="1" required aria-label="{{ jump_label }}">
+            <button id="reader-step-next" type="button" aria-label="{{ '下一頁' if traditional else _('Next page') }}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+          </div>
+          <button type="button" id="reader-cancel">{{ '取消' if traditional else _('Cancel') }}</button>
+          <button type="submit">{{ '跳至此頁' if traditional else _('Go to page') }}</button>
+        </form>
+      </div>
+    </nav>
     <button type="button" id="reader-retry" hidden>{{ _('Page unavailable. Retry') }}</button>
     <div id="left" class="arrow" onclick="showLeftPage()">‹</div>
     <div id="right" class="arrow" onclick="showRightPage()">›</div>
