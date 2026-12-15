@@ -18,7 +18,7 @@ import json
 import secrets
 from datetime import datetime, timedelta
 
-from flask import Blueprint, request, redirect, url_for, abort, jsonify
+from flask import Blueprint, request, redirect, url_for, abort, jsonify, flash
 from flask import session as flask_session
 from flask_login import current_user
 from flask_babel import format_date
@@ -268,7 +268,12 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
         term, selected, labels = smart_filters.advanced_values(term)
         q = advanced_query(term)
     except ValueError:
-        abort(400)
+        # A saved tab can outlive the final book matching a selected facet.
+        # Never broaden an old search by silently dropping unavailable criteria.
+        tw = getattr(current_user, "locale", "") in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW")
+        flash("部分搜尋條件已失效，請重新選取。" if tw else
+              _("Some search criteria are no longer available. Please select them again."), "warning")
+        return redirect(url_for("search.advanced_search_form"))
     search_term = extend_search_term(term, selected, labels)
 
     q = apply_filters(q, config.config_read_column)

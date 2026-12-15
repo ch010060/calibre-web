@@ -39,7 +39,7 @@ class HomeHistoryTest(TestCase):
         app.add_url_rule("/toggle/<int:book_id>", "web.toggle_read", web.toggle_read, methods=["POST"])
         self.client = app.test_client()
         book = SimpleNamespace(data=[SimpleNamespace(format="CBZ"), SimpleNamespace(format="CBR")])
-        db = SimpleNamespace(get_filtered_book=lambda k: book if k == 1 else None,
+        db = SimpleNamespace(get_filtered_book=lambda k, allow_show_archived=False: book if k == 1 else None,
                              get_book_read_archived=lambda k, column: (book, ub.ReadBook.STATUS_FINISHED))
         for obj, attr, value in ((ub, "session", self.session), (web, "calibre_db", db),
                                  (web, "config", SimpleNamespace(config_read_column=0)),

@@ -18,7 +18,7 @@
 
 
 from flask_login import current_user
-from . import ub
+from . import calibre_db, db, ub
 import datetime
 from sqlalchemy.sql.expression import or_, and_, true
 from sqlalchemy import exc
@@ -68,7 +68,8 @@ def change_archived_books(book_id, state=None, message=None):
 # select all books which are synced by the current user and do not belong to a synced shelf and set them to archive
 # select all shelves from current user which are synced and do not belong to the "only sync" shelves
 def update_on_sync_shelfs(user_id):
-    books_to_archive = (ub.session.query(ub.KoboSyncedBooks)
+    books_to_archive = (calibre_db.session.query(ub.KoboSyncedBooks)
+                        .join(db.Books, db.Books.id == ub.KoboSyncedBooks.book_id)
                         .join(ub.BookShelf, ub.KoboSyncedBooks.book_id == ub.BookShelf.book_id, isouter=True)
                         .join(ub.Shelf, ub.Shelf.user_id == user_id, isouter=True)
                         .filter(or_(ub.Shelf.kobo_sync == 0, ub.Shelf.kobo_sync == None))

@@ -178,6 +178,14 @@ def shutdown():
     return json.dumps(show_text), 400
 
 
+@admi.route("/admin/database-maintenance", methods=["GET", "POST"])
+@login_required
+@admin_required
+def database_maintenance():
+    from .tasks import maintenance
+    return maintenance.submit() if request.method == "POST" else maintenance.status()
+
+
 @admi.route("/metadata_backup", methods=["POST"])
 @login_required
 @admin_required

@@ -56,6 +56,9 @@ def add_to_shelf(shelf_id, book_id):
             return redirect(url_for('web.index'))
         return "Sorry you are not allowed to add a book to the that shelf", 403
 
+    if not calibre_db.get_filtered_book(book_id, allow_show_archived=True):
+        abort(404)
+
     book_in_shelf = ub.session.query(ub.BookShelf).filter(ub.BookShelf.shelf == shelf_id,
                                                           ub.BookShelf.book_id == book_id).first()
     if book_in_shelf:
@@ -122,7 +125,14 @@ def search_to_shelf(shelf_id):
         order, _sort = get_sort_function(request.args.get("order", "stored"), "advsearch")
         ids = [row.id for row in matches.with_entities(db.Books.id).order_by(*order)]
     else:
-        ids = ub.searched_ids.get(current_user.id, [])
+        # The legacy search cache may predate changes made by desktop Calibre.
+        cached = ub.searched_ids.get(current_user.id, [])
+        query = calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters(True))
+        ids = []
+        for start in range(0, len(cached), 800):
+            batch = cached[start:start + 800]
+            live = {key for key, in query.filter(db.Books.id.in_(batch))}
+            ids.extend(key for key in batch if key in live)
 
     if ids:
         existing = {row.book_id for row in ub.session.query(ub.BookShelf.book_id).filter_by(shelf=shelf_id)}
@@ -264,13 +274,16 @@ def order_shelf(shelf_id):
     if shelf and check_shelf_view_permissions(shelf):
         if request.method == "POST":
             to_save = request.form.to_dict()
-            books_in_shelf = ub.session.query(ub.BookShelf).filter(ub.BookShelf.shelf == shelf_id).order_by(
-                ub.BookShelf.order.asc()).all()
-            counter = 0
-            for book in books_in_shelf:
-                setattr(book, 'order', to_save[str(book.book_id)])
-                counter += 1
-                # if order different from before -> shelf.last_modified = datetime.utcnow()
+            # Match the GET, including hidden books but excluding stale links.
+            live = {key for key, in calibre_db.session.query(db.Books.id)
+                    .join(ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
+                    .filter(ub.BookShelf.shelf == shelf_id)}
+            if any(str(key) not in to_save for key in live):
+                # A different tab added a book. Do not apply a partial order.
+                abort(409)
+            for book in ub.session.query(ub.BookShelf).filter_by(shelf=shelf_id):
+                if book.book_id in live:
+                    book.order = to_save[str(book.book_id)]
             try:
                 ub.session.commit()
             except (OperationalError, InvalidRequestError) as e:
@@ -451,20 +464,6 @@ def render_show_shelf(shelf_type, shelf_id, page_no, sort_param):
                                                            [ub.BookShelf.order.asc()],
                                                            True, config.config_read_column,
                                                            ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
-        # delete chelf entries where book is not existent anymore, can happen if book is deleted outside calibre-web
-        wrong_entries = calibre_db.session.query(ub.BookShelf) \
-            .join(db.Books, ub.BookShelf.book_id == db.Books.id, isouter=True) \
-            .filter(db.Books.id == None).all()
-        for entry in wrong_entries:
-            log.info('Not existing book {} in {} deleted'.format(entry.book_id, shelf))
-            try:
-                ub.session.query(ub.BookShelf).filter(ub.BookShelf.book_id == entry.book_id).delete()
-                ub.session.commit()
-            except (OperationalError, InvalidRequestError) as e:
-                ub.session.rollback()
-                log.error_or_exception("Settings Database error: {}".format(e))
-                flash(_(u"Database error: %(error)s.", error=e.orig), category="error")
-
         return render_title_template(page,
                                      entries=result,
                                      pagination=pagination,

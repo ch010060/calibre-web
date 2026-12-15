@@ -43,6 +43,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from . import constants, logger, isoLanguages, gdriveutils, uploader, helper, kobo_sync_status
 from . import config, ub, db, calibre_db
+from .book_cleanup import cleanup_books
 from .services.worker import WorkerThread
 from .tasks.upload import TaskUpload
 from .render_template import render_title_template
@@ -350,6 +351,8 @@ def table_get_custom_enum(c_id):
 def edit_list_book(param):
     vals = request.form.to_dict()
     book = calibre_db.get_book(vals['pk'])
+    if book is None:
+        abort(404)
     sort_param = ""
     ret = ""
     try:
@@ -763,16 +766,15 @@ def move_coverfile(meta, db_book):
 
 
 def delete_whole_book(book_id, book):
-    # delete book from shelves, Downloads, Read list
-    ub.session.query(ub.BookShelf).filter(ub.BookShelf.book_id == book_id).delete()
-    ub.session.query(ub.ReadBook).filter(ub.ReadBook.book_id == book_id).delete()
-    ub.session.query(ub.ComicSpread).filter_by(book_id=book_id).delete()
-    ub.session.query(ub.ComicHistory).filter_by(book_id=book_id).delete()
-    ub.session.query(ub.HomeSignal).filter_by(book_id=book_id).delete()
-    ub.session.query(ub.PersonalShelf).filter_by(book_id=book_id).delete()
-    ub.session.query(ub.PageFavorite).filter_by(book_id=book_id).delete()
-    ub.delete_download(book_id)
-    ub.session_commit()
+    # Use the session's DBAPI connection so all accounts and Kobo children
+    # are cleaned in one app.db transaction, including pending ORM changes.
+    try:
+        ub.session.flush()
+        cleanup_books(ub.session.connection().connection, [book_id])
+        ub.session.commit()
+    except Exception:
+        ub.session.rollback()
+        raise
 
     # check if only this book links to:
     # author, language, series, tags, custom columns

@@ -25,9 +25,13 @@ from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThum
     TaskGenerateContentThumbnails
 from .services.worker import WorkerThread
 from .tasks.metadata_backup import TaskBackupMetadata
+from .tasks.maintenance import TaskDatabaseMaintenance
 
 def get_scheduled_tasks(reconnect=True):
     tasks = list()
+    # Only report missing references. Cleanup always needs an administrator's fresh preview.
+    if not config.config_use_google_drive:
+        tasks.append([lambda: TaskDatabaseMaintenance(), 'scan missing book references', False])
     # config.schedule_reconnect or
     # Reconnect Calibre database (metadata.db)
     if reconnect:

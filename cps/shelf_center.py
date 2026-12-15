@@ -217,7 +217,9 @@ def _action(data):
             copy = ub.SmartShelf(name=name, user_id=current_user.id, rules_json=row.rules_json, sort=row.sort)
         else:
             copy = ub.Shelf(name=name, user_id=current_user.id, is_public=0)
-            for entry in row.books:
+            links = (calibre_db.session.query(ub.BookShelf).join(db.Books, db.Books.id == ub.BookShelf.book_id)
+                     .filter(ub.BookShelf.shelf == row.id, calibre_db.common_filters(allow_show_archived=True)))
+            for entry in links:
                 copy.books.append(ub.BookShelf(book_id=entry.book_id, order=entry.order))
         ub.session.add(copy)
     elif op in ("up", "down"):

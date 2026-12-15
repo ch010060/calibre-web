@@ -177,6 +177,9 @@ def set_bookmark(book_id, book_format):
         if not book or not any(item.format.lower() == fmt for item in book.data):
             abort(404)
         bookmark_key = str(state["page"] - 1)
+    elif not calibre_db.get_filtered_book(book_id, allow_show_archived=True):
+        # A reader tab can outlive a book removed in the desktop library.
+        abort(404)
     ub.session.query(ub.Bookmark).filter(and_(ub.Bookmark.user_id == int(current_user.id),
                                               ub.Bookmark.book_id == book_id,
                                               ub.Bookmark.format == book_format)).delete()
@@ -199,6 +202,8 @@ def set_bookmark(book_id, book_format):
 @web.route("/ajax/toggleread/<int:book_id>", methods=['POST'])
 @login_required
 def toggle_read(book_id):
+    if not calibre_db.get_filtered_book(book_id, allow_show_archived=True):
+        abort(404)
     ub.session_commit("Set read status")
     message = edit_book_read_status(book_id, read_status=True if request.form.get("read_status") else None,
                                     from_reader=request.args.get("from_reader") == "1")
@@ -210,6 +215,8 @@ def toggle_read(book_id):
 @web.route("/ajax/togglearchived/<int:book_id>", methods=['POST'])
 @login_required
 def toggle_archived(book_id):
+    if not calibre_db.get_filtered_book(book_id, allow_show_archived=True):
+        abort(404)
     is_archived = change_archived_books(book_id, message="Book {} archive bit toggled".format(book_id))
     if is_archived:
         remove_synced_book(book_id)
@@ -1064,6 +1071,8 @@ def render_ratings_books(page, book_id, order):
         rating = -1
     else:
         name = calibre_db.session.query(db.Ratings).filter(db.Ratings.id == book_id).first()
+        if name is None:
+            abort(404)
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Books.ratings.any(db.Ratings.id == book_id),
@@ -1443,8 +1452,9 @@ def download_list():
         order = ub.User.name.asc()
         order_no = 1
     if current_user.check_visibility(constants.SIDEBAR_DOWNLOAD) and current_user.role_admin():
-        entries = ub.session.query(ub.User, func.count(ub.Downloads.book_id).label('count')) \
-            .join(ub.Downloads).group_by(ub.Downloads.user_id).order_by(order).all()
+        entries = (calibre_db.session.query(ub.User, func.count(ub.Downloads.book_id).label('count'))
+                   .join(ub.Downloads).join(db.Books, db.Books.id == ub.Downloads.book_id)
+                   .filter(calibre_db.common_filters()).group_by(ub.Downloads.user_id).order_by(order).all())
         char_list = ub.session.query(func.upper(func.substr(ub.User.name, 1, 1)).label('char')) \
             .filter(ub.User.role.op('&')(constants.ROLE_ANONYMOUS) != constants.ROLE_ANONYMOUS) \
             .group_by(func.upper(func.substr(ub.User.name, 1, 1))).all()
