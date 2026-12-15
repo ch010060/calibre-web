@@ -42,8 +42,21 @@ class ReaderPreferencesTest(TestCase):
         self.client = app.test_client()
 
     def post(self, uid=1, **values):
-        return self.client.post(self.url, json={"account": uid, "action": "get", **values},
+        return self.client.post(self.url, json={"account": uid, "action": "get", "visit": 100, "sequence": 1, **values},
                                 headers={"X-Account": str(uid)})
+
+    def test_late_request_cannot_undo_final_save_or_block_other_readers(self):
+        final = {"theme": "light", "cacheMiB": 512}
+        self.post(action="save", settings=final, sequence=2)
+        self.post(action="save", settings={"direction": 1}, visit=99)
+        late = self.post(action="save", settings={"theme": "dark"})
+        self.assertEqual(late.json["settings"], dict(final, direction=1))
+        self.assertEqual(self.post(action="save", settings=final, sequence=False).status_code, 400)
+        self.assertEqual(self.post(action="save", settings=final, visit=0).status_code, 400)
+        for visit in range(101, 144):
+            self.post(action="save", settings=final, visit=visit)
+        user = self.session.query(ub.User).filter_by(id=1).one()
+        self.assertLessEqual(len(user.view_settings["comic_reader"]["_order"]), 32)
 
     def test_patch_merges_with_a_newer_device_and_preserves_nonreader_preferences(self):
         # Simulate a second device saving while this request still holds the old ORM object.

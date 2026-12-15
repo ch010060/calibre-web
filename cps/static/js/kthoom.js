@@ -63,6 +63,7 @@ kthoom.Key = {
 // global variables
 var totalImages = 0;
 var currentImage = 0;
+var savedPage = -1;
 var imageFiles = [];
 var pageQueue = null;
 var readerNavigation;
@@ -211,8 +212,8 @@ kthoom.saveSettings = function() {
 
 kthoom.loadSettings = function() {
     if (calibre.readerPreferences) {
-        readerPreferences = createReaderPreferences(calibre.readerPreferences, settings, function() {
-            updatePage(false);
+        readerPreferences = createReaderPreferences(calibre.readerPreferences, calibre.readerVisit, settings, function(sameLayout) {
+            updatePage(false, sameLayout && savedPage === currentImage);
             updateArrows();
         });
         kthoom.setSettings();
@@ -529,18 +530,17 @@ function scrollTocToActive(opening) {
     }
 }
 
-function updatePage(persist = true) {
+function updatePage(persist = true, preserveOffset = false) {
     setTheme();
     $("#left, #right").toggle(!!settings.arrow);
     kthoom.setSettings();
     readerToolbar.sync();
     readerSpreads.sync();
     if (persist) kthoom.saveSettings();
-    pageDisplayUpdate();
+    pageDisplayUpdate(preserveOffset);
 }
 
 // Reading state belongs to the visible page, never to a cancelled request.
-var savedPage = -1;
 function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
     updateProgress(100);
@@ -559,8 +559,8 @@ function setTheme() {
 	$("#mainContent").toggleClass("disabled-scrollbar", settings.scrollbar === 0);
 }
 
-function pageDisplayUpdate() {
-    if (pageQueue) pageQueue.request();
+function pageDisplayUpdate(preserveOffset = false) {
+    if (pageQueue) pageQueue.request(preserveOffset);
 }
 
 function getSpreadIndices(idx) {

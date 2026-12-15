@@ -61,13 +61,30 @@ def action():
         patch = data.get("settings")
         if not isinstance(patch, dict) or not patch or not all(_valid(k, v) for k, v in patch.items()):
             abort(400)
+        visit, sequence = data.get("visit"), data.get("sequence")
+        if (type(visit) is not int or not 0 < visit < 2**53 or
+                type(sequence) is not int or not 0 < sequence < 2**31):
+            abort(400)
+        # An unload can overtake an earlier save. Compare sequences only within
+        # that reader visit, so an older open device can still make new edits.
+        writer = f"v{visit}"
+        saved = (current_user.view_settings or {}).get("comic_reader")
+        order = saved.get("_order") if isinstance(saved, dict) else None
+        stamps = {writer: sequence}
+        if isinstance(order, dict) and len(order) >= 32:
+            # Keep a short window of writers, not a log of every book opened.
+            for key in list(order)[:-31]:
+                if key != writer:
+                    stamps[key] = None
         # Merge at write time so a second device can change another field
         # without replacing the rest of this account's view settings.
         views = func.coalesce(ub.User.view_settings, "{}")
-        changes = json.dumps({"comic_reader": patch})
-        ub.session.query(ub.User).filter_by(id=current_user.id).update(
-            {ub.User.view_settings: func.json_patch(views, changes)})
+        last = func.json_extract(views, f"$.comic_reader._order.{writer}")
+        changes = json.dumps({"comic_reader": dict(patch, _order=stamps)})
+        ub.session.query(ub.User).filter(ub.User.id == current_user.id, func.coalesce(last, 0) < sequence).update(
+            {ub.User.view_settings: func.json_patch(views, changes)}, synchronize_session=False)
         ub.session.commit()
+        ub.session.expire(current_user._get_current_object(), ["view_settings"])
     elif data.get("action") != "get":
         abort(400)
     response = jsonify(_snapshot())

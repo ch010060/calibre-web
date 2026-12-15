@@ -1,7 +1,7 @@
 /* eslint-env es6 */
 /* exported createReaderPreferences */
 
-function createReaderPreferences(profile, settings, redraw) {
+function createReaderPreferences(profile, visit, settings, redraw) {
     "use strict";
     const panel = document.getElementById("reader-settings-sync");
     const status = panel.querySelector("[role=status]");
@@ -15,7 +15,7 @@ function createReaderPreferences(profile, settings, redraw) {
     Object.assign(settings, profile.settings);
     let previous = {...settings};
     let pending = {};
-    let saving = false;
+    let saving = null;
     let revision = 0;
 
     function feedback(message = "") {
@@ -30,7 +30,7 @@ function createReaderPreferences(profile, settings, redraw) {
         const response = await fetch(profile.url, {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-CSRFToken": csrf},
-            body: JSON.stringify({account: profile.account, action, settings: patch}),
+            body: JSON.stringify({account: profile.account, action, settings: patch, visit, sequence: revision}),
             keepalive: action === "save",
             priority: action === "get" ? "low" : "auto"
         });
@@ -43,32 +43,35 @@ function createReaderPreferences(profile, settings, redraw) {
     function receive(saved) {
         const next = {...defaults, ...saved};
         if (!keys.some((key) => settings[key] !== next[key])) return;
+        const sameLayout = ["pageDisplay", "rotateTimes", "fitMode"].every((key) => settings[key] === next[key]);
         Object.assign(settings, next);
         previous = next;
-        redraw();
+        redraw(sameLayout);
     }
 
     // Serialize saves. If the user edits another option during a request, only
     // send those newer changes, never a stale snapshot of the whole account.
-    async function flush() {
-        if (saving) return;
-        saving = true;
-        revision++;
+    async function flush(leaving = false) {
+        if ((saving && !leaving) || !Object.keys(pending).length) return;
+        // When leaving, the first promise may never resume. Include its edits
+        // in a newer keepalive so either arrival order produces the same state.
+        saving = {...saving, ...pending};
+        pending = {};
+        const ticket = ++revision;
         feedback();
         let result;
-        while (Object.keys(pending).length) {
-            const patch = pending;
-            pending = {};
-            try {
-                result = await request("save", patch);
-            } catch {
-                pending = {...patch, ...pending};
-                saving = false;
-                feedback(error.dataset.failed);
-                return;
-            }
+        try {
+            result = await request("save", saving);
+        } catch {
+            if (ticket !== revision) return;
+            pending = {...saving, ...pending};
+            saving = null;
+            feedback(error.dataset.failed);
+            return;
         }
-        saving = false;
+        if (ticket !== revision) return;
+        saving = null;
+        if (Object.keys(pending).length) return flush();
         feedback();
         receive(result);
     }
@@ -106,12 +109,6 @@ function createReaderPreferences(profile, settings, redraw) {
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) refresh();
     });
-    window.addEventListener("pagehide", () => {
-        // A keepalive covers the active request, but a page being discarded
-        // may never run its continuation to send the edits queued behind it.
-        if (saving && Object.keys(pending).length) {
-            request("save", pending).catch(() => {});
-        }
-    });
+    window.addEventListener("pagehide", () => flush(true));
     return {save};
 }

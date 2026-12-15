@@ -35,6 +35,7 @@ class ReaderPreferencesUITest(unittest.TestCase):
         def signed_in(sender, template, context, **extra):
             context["g"]["user"].update(id=1, is_authenticated=True, is_anonymous=False)
             context["csrf_token"] = lambda: "fixture"
+            context["reader_visit"] = 123
             context["reader_preferences"] = dict(url=API, account=1, settings=self.settings)
 
         self.addCleanup(before_render_template.disconnect, signed_in, app)
@@ -118,6 +119,48 @@ class ReaderPreferencesUITest(unittest.TestCase):
         tablet.wait_for_load_state("networkidle")
         self.assertEqual(tablet.evaluate("[currentImage, savedPage]"), [1, 1])
         self.assertEqual(self.writes, [])
+
+    def test_refresh_keeps_scroll_offset_in_single_and_strip_modes(self):
+        for mode in (0, 1):
+            with self.subTest(mode=mode):
+                self.settings.update(pageDisplay=mode, fitMode=87, prefetch=0)
+                page = self.open_reader()
+                page.locator("#mainContent").evaluate("el => el.scrollTop = 240")
+                page.wait_for_function("document.getElementById('mainContent').scrollTop === 240")
+                commits = page.evaluate("kthoomRenderStats.commits")
+                self.settings.update(prefetch=3)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_function("n => kthoomRenderStats.commits > n", arg=commits)
+                self.assertEqual(page.locator("#mainContent").evaluate("el => el.scrollTop"), 240)
+                self.assertEqual(self.writes, [])
+                page.close()
+
+    def test_pagehide_supersedes_active_save_with_all_unsaved_fields(self):
+        page = self.open_reader()
+        held = []
+
+        def hold_first(route):
+            if route.request.post_data_json["action"] == "save" and not held:
+                held.append(route)
+            else:
+                route.continue_()
+
+        page.route("**" + API, hold_first)
+        with page.expect_request(lambda r: r.url.endswith(API) and r.post_data_json["action"] == "save"):
+            page.evaluate("settings.theme = 'dark'; settings.direction = 1; updatePage()")
+        with page.expect_response(lambda r: r.url.endswith(API) and r.request.post_data_json["action"] == "save") as saved:
+            page.evaluate("""document.getElementById('lightTheme').click();
+                             window.dispatchEvent(new Event('pagehide'))""")
+        last = saved.value.request.post_data_json
+        first = held[0].request.post_data_json
+        self.assertEqual(last["settings"], {"direction": 1, "theme": "light"})
+        self.assertEqual(last["visit"], 123)
+        self.assertEqual(last["visit"], first["visit"])
+        self.assertGreater(last["sequence"], first["sequence"])
+        held[0].fulfill(json={"account": 1, "settings": first["settings"]})
+        page.wait_for_load_state("networkidle")
+        self.assertTrue(page.locator("#lightTheme").is_checked())
+        self.assertTrue(page.locator("#rightToLeft").is_checked())
 
     def test_rapid_edits_while_first_save_is_in_flight_keep_latest_values(self):
         page = self.open_reader()

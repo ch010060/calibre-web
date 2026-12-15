@@ -424,6 +424,7 @@
       readerThumbsUrl: {{ (url_for('web.reader_thumbnails', book_id=comicfile, book_format=extension.lower()) if reader_thumbs else none) | tojson }},
       spreadConfig: {{ spread_config|default(none)|tojson }},
       readerPreferences: {{ reader_preferences|default(none)|tojson }},
+      readerVisit: {{ reader_visit|default(0)|tojson }},
       pageFavorites: {{ page_favorites_config|default(none)|tojson }},
       filePath: "{{ url_for('static', filename='js/libs/') }}",
       cssPath: "{{ url_for('static', filename='css/') }}",
