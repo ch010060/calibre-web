@@ -1,18 +1,20 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
-{% set library_controls = g.current_theme == 1 and entries|length > 0 %}
+{% set filtering = request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state')) %}
+{% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering) %}
 {% block body %}
 <div class="discover{% if library_controls %} library-results{% endif %}">
-    {% if entries|length < 1 %}
+    {% if library_controls %}
+      {% include 'library_controls.html' %}
+    {% endif %}
+    {% if entries|length < 1 and not library_controls %}
       <h2>{{_('No Results Found')}}</h2>
       <p>{{_('Search Term:')}} {{adv_searchterm}}</p>
     {% else %}
-      {% if library_controls %}
-        {% include 'library_controls.html' %}
-      {% else %}
+      {% if not library_controls %}
         <h2>{{result_count}} {{_('Results for:')}} {{adv_searchterm}}</h2>
       {% endif %}
-      {% if g.user.is_authenticated %}
+      {% if entries and g.user.is_authenticated and not filtering %}
         {% if g.user.shelf.all() or g.shelves_access %}
           <div id="shelf-actions" class="btn-toolbar" role="toolbar">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -47,6 +49,9 @@
       </div>
       {% endif %}
     {% endif %}
+  {% if library_controls %}
+    {% include 'library_books.html' %}
+  {% else %}
   <div class="row display-flex"  id="row-grid">
     {% for entry in entries %}
     <div class="col-sm-3 col-lg-2 col-xs-6 book">
@@ -113,7 +118,7 @@
     {% endfor %}
   </div>
 
-  <div id="row-list" {% if library_controls %}hidden{% else %}class="row display-flex" style="display: none"{% endif %}>
+  <div id="row-list" class="row display-flex" style="display: none">
   <template id="row-list-template">
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
       <thead>
@@ -129,7 +134,7 @@
       <div class="meta">
         <td>
         <div class="hover_img">
-        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false and not library_controls %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
           <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>
@@ -200,5 +205,6 @@
     </table>
   </template>
   </div>
+  {% endif %}
 </div>
 {% endblock %}

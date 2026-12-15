@@ -105,6 +105,12 @@ def get_sidebar_config(kwargs=None):
 # Returns the template for rendering and includes the instance name
 def render_title_template(*args, **kwargs):
     sidebar, simple = get_sidebar_config(kwargs)
+    if (args and args[0] in ('index.html', 'author.html', 'search.html')
+            and kwargs.get('entries') and kwargs.get('page') != 'discover'
+            and g.current_theme == 1):
+        from .library_progress import library_progress
+        kwargs['library_progress'] = library_progress(
+            kwargs['entries'], current_user.id if current_user.is_authenticated else None)
     try:
         return render_template(instance=config.config_calibre_web_title, sidebar=sidebar, simple=simple,
                                accept=constants.EXTENSIONS_UPLOAD,

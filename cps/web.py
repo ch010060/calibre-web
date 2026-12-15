@@ -56,6 +56,7 @@ from .helper import check_valid_domain, check_email, check_username, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
     edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
+from .library_query import column_order
 from .redirect import redirect_back
 from .babel import get_available_locale
 from .usermanagement import login_required_if_no_ano
@@ -631,34 +632,22 @@ def query_char_list(data_colum, db_link):
 
 def get_sort_function(sort_param, data):
     order = [db.Books.timestamp.desc()]
+    stored = current_user.get_view_property(data, 'stored')
     if sort_param == 'stored':
-        sort_param = current_user.get_view_property(data, 'stored')
-    else:
+        sort_param = stored or ('abc' if data == 'author' else 'new')
+    elif sort_param != stored:
         current_user.set_view_property(data, 'stored', sort_param)
     if sort_param == 'pubnew':
         order = [db.Books.pubdate.desc()]
     if sort_param == 'pubold':
         order = [db.Books.pubdate]
-    if sort_param == 'abc':
-        order = [db.Books.sort]
-    if sort_param == 'zyx':
-        order = [db.Books.sort.desc()]
+    columns = column_order(calibre_db.session, sort_param, config.config_read_column)
+    if columns:
+        return columns, sort_param
     if sort_param == 'new':
         order = [db.Books.timestamp.desc()]
     if sort_param == 'old':
         order = [db.Books.timestamp]
-    if sort_param == 'authaz':
-        order = [db.Books.author_sort.asc(), db.Series.name, db.Books.series_index]
-    if sort_param == 'authza':
-        order = [db.Books.author_sort.desc(), db.Series.name.desc(), db.Books.series_index.desc()]
-    if sort_param == 'seriesasc':
-        order = [db.Books.series_index.asc()]
-    if sort_param == 'seriesdesc':
-        order = [db.Books.series_index.desc()]
-    if sort_param == 'hotdesc':
-        order = [func.count(ub.Downloads.book_id).desc()]
-    if sort_param == 'hotasc':
-        order = [func.count(ub.Downloads.book_id).asc()]
     if sort_param == 'random':
         order = [func.random()]
     if sort_param is None:
@@ -707,10 +696,7 @@ def render_books_list(data, sort_param, book_id, page):
     else:
         website = data or "newest"
         entries, random, pagination = calibre_db.fill_indexpage(page, 0, db.Books, True, order[0],
-                                                                True, config.config_read_column,
-                                                                db.books_series_link,
-                                                                db.Books.id == db.books_series_link.c.book,
-                                                                db.Series)
+                                                                True, config.config_read_column)
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                      title=_(u"Books"), page=website, order=order[1])
 
@@ -721,10 +707,7 @@ def render_rated_books(page, book_id, order):
                                                                 db.Books,
                                                                 db.Books.ratings.any(db.Ratings.rating > 9),
                                                                 order[0],
-                                                                True, config.config_read_column,
-                                                                db.books_series_link,
-                                                                db.Books.id == db.books_series_link.c.book,
-                                                                db.Series)
+                                                                True, config.config_read_column)
 
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                      id=book_id, title=_(u"Top Rated Books"), page="rated", order=order[1])
@@ -746,36 +729,17 @@ def render_discover_books(book_id):
 
 def render_hot_books(page, order):
     if current_user.check_visibility(constants.SIDEBAR_HOT):
-        if order[1] not in ['hotasc', 'hotdesc']:
-            # Unary expression comparison only working (for this expression) in sqlalchemy 1.4+
-            # if not (order[0][0].compare(func.count(ub.Downloads.book_id).desc()) or
-            #        order[0][0].compare(func.count(ub.Downloads.book_id).asc())):
-            order = [func.count(ub.Downloads.book_id).desc()], 'hotdesc'
-        if current_user.show_detail_random():
-            random_query = calibre_db.generate_linked_query(config.config_read_column, db.Books)
-            random = (random_query.filter(calibre_db.common_filters())
-                     .order_by(func.random())
-                     .limit(config.config_random_books).all())
-        else:
-            random = false()
-
-        off = int(int(config.config_books_per_page) * (page - 1))
-        all_books = ub.session.query(ub.Downloads, func.count(ub.Downloads.book_id)) \
-            .order_by(*order[0]).group_by(ub.Downloads.book_id)
-        hot_books = all_books.offset(off).limit(config.config_books_per_page)
-        entries = list()
-        for book in hot_books:
-            query = calibre_db.generate_linked_query(config.config_read_column, db.Books)
-            download_book = query.filter(calibre_db.common_filters()).filter(
-                book.Downloads.book_id == db.Books.id).first()
-            if download_book:
-                entries.append(download_book)
-            else:
-                ub.delete_download(book.Downloads.book_id)
-        num_books = entries.__len__()
-        pagination = Pagination(page, config.config_books_per_page, num_books)
+        sort_param = "hotasc" if order[1] == "hotasc" else "hotdesc"
+        # Filter the complete ranking before pagination. A filtered-out book
+        # must never be mistaken for a deleted download.
+        ranked = (calibre_db.session.query(ub.Downloads.book_id, func.count().label("downloads"))
+                  .group_by(ub.Downloads.book_id).subquery())
+        by_count = ranked.c.downloads.asc() if sort_param == "hotasc" else ranked.c.downloads.desc()
+        entries, random, pagination = calibre_db.fill_indexpage(
+            page, 0, db.Books, ranked.c.book_id.isnot(None), [by_count, db.Books.id],
+            True, config.config_read_column, ranked, db.Books.id == ranked.c.book_id)
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
-                                     title=_(u"Hot Books (Most Downloaded)"), page="hot", order=order[1])
+                                     title=_(u"Hot Books (Most Downloaded)"), page="hot", order=sort_param)
     else:
         abort(404)
 
@@ -786,20 +750,13 @@ def render_downloaded_books(page, order, user_id):
     else:
         user_id = current_user.id
     if current_user.check_visibility(constants.SIDEBAR_DOWNLOAD):
+        downloads = calibre_db.session.query(ub.Downloads.book_id).filter(ub.Downloads.user_id == user_id)
         entries, random, pagination = calibre_db.fill_indexpage(page,
                                                             0,
                                                             db.Books,
-                                                            ub.Downloads.user_id == user_id,
+                                                            db.Books.id.in_(downloads),
                                                             order[0],
-                                                            True, config.config_read_column,
-                                                            db.books_series_link,
-                                                            db.Books.id == db.books_series_link.c.book,
-                                                            db.Series,
-                                                            ub.Downloads, db.Books.id == ub.Downloads.book_id)
-        for book in entries:
-            if not (calibre_db.session.query(db.Books).filter(calibre_db.common_filters())
-                    .filter(db.Books.id == book.Books.id).first()):
-                ub.delete_download(book.Books.id)
+                                                            True, config.config_read_column)
         user = ub.session.query(ub.User).filter(ub.User.id == user_id).first()
         return render_title_template('index.html',
                                      random=random,
@@ -817,12 +774,11 @@ def render_author_books(page, author_id, order):
     entries, __, pagination = calibre_db.fill_indexpage(page, 0,
                                                         db.Books,
                                                         db.Books.authors.any(db.Authors.id == author_id),
-                                                        [order[0][0], db.Series.name, db.Books.series_index],
-                                                        True, config.config_read_column,
-                                                        db.books_series_link,
-                                                        db.books_series_link.c.book == db.Books.id,
-                                                        db.Series)
-    if entries is None or not len(entries):
+                                                        order[0],
+                                                        True, config.config_read_column)
+    if not entries and not (calibre_db.session.query(db.Books.id)
+                            .filter(calibre_db.common_filters(), db.Books.authors.any(db.Authors.id == author_id))
+                            .first()):
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),
               category="error")
         return redirect(url_for("web.index"))
@@ -848,14 +804,11 @@ def render_publisher_books(page, book_id, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Publishers.name == None,
-                                                                [db.Series.name, order[0][0], db.Books.series_index],
+                                                                order[0],
                                                                 True, config.config_read_column,
                                                                 db.books_publishers_link,
                                                                 db.Books.id == db.books_publishers_link.c.book,
-                                                                db.Publishers,
-                                                                db.books_series_link,
-                                                                db.Books.id == db.books_series_link.c.book,
-                                                                db.Series)
+                                                                db.Publishers)
         publisher = _("None")
     else:
         publisher = calibre_db.session.query(db.Publishers).filter(db.Publishers.id == book_id).first()
@@ -864,12 +817,8 @@ def render_publisher_books(page, book_id, order):
                                                                     db.Books,
                                                                     db.Books.publishers.any(
                                                                         db.Publishers.id == book_id),
-                                                                    [db.Series.name, order[0][0],
-                                                                     db.Books.series_index],
-                                                                    True, config.config_read_column,
-                                                                    db.books_series_link,
-                                                                    db.Books.id == db.books_series_link.c.book,
-                                                                    db.Series)
+                                                                    order[0],
+                                                                    True, config.config_read_column)
             publisher = publisher.name
         else:
             abort(404)
@@ -885,7 +834,7 @@ def render_series_books(page, book_id, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Series.name == None,
-                                                                [order[0][0]],
+                                                                order[0],
                                                                 True, config.config_read_column,
                                                                 db.books_series_link,
                                                                 db.Books.id == db.books_series_link.c.book,
@@ -897,7 +846,7 @@ def render_series_books(page, book_id, order):
             entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                     db.Books,
                                                                     db.Books.series.any(db.Series.id == book_id),
-                                                                    [order[0][0]],
+                                                                    order[0],
                                                                     True, config.config_read_column)
             series_name = series_name.name
         else:
@@ -908,16 +857,12 @@ def render_series_books(page, book_id, order):
 
 def render_ratings_books(page, book_id, order):
     if book_id == '-1':
-        db_filter = coalesce(db.Ratings.rating, 0) < 1
+        db_filter = ~db.Books.ratings.any(db.Ratings.rating > 0)
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db_filter,
-                                                                [order[0][0]],
-                                                                True, config.config_read_column,
-                                                                db.books_series_link,
-                                                                db.Books.id == db.books_series_link.c.book,
-                                                                db.Series,
-                                                                db.books_ratings_link, db.Ratings)
+                                                                order[0],
+                                                                True, config.config_read_column)
         title = _(u"Rating: None")
         rating = -1
     else:
@@ -925,7 +870,7 @@ def render_ratings_books(page, book_id, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Books.ratings.any(db.Ratings.id == book_id),
-                                                                [order[0][0]],
+                                                                order[0],
                                                                 True, config.config_read_column)
         title = _(u"Rating: %(rating)s stars", rating=int(name.rating / 2))
         rating = name.rating
@@ -942,7 +887,7 @@ def render_formats_books(page, book_id, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Books.data.any(db.Data.format == book_id.upper()),
-                                                                [order[0][0]],
+                                                                order[0],
                                                                 True, config.config_read_column)
         return render_title_template('index.html', random=random, pagination=pagination, entries=entries, id=book_id,
                                      title=_(u"File format: %(format)s", format=name.format),
@@ -957,14 +902,11 @@ def render_category_books(page, book_id, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Tags.name == None,
-                                                                [order[0][0], db.Series.name, db.Books.series_index],
+                                                                order[0],
                                                                 True, config.config_read_column,
                                                                 db.books_tags_link,
                                                                 db.Books.id == db.books_tags_link.c.book,
-                                                                db.Tags,
-                                                                db.books_series_link,
-                                                                db.Books.id == db.books_series_link.c.book,
-                                                                db.Series)
+                                                                db.Tags)
         tagsname = _("None")
     else:
         tagsname = calibre_db.session.query(db.Tags).filter(db.Tags.id == book_id).first()
@@ -972,12 +914,8 @@ def render_category_books(page, book_id, order):
             entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                     db.Books,
                                                                     db.Books.tags.any(db.Tags.id == book_id),
-                                                                    [order[0][0], db.Series.name,
-                                                                     db.Books.series_index],
-                                                                    True, config.config_read_column,
-                                                                    db.books_series_link,
-                                                                    db.Books.id == db.books_series_link.c.book,
-                                                                    db.Series)
+                                                                    order[0],
+                                                                    True, config.config_read_column)
             tagsname = tagsname.name
         else:
             abort(404)
@@ -997,7 +935,7 @@ def render_language_books(page, name, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Languages.lang_code == None,
-                                                                [order[0][0]],
+                                                                order[0],
                                                                 True, config.config_read_column,
                                                                 db.books_languages_link,
                                                                 db.Books.id == db.books_languages_link.c.book,
@@ -1006,7 +944,7 @@ def render_language_books(page, name, order):
         entries, random, pagination = calibre_db.fill_indexpage(page, 0,
                                                                 db.Books,
                                                                 db.Books.languages.any(db.Languages.lang_code == name),
-                                                                [order[0][0]],
+                                                                order[0],
                                                                 True, config.config_read_column)
     return render_title_template('index.html', random=random, entries=entries, pagination=pagination, id=name,
                                  title=_(u"Language: %(name)s", name=lang_name), page="language", order=order[1])
@@ -1039,10 +977,7 @@ def render_read_books(page, are_read, as_xml=False, order=None):
                                                             db.Books,
                                                             db_filter,
                                                             sort_param,
-                                                            True, config.config_read_column,
-                                                            db.books_series_link,
-                                                            db.Books.id == db.books_series_link.c.book,
-                                                            db.Series)
+                                                            True, config.config_read_column)
 
     if as_xml:
         return entries, pagination
@@ -1074,7 +1009,7 @@ def render_archived_books(page, sort_param):
                                                                                 True,
                                                                                 True, config.config_read_column)
 
-    name = _(u'Archived Books') + ' (' + str(len(archived_book_ids)) + ')'
+    name = _(u'Archived Books') + ' (' + str(pagination.total_count) + ')'
     page_name = "archived"
     return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                  title=name, page=page_name, order=sort_param[1])

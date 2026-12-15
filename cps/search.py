@@ -30,6 +30,7 @@ from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
 from .pagination import Pagination
+from .library_query import apply_filters, has_list_filters, load_search_relations
 
 search = Blueprint('search', __name__)
 
@@ -326,9 +327,10 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
             log.debug_or_exception(ex)
             flash(_("Error on search for custom columns, please restart Calibre-Web"), category="error")
 
-    q = q.order_by(*sort).all()
+    q = apply_filters(q, config.config_read_column).order_by(*sort).all()
     flask_session['query'] = json.dumps(term)
-    ub.store_combo_ids(q)
+    if not has_list_filters():
+        ub.store_combo_ids(q)
     result_count = len(q)
     if offset is not None and limit is not None:
         offset = int(offset)
@@ -337,6 +339,7 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
     else:
         offset = 0
         limit_all = result_count
+    load_search_relations(calibre_db.session, q[offset:limit_all])
     entries = calibre_db.order_authors(q[offset:limit_all], list_return=True, combined=True)
     return render_title_template('search.html',
                                  adv_searchterm=search_term,
@@ -598,7 +601,9 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 pagination = Pagination((off / lim + 1), lim, total)
 
                 # Store combined ids for UI paging/history (expects element[0].id).
-                ub.store_combo_ids(ordered)
+                if not has_list_filters():
+                    ub.store_combo_ids(ordered)
+                load_search_relations(calibre_db.session, ordered)
                 entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
                 order_name = None
                 try:

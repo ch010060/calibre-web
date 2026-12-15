@@ -1,0 +1,200 @@
+{% import 'image.html' as image %}
+{% from 'library_pager.html' import icon, zh with context %}
+{% from 'library_sort.html' import sort_url with context %}
+{% set author_label = '作者' if zh else _('Authors') %}
+{% set series_label = '類型／系列' if zh else _('Series') %}
+{% set sortable = not relevance_order and page != 'hot' %}
+
+{# Only emphasize an explicit volume marker or a short, space-separated numeric
+   suffix. The book title is the source of truth, never the series index. #}
+{% macro list_title(title) -%}
+  {%- set prefix, marker, suffix = title.rpartition('第') -%}
+  {%- if marker and suffix[-1:] in ('巻', '卷', '冊') and suffix[:-1].isdecimal() -%}
+    {{ prefix }}<span class="library-volume">{{ marker }}{{ suffix }}</span>
+  {%- else -%}
+    {%- set prefix, separator, suffix = title.rpartition('　' if '　' in title[-4:] else ' ') -%}
+    {%- if prefix and separator and suffix|length <= 3 and suffix.isdecimal() -%}
+      {{ prefix }}{{ separator }}<span class="library-volume">{{ suffix }}</span>
+    {%- else -%}
+      {{ title }}
+    {%- endif -%}
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro links(items, kind) -%}
+  {%- for item in items -%}
+    {%- if not loop.first %}{{ '、' if zh else ', ' }}{% endif -%}
+    <a href="{{ url_for('web.books_list', data=kind, book_id=item.id, sort_param='stored') }}">{{ item.name.replace('|', ',') }}</a>
+  {%- else -%}
+    <span class="library-none">—</span>
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro authors(book) -%}
+  {{ links(book.authors, 'author') }}
+  {%- for format in book.data if format.format|lower in g.constants.EXTENSIONS_AUDIO -%}
+    <span class="glyphicon glyphicon-music" aria-label="{{ _('Audio') }}"></span>
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro series(book) -%}
+  {% if book.series %}
+    <a class="library-series" href="{{ url_for('web.books_list', data='series', book_id=book.series[0].id, sort_param='stored') }}">
+      <span>{{ book.series[0].name }}</span> <span class="library-index">({{ book.series_index|formatseriesindex }})</span>
+    </a>
+  {% else %}
+    <span class="library-none">—</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro status(read, progress, compact=false) -%}
+  {% if read %}
+    <span class="library-finished">{{ icon('check') }}{{ '已讀' if zh else _('Read') }}</span>
+  {% elif progress %}
+    <span class="library-reading">
+      {% if progress.percent %}
+        {{ progress.percent }}%
+        {% if not compact %}<span class="library-track" style="--progress: {{ progress.percent|int }}%"></span>{% endif %}
+      {% elif progress.page %}
+        {{ progress.page }} {{ '頁' if zh else _('Page') }}
+      {% else %}
+        {{ '閱讀中' if zh else _('Reading') }}
+      {% endif %}
+    </span>
+  {% elif not compact %}
+    <span class="library-none">{{ '未讀' if zh else _('Unread') }}</span>
+  {% endif %}
+{%- endmacro %}
+
+<div id="row-grid">
+{% for entry in entries %}
+  {% set book = entry.Books %}
+  {% set href = url_for('web.show_book', book_id=book.id) %}
+  {% set read = entry[2] == 1 %}
+  {% set progress = library_progress.get(book.id) if library_progress and not read else none %}
+  {% set comics = book.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt','zip','rar','tar'))|first %}
+  <article class="book" data-book-id="{{ book.id }}"
+           {% if not g.user.is_anonymous %}data-toggle-url="{{ url_for('web.toggle_read', book_id=book.id) }}"{% endif %}
+           {% if progress and progress.page %}data-position="{{ progress.page }}{% if progress.total %} / {{ progress.total }}{% endif %} {{ '頁' if zh else _('Pages') }}"{% endif %}
+           data-read-state="{{ 'read' if read else 'reading' if progress else 'unread' }}"
+           data-rating="{{ (book.ratings[0].rating / 2)|int if book.ratings else 0 }}"
+           {% if book is mapping or 'tags' in book.__dict__|default({}) %}data-tags="{{ book.tags|map(attribute='name')|join(' ') }}"{% endif %}>
+    <div class="library-jacket">
+      <a href="{{ href }}" class="library-cover">{{ image.book_cover(book, defer=True) }}</a>
+      <button type="button" class="library-peek" aria-label="{{ '預覽' if zh else _('Preview') }} {{ book.title }}">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
+        </svg>
+      </button>
+      {% if progress and progress.percent %}<span class="library-track" style="--progress: {{ progress.percent|int }}%"></span>{% endif %}
+    </div>
+    <h3 class="library-heading">
+      <a href="{{ href }}" class="library-title-link" title="{{ book.title }}">{{ book.title }}</a>
+      {{ status(read, progress, true) }}
+    </h3>
+    <dl class="library-credits">
+      <dt>{{ author_label }}</dt><dd>{{ authors(book) }}</dd>
+      {% if book.publishers %}
+        <dt>{{ ('社團' if comics else '出版社') if zh else _('Publisher') }}</dt>
+        <dd>{{ links(book.publishers, 'publisher') }}</dd>
+      {% endif %}
+      {% if book.series %}
+        <dt>{{ '類型' if zh else series_label }}</dt><dd>{{ series(book) }}</dd>
+      {% endif %}
+    </dl>
+  </article>
+{% endfor %}
+</div>
+
+<div id="row-list" hidden>
+  <template id="row-list-template">
+    <table id="books-table" aria-label="{{ title }}">
+      <colgroup><col><col><col><col><col><col></colgroup>
+      <thead>
+        <tr>
+          {% for label, asc, desc in [
+              ('書名' if zh else _('Title'), 'abc', 'zyx'),
+              (author_label, 'authaz', 'authza'),
+              ('社團／出版社' if zh else _('Publisher'), 'circleasc', 'circledesc'),
+              (series_label, 'seriesasc', 'seriesdesc'),
+              ('評分' if zh else _('Ratings'), 'ratingasc', 'ratingdesc'),
+              ('閱讀' if zh else _('Read Status'), 'readasc', 'readdesc')
+          ] %}
+            <th scope="col"{% if sortable and order in (asc, desc) %} aria-sort="{{ 'ascending' if order == asc else 'descending' }}"{% endif %}>
+              {% if sortable %}
+                <a href="{{ sort_url(desc if order == asc else asc) }}">{{ label }}
+                  <span aria-hidden="true">{{ '↑' if order == asc else '↓' if order == desc else '↕' }}</span>
+                </a>
+              {% else %}{{ label }}{% endif %}
+            </th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for entry in entries %}
+          {% set book = entry.Books %}
+          {% set progress = library_progress.get(book.id) if library_progress else none %}
+          <tr data-book-id="{{ book.id }}">
+            <th scope="row">
+              <a href="{{ url_for('web.show_book', book_id=book.id) }}" class="library-title-link title">{{ list_title(book.title) }}</a>
+            </th>
+            <td>{{ authors(book) }}</td>
+            <td>{{ links(book.publishers, 'publisher') }}</td>
+            <td>{{ series(book) }}</td>
+            <td>
+              {% if book.ratings and book.ratings[0].rating %}
+                <span class="library-star" aria-hidden="true">★</span> {{ '%g'|format(book.ratings[0].rating / 2) }}
+              {% else %}<span class="library-none">—</span>{% endif %}
+            </td>
+            <td>{{ status(entry[2] == 1, progress) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </template>
+</div>
+
+{# Apply the saved layout as soon as the results are parsed, before deferred
+   scripts or the theme can paint a default grid. Also used for filtered rows. #}
+<script>
+    function showLibraryView(requested) {
+        const toolbar = document.querySelector(".library-toolbar");
+        const collection = toolbar.dataset.collection;
+        const density = document.getElementById("library-density");
+        const grid = document.getElementById("row-grid");
+        const list = document.getElementById("row-list");
+        function saved(key) {
+            try {
+                return localStorage.getItem("library." + key);
+            } catch {
+                return null;
+            }
+        }
+        const choice = requested || saved("view." + collection);
+        const tabular = choice === "list" || (choice !== "grid" && collection === "author");
+        const view = tabular ? "list" : "grid";
+        const size = saved("density." + view);
+        density.querySelector("[value=wide]").hidden = tabular;
+        density.value = size === "tight" || (!tabular && size === "wide") ? size : "standard";
+        (tabular ? list : grid).dataset.density = density.value;
+        toolbar.querySelectorAll(".library-view button").forEach((button) => {
+            button.setAttribute("aria-pressed", String(button.id === view + "-button"));
+        });
+        if (tabular) {
+            const template = list.querySelector("template");
+            if (template) template.replaceWith(template.content);
+        } else {
+            grid.querySelectorAll("img[data-src]").forEach((image) => {
+                image.src = image.dataset.src;
+                delete image.dataset.src;
+            });
+        }
+        grid.hidden = tabular;
+        list.hidden = !tabular;
+    }
+    {# A ranked search with URL filters must apply its page-local predicate
+       in library.js before the browser paints any matching rows. #}
+    {% if not (relevance_order and filtering) %}
+    showLibraryView();
+    {% endif %}
+</script>

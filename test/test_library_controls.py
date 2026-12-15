@@ -21,7 +21,8 @@ SITE = "http://library.test"
 
 
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
-                 admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False):
+                 admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
+                 params=None, metadata=False):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -29,10 +30,14 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
             return f"/cover/{values['book_id']}"
         if endpoint == "web.show_book":
             return f"/book/{values['book_id']}"
+        if endpoint == "web.toggle_read":
+            return f"/ajax/toggleread/{values['book_id']}"
         if endpoint == "web.books_list":
-            if "query" in values:
-                return f"/{values['data']}/{values['sort_param']}?" + urlencode({"query": values["query"]})
-            return f"/{values['data']}/{values['sort_param']}/{values.get('book_id', 1)}"
+            path = f"/{values['data']}/{values['sort_param']}"
+            if "query" not in values:
+                path += f"/{values.get('book_id', 1)}"
+            args = {k: v for k, v in values.items() if k in ("query", "quick", "read_state", "stars")}
+            return path + ("?" + urlencode(args) if args else "")
         return "/" + endpoint
 
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
@@ -56,12 +61,22 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
         books = [(f"Book {i}", "Writer") for i in range(min(total, 16))]
     entries = [dict(Books=dict(id=i, title=name, has_cover=True, authors=[dict(id=i, name=author)],
                                data=[], series=[], ratings=[])) for i, (name, author) in enumerate(books, 1)]
+    progress = {}
+    if metadata:
+        for i, row in enumerate(entries, 1):
+            row[2] = int(i % 3 == 0)
+            row["Books"].update(publishers=[dict(id=32, name="星空社")], tags=[dict(name="海岸")],
+                                data=[dict(format="CBZ")], series=[dict(id=8, name="中國翻譯")],
+                                ratings=[dict(rating=8)], series_index=i)
+            if i % 3 == 1:
+                progress[i] = dict(page=12, total=30, percent=40)
     template = {"author": "author.html", "search": "search.html"}.get(section, "index.html")
     return env.get_template(template).render(
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
         query="sea & sky", adv_searchterm="sea & sky", author=None, relevance_order=relevance,
+        request=dict(args=params or {}), library_progress=progress,
         g=dict(user=user, current_theme=theme, meilisearch_enabled=True, config_authors_max=0,
-               constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[]),
+               constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[dict(id=1, name="Shelf")] if metadata else []),
         page=section, id=7, order=order, pagination=Pagination(current, 60, total),
     )
 
@@ -103,6 +118,118 @@ class LibraryControlsTest(unittest.TestCase):
         page.route("**/*", lambda route: serve_library(route, html))
         page.goto(SITE)
         return page
+
+    def test_author_table_has_complete_titles_metadata_and_deferred_preview(self):
+        title = "從海岸延伸到星空的夏日列車" * 4 + " 02"
+        page = self.library(section="author", order="abc", metadata=True,
+                            books=[(title, "南川"), ("第二本 第3卷", "南川"), ("第三本", "南川")])
+        self.assertTrue(page.locator("#row-list").is_visible())
+        self.assertEqual(page.locator("#books-table thead th a").count(), 6)
+        self.assertEqual(page.locator("th[aria-sort=ascending] a").get_attribute("href"), "/author/zyx/7")
+        self.assertEqual(page.locator("#books-table img, #row-grid img[src]").count(), 0)
+        first = page.locator("#books-table tbody tr").first
+        self.assertEqual(first.locator(".title").text_content().strip(), title)
+        self.assertEqual(first.locator(".library-volume").inner_text(), "02")
+        for field in ("星空社", "中國翻譯", "(1)", "40%"):
+            self.assertIn(field, first.inner_text())
+        self.assertIn("已讀", page.locator("#books-table tbody tr").last.inner_text())
+        first.locator(".title").hover()
+        page.locator(".library-cover-float").wait_for()
+        page.locator("#grid-button").click()
+        page.select_option("#library-density", "wide")
+        page.reload()
+        self.assertTrue(page.locator("#row-grid").is_visible())
+        self.assertEqual(page.locator("#row-grid").get_attribute("data-density"), "wide")
+        self.assertEqual(page.locator(".library-credits").first.locator("dt").all_text_contents(),
+                         ["作者", "社團", "類型"])
+        page.locator("#list-button").click()
+        self.assertEqual(page.locator("#library-density").input_value(), "standard")
+
+    def test_quick_filter_replaces_paged_results_and_retains_selection(self):
+        page = self.library(section="author", order="abc", metadata=True)
+
+        def query(route):
+            url = urlsplit(route.request.url)
+            self.assertEqual(url.path, "/author/abc/7")
+            args = {k: v[0] for k, v in parse_qs(url.query).items()}
+            total = 0 if args.get("quick") == "空" else 1 if args else 300
+            route.fulfill(content_type="text/html", body=library_page(
+                section="author", order="abc", metadata=True, current=1, total=total, params=args))
+
+        page.route("**/author/**", query)
+        page.fill("[name=quick]", "南川 02")
+        page.select_option("[name=read_state]", "reading")
+        page.select_option("[name=stars]", "4")
+        page.wait_for_url("**/*stars=4")
+        expected = {"quick": ["南川 02"], "read_state": ["reading"], "stars": ["4"]}
+        for selector in ("#desc", "th[aria-sort] a"):
+            link = page.locator(selector).get_attribute("href")
+            self.assertEqual(parse_qs(urlsplit(link).query), expected)
+        self.assertEqual(page.locator("#books-table tbody tr").count(), 1)
+        self.assertEqual(page.locator(".library-pager").count(), 0)
+        page.fill("[name=quick]", "空")
+        page.locator("#library-feedback span").first.wait_for()
+        page.locator("#library-filter button[type=reset]").click()
+        page.locator(".library-pager").first.wait_for()
+        self.assertEqual(page.url, SITE + "/author/abc/7")
+        self.assertEqual(page.locator(".library-pager").count(), 2)
+        self.assertFalse(page.locator("#library-feedback span").last.is_visible())
+
+    def test_author_table_uses_full_width_without_goodreads_portrait(self):
+        page = self.library(section="author", order="abc", metadata=True, width=834, touch=True)
+        for width in (834, 768, 1440):
+            page.set_viewport_size(dict(width=width, height=980))
+            table = page.locator("#row-list")
+            self.assertTrue(table.evaluate("el => el.scrollWidth === el.clientWidth"), width)
+            self.assertGreater(table.bounding_box()["width"], (width - (240 if width >= 1024 else 0)) * .9)
+
+    def test_relevance_filters_tags_across_views_without_bulk_shelf_actions(self):
+        page = self.library(section="search", relevance=True, metadata=True, width=834, touch=True)
+        page.fill("[name=quick]", "作者")
+        self.assertEqual(page.locator("#row-grid .book:visible").count(), 0)
+        page.fill("[name=quick]", "海岸 星空社")
+        page.select_option("[name=read_state]", "reading")
+        self.assertEqual(page.locator("#row-grid .book:visible").count(), 6)
+        self.assertTrue(page.locator("#shelf-actions").is_hidden())
+        page.locator("#list-button").tap()
+        self.assertEqual(page.locator("#books-table tbody tr:visible").count(), 6)
+        link = page.locator("#books-table .title").first
+        link.dispatch_event("pointerdown", dict(pointerType="touch", isPrimary=True, clientX=10, clientY=10))
+        link.dispatch_event("pointermove", dict(pointerType="touch", isPrimary=True, clientX=13, clientY=14))
+        page.locator("#library-preview[open]").wait_for()
+        self.assertIn("12 / 30", page.locator(".library-preview-position").inner_text())
+        page.locator("#library-preview > button").tap()
+        page.locator("#library-filter button[type=reset]").tap()
+        self.assertFalse(page.locator("#shelf-actions").evaluate("s => s.hidden"))
+        self.assertEqual(page.locator("#books-table tbody tr:visible").count(), 16)
+
+    def test_filtered_search_url_does_not_offer_bulk_add(self):
+        page = self.library(section="search", relevance=True, metadata=True,
+                            params={"quick": "Writer 海岸", "read_state": "reading"})
+        self.assertEqual(page.locator("#row-grid .book:visible").count(), 6)
+        self.assertEqual(page.locator("#shelf-actions").count(), 0)
+
+    def test_preview_updates_selected_book_once_and_reports_failure(self):
+        page = self.library(metadata=True)
+        page.route("**/ajax/toggleread/*", lambda route: route.fulfill(status=400))
+        page.locator(".library-jacket").first.hover()
+        page.locator(".library-peek").first.click()
+        change = page.locator("#library-preview form button")
+        with page.expect_request("**/ajax/toggleread/1") as sent:
+            change.click()
+        self.assertEqual(sent.value.method, "POST")
+        self.assertIn("read_status", sent.value.post_data)
+        self.assertIn("csrf_token", sent.value.post_data)
+        page.locator("#library-preview [role=alert]").wait_for()
+        self.assertTrue(change.is_disabled())
+        page.locator("#library-preview > button").click()
+        page.locator(".library-jacket").nth(2).hover()
+        page.locator(".library-peek").nth(2).click()
+        self.assertTrue(change.is_enabled())
+        self.assertEqual(change.inner_text(), "取消已讀")
+        with page.expect_request("**/ajax/toggleread/3") as sent:
+            change.click()
+        self.assertNotIn("read_status", sent.value.post_data)
 
     def test_theme_zero_keeps_legacy_controls(self):
         page = self.library(theme=0)
@@ -150,6 +277,68 @@ class LibraryControlsTest(unittest.TestCase):
         self.assertEqual(page.locator("#grid-button").get_attribute("aria-pressed"), "true")
         self.assertFalse(page.locator("#books-table").is_visible())
         self.assertTrue(page.locator("#row-grid").is_visible())
+
+    def test_page_links_restore_view_and_density_before_deferred_scripts(self):
+        # Hold the interaction script until the next page has actually painted.
+        # A check after the load event alone cannot detect the transient grid.
+        for section, view, density in (("newest", "list", "tight"), ("author", "grid", "wide"),
+                                       ("author", "list", "standard"), ("search", "list", "tight")):
+            with self.subTest(section=section, view=view):
+                page = self.library(section=section)
+                page.locator(f"#{view}-button").click()
+                page.select_option("#library-density", density)
+                target = library_page(section=section, current=37)
+                page.route(f"**/{section}/new/7/37?*", lambda route: route.fulfill(
+                    body=target, content_type="text/html"))
+                pending = []
+                page.route("**/static/js/library.js", lambda route: pending.append(route))
+                page.add_init_script("""window.paints = [];
+                    requestAnimationFrame(function record() {
+                        const grid = document.querySelector('#row-grid');
+                        const table = document.querySelector('#books-table');
+                        const active = grid?.offsetWidth ? grid : table?.offsetWidth ? table.closest('#row-list') : null;
+                        if (active) window.paints.push([active.id, active.dataset.density,
+                            document.querySelector('.library-view [aria-pressed=true]')?.id]);
+                        requestAnimationFrame(record);
+                    });""")
+                with page.expect_navigation(wait_until="commit"):
+                    page.locator('.library-toolbar a[rel=next]').evaluate("link => link.click()")
+                page.wait_for_function("window.paints.length >= 3")
+                self.assertEqual(len(pending), 1)
+                pending[0].fulfill(path=ROOT / "static/js/library.js")
+                page.wait_for_load_state()
+                frames = page.evaluate("window.paints")
+                self.assertEqual(frames, [[f"row-{view}", density, f"{view}-button"]] * len(frames))
+                self.assertTrue(page.locator(f"#row-{view}").is_visible())
+                if view == "list":
+                    self.assertFalse(page.locator("#row-grid img[src]").count())
+                else:
+                    self.assertFalse(page.locator("#books-table").count())
+
+    def test_book_links_remain_available_without_scripting(self):
+        page = self.browser.new_page(java_script_enabled=False)
+        self.addCleanup(page.close)
+        html = library_page(section="author")
+        page.route("**/*", lambda route: serve_library(route, html))
+        page.goto(SITE)
+        self.assertTrue(page.locator("#row-grid .library-title-link").first.is_visible())
+        self.assertTrue(page.locator("#list-button").is_hidden())
+        self.assertTrue(page.locator("#library-density").is_hidden())
+
+    def test_ranked_url_does_not_flash_unfiltered_results(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(3000)
+        html = library_page(section="search", relevance=True, metadata=True, params={"read_state": "reading"})
+        page.route("**/*", lambda route: serve_library(route, html))
+        pending = []
+        page.route("**/static/js/library.js", lambda route: pending.append(route))
+        page.goto(SITE, wait_until="commit")
+        page.locator("#row-list").wait_for(state="attached")
+        self.assertTrue(page.locator("#row-grid").is_hidden())
+        pending[0].fulfill(path=ROOT / "static/js/library.js")
+        page.wait_for_load_state()
+        self.assertEqual(page.locator("#row-grid .book:visible").count(), 6)
 
     def test_grid_reflows_after_rotating_in_list_view(self):
         page = self.library(width=834, height=1112, touch=True)
