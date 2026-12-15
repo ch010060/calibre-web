@@ -197,16 +197,10 @@ def set_bookmark(book_id, book_format):
 @login_required
 def toggle_read(book_id):
     ub.session_commit("Set read status")
-    message = edit_book_read_status(book_id, read_status=True if request.form.get("read_status") else None)
+    message = edit_book_read_status(book_id, read_status=True if request.form.get("read_status") else None,
+                                    from_reader=request.args.get("from_reader") == "1")
     if message:
         return message, 400
-    # The reader saves its final spread in a separate bookmark request. Only
-    # manual actions may supersede that request and close an active visit.
-    if request.args.get("from_reader") != "1":
-        book = calibre_db.get_book_read_archived(book_id, config.config_read_column)
-        if book and book[1] == ub.ReadBook.STATUS_FINISHED:
-            home_history.finish(int(current_user.id), book_id)
-            ub.session.commit()
     return message
 
 

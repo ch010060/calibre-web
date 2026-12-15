@@ -7,7 +7,7 @@ from itertools import islice
 from flask import abort, jsonify, make_response, request, url_for
 from flask_babel import gettext as _
 from flask_login import current_user
-from sqlalchemy import or_, text
+from sqlalchemy import text
 
 from . import calibre_db, config, db, home_history, ub
 from .helper import edit_book_read_status
@@ -77,7 +77,7 @@ def _shelf_ids(visible):
                "想讀": "later", "want to read": "later", "read later": "later"}
     rows = (ub.session.query(ub.Shelf.name, ub.BookShelf.book_id)
             .join(ub.BookShelf, ub.BookShelf.shelf == ub.Shelf.id)
-            .filter(or_(ub.Shelf.user_id == current_user.id, ub.Shelf.is_public == 1))
+            .filter(ub.Shelf.user_id == current_user.id)
             .order_by(ub.BookShelf.date_added.desc()))
     for label, key in rows:
         name = aliases.get(label.strip().casefold())
@@ -147,11 +147,9 @@ class _Home:
                        (r["finished"] or (r["page"] or 0) > 1)]
             ordered.extend(k for k in self.ids["reading"] if self.latest[k]["page"] > 1)
             # Legacy status changes are a weak fallback, never displayed as reading dates.
-            if len(set(ordered)) < 5:
-                statuses = (ub.session.query(ub.ReadBook.book_id)
-                            .filter_by(user_id=current_user.id, read_status=ub.ReadBook.STATUS_FINISHED)
-                            .order_by(ub.ReadBook.last_modified.desc()))
-                ordered.extend(k for k, in statuses if k in self.books and k not in self.hidden)
+            if len(set(ordered)) < 5 and not getattr(config, "config_read_column", 0):
+                ordered.extend(k for k in home_history.completed_ids(current_user.id)
+                               if k in self.books and k not in self.hidden)
             ordered.extend(self.ids["favorite"])
             seeds = list(dict.fromkeys(ordered))[:5]
         now = datetime.utcnow()
@@ -245,8 +243,6 @@ def action():
             key = keys.pop()
             if edit_book_read_status(key, read_status=True):
                 abort(409)
-            home_history.finish(current_user.id, key)
-            ub.session.commit()
         else:
             _signal(keys, command)
     else:

@@ -13,14 +13,15 @@ import cps
 from cps import home_history, ub
 
 with NamedTemporaryFile() as mapping, patch.object(cps.cli_param, "gd_path", mapping.name, create=True):
-    from cps import web
+    from cps import helper, web
 
 
 class HomeHistoryTest(TestCase):
     def setUp(self):
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
-        for model in (ub.ComicHistory, ub.Bookmark, ub.ReadBook):
+        for model in (ub.ComicHistory, ub.Bookmark, ub.ReadBook, ub.KoboReadingState,
+                      ub.KoboBookmark, ub.KoboStatistics, ub.HomeSignal):
             model.__table__.create(engine)
         self.session = scoped_session(sessionmaker(bind=engine))
         self.addCleanup(self.session.remove)
@@ -101,7 +102,7 @@ class HomeHistoryTest(TestCase):
     def test_reader_toggle_before_bookmark_and_manual_mark_read(self):
         headers = {"X-Test-User": "1"}
         self.submit(bookmark=2)
-        with patch.object(web, "edit_book_read_status", return_value=""):
+        with patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
             response = self.client.post("/toggle/1?from_reader=1", headers=headers, data={"read_status": "true"})
             self.assertEqual(response.status_code, 200)
             self.assertFalse(self.rows()[0]["finished"])
@@ -110,8 +111,32 @@ class HomeHistoryTest(TestCase):
             self.assertTrue(self.rows()[0]["finished"])
             self.submit(visit=101, bookmark=4)
             self.assertFalse(self.rows()[0]["finished"])
-            self.assertEqual(self.client.post("/toggle/1", headers=headers).status_code, 200)
+            self.assertEqual(self.client.post("/toggle/1", headers=headers, data={"read_status": "true"}).status_code, 200)
             self.assertTrue(self.rows()[0]["finished"])
+
+    def test_table_editor_marks_in_progress_read_and_preserves_other_accounts(self):
+        self.submit(bookmark=3)
+        self.submit(uid=2, bookmark=1)
+        with self.client.application.test_request_context(headers={"X-Test-User": "1"}), \
+                patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
+            self.assertFalse(helper.edit_book_read_status(1, True))
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertFalse(self.rows(2)[0]["finished"])
+
+    def test_configured_column_drives_legacy_completion_and_re_read(self):
+        # Stand in for Calibre's dynamically mapped boolean column.
+        column = SimpleNamespace(book=ub.HomeSignal.book_id, value=ub.HomeSignal.hidden)
+        for book_id in (1, 2):
+            self.session.add(ub.HomeSignal(book_id=book_id, user_id=1, hidden=True))
+        self.session.add(ub.Bookmark(user_id=1, book_id=1, format="CBZ", bookmark_key="4"))
+        self.session.commit()
+        with patch.object(home_history, "config", SimpleNamespace(config_read_column=7)), \
+                patch.object(home_history, "calibre_db", SimpleNamespace(session=self.session)), \
+                patch.dict(home_history.db.cc_classes, {7: column}):
+            self.assertEqual({r["book_id"] for r in self.rows() if r["finished"]}, {1, 2})
+            self.assertEqual(self.submit(bookmark=2), 201)
+            self.assertEqual([(r["page"], r["finished"]) for r in self.rows() if r["book_id"] == 1],
+                             [(3, False), (24, True)])
 
     def test_legacy_finished_without_bookmark_and_unknown_totals(self):
         self.session.add(ub.ReadBook(user_id=1, book_id=1, read_status=ub.ReadBook.STATUS_FINISHED))

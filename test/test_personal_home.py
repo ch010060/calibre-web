@@ -159,3 +159,16 @@ class HomeTest(TestCase):
         self.assertEqual(self.payload()["shelves"]["added"][0]["title"], "Fixture updated")
         with patch.object(web, "render_books_list", return_value="books"):
             self.assertEqual(self.client.get("/?sort=stored").data, b"books")
+
+    def test_public_shelves_do_not_become_another_accounts_preferences(self):
+        for uid in (1, 2):
+            shelf = ub.Shelf(user_id=uid, name="Favorites", is_public=1)
+            shelf.books.append(ub.BookShelf(book_id=uid + 3))
+            self.session.add(shelf)
+        self.session.commit()
+        for uid in (1, 2):
+            settings = self.payload(uid=uid)["settings"]
+            settings["enabled"]["favorite"] = True
+            self.assertEqual(self.post("settings", uid=uid, settings=settings).status_code, 200)
+            cards = self.payload(uid=uid)["shelves"]["favorite"]
+            self.assertEqual([item["id"] for item in cards], [uid + 3])

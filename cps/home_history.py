@@ -2,7 +2,7 @@
 import datetime
 import time
 
-from . import ub
+from . import calibre_db, config, db, ub
 from .library_progress import _page_counts, comic_bookmark_filter
 
 
@@ -30,6 +30,24 @@ def position(form):
                 finished=page == total or form["finished"] == "1")
 
 
+def completed_ids(user_id, book_id=None):
+    """Use the same completion source as the library. Only local status has a timestamp."""
+    column_id = getattr(config, "config_read_column", 0)
+    if column_id:
+        column = db.cc_classes.get(column_id)
+        if column is None:
+            return []
+        field = column.book
+        query = calibre_db.session.query(field).filter(column.value == ub.ReadBook.STATUS_FINISHED)
+    else:
+        field = ub.ReadBook.book_id
+        query = ub.session.query(field).filter_by(
+            user_id=user_id, read_status=ub.ReadBook.STATUS_FINISHED).order_by(ub.ReadBook.last_modified.desc())
+    if book_id is not None:
+        query = query.filter(field == book_id)
+    return [key for key, in query]
+
+
 def save(user_id, book_id, fmt, state):
     """Called after the bookmark DELETE has acquired SQLite's writer lock."""
     model = ub.ComicHistory
@@ -39,8 +57,7 @@ def save(user_id, book_id, fmt, state):
         return False
     if row is None:
         # Preserve a legacy completion on first re-read. No invented date.
-        if not state["finished"] and ub.session.query(ub.ReadBook.id).filter_by(
-                user_id=user_id, book_id=book_id, read_status=ub.ReadBook.STATUS_FINISHED).first():
+        if not state["finished"] and completed_ids(user_id, book_id):
             ub.session.add(model(**key, visit=0, sequence=0, finished=True,
                                  page=state["total"], total=state["total"]))
     elif row.finished and (row.visit == state["visit"] or state["finished"]):
@@ -84,8 +101,7 @@ def records(user_id, visible_books):
                            total=row.total, when=row.updated_at, finished=row.finished))
         seen.add(row.book_id)
 
-    finished = {book_id for book_id, in ub.session.query(ub.ReadBook.book_id).filter_by(
-        user_id=user_id, read_status=ub.ReadBook.STATUS_FINISHED)}
+    finished = set(completed_ids(user_id))
     positions = {}
     bookmarks = ub.session.query(ub.Bookmark).filter(comic_bookmark_filter(user_id)).order_by(ub.Bookmark.id)
     for mark in bookmarks:
