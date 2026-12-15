@@ -596,11 +596,26 @@ function createPageQueue(entries, slots) {
         }
     }
 
+    function getThumbnailIndex() {
+        if (!indexPromise) indexPromise = thumbnailIndex();
+        return indexPromise;
+    }
+
+    // Both the TOC and seek previews must use the archive member name, not
+    // the browser's ordinal. Never decode a full page for a seek preview.
+    function thumbnailUrl(index, i) {
+        const name = entries[i].name;
+        if (!index || !index.pages.has(name)) return null;
+        const url = new URL(calibre.readerThumbsUrl, location.href);
+        url.searchParams.set("page", index.pages.get(name));
+        url.searchParams.set("v", index.revision);
+        return url.href;
+    }
+
     async function visibleThumbs() {
         const ticket = tocGeneration;
         if (!sidebar.classList.contains("open") || !toc.clientHeight) return;
-        if (!indexPromise) indexPromise = thumbnailIndex();
-        const index = await indexPromise;
+        const index = await getThumbnailIndex();
         if (ticket !== tocGeneration || !sidebar.classList.contains("open")) return;
         const rect = toc.getBoundingClientRect();
         const visible = Array.from(toc.querySelectorAll("a[data-page]")).filter((link) => {
@@ -611,8 +626,8 @@ function createPageQueue(entries, slots) {
             const i = Number(link.dataset.page) - 1;
             const img = link.querySelector("img");
             if (thumbnailReady[i] || img.hasAttribute("src")) return;
-            const name = entries[i].name;
-            if (!index || !index.pages.has(name)) {
+            const url = thumbnailUrl(index, i);
+            if (!url) {
                 thumbnails.add(i);
                 return;
             }
@@ -623,7 +638,7 @@ function createPageQueue(entries, slots) {
             img.onerror = () => {
                 img.onload = img.onerror = null;
                 img.removeAttribute("src");
-                index.pages.delete(name);
+                index.pages.delete(entries[i].name);
                 if (ticket === tocGeneration && sidebar.classList.contains("open")) {
                     thumbnails.add(i);
                     pump();
@@ -631,10 +646,7 @@ function createPageQueue(entries, slots) {
                     refreshThumbs();
                 }
             };
-            const url = new URL(calibre.readerThumbsUrl, location.href);
-            url.searchParams.set("page", index.pages.get(name));
-            url.searchParams.set("v", index.revision);
-            img.src = url.href;
+            img.src = url;
         });
         pump();
     }
@@ -683,5 +695,5 @@ function createPageQueue(entries, slots) {
         pump();
     }
 
-    return {request, refreshThumbs};
+    return {request, refreshThumbs, getThumbnailIndex, thumbnailUrl};
 }

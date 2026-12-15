@@ -17,7 +17,7 @@
 */
 /* eslint-env es6 */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
-/* global createPageQueue, normalizeCacheMiB, ZipStream, calibre, setBookmark */
+/* global createPageQueue, createReaderNavigation, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
             onPageCommitted, renderThumbnailFromImageFile, applyLightSharpen, applyAutoContrast, applyAutoLevels */
 
@@ -64,6 +64,7 @@ var totalImages = 0;
 var currentImage = 0;
 var imageFiles = [];
 var pageQueue = null;
+var readerNavigation;
 var pageSlots = [];
 var prevScrollPosition = 0;
 var thumbnailReady = [];
@@ -356,8 +357,7 @@ function initProgressClick() {
         const rect = this.getBoundingClientRect();
         const ratio = (event.clientX - rect.left) / rect.width;
         const rate = settings.direction === 0 ? ratio : 1 - ratio;
-        currentImage = Math.max(1, Math.ceil(rate * totalImages)) - 1;
-        pageDisplayUpdate();
+        readerNavigation.jump(Math.max(1, Math.ceil(rate * totalImages)));
     });
 }
 
@@ -365,14 +365,9 @@ let hideControlsTimer;
 function toggleReaderControls(show) {
     clearTimeout(hideControlsTimer);
     const bar = getElem("titlebar");
-    const immersive = document.documentElement.classList.contains("reader-fullscreen");
-    if (!immersive) {
-        bar.classList.remove("controls-visible");
-        return false;
-    }
     const visible = typeof show === "boolean" ? show : !bar.classList.contains("controls-visible");
     bar.classList.toggle("controls-visible", visible);
-    if (visible) hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
+    if (visible && !readerNavigation.active()) hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
     return true;
 }
 
@@ -508,6 +503,7 @@ var savedPage = -1;
 function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
     updateProgress(100);
+    readerNavigation.commit(currentImage);
     scrollTocToActive();
     if (savedPage !== currentImage) {
         savedPage = currentImage;
@@ -830,6 +826,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (readerNavigation.handleKey(evt)) return;
     if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
         evt.preventDefault();
         if (!evt.repeat) closeReaderWindow();
@@ -1022,6 +1019,7 @@ async function init(filename) {
     }
     kthoom.loadSettings();
     setTheme();
+    readerNavigation = createReaderNavigation();
     initProgressClick();
     document.body.classList.toggle("webkit", /AppleWebKit/.test(navigator.userAgent));
     $(document).keydown(keyHandler);
@@ -1050,7 +1048,8 @@ async function init(filename) {
         if (event.target === this) toggleReaderControls(true);
     });
     document.addEventListener("pointermove", (event) => {
-        if (event.pointerType === "mouse" && (event.clientY < 20 || getElem("titlebar").contains(event.target))) {
+        if (event.pointerType === "mouse" && (event.clientY < 20 || event.clientY > innerHeight - 24 ||
+            event.target.closest("#titlebar, #reader-navigation"))) {
             toggleReaderControls(true);
         }
     });
@@ -1106,8 +1105,7 @@ async function init(filename) {
                 getElem("sidebar").classList.contains("open")) {
                 getElem("slider").click();
             }
-            currentImage = page - 1;
-            pageDisplayUpdate();
+            readerNavigation.jump(page);
         }
     });
 
@@ -1187,7 +1185,7 @@ async function init(filename) {
                     cleanup();
                     return;
                 }
-                if (e.target.closest && e.target.closest("#titlebar, #closeTab, #settings-modal")) return;
+                if (e.target.closest && e.target.closest("#titlebar, #reader-navigation, #closeTab, #settings-modal")) return;
                 cleanup();
                 try {
                     await screenfull.request(document.documentElement);
