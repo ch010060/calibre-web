@@ -44,6 +44,7 @@ class PageGalleryTest(TestCase):
         app.secret_key = "synthetic-test"
         app.add_url_rule("/gallery", "web.favorite_gallery", web.favorite_gallery)
         app.add_url_rule("/thumb/<int:favorite_id>", "web.favorite_thumb", web.favorite_thumb)
+        app.add_url_rule("/original/<int:favorite_id>", "web.favorite_original", web.favorite_original)
         app.add_url_rule("/remove", "web.remove_favorite_page", web.remove_favorite_page, methods=["POST"])
         app.add_url_rule("/undo", "web.undo_favorite_page", web.undo_favorite_page, methods=["POST"])
         app.add_url_rule("/cover/<int:book_id>", "web.get_cover", web.get_cover)
@@ -109,6 +110,22 @@ class PageGalleryTest(TestCase):
             self.assertEqual(self.client.get(thumb).status_code, 200)
         with patch.object(web, "_open_comic_archive", side_effect=AssertionError):
             self.assertEqual(self.client.get(thumb).status_code, 200)
+
+    def test_original_is_byte_exact_and_does_not_start_a_read(self):
+        link = self.gallery().json["items"][0]
+        self.assertIn("source=favorites", link["reader"])
+        url = link["original"]
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, self.raw)
+        self.assertEqual(response.mimetype, "image/png")
+        self.assertTrue(response.cache_control.no_store)
+        self.assertEqual(self.client.get(url, headers={"X-Account": "2"}).status_code, 404)
+        self.assertEqual(self.client.get(url, headers={"X-Account": "3"}).status_code, 403)
+        self.fixture.pack({"02.png": b"replacement"})
+        self.assertEqual(self.client.get(url).status_code, 404)
+        for model in (ub.Bookmark, ub.PersonalShelf, ub.ComicHistory, ub.ReadBook, ub.Downloads):
+            self.assertEqual(self.session.query(model).count(), 0)
 
     def test_undo_is_short_lived_and_account_bound(self):
         other = {"X-Account": "2"}

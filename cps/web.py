@@ -595,6 +595,14 @@ def favorite_thumb(favorite_id):
     return page_gallery.media(favorite_id)
 
 
+@web.route("/ajax/page-favorites/original/<int:favorite_id>")
+@login_required
+@viewer_required
+def favorite_original(favorite_id):
+    from . import page_gallery
+    return page_gallery.media(favorite_id, original=True)
+
+
 @web.route("/ajax/page-favorites/remove", methods=["POST"])
 @login_required
 @viewer_required
@@ -2082,6 +2090,8 @@ def read_book(book_id, book_format):
                                  detail=config.config_content_thumbs_enabled and
                                  _first_reader_format(book) == fileExt) if revision else None
                 return render_title_template('readcbr.html', comicfile=all_name, title=title,
+                                             return_to_favorites=bool(favorites and "favorite" in request.args
+                                                                      and request.args.get("source") == "favorites"),
                                              page_favorites_config=favorites,
                                              reader_visit=home_history.new_visit(),
                                              extension=fileExt, bookmark=bookmark,
