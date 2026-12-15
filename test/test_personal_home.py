@@ -163,6 +163,8 @@ class HomeTest(TestCase):
 
     def test_home_size_is_scoped_to_device_and_account(self):
         self.assertEqual(self.payload()["sizes"], {})
+        self.assertEqual(self.post("size", account=2, device="desktop", width=140).status_code, 409)
+        self.assertEqual(self.post("sizes", account=1).json["sizes"], {})
         layout = self.payload()["settings"]
         layout["density"] = "large"
         self.assertEqual(self.post("size", device="desktop", width=165).status_code, 200)

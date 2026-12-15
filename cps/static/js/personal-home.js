@@ -3,13 +3,12 @@
     "use strict";
 
     const root = document.getElementById("personal-home");
+    const densityControl = window.CoverDensity;
     const content = root.querySelector("#ph-content");
     const dialog = root.querySelector("dialog");
     const toast = root.querySelector("#ph-toast");
     const {payload: data, words: t} = JSON.parse(document.getElementById("ph-state").textContent);
     const icons = {
-        columns: "M3 4h4v16H3zm7 0h4v16h-4zm7 0h4v16h-4z",
-        minus: "M5 12h14", plus: "M5 12h14m-7-7v14",
         reading: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14",
         added: "M4 4v16M8 4v16M12 4v16M16 5l5 14",
         recent: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
@@ -297,7 +296,7 @@
         exposures.disconnect();
         previous.querySelectorAll("img[data-cover]").forEach((img) => nearShelf.unobserve(img));
         previous.replaceWith(shelf("suggested", previous === content.firstElementChild));
-        mountSize();
+        densityControl.mountHome(paintSize);
     }
 
     function actions(book, kind) {
@@ -358,160 +357,18 @@
         steps.lastChild.disabled = rail.scrollLeft >= end - 1;
     }
 
-    // Use the physical screen for the preference bucket, and the actual shelf
-    // for layout. Rotating a tablet or opening the sidebar must not switch profiles.
-    function deviceType() {
-        const shortSide = Math.min(screen.width, screen.height);
-        const touch = matchMedia("(pointer: coarse)").matches;
-        if (/iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
-            return "tablet";
-        }
-        if (/iPhone|iPod/.test(navigator.userAgent)) return "phone";
-        if (touch || /Android/.test(navigator.userAgent)) return shortSide < 600 ? "phone" : "tablet";
-        return "desktop";
-    }
-
-    const device = deviceType();
-    let sizing;
     let columns;
-    let preview;
-    let customSize;
-    let saving = false;
-    const preferredWidth = () => data.sizes?.[device];
 
-    function measure() {
-        const style = getComputedStyle(content);
-        const space = content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const standard = Number(style.getPropertyValue("--standard"));
-        const legacy = Number(style.getPropertyValue("--columns"));
-        const min = Math.max(2, standard - 1);
-        // A compact slot requires a 112px cover and at least 8px between books.
-        const max = Math.max(min, Math.min(12, standard + 5, Math.floor((space + 8) / 120)));
-        const normalGap = Math.min(26, Math.max(14, innerWidth * 0.015));
-        const options = [];
-        for (let n = min; n <= max; n++) {
-            const gap = n <= standard ? normalGap :
-                Math.max(8, Math.min(16, Math.floor(space / n * 0.085), Math.floor((space - (112 * n)) / (n - 1))));
-            const width = Math.round(((space + gap) / n) - gap);
-            options.push({n, gap, width});
-        }
-        return {min, max, options, legacy, standard, normalGap, space};
-    }
-
-    function choice(width) {
-        const {options, legacy, standard} = sizing;
-        if (typeof width === "undefined") {
-            const {normalGap: gap, space} = sizing;
-            return {n: legacy, gap, width: Math.round(((space + gap) / legacy) - gap)};
-        }
-        if (!width) return options[standard - sizing.min] || options[0];
-        return options.reduce((best, item) =>
-            Math.abs(item.width - width) < Math.abs(best.width - width) ? item : best);
-    }
-
-    function sizeControl(initial, onChange) {
-        let width = initial;
-        const label = node("strong");
-        const detail = node("small");
-        const range = node("input");
-        range.type = "range";
-        range.setAttribute("aria-label", t.density);
-        const minus = button(t.less, () => select(Number(range.value) - 1), "minus", "ph-icon");
-        const plus = button(t.moreBooks, () => select(Number(range.value) + 1), "plus", "ph-icon");
-        const restore = button(t.standard, () => change(0));
-        const tools = node("div", "ph-size-actions", restore);
-        const element = node("div", "ph-sizer", node("div", "ph-measure", label, detail),
-            node("div", "ph-range", minus, range, plus), tools);
-
-        function update() {
-            const item = choice(width);
-            range.min = sizing.min;
-            range.max = sizing.max;
-            range.value = item.n;
-            range.disabled = sizing.min === sizing.max;
-            minus.disabled = item.n <= sizing.min;
-            plus.disabled = item.n >= sizing.max;
-            label.textContent = count("columns", item.n);
-            range.setAttribute("aria-valuetext", label.textContent);
-            detail.textContent = t[device] + " · " + count("size", item.width);
-        }
-        function change(value) {
-            width = value;
-            update();
-            onChange(width);
-        }
-        function select(n) {
-            const item = sizing.options[n - sizing.min];
-            change(Math.max(112, Math.min(4096, item.width)));
-        }
-        range.oninput = () => select(Number(range.value));
-        update();
-        return {element, tools, range, update, change};
-    }
-
-    function paintSize() {
-        const item = choice(preview ? preview.width : preferredWidth());
+    function paintSize(item, error) {
+        if (error) return notify(error);
         columns = item.n;
         content.style.setProperty("--visible", columns);
         content.style.setProperty("--gap", item.gap + "px");
-        content.querySelector(".ph-count span").textContent = count("columns", columns);
         const limit = Math.max(6, columns);
         content.querySelectorAll("[data-suggestion]").forEach((card, i) => {
             card.hidden = i >= limit;
         });
         content.querySelectorAll(".ph-rail").forEach(updateSteps);
-    }
-
-    function closeSize() {
-        if (!preview || saving) return;
-        preview.element.remove();
-        preview = null;
-        const trigger = content.querySelector(".ph-count");
-        trigger.setAttribute("aria-expanded", "false");
-        trigger.focus({preventScroll: true});
-        paintSize();
-    }
-
-    function toggleSize() {
-        if (preview) return closeSize();
-        const trigger = content.querySelector(".ph-count");
-        const width = preferredWidth();
-        preview = sizeControl(width, (value) => {
-            preview.width = value;
-            paintSize();
-        });
-        preview.width = width;
-        const apply = button(t.apply, async () => {
-            if (saving || preview.width === width) return closeSize();
-            const current = preview;
-            saving = true;
-            current.element.inert = true;
-            try {
-                await post("size", {device, width: current.width});
-                data.sizes = {...data.sizes, [device]: current.width};
-                saving = false;
-                closeSize();
-            } catch {
-                current.element.inert = false;
-                saving = false;
-                notify(t.error);
-            }
-        }, null, "ph-btn ph-resume");
-        preview.tools.append(button(t.cancel, closeSize), apply);
-        trigger.closest(".ph-heading").after(preview.element);
-        trigger.setAttribute("aria-expanded", "true");
-        preview.range.focus({preventScroll: true});
-    }
-
-    function mountSize() {
-        const trigger = content.querySelector(".ph-count");
-        const heading = trigger.closest(".ph-heading");
-        if (preview && heading.nextElementSibling !== preview.element) heading.after(preview.element);
-        trigger.setAttribute("aria-expanded", String(!!preview));
-        sizing = measure();
-        if (preview) preview.update();
-        if (customSize?.element.isConnected) customSize.update();
-        paintSize();
     }
 
     function shelf(key, first) {
@@ -536,7 +393,7 @@
         if (first) {
             const history = link(data.historyUrl, "ph-history", icon("recent"), node("span", "", t.history));
             history.setAttribute("aria-label", t.history);
-            tools.append(history, button("", toggleSize, "columns", "ph-btn ph-count"),
+            tools.append(history, densityControl.homeButton(),
                 button(t.settings, settings, "settings", "ph-btn ph-settings"));
         }
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
@@ -599,13 +456,12 @@
         exposures.disconnect();
         const settings = data.settings;
         const active = settings.order.filter((k) => settings.enabled[k] && (data.custom?.[k] || data.shelves[k]?.length));
-        content.dataset.density = settings.density;
         content.replaceChildren(...active.map((k, index) => shelf(k, index === 0)));
         if (!active.length) {
             content.append(shelf(settings.order.find((k) => settings.enabled[k]), true),
                 link(data.booksUrl, "ph-btn", t.all));
         }
-        mountSize();
+        densityControl.mountHome(paintSize);
     }
 
     // Refill capped rails after a change, including the item after the preview limit.
@@ -613,12 +469,14 @@
     async function syncShelves() {
         if (data.view === "history") return;
         const requested = ++revision;
+        const sizeRevision = densityControl.revision;
         try {
             const response = await post("shelves");
             const updated = await response.json();
             if (requested !== revision) return;
             const offsets = Array.from(content.querySelectorAll(".ph-rail"),
                 (rail) => [rail.closest("section").dataset.kind, rail.scrollLeft]);
+            if (sizeRevision === densityControl.revision) densityControl.receive(updated.sizes?.[densityControl.device]);
             Object.assign(data, updated);
             home();
             offsets.forEach(([key, left]) => {
@@ -631,8 +489,8 @@
     }
 
     function settings() {
-        if (saving) return;
-        closeSize();
+        if (densityControl.saving) return;
+        densityControl.close(false);
         let draft = JSON.parse(JSON.stringify(data.settings));
         const custom = data.custom || {};
         const previous = draft.order.filter((key) => custom[key]);
@@ -643,10 +501,9 @@
         const rows = node("div", "ph-order");
         const picker = node("div", "ph-picker");
         let changeSize;
-        const density = sizeControl(preferredWidth(), (width) => {
-            changeSize = {device, width};
+        const density = densityControl.customize((width) => {
+            changeSize = {device: densityControl.device, width};
         });
-        customSize = density;
         const focus = node("div", "ph-focus");
         const save = button(t.save, (event) => {
             if (!draft.order.some((key) => draft.enabled[key])) {
@@ -655,7 +512,8 @@
                 return;
             }
             submit(event.currentTarget, async () => {
-                await post("settings", {settings: draft, previous, size: changeSize});
+                await post("settings", {settings: draft, previous, size: changeSize, account: densityControl.account});
+                if (changeSize) densityControl.publish(changeSize.width);
                 location.reload();
             });
         }, null, "ph-btn ph-resume");
@@ -750,7 +608,7 @@
             hint.textContent = t.order;
         }
         panel.append(node("h3", "", t.shelves), hint, picker, rows, node("h3", "", t.density),
-            node("p", "", t.sizeTip), density.element, focus, node("p", "", t.tip));
+            density.element, focus, node("p", "", t.tip));
         redraw();
         openPanel(t.settings, "ph-custom", panel, node("div", "ph-footer", reset,
             button(t.cancel, () => dialog.close(), null, "ph-btn"), save));
@@ -853,11 +711,8 @@
         new ResizeObserver(([entry]) => {
             if (entry.contentRect.width === lastWidth) return;
             lastWidth = entry.contentRect.width;
-            mountSize();
+            densityControl.mountHome(paintSize);
         }).observe(content);
-        document.addEventListener("keydown", (event) => {
-            if (event.key === "Escape" && !dialog.open) closeSize();
-        });
     }
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) syncShelves();

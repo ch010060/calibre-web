@@ -1,0 +1,34 @@
+{% set views = g.user.view_settings|default({}, true) %}
+{% set home = views.personal_home if views.personal_home is mapping else {} %}
+{% set layout = home.layout if home.layout is mapping else {} %}
+{% set zh = nav_tw %}
+<template id="cover-editor" data-account="{{ g.user.id }}" data-action="{{ url_for('web.home_action') }}"
+          data-token="{{ csrf_token() }}" data-legacy="{{ layout.get('density', 'standard') }}"
+          data-sizes="{{ (home.sizes if home.sizes is mapping else {})|tojson|forceescape }}"
+          data-columns="{{ '每列 {n} 本' if zh else _('{n} per row') }}"
+          data-width="{{ '封面寬約 {n} px' if zh else _('Cover width ≈ {n} px') }}"
+          data-desktop="{{ '桌面' if zh else _('Desktop') }}" data-tablet="{{ '平板' if zh else _('Tablet') }}"
+          data-phone="{{ '手機' if zh else _('Phone') }}">
+  <div class="ph-sizer">
+    <div class="ph-measure"><strong></strong><small></small></div>
+    <div class="ph-range">
+      <button type="button" class="ph-icon" aria-label="{{ '每列少一本' if zh else _('One fewer per row') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+      </button>
+      <input type="range" aria-label="{{ '封面密度' if zh else _('Cover density') }}">
+      <button type="button" class="ph-icon" aria-label="{{ '每列多一本' if zh else _('One more per row') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg>
+      </button>
+    </div>
+    <div class="ph-size-actions">
+      <button type="button">{{ '還原標準' if zh else _('Reset size') }}</button>
+      <button type="button">{{ '取消' if zh else _('Cancel') }}</button>
+      <button type="button" class="ph-btn ph-resume">{{ '套用' if zh else _('Apply') }}</button>
+    </div>
+    <small class="cover-scope">{{ '套用後，同步到此帳號的{device}首頁與所有書籍網格。' if zh else _('Applies to your {device} home and all book grids.') }}</small>
+    <small class="cover-error" role="alert" hidden>{{ '更新失敗，請重新整理後再試。' if zh else _('Could not update. Refresh the page and retry.') }}</small>
+  </div>
+</template>
+{% if page == 'personal_home' %}
+<template id="cover-button">{% include 'cover_density.html' %}</template>
+{% endif %}

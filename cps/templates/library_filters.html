@@ -24,8 +24,9 @@
     <button type="reset">{{ '清除' if zh else _('Clear') }}</button>
     <noscript><button type="submit">{{ _('Filter') }}</button></noscript>
   </form>
-  <label class="library-density">
-    <span>{{ '密度' if zh else _('Density') }}</span>
+  {% include 'cover_density.html' %}
+  <label class="library-density"{% if cover_enabled %} hidden{% endif %}>
+    <span>{{ ('列高' if zh else _('Row height')) if cover_enabled else ('密度' if zh else _('Density')) }}</span>
     <select id="library-density">
       <option value="tight">{{ '緊湊' if zh else _('Compact') }}</option>
       <option value="standard" selected>{{ '標準' if zh else _('Standard') }}</option>

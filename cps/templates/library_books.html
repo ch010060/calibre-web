@@ -67,7 +67,7 @@
   {% endif %}
 {%- endmacro %}
 
-<div id="row-grid">
+<div id="row-grid"{% if cover_enabled %} data-cover-pending{% endif %}>
 {% for entry in entries %}
   {% set book = entry.Books %}
   {% set href = url_for('web.show_book', book_id=book.id) %}
@@ -184,7 +184,7 @@
         const tabular = choice === "list" || (choice !== "grid" &&
             ["author", "personal-later", "personal-reading"].includes(collection));
         const view = tabular ? "list" : "grid";
-        const size = saved("density." + view);
+        const size = tabular || !document.getElementById("cover-editor") ? saved("density." + view) : null;
         density.querySelector("[value=wide]").hidden = tabular;
         density.value = size === "tight" || (!tabular && size === "wide") ? size : "standard";
         (tabular ? list : grid).dataset.density = density.value;
@@ -202,6 +202,10 @@
         }
         grid.hidden = tabular;
         list.hidden = !tabular;
+        if (document.getElementById("cover-editor")) {
+            density.closest("label").hidden = !tabular;
+            window.CoverDensity?.mountGrid();
+        }
         window.PersonalShelves?.mount(tabular ? list : grid);
     }
     {# A ranked search with URL filters must apply its page-local predicate

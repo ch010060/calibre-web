@@ -1,0 +1,70 @@
+  {% if adjustable and entries %}
+    <div class="manual-cover-adjust">
+      {% include 'cover_density.html' %}
+    </div>
+  {% endif %}
+  {# The legacy .row activates Isotope, which fixes each card's position. #}
+  <div id="row-grid"{% if adjustable and entries %} data-cover-pending{% else %} class="row display-flex"{% endif %}>
+    {% for entry in entries %}
+    <div class="{% if not adjustable %}col-sm-3 col-lg-2 col-xs-6 {% endif %}book" data-book-id="{{ entry.Books.id }}">
+      <div class="{{ 'manual-jacket' if adjustable else 'cover' }}">
+            <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+              <span class="img" title="{{entry.Books.title}}" >
+                {{ image.book_cover(entry.Books) }}
+                {% if entry[2] == True %}<span class="{{ 'manual-read' if adjustable else 'badge' }} read glyphicon glyphicon-ok" aria-label="{{ _('Read') }}"></span>{% endif %}
+              </span>
+            </a>
+      </div>
+      <div class="{{ 'manual-caption' if adjustable else 'meta' }}">
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+          <p title="{{entry.Books.title}}" class="title">{{ entry.Books.title if adjustable else entry.Books.title|shortentitle }}</p>
+        </a>
+        <p class="author">
+          {% for author in entry.Books.authors %}
+            {% if loop.index > g.config_authors_max and g.config_authors_max != 0 %}
+              {% if not loop.first %}
+                <span class="author-hidden-divider">&amp;</span>
+			  {% endif %}
+              <a class="author-name author-hidden" href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id) }}">{{author.name.replace('|',',')|shortentitle(30)}}</a>
+              {% if loop.last %}
+                <a href="#" class="author-expand" data-authors-max="{{g.config_authors_max}}" data-collapse-caption="({{_('reduce')}})">(...)</a>
+              {% endif %}
+            {% else %}
+              {% if not loop.first %}
+                <span>&amp;</span>
+              {% endif %}
+              <a class="author-name" href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id) }}">{{author.name.replace('|',',')|shortentitle(30)}}</a>
+            {% endif %}
+          {% endfor %}
+          {% if page == 'discover' %}
+            {% for format in entry.Books.data %}
+              {% if format.format|lower in g.constants.EXTENSIONS_AUDIO %}
+                <span class="glyphicon glyphicon-music"></span>
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        </p>
+        {% if entry.Books.series.__len__() > 0 %}
+        <p class="series">
+          <a href="{{url_for('web.books_list', data='series', sort_param='stored', book_id=entry.Books.series[0].id )}}">
+            {{entry.Books.series[0].name}}
+          </a>
+          ({{entry.Books.series_index|formatseriesindex}})
+        </p>
+        {% endif %}
+        {% if entry.Books.ratings.__len__() > 0 %}
+        <div class="rating">
+          {% for number in range((entry.Books.ratings[0].rating/2)|int(2)) %}
+            <span class="glyphicon glyphicon-star good"></span>
+            {% if loop.last and loop.index < 5 %}
+              {% for numer in range(5 - loop.index) %}
+                <span class="glyphicon glyphicon-star-empty"></span>
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
