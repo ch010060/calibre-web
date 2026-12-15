@@ -1,0 +1,130 @@
+{% extends 'layout.html' %}
+{% from 'library_pager.html' import zh with context %}
+{% set manual = '個人書架' if zh else _('Personal shelf') %}
+{% set smart = '智慧書架' if zh else _('Smart shelf') %}
+{% set create = '建立書架' if zh else _('Create a Shelf') %}
+{% set pin = '釘選至側邊欄' if zh else _('Pin to sidebar') %}
+{% set home = '顯示於首頁' if zh else _('Show on home page') %}
+{% set rename = '重新命名' if zh else _('Rename') %}
+{% set duplicate = '複製書架' if zh else _('Duplicate shelf') %}
+{% set delete = '刪除書架' if zh else _('Delete shelf') %}
+{% set manage = '管理書架' if zh else _('Manage shelf') %}
+{% set cancel = '取消' if zh else _('Cancel') %}
+
+{% macro symbol(key) -%}
+  {% set paths = {
+    'manual': 'M3 21h18M5 17V5h4v12zm5-15h4v15h-4zm5 4 3-1 3 11-3 1Z',
+    'smart': 'M3 5h18l-7 8v6l-4 2v-8zM17 14h5m-2.5-2.5v5',
+    'more': 'M4 12h.1M12 12h.1M20 12h.1',
+    'pin': 'M14 3l7 7m-1-1-6 6-1 5-9-9 5-1 6-6M9 15l-6 6',
+    'home': 'M3 10l9-7 9 7M5 9v11h5v-7h4v7h5V9',
+    'create': 'M12 4v16M4 12h16',
+    'close': 'M6 6l12 12M18 6 6 18',
+    'delete': 'M3 6h18M8 6V3h8v3m-11 0 1 15h12l1-15M10 10v7m4-7v7',
+    'rename': 'M14 5l2-2q1-1 2 0l3 3q1 1 0 2l-2 2M14 5l5 5L8 21H3v-5z',
+    'duplicate': 'M8 8h13v13H8zM16 4V3H3v13h1',
+    'up': 'M12 20V4m-7 7 7-7 7 7',
+    'down': 'M12 4v16m-7-7 7 7 7-7'
+  } %}
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round"
+       stroke-linejoin="round" stroke-width="{{ 4 if key == 'more' else 1.8 }}"><path d="{{ paths[key] }}"/></svg>
+{%- endmacro %}
+
+{% block header %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/shelf-center.css') }}">
+  <script defer src="{{ url_for('static', filename='js/shelf-center.js') }}"></script>
+{% endblock %}
+
+{% block body %}
+  {% set words = {
+     'count': '{n} 本' if zh else _('{n} books'),
+     'missing': '預覽無法載入' if zh else _('Preview unavailable'),
+     'error': '更新失敗，請確認書架名稱及內容後再試。' if zh else _('Could not update this shelf. Check the name and contents and try again.'),
+     'conflict': '已有同名書架，請換個名稱。' if zh else _('That shelf name is taken. Choose another name.'),
+     'copy': '副本' if zh else _('Copy'),
+     'save': '儲存' if zh else _('Save'),
+     'rename': rename, 'duplicate': duplicate, 'delete': delete
+  } %}
+  <main id="shelf-center" data-csrf="{{ csrf_token() }}">
+    <div class="sc-wrap">
+      <div class="sc-heading">
+        <h1>{{ '我的書架' if zh else _('My Shelves') }}</h1>
+        <button type="button" class="sc-primary" id="sc-create">{{ symbol('create') }}{{ create }}</button>
+      </div>
+      <div class="sc-tabs" role="group" aria-label="{{ '書架類型' if zh else _('Shelf type') }}">
+        {% for key, label in [('all', '全部' if zh else _('All')), ('manual', manual), ('smart', smart)] %}
+        <button type="button" data-show="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">
+          {{ label }}<small>{{ payload['items']|length if key == 'all' else payload['items']|selectattr('kind','equalto',key)|list|length }}</small>
+        </button>
+        {% endfor %}
+      </div>
+      <p role="alert" hidden></p>
+      <div class="sc-grid">
+        {% for entry in payload['items'] %}
+          {% set kind = entry.kind %}
+          <article class="sc-card" data-kind="{{ kind }}" data-index="{{ loop.index0 }}">
+            <a href="{{ entry.url }}" class="sc-link">
+              <div class="sc-stack" aria-hidden="true">{{ symbol(kind) }}</div>
+              <div class="sc-meta">
+                <span>{{ symbol(kind) }}{{ smart if kind == 'smart' else manual }}</span>
+                <span class="sc-count"></span>
+                <span class="sc-home" title="{{ home }}" {% if not entry.home %}hidden{% endif %}>{{ symbol('home') }}<span class="sr-only">{{ home }}</span></span>
+              </div>
+              <h2 title="{{ entry.name }}">{{ entry.name }}</h2>
+              {% if entry.summary %}<p title="{{ entry.summary }}">{{ entry.summary }}</p>{% endif %}
+            </a>
+            <div class="sc-tools">
+              <button type="button" data-pin aria-pressed="{{ 'true' if entry.pinned else 'false' }}"
+                      title="{{ pin }}" aria-label="{{ pin }} · {{ entry.name }}">{{ symbol('pin') }}</button>
+              <button type="button" data-manage aria-haspopup="dialog" title="{{ manage }}"
+                      aria-label="{{ manage }} · {{ entry.name }}">{{ symbol('more') }}</button>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+      <div id="sc-empty"{% if payload['items'] %} hidden{% endif %}>
+        {{ symbol('manual') }}
+        <h2>{{ '還沒有這類書架' if zh else _('No shelves of this type yet') }}</h2>
+        <p>{{ '挑選作品建立個人書架，或把常用搜尋存成智慧書架。' if zh else _('Choose books for a personal shelf or save a search as a smart shelf.') }}</p>
+      </div>
+    </div>
+    <dialog id="sc-picker" closedby="any" aria-labelledby="sc-picker-title">
+      <div class="sc-heading"><h2 id="sc-picker-title">{{ create }}</h2>
+        <button type="button" data-close aria-label="{{ cancel }}">{{ symbol('close') }}</button>
+      </div>
+      <a href="{{ payload.create }}">{{ symbol('manual') }}<span>{{ manual }}<small>{{ '手動挑選想收藏的作品' if zh else _('Choose the books yourself') }}</small></span></a>
+      <button type="button" id="sc-new-smart">{{ symbol('smart') }}<span>{{ smart }}<small>{{ '儲存篩選條件，自動收錄符合的作品' if zh else _('Save rules that automatically collect matching books') }}</small></span></button>
+    </dialog>
+    <dialog id="sc-actions" closedby="any" aria-labelledby="sc-title">
+      <div class="sc-heading"><h2 id="sc-title"></h2>
+        <button type="button" data-close aria-label="{{ cancel }}">{{ symbol('close') }}</button>
+      </div>
+      <button type="button" data-op="edit">{{ symbol('smart') }}{{ '編輯篩選條件' if zh else _('Edit rules') }}</button>
+      <button type="button" data-op="pin">{{ symbol('pin') }}{{ pin }}</button>
+      <button type="button" data-op="home">{{ symbol('home') }}{{ home }}</button>
+      <button type="button" data-op="rename">{{ symbol('rename') }}{{ rename }}</button>
+      <button type="button" data-op="duplicate">{{ symbol('duplicate') }}{{ duplicate }}</button>
+      <div class="sc-order">
+        <button type="button" data-op="up">{{ symbol('up') }}{{ '往前移' if zh else _('Move earlier') }}</button>
+        <button type="button" data-op="down">{{ symbol('down') }}{{ '往後移' if zh else _('Move later') }}</button>
+      </div>
+      <button type="button" data-op="delete">{{ symbol('delete') }}{{ delete }}</button>
+      <p role="alert" hidden></p>
+    </dialog>
+    <dialog id="sc-editor" aria-labelledby="sc-editor-title">
+      <form>
+        <h2 id="sc-editor-title"></h2>
+        <p id="sc-warning">{{ '只會移除這個書架，書庫內的作品會保留。' if zh else _('Only this shelf will be removed. Books stay in the library.') }}</p>
+        <label>{{ '書架名稱' if zh else _('Shelf name') }}
+          <input name="name" maxlength="100" required pattern=".*\S.*" autocomplete="off">
+        </label>
+        <p role="alert" hidden></p>
+        <div class="sc-order">
+          <button type="button" data-close>{{ cancel }}</button>
+          <button type="submit" class="sc-primary"></button>
+        </div>
+      </form>
+    </dialog>
+    <script type="application/json" id="sc-state">{{ {'payload': payload, 'words': words}|tojson }}</script>
+  </main>
+{% endblock %}

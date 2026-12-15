@@ -804,6 +804,9 @@ def get_sort_function(sort_param, data):
 
 
 def render_books_list(data, sort_param, book_id, page):
+    if data == "smart":
+        from . import shelf_center
+        return shelf_center.render_smart(book_id, page, sort_param)
     if data in ("personal-favorite", "personal-later", "personal-reading"):
         if not current_user.is_authenticated or current_user.is_anonymous:
             abort(403)
@@ -842,7 +845,8 @@ def render_books_list(data, sort_param, book_id, page):
         offset = int(int(config.config_books_per_page) * (page - 1))
         return render_search_results(term, offset, order, config.config_books_per_page)
     elif data == "advsearch":
-        term = json.loads(flask_session.get('query', '{}'))
+        from .search import search_snapshot
+        term = search_snapshot()
         offset = int(int(config.config_books_per_page) * (page - 1))
         return render_adv_search_results(term, offset, order, config.config_books_per_page)
     else:
@@ -1238,6 +1242,46 @@ def reading_history():
 def personal_shelves_api():
     from . import personal_shelves
     return personal_shelves.state()
+
+
+@web.route('/my-shelves')
+@login_required
+def shelf_center():
+    from . import shelf_center as center
+    payload = dict(items=center.list_items(details=True), api=url_for("web.shelf_center_api"),
+                   preview=url_for("web.shelf_preview"), create=url_for("shelf.create_shelf"))
+    response = make_response(render_title_template(
+        "shelf_center.html", title=_(u"My Shelves"), page="shelf_center", payload=payload))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route('/my-shelves/editor')
+@login_required
+def smart_options():
+    from flask import render_template
+    from . import smart_filters
+    if current_user.is_anonymous:
+        abort(403)
+    response = make_response(render_template(
+        "smart_shelves.html", zh=current_user.locale in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW"),
+        viewer=current_user.role_viewer(), page_counts=smart_filters.has_page_counts()))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route('/ajax/my-shelves', methods=['POST'])
+@login_required
+def shelf_center_api():
+    from . import shelf_center as center
+    return center.action()
+
+
+@web.route('/ajax/my-shelves/preview', methods=['POST'])
+@login_required
+def shelf_preview():
+    from . import shelf_center as center
+    return center.preview()
 
 
 @web.route('/ajax/personal-home', methods=['POST'])

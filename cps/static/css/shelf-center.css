@@ -1,0 +1,190 @@
+/* The center has its own heading, so free the space reserved by Caliblur. */
+body.shelf_center.blur > .container-fluid > .row-fluid > .col-sm-10 {
+    top: 0;
+    height: 100%;
+    padding: 0;
+    background: #1b1c22;
+}
+body.shelf_center.blur > .container-fluid > .row-fluid > .col-sm-2::after { display: none; }
+
+#shelf-center {
+    container: center / inline-size;
+    --gold: #ffd16c;
+    --line: #454852;
+    --muted: #bcc1cd;
+    color-scheme: dark;
+    background: #1b1c22;
+    color: #f6f6f8;
+    font: 16px/1.48 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+    width: 100%;
+    min-height: 100%;
+}
+#shelf-center [hidden] { display: none !important; }
+#shelf-center .sc-wrap { padding: 24px clamp(14px, 2.9cqw, 64px) max(52px, env(safe-area-inset-bottom)); }
+#shelf-center :is(h1, h2) {
+    margin: 0;
+    padding: 0;
+    height: auto;
+    width: auto;
+    position: static;
+    border: 0;
+    background: none;
+    font: 700 27px/1.35 system-ui, sans-serif;
+    color: inherit;
+    text-transform: none;
+    overflow-wrap: anywhere;
+}
+#shelf-center h2 { font-size: 20px; }
+#shelf-center p { color: var(--muted); margin: 8px 0 0; }
+#shelf-center svg { width: 21px; height: 21px; flex-shrink: 0; }
+#shelf-center :is(a, button) { text-decoration: none; color: inherit; touch-action: manipulation; }
+#shelf-center :is(button, input, dialog a) {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: transparent;
+    border: 1px solid transparent;
+    margin: 0;
+    padding: 8px 12px;
+    min-height: 44px;
+    min-width: 44px;
+    font: inherit;
+    font-weight: 580;
+}
+#shelf-center :is(button, dialog a):hover { background: #41434d; color: white; }
+#shelf-center :is(a, button, input):focus-visible { outline: 3px solid var(--gold); outline-offset: -3px; }
+#shelf-center button:disabled { opacity: .45; cursor: default; }
+#shelf-center button.sc-primary { background: var(--gold); color: #251b08; font-weight: 700; }
+#shelf-center button.sc-primary:hover { background: #ffdf94; }
+#shelf-center .sc-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#shelf-center .sc-tabs {
+    display: flex;
+    gap: 8px;
+    overflow: auto;
+    border-bottom: 1px solid var(--line);
+    margin: 14px 0 24px;
+    color: var(--muted);
+}
+#shelf-center .sc-tabs button {
+    border-radius: 6px 6px 0 0;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+    flex: none;
+    min-height: 48px;
+}
+#shelf-center .sc-tabs small { font-size: 14px; color: inherit; }
+#shelf-center .sc-tabs [aria-pressed=true] { color: var(--gold); border-bottom-color: currentColor; }
+#shelf-center .sc-grid {
+    display: grid;
+    gap: 20px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 302px), 1fr));
+}
+#shelf-center .sc-card {
+    border-radius: 13px;
+    background: #262830;
+    border: 1px solid #3e414b;
+    position: relative;
+}
+#shelf-center .sc-card:hover { border-color: #797d8c; }
+#shelf-center .sc-link {
+    display: block;
+    border-radius: inherit;
+    overflow: hidden;
+    height: 100%;
+    padding: 0 16px 18px;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+#shelf-center .sc-stack {
+    height: 156px;
+    display: flex;
+    align-items: end;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px 14px 0;
+    margin: 0 -16px;
+    background: linear-gradient(150deg, #4c4340, #292932);
+    box-shadow: inset 0 -1px #ffffff1c;
+}
+#shelf-center [data-kind=smart] .sc-stack { background: linear-gradient(145deg, #364856, #282d37); }
+#shelf-center .sc-stack svg { align-self: center; color: #ffffff54; width: 52px; height: 52px; }
+#shelf-center .sc-stack img {
+    min-width: 0;
+    width: auto;
+    height: auto;
+    max-height: 100%;
+    max-width: 100%;
+    object-fit: contain;
+    object-position: bottom;
+    box-shadow: 1px 0 6px #0004;
+    border-radius: 3px 3px 0 0;
+}
+#shelf-center .sc-meta, #shelf-center .sc-meta > span {
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 540;
+}
+#shelf-center .sc-meta { margin: 15px 0 8px; gap: 14px; }
+#shelf-center .sc-meta svg { width: 18px; height: 18px; }
+#shelf-center .sc-meta > span:first-child { color: #ffd497; }
+#shelf-center [data-kind=smart] .sc-meta > span:first-child { color: #94dbfd; }
+#shelf-center .sc-meta .sc-home { margin-left: auto; color: var(--gold); }
+#shelf-center .sc-link :is(h2, p) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+#shelf-center .sc-link p { font-size: 15px; }
+#shelf-center .sc-tools { display: flex; gap: 6px; position: absolute; top: 9px; right: 9px; }
+#shelf-center :is(.sc-tools button, button[data-close]) { padding: 0; }
+#shelf-center .sc-tools button { background: #14151bee; border-color: #ffffff38; box-shadow: 0 2px 6px #0002; }
+#shelf-center .sc-tools [aria-pressed=true] { color: var(--gold); border-color: var(--gold); }
+#shelf-center .sc-tools [aria-pressed=true] svg { fill: currentColor; }
+#shelf-center #sc-empty { text-align: center; padding: 10vh 8px; }
+#shelf-center #sc-empty svg { width: 52px; height: 52px; color: var(--gold); margin-bottom: 20px; }
+#shelf-center dialog {
+    width: min(400px, 94vw);
+    max-height: 90dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: #262830;
+    color: inherit;
+    border-radius: 16px;
+    border: 1px solid #555863;
+    box-shadow: 0 18px 68px #0008;
+    padding: 14px;
+    margin: auto;
+}
+#shelf-center dialog::backdrop { background: #06070caa; overscroll-behavior: contain; overflow: hidden; }
+#shelf-center dialog .sc-heading { padding: 0 0 10px 10px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+#shelf-center :is(dialog > button, dialog > a) { width: 100%; justify-content: start; min-height: 48px; gap: 14px; text-align: left; }
+#shelf-center #sc-picker :is(a, #sc-new-smart) { padding: 14px 12px; }
+#shelf-center #sc-picker :is(a, #sc-new-smart) svg { color: var(--gold); width: 26px; height: 26px; }
+#shelf-center #sc-picker small { display: block; font: 400 14px/1.5 system-ui; color: var(--muted); margin-top: 4px; }
+#shelf-center dialog [aria-pressed=true] { color: var(--gold); }
+#shelf-center dialog [aria-pressed=true]::after { content: "✓"; margin-left: auto; font-weight: 700; }
+#shelf-center .sc-order { display: flex; gap: 10px; margin: 10px 0; }
+#shelf-center .sc-order button { flex: 1; border-color: var(--line); }
+#shelf-center #sc-editor { padding: 24px; }
+#shelf-center #sc-editor label { display: block; margin-top: 20px; width: 100%; color: var(--muted); }
+#shelf-center #sc-editor input { margin-top: 6px; width: 100%; background: #17181d; border-color: var(--line); color: #fff; }
+#shelf-center #sc-editor .sc-order { margin: 22px 0 0; }
+#shelf-center :is([data-op=delete], [role=alert]) { color: #ffaaaa; }
+#shelf-center #sc-editor[data-action=delete] [type=submit] { background: #a22c3b; color: #fff; }
+
+@container center (max-width: 480px) {
+    #shelf-center h1 { font-size: 22px; }
+    #shelf-center .sc-tabs { gap: 2px; }
+    #shelf-center .sc-tabs button { padding-inline: 6px; font-size: 15px; gap: 5px; }
+    #shelf-center .sc-grid { gap: 16px; }
+    #shelf-center .sc-stack { height: 140px; }
+}

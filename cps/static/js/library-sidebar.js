@@ -47,15 +47,56 @@
     compact.addEventListener("change", fitSidebar);
     fitSidebar();
 
+    let lastPins;
+    function renderPins(state) {
+        const list = personal.querySelector(".ls-custom");
+        const signature = JSON.stringify(state.pins);
+        if (signature && signature === lastPins) return !list.hidden;
+        lastPins = signature;
+        if (Array.isArray(state.pins)) {
+            const links = document.createDocumentFragment();
+            for (const pin of state.pins) {
+                const smart = pin.kind === "smart";
+                const row = document.createElement("li");
+                const link = document.createElement("a");
+                const label = document.createElement("span");
+                row.id = (smart ? "nav_smart-" : "nav_shelf-") + pin.id;
+                row.classList.toggle("ls-smart", smart);
+                link.href = pin.url;
+                link.title = label.textContent = pin.name;
+                if (list.dataset.selected === pin.kind + "-" + pin.id) link.setAttribute("aria-current", "page");
+                link.append(personal.querySelector("[data-symbol=" + pin.kind + "]").content.cloneNode(true), label);
+                if (!smart) {
+                    const count = document.createElement("small");
+                    count.dataset.count = "custom-" + pin.id;
+                    link.append(count);
+                }
+                row.append(link);
+                links.append(row);
+            }
+            list.replaceChildren(links);
+        } else {
+            // Old accounts without preferences omit pins. Another device may
+            // also have removed the last smart shelf since this page loaded.
+            const active = new Set(state.custom.map((entry) => "nav_shelf-" + entry.id));
+            for (const row of list.querySelectorAll("li")) {
+                if (!active.has(row.id)) row.remove();
+            }
+        }
+        list.hidden = !list.childElementCount;
+        return !list.hidden;
+    }
+
     function updateCounts(state) {
         if (!state) return;
+        const pinned = renderPins(state);
         const counts = {pages: state.page_count || 0};
         for (const kind of ["favorite", "later", "reading"]) counts[kind] = state[kind].length;
         for (const entry of state.custom) counts["custom-" + entry.id] = entry.count;
         for (const badge of sidebar.querySelectorAll("[data-count]")) {
             badge.textContent = counts[badge.dataset.count] || "";
         }
-        autoOpen(personal, !!(state.custom.length || counts.favorite || counts.later || counts.reading || counts.pages));
+        autoOpen(personal, !!(pinned || counts.favorite || counts.later || counts.reading || counts.pages));
     }
     document.addEventListener("personal-shelves", (event) => updateCounts(event.detail));
     if (window.PersonalShelves) updateCounts(window.PersonalShelves.get());

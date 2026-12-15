@@ -109,6 +109,10 @@ def state():
         count = page_gallery.visible_counts()
         if count:
             data["page_count"] = count
+    from . import shelf_center
+    pinned = shelf_center.pins()
+    if pinned is not None:
+        data["pins"] = pinned
     response = jsonify(data)
     response.headers["Cache-Control"] = "private, no-store"
     return response

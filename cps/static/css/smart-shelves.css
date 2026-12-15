@@ -1,0 +1,115 @@
+.library-toolbar button.smart-save, button.smart-save {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid #7d6941;
+    border-radius: 10px;
+    color: #ffdb87;
+    background: #373128;
+    font-weight: 600;
+}
+.smart-save:hover { background: #4a3c23; }
+@container library (max-width: 1700px) {
+    .smart-save span { display: none; }
+}
+@container library (max-width: 1550px) {
+    .library-toolbar:has(.smart-save) #random span,
+    .library-toolbar:has(.smart-save) .library-pager :is(.library-first,.library-last) { display: none; }
+}
+@container library (max-width: 430px) or (636px <= width <= 740px) {
+    .library-toolbar:has(.smart-save) :is(.library-sort-label,.library-prev span,.library-next span) { display: none; }
+}
+body:has(#smart-editor[open]) { overflow: hidden; }
+#smart-editor {
+    color-scheme: dark;
+    background: #202126;
+    color: #f7f7fa;
+    border: 1px solid #464750;
+    border-radius: 18px;
+    margin: auto;
+    width: min(690px, 96vw);
+    max-width: 96vw;
+    padding: 0;
+    box-shadow: 0 20px 80px #0008;
+    font: 15px/1.5 system-ui, sans-serif;
+}
+#smart-editor::backdrop { background: #050509bc; }
+#smart-editor [hidden] { display: none; }
+#smart-editor form {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    max-height: 90vh;
+    max-height: 90dvh;
+}
+#smart-editor :is(header,.smart-line,.smart-checks) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+#smart-editor :is(header, footer) {
+    padding: 12px 22px;
+    background: #191a1f;
+}
+#smart-editor header { justify-content: space-between; border-bottom: 1px solid #383a43; }
+#smart-editor h2 { color: #f7f7fa; font-size: 21px; font-weight: 700; margin: 0; }
+#smart-editor section { overflow: auto; overscroll-behavior: contain; padding: 18px 22px 8px; }
+#smart-editor label { display: grid; gap: 6px; min-width: 0; margin: 0; color: #d6d8e1; font-weight: 550; }
+#smart-editor :where(input:not([type=checkbox]),select,button) {
+    min-height: 44px;
+    font: inherit;
+    color: inherit;
+    background: #15161b;
+    border: 1px solid #4b4e57;
+    border-radius: 9px;
+    padding: 7px 11px;
+    min-width: 0;
+    width: 100%;
+    font-size: 16px;
+}
+#smart-editor button {
+    width: auto;
+    min-width: 44px;
+    background: #31333a;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+#smart-editor header button { font-size: 25px; line-height: 1; background: transparent; border: none; }
+#smart-editor button[type=submit] { background: #ffce62; color: #251e10; border-color: transparent; }
+#smart-editor button:disabled { opacity: .5; }
+#smart-editor button:enabled:hover { filter: brightness(1.18); }
+#smart-editor :focus-visible { outline: 2px solid #ffd36d; outline-offset: 2px; }
+#smart-editor :is(p,output) { margin: 9px 0 14px; color: #bfc3d0; font: inherit; }
+#smart-editor details { margin-bottom: 16px; border: 1px solid #444751; padding: 0 14px; border-radius: 10px; }
+#smart-editor summary { display: list-item; padding: 12px 0; color: #ffda83; cursor: pointer; font-weight: 650; }
+#smart-editor [data-reset] { margin: 10px 0; }
+#smart-editor .smart-grid {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    align-items: end;
+    gap: 13px;
+}
+#smart-editor .smart-grid button { font-size: 14px; max-width: 100%; overflow-wrap: anywhere; }
+#smart-editor .smart-grid div { min-width: 0; }
+#smart-editor .smart-checks {
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    padding: 8px 0;
+    margin-top: 10px;
+    border-top: 1px solid #3a3c44;
+}
+#smart-editor .smart-checks label { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+#smart-editor input[type=checkbox] { accent-color: #ffce62; width: 19px; height: 19px; margin: 0; }
+#smart-editor [data-source] { margin-top: 10px; justify-content: space-between; overflow-wrap: anywhere; }
+#smart-editor footer { border-top: 1px solid #41434c; }
+#smart-editor [data-covers] { display: flex; flex-shrink: 0; gap: 4px; }
+#smart-editor [data-covers]:empty { display: none; }
+#smart-editor img { width: 34px; height: 48px; object-fit: cover; border-radius: 4px; }
+#smart-editor footer .smart-line:first-child { margin-bottom: 9px; min-height: 48px; }
+#smart-editor output { margin: 0; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; color: #ffdb88; }
+#smart-editor [role=alert] { margin-right: auto; color: #ffb7b2; font-size: 14px; }
+@media (max-width: 540px) {
+    #smart-editor :is(header, footer, section) { padding: 9px 13px; }
+    #smart-editor .smart-grid { grid-template-columns: minmax(0,1fr); }
+    #smart-editor [data-covers] { display: none; }
+    #smart-editor .smart-line { gap: 7px; }
+}

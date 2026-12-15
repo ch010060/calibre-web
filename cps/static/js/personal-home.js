@@ -14,6 +14,8 @@
         suggested: "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 1v6m-3-3h6",
         favorite: "M12 21S2 14 2 8a5.4 5.4 0 0 1 10-2 5.4 5.4 0 0 1 10 2c0 6-10 13-10 13Z",
         later: "M6 3h12v18l-6-4-6 4z",
+        manual: "M3 3h5v15H3zm5 0h5v15H8zm6 1 4-1 3 14-4 1zM2 21h20",
+        smart: "M3 4h18l-7 8v6l-4 2v-8z",
         previous: "M15 5l-7 7 7 7", next: "M9 5l7 7-7 7", up: "M5 15l7-7 7 7", down: "M5 9l7 7 7-7",
         close: "M6 6l12 12M6 18L18 6", more: "M4 12h.3M12 12h.3M20 12h.3",
         refresh: "M3 4v6h6M21 20v-6h-6M20 9A8 8 0 0 0 4 9M4 15a8 8 0 0 0 16 0",
@@ -338,11 +340,14 @@
 
     function shelf(key, first) {
         const books = data.shelves[key] || [];
-        const heading = node(first ? "h1" : "h2", "", icon(key), t[key]);
+        const custom = data.custom?.[key];
+        const title = custom?.name || t[key];
+        const heading = node(first ? "h1" : "h2", "", icon(custom?.kind || key), title);
         const tools = node("div", "ph-tools");
         const section = node("section", "ph-shelf", node("div", "ph-heading", heading, tools));
         section.dataset.kind = key;
-        section.setAttribute("aria-label", t[key]);
+        section.setAttribute("aria-label", title);
+        if (custom) tools.append(link(custom.url, "ph-all", t.all, icon("next")));
         if (data.lists[key] && books.length) {
             const label = key === "later" && data.counts.started ?
                 count("pending", data.counts.later) + " · " + count("started", data.counts.started) :
@@ -359,7 +364,12 @@
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
         if (key === "suggested") {
             tools.append(button(t.refresh, (event) => submit(event.currentTarget, async () => {
-                const response = await post("refresh", {offset: offset + 1, exclude: books.map((b) => b.id)});
+                // Reuse the visible previews rather than re-running every smart shelf.
+                const exclude = new Set(books.map((b) => b.id));
+                for (const key of data.settings.order) {
+                    if (data.custom?.[key]) data.shelves[key].forEach((b) => exclude.add(b.id));
+                }
+                const response = await post("refresh", {offset: offset + 1, exclude: Array.from(exclude).slice(0, 60)});
                 const result = await response.json();
                 if (section.isConnected && result.books.length) {
                     offset += 1;
@@ -382,7 +392,7 @@
             if (countFeatured === books.length) return section;
         }
         const rail = node("div", "ph-rail");
-        rail.setAttribute("aria-label", t[key]);
+        rail.setAttribute("aria-label", title);
         rail.tabIndex = 0;
         books.slice(countFeatured).forEach((book) => {
             const item = tile(book, key);
@@ -392,7 +402,7 @@
                 exposures.observe(item);
             }
         });
-        const step = (name, dir) => button(t[name] + " · " + t[key], () => {
+        const step = (name, dir) => button(t[name] + " · " + title, () => {
             const width = rail.firstElementChild.offsetWidth + parseFloat(getComputedStyle(rail).columnGap);
             rail.scrollBy({left: dir * width * Math.max(1, Math.round(rail.clientWidth / width) - 1)});
         }, name, "ph-icon");
@@ -409,7 +419,7 @@
         size.disconnect();
         exposures.disconnect();
         const settings = data.settings;
-        const active = settings.order.filter((k) => settings.enabled[k] && data.shelves[k]?.length);
+        const active = settings.order.filter((k) => settings.enabled[k] && (data.custom?.[k] || data.shelves[k]?.length));
         content.dataset.density = settings.density;
         content.replaceChildren(...active.map((k, index) => shelf(k, index === 0)));
         if (!active.length) {
@@ -442,10 +452,14 @@
 
     function settings() {
         let draft = JSON.parse(JSON.stringify(data.settings));
+        const custom = data.custom || {};
+        const previous = draft.order.filter((key) => custom[key]);
+        const name = (key) => custom[key] ? t[custom[key].kind] + " · " + custom[key].name : t[key];
         const panel = node("div", "ph-panel");
         const hint = node("p", "", t.order);
         hint.setAttribute("role", "status");
         const rows = node("div", "ph-order");
+        const picker = node("div", "ph-picker");
         const density = node("div", "ph-density");
         const focus = node("div", "ph-focus");
         const save = button(t.save, (event) => {
@@ -455,7 +469,7 @@
                 return;
             }
             submit(event.currentTarget, async () => {
-                await post("settings", {settings: draft});
+                await post("settings", {settings: draft, previous});
                 location.reload();
             });
         }, null, "ph-btn ph-resume");
@@ -469,7 +483,7 @@
         });
         let dragging;
         function toggle(obj, key) {
-            const btn = button(t[key], () => {
+            const btn = button(name(key), () => {
                 obj[key] = !obj[key];
                 btn.setAttribute("aria-checked", String(obj[key]));
                 hint.textContent = t.order;
@@ -484,10 +498,37 @@
             redraw();
             rows.children[target].querySelector("button:not(:disabled)").focus({preventScroll: true});
         }
+        function customPicker() {
+            const select = node("select");
+            select.setAttribute("aria-label", t.addShelf);
+            select.append(new Option(t.addShelf, ""));
+            for (const kind of ["manual", "smart"]) {
+                const group = node("optgroup");
+                group.label = t[kind];
+                for (const [key, item] of Object.entries(custom)) {
+                    if (item.kind === kind && !draft.order.includes(key)) group.append(new Option(item.name, key));
+                }
+                if (group.childElementCount) select.append(group);
+            }
+            picker.hidden = select.options.length === 1;
+            const add = button(t.add, () => {
+                draft.order.push(select.value);
+                draft.enabled[select.value] = true;
+                redraw();
+                rows.lastElementChild.querySelector("[role=switch]").focus();
+            }, null, "ph-btn");
+            add.disabled = true;
+            select.onchange = () => {
+                add.disabled = !select.value;
+            };
+            picker.replaceChildren(select, add);
+        }
         function redraw() {
+            customPicker();
             rows.replaceChildren();
             draft.order.forEach((key, i) => {
-                const row = node("div", "ph-order-row", icon("drag"), icon(key), node("strong", "", t[key]));
+                const row = node("div", "ph-order-row", icon("drag"), icon(custom[key]?.kind || key),
+                    node("strong", "", name(key)));
                 row.draggable = true;
                 row.ondragstart = (e) => {
                     dragging = key;
@@ -511,7 +552,7 @@
                     }
                 };
                 for (const [label, direction] of [["up", -1], ["down", 1]]) {
-                    const btn = button(t[label] + " · " + t[key], () => move(key, i + direction), label, "ph-icon");
+                    const btn = button(t[label] + " · " + name(key), () => move(key, i + direction), label, "ph-icon");
                     btn.disabled = !draft.order[i + direction];
                     row.append(btn);
                 }
@@ -530,7 +571,7 @@
             focus.replaceChildren(node("div", "", node("h3", "", t.focus), node("p", "", t.focusTip)), toggle(draft, "focus"));
             hint.textContent = t.order;
         }
-        panel.append(node("h3", "", t.shelves), hint, rows, node("h3", "", t.density), density, focus, node("p", "", t.tip));
+        panel.append(node("h3", "", t.shelves), hint, picker, rows, node("h3", "", t.density), density, focus, node("p", "", t.tip));
         redraw();
         openPanel(t.settings, "ph-custom", panel, node("div", "ph-footer", reset,
             button(t.cancel, () => dialog.close(), null, "ph-btn"), save));

@@ -398,13 +398,22 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
 #personal-home .ph-custom[open] { display: flex; flex-direction: column; }
 #personal-home .ph-panel { padding: 22px 24px; overflow-y: auto; flex: 1; }
 #personal-home .ph-panel p { font-size: 14px; color: var(--muted); margin-top: 6px; }
+#personal-home .ph-picker { display: flex; gap: 10px; margin-top: 16px; }
+#personal-home .ph-picker select {
+    flex: 1;
+    padding-inline: 10px;
+    background: #15171b;
+    border: 1px solid #575d6b;
+    text-overflow: ellipsis;
+}
+#personal-home .ph-picker .ph-btn { color: var(--gold); background: #473e2f; }
 #personal-home .ph-order { margin: 16px 0 22px; border-radius: 12px; background: #292c34; border: 1px solid #454953; }
 #personal-home .ph-order-row { padding: 8px 12px; gap: 5px; cursor: grab; }
 #personal-home .ph-order-row + .ph-order-row { border-top: 1px solid #434752; }
 #personal-home .ph-order-row.ph-over { box-shadow: 0 0 0 2px var(--gold); }
 #personal-home .ph-order-row > svg { color: var(--gold); }
 #personal-home .ph-order-row > svg:first-child { color: var(--muted); margin-inline-end: 7px; }
-#personal-home .ph-order-row strong { flex: 1; font-size: 15px; padding-inline-start: 6px; }
+#personal-home .ph-order-row strong { flex: 1; font-size: 15px; padding-inline-start: 6px; overflow-wrap: anywhere; }
 #personal-home .ph-order-row:has([aria-checked="false"]) :is(strong,svg) { color: var(--muted); }
 #personal-home .ph-order-row .ph-icon:not(.ph-toggle) { background: #343945; }
 #personal-home .ph-toggle { width: 48px; position: relative; margin-inline-start: 14px; }

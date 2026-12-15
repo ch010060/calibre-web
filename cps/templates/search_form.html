@@ -231,6 +231,9 @@
     {% endif %}
 
     <button type="submit" id="adv_submit" class="btn btn-default">{{_('Search')}}</button>
+    {% if personal_nav %}
+      <button type="button" class="smart-save" data-smart-form>{{ '儲存為智慧書架' if nav_tw else _('Save as smart shelf') }}</button>
+    {% endif %}
   </form>
 </div>
 {% endblock %}

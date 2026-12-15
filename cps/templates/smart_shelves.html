@@ -1,0 +1,77 @@
+{% macro t(tw, en) %}{{ tw if zh else _(en) }}{% endmacro %}
+<dialog id="smart-editor" aria-labelledby="smart-title" data-api="{{ url_for('web.shelf_center_api') }}"
+        data-preview="{{ url_for('web.shelf_preview') }}" data-form="{{ url_for('search.advanced_search_form', smart=1) }}">
+  <form>
+    <header><h2 id="smart-title">{{ t('智慧書架', 'Smart shelf') }}</h2>
+      <button type="button" data-cancel aria-label="{{ t('關閉', 'Close') }}">×</button>
+    </header>
+    <section>
+      <label>{{ t('書架名稱','Shelf name') }}
+        <input name="name" required maxlength="100" autocomplete="off" autofocus placeholder="{{ t('例如，最近入庫的未讀畫冊','Name this shelf') }}">
+      </label>
+      <div class="smart-line" data-source hidden><strong></strong>
+        <button type="button" data-remove>{{ t('移除來源','Remove source') }}</button>
+      </div>
+      <p>{{ t('符合下列所有條件的書籍會自動加入，條件改變時同步更新。','Books matching all criteria appear automatically.') }}</p>
+      <details>
+        <summary>{{ t('進階搜尋條件','Advanced search criteria') }} <small></small></summary>
+        <div data-advanced class="smart-grid"></div>
+        <button type="button" data-reset>{{ t('清除進階條件','Clear advanced criteria') }}</button>
+      </details>
+      <div class="smart-grid">
+        <label>{{ t('關鍵字','Keyword') }}
+          <input name="quick" type="search" maxlength="200" placeholder="{{ t('書名、作者、社團、類型、標籤','Title, author, publisher, series, tags') }}">
+        </label>
+        <label>{{ t('預設排序','Default sort') }}
+          <select name="sort">
+          {% for key, tw, en in [('new','最新入庫','Newest added'),('old','最早入庫','Oldest added'),
+            ('abc','書名自然正序','Title ↑'),('zyx','書名自然反序','Title ↓'),('pubnew','最新出版','Newest published'),
+            ('pubold','最早出版','Oldest published'),('authaz','作者正序','Author ↑'),('authza','作者反序','Author ↓'),
+            ('circleasc','社團正序','Publisher ↑'),('circledesc','社團反序','Publisher ↓'),('seriesasc','類型正序','Series ↑'),
+            ('seriesdesc','類型反序','Series ↓'),('ratingdesc','高分優先','Highest rated'),('ratingasc','低分優先','Lowest rated'),
+            ('readasc','未讀優先','Unread first'),('readdesc','已讀優先','Read first')] %}
+            <option value="{{ key }}">{{ t(tw,en) }}</option>
+          {% endfor %}
+          </select>
+        </label>
+        <label>{{ t('閱讀狀態','Read status') }}
+          <select name="read_state">
+            <option value="">{{ t('全部狀態','All states') }}</option>
+            <option value="unread">{{ t('未讀','Unread') }}</option>
+            <option value="reading">{{ t('閱讀中','Reading') }}</option>
+            <option value="read">{{ t('已讀','Read') }}</option>
+          </select>
+        </label>
+        <label>{{ t('評分','Rating') }}
+          <select name="stars">
+            <option value="">{{ t('全部評分','All ratings') }}</option>
+            {% for n in range(5,-1,-1) %}<option value="{{ n }}">{{ '★ ' ~ n if n else t('未評分','Unrated') }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>{{ t('最近入庫（天）','Added within (days)') }}<input type="number" min="1" max="36500" name="added_days"></label>
+        <label>{{ t('加入想讀已滿（天）','On want-to-read for (days)') }}<input type="number" min="1" max="36500" name="later_days"></label>
+        {% if page_counts %}
+          <label>{{ t('最少頁數','Minimum pages') }}<input type="number" min="1" max="1000000" name="min_pages"></label>
+          <label>{{ t('最多頁數','Maximum pages') }}<input type="number" min="1" max="1000000" name="max_pages"></label>
+        {% endif %}
+      </div>
+      <div class="smart-checks">
+        <label><input type="checkbox" name="favorite">{{ t('我的最愛','Favorites') }}</label>
+        <label><input type="checkbox" name="later">{{ t('想讀','Want to read') }}</label>
+        {% if viewer %}<label><input type="checkbox" name="pages_saved">{{ t('含收藏頁面','Has saved pages') }}</label>{% endif %}
+        <label><input type="checkbox" name="multi_author">{{ t('多位作者','Multiple authors') }}</label>
+      </div>
+      <div class="smart-checks">
+        <label><input type="checkbox" name="pinned" checked>{{ t('釘選至側邊欄','Pin to sidebar') }}</label>
+        <label><input type="checkbox" name="home">{{ t('顯示於首頁','Show on home page') }}</label>
+      </div>
+    </section>
+    <footer>
+      <div class="smart-line"><div data-covers></div><output aria-live="polite"></output></div>
+      <div class="smart-line"><span role="alert"></span>
+        <button type="button" data-cancel>{{ t('取消','Cancel') }}</button>
+        <button type="submit">{{ t('儲存書架','Save shelf') }}</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
