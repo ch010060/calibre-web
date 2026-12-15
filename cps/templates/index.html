@@ -64,7 +64,8 @@
   </div>
 </div>
 {% endif %}
-<div class="discover{% if library_controls %} library-results{% endif %}">
+{% set adjustable = cover_enabled and page == 'discover' %}
+<div class="discover{% if library_controls %} library-results{% elif adjustable %} manual-shelf{% endif %}">
   {% if library_controls %}
     {% include 'library_controls.html' %}
     {% if smart_item is defined and smart_item.invalid %}
@@ -99,6 +100,8 @@
   {% endif %}
   {% if library_controls %}
     {% include 'library_books.html' %}
+  {% elif adjustable %}
+    {% include 'shelf_grid.html' %}
   {% else %}
   <div class="row display-flex" id="row-grid">
     {% if entries[0] %}

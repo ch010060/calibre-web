@@ -26,6 +26,10 @@
     {% set personal_nav = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
     {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
     {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+    {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
+    {% if cover_enabled %}
+      <script defer src="{{ url_for('static', filename='js/cover-density.js') }}"></script>
+    {% endif %}
     {% if personal_nav %}
       <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
             data-zh="{{ 1 if nav_tw else 0 }}" data-csrf="{{ csrf_token() }}">
@@ -47,6 +51,12 @@
        <link href="{{ url_for('static', filename='css/caliBlur.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/caliBlur_override.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/library-nav.css') }}" rel="stylesheet" media="screen">
+       {% if cover_enabled %}
+         <link href="{{ url_for('static', filename='css/cover-density.css') }}" rel="stylesheet">
+         {% if page in ('shelf', 'discover') %}
+           <link href="{{ url_for('static', filename='css/shelf-density.css') }}" rel="stylesheet">
+         {% endif %}
+       {% endif %}
        {% if library_controls %}
          <link href="{{ url_for('static', filename='css/library-books.css') }}" rel="stylesheet" media="screen">
        {% endif %}
@@ -195,6 +205,7 @@
         </div>
         {% endif %}
         <div class="col-sm-10">
+          {% if cover_enabled %}{% include 'cover_density_editor.html' %}{% endif %}
           {% block body %}{% endblock %}
           {% if library_controls %}
             <div id="library-end">

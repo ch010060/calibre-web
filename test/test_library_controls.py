@@ -22,7 +22,7 @@ SITE = "http://library.test"
 
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
-                 params=None, metadata=False):
+                 params=None, metadata=False, user_settings=None, account=1):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -50,7 +50,9 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
               "Toggle Navigation": "切換側欄", "Create a Shelf": "建立書架", "About": "關於"}
     translate = (lambda text: labels.get(text, text)) if locale == "zh_Hant_TW" else str
     env.globals.update(url_for=url_for, _=translate, csrf_token=lambda: "", get_flashed_messages=lambda **kw: [])
-    user = dict(is_authenticated=True, is_anonymous=False, locale=locale, role_upload=lambda: False,
+    user = dict(id=account, view_settings=user_settings or {},
+                is_authenticated=True, is_anonymous=False, locale=locale, role_upload=lambda: False,
+                role_download=lambda: admin, role_edit_shelfs=lambda: admin,
                 role_admin=lambda: admin, show_detail_random=lambda: False,
                 check_visibility=lambda _: True, name="Reader", shelf=dict(all=lambda: []))
     sidebar = [dict(text=text, public=True, id=key, link="web.books_list", page=key,
@@ -70,14 +72,14 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                                 ratings=[dict(rating=8)], series_index=i)
             if i % 3 == 1:
                 progress[i] = dict(page=12, total=30, percent=40)
-    template = {"author": "author.html", "search": "search.html"}.get(section, "index.html")
+    template = {"author": "author.html", "search": "search.html", "shelf": "shelf.html"}.get(section, "index.html")
     return env.get_template(template).render(
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
         query="sea & sky", adv_searchterm="sea & sky", author=None, relevance_order=relevance,
         request=dict(args=params or {}), library_progress=progress,
         g=dict(user=user, current_theme=theme, meilisearch_enabled=True, config_authors_max=0,
                constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[dict(id=1, name="Shelf")] if metadata else []),
-        page=section, id=7, order=order, pagination=Pagination(current, 60, total),
+        page=section, id=7, shelf=dict(id=7, is_public=True), order=order, pagination=Pagination(current, 60, total),
     )
 
 
@@ -122,6 +124,7 @@ class LibraryControlsTest(unittest.TestCase):
     def test_author_table_has_complete_titles_metadata_and_deferred_preview(self):
         title = "從海岸延伸到星空的夏日列車" * 4 + " 02"
         page = self.library(section="author", order="abc", metadata=True,
+                            user_settings={"personal_home": {"sizes": {"desktop": 129}}},
                             books=[(title, "南川"), ("第二本 第3卷", "南川"), ("第三本", "南川")])
         self.assertTrue(page.locator("#row-list").is_visible())
         self.assertEqual(page.locator("#books-table thead th a").count(), 6)
@@ -136,10 +139,12 @@ class LibraryControlsTest(unittest.TestCase):
         first.locator(".title").hover()
         page.locator(".library-cover-float").wait_for()
         page.locator("#grid-button").click()
-        page.select_option("#library-density", "wide")
+        self.assertTrue(page.locator("#library-density").is_hidden())
+        size = page.locator(".ph-count").inner_text()
         page.reload()
         self.assertTrue(page.locator("#row-grid").is_visible())
-        self.assertEqual(page.locator("#row-grid").get_attribute("data-density"), "wide")
+        self.assertEqual(page.locator(".ph-count").inner_text(), size)
+        self.assertEqual(page.locator("#row-grid").get_attribute("data-cover-size"), "tiny")
         self.assertEqual(page.locator(".library-credits").first.locator("dt").all_text_contents(),
                          ["作者", "社團", "類型"])
         page.locator("#list-button").click()
@@ -281,13 +286,15 @@ class LibraryControlsTest(unittest.TestCase):
     def test_page_links_restore_view_and_density_before_deferred_scripts(self):
         # Hold the interaction script until the next page has actually painted.
         # A check after the load event alone cannot detect the transient grid.
-        for section, view, density in (("newest", "list", "tight"), ("author", "grid", "wide"),
+        for section, view, density in (("newest", "list", "tight"), ("author", "grid", "tiny"),
                                        ("author", "list", "standard"), ("search", "list", "tight")):
             with self.subTest(section=section, view=view):
-                page = self.library(section=section)
+                settings = {"personal_home": {"sizes": {"desktop": 125}}}
+                page = self.library(section=section, user_settings=settings)
                 page.locator(f"#{view}-button").click()
-                page.select_option("#library-density", density)
-                target = library_page(section=section, current=37)
+                if view == "list":
+                    page.select_option("#library-density", density)
+                target = library_page(section=section, current=37, user_settings=settings)
                 page.route(f"**/{section}/new/7/37?*", lambda route: route.fulfill(
                     body=target, content_type="text/html"))
                 pending = []
@@ -297,7 +304,7 @@ class LibraryControlsTest(unittest.TestCase):
                         const grid = document.querySelector('#row-grid');
                         const table = document.querySelector('#books-table');
                         const active = grid?.offsetWidth ? grid : table?.offsetWidth ? table.closest('#row-list') : null;
-                        if (active) window.paints.push([active.id, active.dataset.density,
+                        if (active) window.paints.push([active.id, active.dataset.coverSize || active.dataset.density,
                             document.querySelector('.library-view [aria-pressed=true]')?.id]);
                         requestAnimationFrame(record);
                     });""")
@@ -430,6 +437,10 @@ class LibraryControlsTest(unittest.TestCase):
                 with self.subTest(width=width):
                     page.set_viewport_size(dict(width=width, height=height))
                     self.assert_sort_separated(page)
+                    clear = page.locator("#library-filter button[type=reset]").bounding_box()
+                    count = page.locator(".ph-count").bounding_box()
+                    self.assertTrue(clear["x"] + clear["width"] <= count["x"] or
+                                    clear["y"] + clear["height"] <= count["y"], width)
                     for selector in ("#library-nav", ".library-toolbar", ".library-sort > summary",
                                      "#list-button", ".library-pager"):
                         item = page.locator(selector).first

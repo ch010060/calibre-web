@@ -32,6 +32,38 @@
   --card-min: 249px;
   --card-gap: 23px;
 }
+.library-results #row-grid[data-cover-size] {
+  grid-template-columns: repeat(var(--cover-count), minmax(0, 1fr));
+  column-gap: var(--cover-gap);
+}
+.library-results #row-grid[data-cover-size]:not([data-cover-size=standard]) {
+  --card-inset: 8px;
+  --credit-size: 14px;
+  row-gap: 16px;
+}
+#row-grid[data-cover-size]:not([data-cover-size=standard]) .library-heading {
+  position: relative;
+  margin-block: 8px;
+  font-size: 15px;
+}
+#row-grid[data-cover-size]:not([data-cover-size=standard]) .library-credits { column-gap: 6px; }
+.library-results #row-grid[data-cover-size=tiny][data-density] {
+  --card-inset: 6px;
+  --credit-size: 13px;
+}
+#row-grid[data-cover-size=tiny] .library-credits dt { font-size: 12px; }
+#row-grid[data-cover-size=tiny] .library-heading { flex-wrap: wrap; gap: 4px; }
+#row-grid[data-cover-size=tiny] .library-title-link { flex-basis: 100%; font-size: 14px; }
+/* Keep 44px targets, but avoid covering a third of the artwork with controls. */
+#row-grid[data-cover-size=tiny] .library-peek {
+  inset: 0 auto auto 0;
+  background: radial-gradient(circle, #111318ed 14px, transparent 15px);
+}
+@media (hover: hover) {
+  #row-grid[data-cover-size=tiny] .library-jacket:is(:hover, :focus-within) .ps-grid {
+    inset: auto 6px 6px auto;
+  }
+}
 .library-results :is(#row-grid, #row-list) {
   color: #f7f7fa;
   font: 400 15px/1.45 system-ui, sans-serif;

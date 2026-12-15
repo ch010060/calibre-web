@@ -1,0 +1,62 @@
+/* Keep the manual shelf's own order controls and list, but size its grid
+   against the same content width as other book grids. */
+body.blur:is(.shelf, .discover) > .container-fluid > .row-fluid > .col-sm-10 > .manual-shelf {
+  width: 100%;
+  padding-inline: clamp(14px, 3.2%, 64px) !important;
+}
+.manual-shelf .manual-cover-adjust {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-block: 14px 18px;
+}
+.manual-shelf #row-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cover-count, 2), minmax(0, 1fr));
+  gap: 20px var(--cover-gap, 14px);
+}
+.manual-shelf #row-grid[data-cover-pending] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+}
+.manual-shelf #row-grid .book {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 11px;
+  border: 1px solid #ffffff1f;
+  background: #282a30;
+  container-type: inline-size;
+}
+.manual-jacket { position: relative; background: #17181c; }
+.manual-jacket .img { display: block; aspect-ratio: 300 / 426; }
+.manual-shelf .manual-jacket img { width: 100%; max-width: none; height: 100%; object-fit: contain; }
+.manual-jacket .manual-read {
+  position: absolute;
+  inset: auto 6px 7px auto;
+  padding: 5px;
+  color: #ffda7a;
+  border-radius: 6px;
+  background: #101218ec;
+}
+.manual-caption {
+  padding: 10px clamp(6px, 5cqw, 13px);
+  color: #d2d5df;
+  font: 400 clamp(13px, 8cqw, 15px)/1.5 system-ui, sans-serif;
+}
+.manual-caption a { color: inherit; }
+.manual-caption p { margin: 0; overflow-wrap: anywhere; }
+.manual-caption .title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: #f7f7fa;
+  font-size: clamp(14px, 9cqw, 17px);
+  font-weight: 650;
+  margin-bottom: 7px;
+}
