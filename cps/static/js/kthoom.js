@@ -16,7 +16,7 @@
 
 */
 /* eslint-env es6 */
-/* global createPageFavorites */
+/* global createPageFavorites, createReaderPreferences, updateArrows */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
 /* global createPageQueue, createReaderNavigation, createReaderToolbar, createSpreadControls, spreadIndices, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
@@ -196,8 +196,12 @@ function closeImageBitmap(bitmap) {
     }
 }
 
+var readerPreferences;
+
 kthoom.saveSettings = function() {
     settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
+    if (readerPreferences) return readerPreferences.save();
+    // Anonymous readers have no account to sync with.
     try {
         localStorage.kthoomSettings = JSON.stringify(settings);
     } catch (err) {
@@ -206,6 +210,14 @@ kthoom.saveSettings = function() {
 };
 
 kthoom.loadSettings = function() {
+    if (calibre.readerPreferences) {
+        readerPreferences = createReaderPreferences(calibre.readerPreferences, settings, function() {
+            updatePage(false);
+            updateArrows();
+        });
+        kthoom.setSettings();
+        return;
+    }
     try {
         if (!localStorage.kthoomSettings) {
             return;
@@ -517,13 +529,13 @@ function scrollTocToActive(opening) {
     }
 }
 
-function updatePage() {
+function updatePage(persist = true) {
     setTheme();
     $("#left, #right").toggle(!!settings.arrow);
     kthoom.setSettings();
     readerToolbar.sync();
     readerSpreads.sync();
-    kthoom.saveSettings();
+    if (persist) kthoom.saveSettings();
     pageDisplayUpdate();
 }
 

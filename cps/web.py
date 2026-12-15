@@ -585,6 +585,14 @@ def page_favorites_api(book_id, book_format):
     return page_favorites.book_state(book_id, book_format.lower())
 
 
+@web.route("/ajax/reader-preferences", methods=["POST"])
+@login_required
+@viewer_required
+def reader_preferences_api():
+    from . import reader_preferences
+    return reader_preferences.action()
+
+
 @web.route("/page-favorites")
 @login_required
 @viewer_required
@@ -2138,7 +2146,7 @@ def read_book(book_id, book_format):
                     if book.series_index:
                         title = title + " #" + '{0:.2f}'.format(book.series_index).rstrip('0').rstrip('.')
                 log.debug(u"Start comic reader for %d", book_id)
-                from . import page_favorites
+                from . import page_favorites, reader_preferences
                 revision = page_favorites.revision(book, fileExt)
                 if "favorite" in request.args and not revision:
                     abort(404)
@@ -2146,14 +2154,16 @@ def read_book(book_id, book_format):
                                              book_format=fileExt), revision=revision,
                                  detail=config.config_content_thumbs_enabled and
                                  _first_reader_format(book) == fileExt) if revision else None
-                return render_title_template('readcbr.html', comicfile=all_name, title=title,
-                                             return_to_favorites=bool(favorites and "favorite" in request.args
-                                                                      and request.args.get("source") == "favorites"),
-                                             page_favorites_config=favorites,
-                                             reader_visit=home_history.new_visit(),
-                                             extension=fileExt, bookmark=bookmark,
-                                             spread_config=_reader_spread_config(book, fileExt),
-                                             reader_thumbs=config.config_content_thumbs_enabled)
+                response = make_response(render_title_template(
+                    'readcbr.html', comicfile=all_name, title=title,
+                    return_to_favorites=bool(favorites and "favorite" in request.args
+                                             and request.args.get("source") == "favorites"),
+                    page_favorites_config=favorites, reader_preferences=reader_preferences.bootstrap(),
+                    reader_visit=home_history.new_visit(), extension=fileExt, bookmark=bookmark,
+                    spread_config=_reader_spread_config(book, fileExt),
+                    reader_thumbs=config.config_content_thumbs_enabled))
+                response.headers["Cache-Control"] = "private, no-store"
+                return response
         log.debug(u"Oops! Selected book title is unavailable. File does not exist or is not accessible")
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),
               category="error")
