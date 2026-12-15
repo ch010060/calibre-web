@@ -34,6 +34,9 @@
        <link href="{{ url_for('static', filename='css/caliBlur.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/caliBlur_override.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/library-nav.css') }}" rel="stylesheet" media="screen">
+       {% if library_controls %}
+         <link href="{{ url_for('static', filename='css/library-books.css') }}" rel="stylesheet" media="screen">
+       {% endif %}
     {% endif %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->
     <!-- WARNING: Respond.js doesn't work if you view the page via file:// -->
@@ -170,10 +173,14 @@
         {% endif %}
         <div class="col-sm-10">
           {% block body %}{% endblock %}
-          {% if library_controls and pagination and pagination.pages > 1 %}
-            {% from 'library_pager.html' import pager, jump_dialog with context %}
-            {{ pager(true) }}
-            {{ jump_dialog() }}
+          {% if library_controls %}
+            <div id="library-end">
+              {% if pagination and pagination.pages > 1 %}
+                {% from 'library_pager.html' import pager, jump_dialog with context %}
+                {{ pager(true) }}
+                {{ jump_dialog() }}
+              {% endif %}
+            </div>
           {% elif pagination and (pagination.has_next or pagination.has_prev) %}
             <div class="pagination">
                 <form class="navbar-left" role="search" onsubmit="return gotoPage(this.toPageNum.value);">

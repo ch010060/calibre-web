@@ -1,0 +1,173 @@
+"""Exercise the library list handlers against an isolated, read-only SQLite fixture."""
+
+import unittest
+from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from flask import Flask
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.orm import sessionmaker
+
+import cps
+
+with NamedTemporaryFile() as mapping, patch.object(cps.cli_param, "gd_path", mapping.name, create=True):
+    from cps import db, library_query, search, ub, web
+
+
+class LibraryQueryTest(unittest.TestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+        self.app.add_url_rule("/", endpoint="web.books_list")
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        event.listen(engine, "connect", library_query.register_functions)
+        with engine.begin() as con:
+            con.execute(text("ATTACH ':memory:' AS calibre"))
+            db.Base.metadata.create_all(con)
+            for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads):
+                model.__table__.create(con)
+            con.execute(ub.User.__table__.insert(), dict(id=7, name="Reader"))
+            names = ["海 10", "海 ２", "海 01", "海 2", "海 11", "海 12", "海 13", "海 14"]
+            con.execute(db.Books.__table__.insert(), [
+                dict(id=i, title=name, sort="Z", author_sort="A", series_index=idx)
+                for i, (name, idx) in enumerate(zip(names, [10, 2, 1.5, 1, 3, 4, 1, 2]), 1)
+            ])
+            con.execute(db.Authors.__table__.insert(), dict(id=1, name="南川|澪", sort="A"))
+            con.execute(db.books_authors_link.insert(), [dict(book=i, author=1) for i in range(1, 9)])
+            con.execute(db.Series.__table__.insert(), [
+                dict(id=1, name="City 10", sort="A"), dict(id=2, name="City 2", sort="B"),
+                dict(id=3, name="Z", sort="Z")])
+            con.execute(db.books_series_link.insert(), [
+                dict(book=i, series=1 if i <= 4 else 2) for i in range(1, 9)] + [dict(book=3, series=3)])
+            con.execute(db.Publishers.__table__.insert(), [dict(id=1, name="Été"), dict(id=2, name="A")])
+            con.execute(db.books_publishers_link.insert(), [
+                dict(book=i, publisher=1 if i <= 3 else 2) for i in range(1, 9)])
+            con.execute(db.Tags.__table__.insert(), [dict(id=1, name="水_%"), dict(id=2, name="Hidden")])
+            con.execute(db.books_tags_link.insert(), [dict(book=i, tag=1) for i in (1, 3, 5, 7, 8)] +
+                        [dict(book=8, tag=2)])
+            con.execute(db.Ratings.__table__.insert(), [dict(id=1, rating=6), dict(id=2, rating=10)])
+            con.execute(db.books_ratings_link.insert(), [dict(book=1, rating=1), dict(book=3, rating=2)])
+            con.execute(ub.ArchivedBook.__table__.insert(), dict(user_id=7, book_id=7, is_archived=True))
+            con.execute(ub.ReadBook.__table__.insert(), [
+                dict(user_id=7, book_id=1, read_status=1), dict(user_id=7, book_id=2, read_status=2)])
+            con.execute(ub.Bookmark.__table__.insert(), [
+                dict(user_id=uid, book_id=bid, format="CBZ", bookmark_key=str(key))
+                for uid, bid, key in [(7, 1, 5), (7, 3, 7), (8, 4, 1), (7, 5, 0)]])
+            con.execute(ub.Downloads.__table__.insert(), [
+                dict(user_id=7, book_id=i) for i in (1, 1, 2, 3, 4, 5, 7, 8)])
+            con.execute(text("PRAGMA query_only = ON"))
+
+        self.library = db.CalibreDB()
+        self.library.session = sessionmaker(bind=engine)()
+        self.addCleanup(self.library.session.close)
+        config = self.library.config = SimpleNamespace(config_books_per_page=10, config_restricted_column=0,
+                                                       config_use_goodreads=False, config_read_column=0)
+        user = SimpleNamespace(id=7, is_authenticated=True, check_visibility=lambda *_: True,
+                               role_admin=lambda: False,
+                               show_detail_random=lambda: False, filter_language=lambda: "all",
+                               list_denied_tags=lambda: ["Hidden"], list_allowed_tags=lambda: [""],
+                               get_view_property=lambda *_: None, set_view_property=lambda *_: None)
+        for mod, attr, value in [
+            (web, "calibre_db", self.library), (web, "current_user", user), (web, "config", config),
+            (web, "_", lambda msg, **kwargs: msg % kwargs),
+            (web, "render_title_template", lambda template, **kwargs: kwargs),
+            (search, "calibre_db", self.library), (search, "config", config),
+            (search, "_", lambda msg, **kwargs: msg % kwargs),
+            (search, "render_title_template", lambda template, **kwargs: kwargs),
+            (db, "current_user", user), (library_query, "current_user", user),
+            (ub, "session", self.library.session),
+        ]:
+            mock = patch.object(mod, attr, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def results(self, section="newest", sort="abc", page=1, **params):
+        with self.app.test_request_context("/", query_string=params):
+            ctx = web.render_books_list(section, sort, "1", page)
+        return [row.Books.id for row in ctx["entries"]], ctx["pagination"].total_count
+
+    def test_natural_title_order_before_pagination(self):
+        self.library.config.config_books_per_page = 2
+        for section in ("newest", "author"):
+            self.assertEqual(self.results(section), ([3, 2], 6))
+            self.assertEqual(self.results(section, page=2), ([4, 1], 6))
+            self.assertEqual(self.results(section, "zyx", page=2), ([1, 4], 6))
+
+    def test_named_columns_and_ties(self):
+        self.assertEqual(self.results(sort="seriesasc")[0], [5, 6, 4, 3, 2, 1])
+        self.assertEqual(self.results("series", "seriesdesc")[0], [1, 2, 3, 4])
+        self.assertEqual(self.results(sort="circleasc")[0], [4, 5, 6, 3, 2, 1])
+        self.assertEqual(self.results(sort="ratingdesc")[0][:2], [3, 1])
+        self.assertEqual(self.results("publisher", "abc")[0], [3, 2, 1])
+
+    def test_keywords_across_columns_and_visibility(self):
+        self.assertEqual(self.results(quick="南川,澪 海 ÉtÉ 水_%"), ([3, 1], 2))
+        self.assertEqual(self.results("author", quick="city 1.5", stars=5), ([3], 1))
+        self.assertEqual(self.results("author", quick="missing"), ([], 0))
+        self.assertEqual(self.results(quick="%"), ([3, 1, 5], 3))
+        self.assertEqual(self.results(quick="hidden"), ([], 0))
+        self.assertEqual(self.results(stars=0)[1], 4)
+
+    def test_bookmarks_never_cross_users_and_read_wins(self):
+        self.assertEqual(self.results(read_state="read"), ([1], 1))
+        self.assertEqual(self.results(read_state="reading"), ([3, 2], 2))
+        self.assertEqual(self.results(read_state="unread"), ([4, 5, 6], 3))
+        self.assertEqual(self.results(sort="readasc")[0], [4, 5, 6, 3, 2, 1])
+
+    def test_popular_books_are_filtered_before_limit(self):
+        self.library.config.config_books_per_page = 1
+        self.assertEqual(self.results("hot", "hotdesc", quick="水"), ([1], 3))
+        self.assertEqual(self.results("hot", "hotdesc", page=2, quick="水"), ([3], 3))
+
+    def test_sql_search_filters_before_slice_and_loads_list_columns(self):
+        self.library.config.config_columns_to_ignore = ""
+        with self.app.test_request_context("/", query_string={"quick": "南川 1.5"}), \
+                patch.object(ub, "store_combo_ids") as store:
+            entries, count, pagination = self.library.get_search_results(
+                "海", self.library.config, 0, web.get_sort_function("abc", "search"), 1,
+                db.books_series_link, db.Books.id == db.books_series_link.c.book, db.Series)
+            store.assert_not_called()
+        self.assertEqual((count, pagination.total_count), (1, 1))
+        self.assertEqual(entries[0].Books.id, 3)
+        self.assertFalse(inspect(entries[0].Books).unloaded &
+                         {"publishers", "authors", "series", "ratings", "data", "tags"})
+
+    def test_author_defaults_and_persistence(self):
+        with patch.object(web.current_user, "set_view_property") as setter:
+            self.assertEqual(self.results("author", "stored")[0], [3, 2, 4, 1, 5, 6])
+            with patch.object(web.current_user, "get_view_property", return_value="zyx"):
+                self.assertEqual(self.results("author", "stored")[0], [6, 5, 1, 4, 2, 3])
+                self.results("author", "zyx", quick="南川")
+                setter.assert_not_called()
+                self.results("author", "abc")
+                setter.assert_called_once_with("author", "stored", "abc")
+
+    def test_non_library_consumers_ignore_browser_filters(self):
+        with self.app.test_request_context("/other", query_string={"quick": "missing", "stars": "5"}):
+            results = web.render_books_list("newest", "abc", "1", 1)
+        self.assertEqual(results["pagination"].total_count, 6)
+
+    def test_unrated_list_preserves_filters(self):
+        with self.app.test_request_context("/", query_string={"quick": "海"}):
+            results = web.render_books_list("ratings", "abc", "-1", 1)
+        self.assertEqual([row.Books.id for row in results["entries"]], [2, 4, 5, 6])
+
+    def test_repeated_downloads_do_not_duplicate_pages(self):
+        self.library.config.config_books_per_page = 2
+        self.assertEqual(self.results("download", "abc", page=2), ([4, 1], 5))
+        self.assertEqual(self.results("download", "abc", page=3), ([5], 5))
+
+    def test_ranked_search_preserves_order_and_loads_page_tags(self):
+        self.library.config.ai_search_enabled = True
+        for ai in (False, True):
+            with self.app.test_request_context("/", query_string={"ai": "1"} if ai else {}), \
+                    patch.object(search, "meili") as engine, patch.object(ub, "store_combo_ids") as store, \
+                    patch.object(search, "_ai_rerank_ids", side_effect=lambda term, ids: ids):
+                engine.ai_hybrid_search.return_value = ([1, 8, 3], 3)
+                engine.extract_ids.return_value = [1, 8, 3]
+                result = search.render_search_results("海", 0, web.get_sort_function("abc", "search"), 5)
+                self.assertTrue(result["relevance_order"])
+                self.assertEqual([row.Books.id for row in result["entries"]], [1, 3])
+                self.assertNotIn("tags", inspect(result["entries"][0].Books).unloaded)
+                store.assert_called_once()

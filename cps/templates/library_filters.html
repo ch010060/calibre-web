@@ -1,0 +1,61 @@
+{% set local = relevance_order|default(false) %}
+{% set prompt = ('篩選本頁' if zh else _('Filter this page')) if local else
+                ('篩選書名、作者、社團、系列、標籤' if zh else _('Filter titles, authors, publishers, series or tags')) %}
+<div class="library-adjust">
+  <form id="library-filter" role="search" method="get" action="{{ sort_url(order or 'stored', false) }}"
+        aria-label="{{ prompt }}" {% if local %}data-local{% endif %}>
+    {% if searching %}<input type="hidden" name="query" value="{{ query|default('') }}">{% endif %}
+    <input type="search" name="quick" placeholder="{{ prompt }}" aria-label="{{ prompt }}"
+           value="{{ params.get('quick', '') }}" maxlength="200" autocomplete="off">
+    <select name="read_state" aria-label="{{ '閱讀狀態' if zh else _('Read Status') }}">
+      {% for key, label in [('', '全部狀態' if zh else _('All states')), ('unread', '未讀' if zh else _('Unread')),
+                            ('reading', '閱讀中' if zh else _('Reading')), ('read', '已讀' if zh else _('Read'))] %}
+        <option value="{{ key }}" {% if params.get('read_state') == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="stars" aria-label="{{ '評分' if zh else _('Ratings') }}">
+      <option value="">{{ '全部評分' if zh else _('All ratings') }}</option>
+      {% for stars in range(5, -1, -1) %}
+        <option value="{{ stars }}" {% if params.get('stars') == stars|string %}selected{% endif %}>
+          {{ '★ ' ~ stars if stars else ('未評分' if zh else _('Unrated')) }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="reset">{{ '清除' if zh else _('Clear') }}</button>
+    <noscript><button type="submit">{{ _('Filter') }}</button></noscript>
+  </form>
+  <label class="library-density">
+    <span>{{ '密度' if zh else _('Density') }}</span>
+    <select id="library-density">
+      <option value="tight">{{ '緊湊' if zh else _('Compact') }}</option>
+      <option value="standard" selected>{{ '標準' if zh else _('Standard') }}</option>
+      <option value="wide">{{ '舒適' if zh else _('Comfortable') }}</option>
+    </select>
+  </label>
+</div>
+<div id="library-feedback" role="status" aria-live="polite">
+  <span {% if entries %}hidden{% endif %}>{{ '找不到符合條件的書籍' if zh else _('No Results Found') }}</span>
+  <span hidden>{{ '無法更新，請按 Enter 重試' if zh else _('Unable to update. Press Enter to retry.') }}</span>
+</div>
+<dialog id="library-preview" aria-labelledby="library-preview-name">
+  <button type="button" aria-label="{{ '關閉' if zh else _('Close') }}">×</button>
+  <div class="library-preview-cover"></div>
+  <div>
+    <h3 id="library-preview-name"></h3>
+    <div class="library-preview-fields"></div>
+    <p class="library-preview-position" data-read="{{ '已讀' if zh else _('Read') }}"
+       data-reading="{{ '閱讀中' if zh else _('Reading') }}" data-unread="{{ '未讀' if zh else _('Unread') }}"></p>
+    <div class="library-preview-actions">
+      <a class="library-preview-go">{{ '查看書籍' if zh else _('View Book') }}</a>
+      {% if not g.user.is_anonymous %}
+        <form method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="read_status" value="1">
+          <button type="submit" data-finish="{{ '標記已讀' if zh else _('Mark As Read') }}"
+                  data-undo="{{ '取消已讀' if zh else _('Mark As Unread') }}"></button>
+        </form>
+      {% endif %}
+    </div>
+    <p role="alert" hidden>{{ '更新失敗，請重新整理後確認閱讀狀態。' if zh else _('Update failed. Reload to check the read status.') }}</p>
+  </div>
+</dialog>

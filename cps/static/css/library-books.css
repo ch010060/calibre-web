@@ -1,0 +1,268 @@
+/* The scroll pane is the query container. A collapsed sidebar can change
+   the number of columns without changing the viewport. */
+.library-results #row-grid {
+  --card-min: 201px;
+  --card-gap: 20px;
+  --card-inset: 13px;
+  --credit-size: 15px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-min)), 1fr));
+  gap: 24px var(--card-gap);
+  padding-block: 24px;
+}
+.library-results #row-grid[data-density=tight] {
+  --card-min: 168px;
+  --card-gap: 16px;
+  --card-inset: 9px;
+  --credit-size: 14px;
+}
+.library-results #row-grid[data-density=wide] {
+  --card-min: 249px;
+  --card-gap: 23px;
+}
+.library-results :is(#row-grid, #row-list) {
+  color: #f7f7fa;
+  font: 400 15px/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.library-results :is(#row-grid, #row-list) a {
+  color: inherit;
+  text-decoration: none;
+}
+.library-results :is(#row-grid, #row-list) a:hover {
+  color: var(--library-gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.library-results :is(#row-grid, #row-list) :focus-visible {
+  outline: 2px solid var(--library-gold);
+  outline-offset: -2px;
+}
+.library-results #shelf-actions[hidden],
+.library-results #row-grid .book[hidden],
+.library-results #row-list tr[hidden] { display: none !important; }
+.library-results #row-grid .book {
+  /* caliBlur fixes .book to 180px (110px on mobile) with !important. */
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid #ffffff1f;
+  background: #282a30;
+  box-shadow: 0 3px 10px #0002;
+  overflow: hidden;
+}
+@supports (grid-template-rows: subgrid) {
+  /* Align the author lines even if a neighboring title takes two lines. */
+  .library-results #row-grid .book {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: span 3;
+    align-items: start;
+    row-gap: 0;
+  }
+}
+.library-jacket { position: relative; }
+.library-cover {
+  display: block;
+  background: #17181c;
+  aspect-ratio: 300 / 426;
+}
+.library-cover img { width: 100%; max-width: none; height: 100%; object-fit: contain; }
+.library-peek {
+  position: absolute;
+  inset: 8px auto auto 8px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: #111318ed;
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+.library-peek:hover { background: var(--library-gold); color: #161616; }
+.library-peek:focus-visible { opacity: 1; }
+@media (hover: hover) {
+  .library-jacket:hover .library-peek { opacity: 1; pointer-events: auto; }
+}
+.library-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  margin: 12px var(--card-inset) 9px;
+  font: 650 17px/1.35 system-ui, sans-serif;
+}
+.library-heading .library-title-link {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.library-credits {
+  display: grid;
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  margin: 0 var(--card-inset);
+  padding: 6px 0 8px;
+  border-top: 1px solid #ffffff1f;
+  font-size: var(--credit-size);
+}
+.library-credits dt {
+  font-size: 13px;
+  font-weight: 500;
+  color: #afb4c0;
+  overflow-wrap: anywhere;
+}
+.library-credits dd {
+  margin: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.library-credits dd:focus-within, #library-preview .library-credits dd {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.library-credits dd a { line-height: 27px; }
+.library-credits dd a:only-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+.library-credits dd .library-series:only-child {
+  display: flex;
+  gap: .3em;
+}
+.library-credits .library-series span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.library-index { color: #bec4ce; white-space: nowrap; }
+.library-none { color: #b9bec9; }
+.library-reading, .library-finished {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffda7a;
+}
+.library-finished { display: inline-flex; align-items: center; gap: 3px; }
+.library-finished .library-icon { width: 16px; height: 16px; }
+.library-track {
+  display: block;
+  height: 3px;
+  background: #51535d;
+  overflow: hidden;
+  pointer-events: none;
+}
+.library-track::before {
+  content: "";
+  display: block;
+  width: var(--progress);
+  height: 100%;
+  background: var(--library-gold);
+}
+.library-jacket .library-track { position: absolute; inset: 100% 0 auto; }
+
+/* C2 is a table for comparing titles, including their full suffixes. Only
+   narrow panes scroll horizontally; otherwise the sticky header follows
+   the main pane, immediately below the tools. */
+.library-results #row-list { overflow: visible; padding-block: 16px; }
+.library-results #books-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+#row-list col:nth-child(2) { width: 11.5%; }
+#row-list col:nth-child(3) { width: 14%; }
+#row-list col:nth-child(4) { width: 15%; }
+#row-list col:nth-child(5) { width: 7%; }
+#row-list col:nth-child(6) { width: 9%; }
+#row-list :is(th, td) {
+  border-bottom: 1px solid #37393f;
+  color: #d2d5de;
+  vertical-align: middle;
+  text-align: start;
+  font-weight: 400;
+  padding: 0 12px;
+  overflow-wrap: anywhere;
+}
+#row-list thead th {
+  position: sticky;
+  top: var(--library-tools-height, 0px);
+  z-index: 2;
+  background: var(--library-panel);
+  color: #c3c7d2;
+  font-size: 14px;
+  font-weight: 580;
+  height: 46px;
+  border-block: 1px solid #40434b;
+}
+#row-list thead th:first-child { border-start-start-radius: 8px; }
+#row-list thead th:last-child { border-start-end-radius: 8px; }
+#row-list thead a { display: flex; align-items: center; gap: 6px; min-height: 46px; }
+#row-list thead th[aria-sort], .library-star { color: var(--library-gold); }
+#row-list thead th:not([aria-sort]) span { opacity: .55; }
+#row-list tbody tr:nth-child(even) { background: #202126; }
+#row-list tbody tr:is(:hover, :focus-within) { background: #323238; }
+#row-list tbody tr:is(:hover, :focus-within) th { box-shadow: inset 3px 0 var(--library-gold); }
+#row-list tbody th { font-size: 16px; font-weight: 520; color: #efeff2; }
+#row-list .library-title-link {
+  display: block;
+  line-height: 1.54;
+  min-height: 54px;
+  padding-block: 14px;
+  white-space: pre-wrap;
+}
+#row-list .library-volume { color: #ffda83; font-weight: 660; white-space: nowrap; }
+#row-list .library-finished { color: #b5e1ce; }
+#row-list .library-reading { display: inline-block; min-width: 48px; }
+#row-list .library-track { margin-top: 4px; border-radius: 3px; }
+#row-list[data-density=tight] tbody th { font-size: 15px; }
+#row-list[data-density=tight] .library-title-link { min-height: 41px; padding-block: 8px; }
+@media (any-pointer: coarse) {
+  .library-results :is(.library-title-link, .library-cover, .library-cover img) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+@media (pointer: coarse) {
+  .library-heading { align-items: center; margin-block: 4px; }
+  .library-heading .library-title-link { align-content: center; min-height: 44px; }
+  .library-credits { padding-top: 0; }
+  .library-credits dd a { line-height: 44px; }
+  #row-list td a { display: inline-block; max-width: 100%; padding-block: 11px; min-height: 44px; }
+  #row-list[data-density=tight] .library-title-link { min-height: 46px; padding-block: 11px; }
+}
+@container library (max-width: 1100px) {
+  #row-list col:nth-child(2) { width: 10%; }
+  #row-list col:nth-child(3) { width: 15%; }
+  #row-list col:nth-child(4) { width: 16.5%; }
+  #row-list col:nth-child(5) { width: 8.5%; }
+  #row-list col:nth-child(6) { width: 10%; }
+  #row-list :is(th, td) { padding-inline: 6px; font-size: 14px; }
+  #row-list thead a { gap: 3px; }
+  #row-list tbody th { font-size: 15px; }
+}
+@container library (max-width: 760px) {
+  .library-results #row-list { overflow-x: auto; }
+  #row-list #books-table { min-width: 725px; }
+  #row-list thead th { top: 0; }
+}
+@container library (max-width: 550px) {
+  .library-results #row-grid[data-density] {
+    --card-gap: 12px;
+    --card-min: 44%;
+    --card-inset: 8px;
+    --credit-size: 13px;
+    row-gap: 16px;
+  }
+  .library-credits { column-gap: 6px; }
+  .library-heading { font-size: 15px; }
+  .library-heading :is(.library-reading, .library-finished) { font-size: 12px; }
+}

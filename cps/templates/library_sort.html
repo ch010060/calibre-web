@@ -1,0 +1,11 @@
+{# Reset the page while keeping this collection, its search term and filters. #}
+{% set params = request.args if request is defined else {} %}
+{% macro sort_url(key, keep_filters=true) -%}
+  {%- set args = {'query': query|default('')} if page in ('search','advsearch') else {'book_id': id|default(1)} -%}
+  {%- if keep_filters -%}
+    {%- for name in ('quick', 'stars', 'read_state') if params.get(name) -%}
+      {%- set _ignored = args.update({name: params.get(name)}) -%}
+    {%- endfor -%}
+  {%- endif -%}
+  {{- url_for('web.books_list', data=page, sort_param=key, **args) -}}
+{%- endmacro %}

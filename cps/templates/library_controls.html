@@ -1,35 +1,36 @@
 {% from 'library_pager.html' import icon, pager, zh with context %}
+{% from 'library_sort.html' import sort_url, params with context %}
 {% set searching = page in ('search', 'advsearch') %}
 {% set options = [
   ('new', 'new', '最新入庫' if zh else _('Newest added')),
   ('old', 'old', '最早入庫' if zh else _('Oldest added')),
   ('pubnew', 'pub_new', '最新出版' if zh else _('Newest published')),
   ('pubold', 'pub_old', '最早出版' if zh else _('Oldest published')),
-  ('abc', 'asc', '書名正序' if zh else _('Title A–Z')),
-  ('zyx', 'desc', '書名反序' if zh else _('Title Z–A'))
+  ('abc', 'asc', '書名自然正序' if zh else _('Title (natural order)')),
+  ('zyx', 'desc', '書名自然反序' if zh else _('Title (reverse natural order)'))
 ] %}
-{% if page != 'author' %}
-  {% set options = options + [
+{% set options = options + [
     ('authaz', 'auth_az', '作者正序' if zh else _('Author A–Z')),
-    ('authza', 'auth_za', '作者反序' if zh else _('Author Z–A'))
-  ] %}
-{% endif %}
+    ('authza', 'auth_za', '作者反序' if zh else _('Author Z–A')),
+    ('circleasc', 'circle_asc', '社團正序' if zh else _('Publisher A–Z')),
+    ('circledesc', 'circle_desc', '社團反序' if zh else _('Publisher Z–A')),
+    ('seriesasc', 'series_asc', '系列序號正序' if zh else _('Series and number ↑')),
+    ('seriesdesc', 'series_desc', '系列序號反序' if zh else _('Series and number ↓')),
+    ('ratingdesc', 'rating_desc', '高分優先' if zh else _('Highest rated')),
+    ('ratingasc', 'rating_asc', '低分優先' if zh else _('Lowest rated')),
+    ('readasc', 'read_asc', '未讀優先' if zh else _('Unread first')),
+    ('readdesc', 'read_desc', '已讀優先' if zh else _('Read first'))
+] %}
 {% if page == 'hot' %}
   {% set options = [
     ('hotdesc', 'hot_desc', '下載最多' if zh else _('Most downloads')),
     ('hotasc', 'hot_asc', '下載最少' if zh else _('Fewest downloads'))
   ] %}
-{% elif page == 'series' %}
-  {% set options = [
-    ('seriesasc', 'series_asc', '集數由小到大' if zh else _('Series index ascending')),
-    ('seriesdesc', 'series_desc', '集數由大到小' if zh else _('Series index descending'))
-  ] + options %}
 {% endif %}
 {% set shuffle = '隨機排列' if zh else _('Random sort') %}
 {% set active = options|selectattr('0', 'equalto', order)|first %}
-{% set args = {'query': query|default('')} if searching else {'book_id': id|default(1)} %}
 {% set heading = adv_searchterm if searching and adv_searchterm else title %}
-<header class="library-toolbar">
+<header class="library-toolbar" data-collection="{{ page }}">
   <div class="library-title">
     <h2 title="{{ heading }}">{{ heading }}</h2>
     {% if pagination and page not in ('read', 'unread', 'archived', 'hot') %}
@@ -48,7 +49,7 @@
         </summary>
         <div class="library-options">
           {% for key, name, label in options %}
-            <a id="{{ name }}" href="{{ url_for('web.books_list', data=page, sort_param=key, **args) }}"
+            <a id="{{ name }}" href="{{ sort_url(key) }}"
                {% if key == order %}aria-current="true"{% endif %}>
               {{ label }}{% if key == order %}{{ icon('check') }}{% endif %}
             </a>
@@ -56,7 +57,7 @@
         </div>
       </details>
       {% if page not in ('hot', 'author') and not searching %}
-        <a id="random" href="{{ url_for('web.books_list', data=page, sort_param='random', **args) }}"
+        <a id="random" href="{{ sort_url('random') }}"
            aria-label="{{ shuffle }}" title="{{ shuffle }}" {% if order == 'random' %}aria-current="true"{% endif %}>
           {{ icon('random') }}<span>{{ shuffle }}</span>
         </a>
@@ -73,3 +74,4 @@
   </div>
   {% if pagination and pagination.pages > 1 %}{{ pager() }}{% endif %}
 </header>
+{% include 'library_filters.html' %}

@@ -25,7 +25,7 @@ from urllib.parse import quote
 import unidecode
 
 from sqlite3 import OperationalError as sqliteOperationalError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy import Table, Column, ForeignKey, CheckConstraint
 from sqlalchemy import String, Integer, Boolean, TIMESTAMP, Float
 from sqlalchemy.orm import relationship, sessionmaker, scoped_session, selectinload
@@ -596,6 +596,8 @@ class CalibreDB:
 
     @classmethod
     def setup_db(cls, config_calibre_dir, app_db_path):
+        from .library_query import register_functions
+
         cls.dispose()
 
         if not config_calibre_dir:
@@ -613,6 +615,7 @@ class CalibreDB:
                                        isolation_level="SERIALIZABLE",
                                        connect_args={'check_same_thread': False},
                                        poolclass=StaticPool)
+            event.listen(cls.engine, "connect", register_functions)
             with cls.engine.begin() as connection:
                 connection.execute(text("attach database '{}' as calibre;".format(dbpath)))
                 connection.execute(text("attach database '{}' as app_settings;".format(app_db_path)))
@@ -746,7 +749,7 @@ class CalibreDB:
             except (KeyError, AttributeError, IndexError):
                 log.error("Custom Column No.{} does not exist in calibre database".format(config_read_column))
                 # Skip linking read column and return None instead of read status
-                query = self.session.query(database, None, ub.ArchivedBook.is_archived)
+                query = self.session.query(database, ub.ArchivedBook.is_archived, None)
         return query.outerjoin(ub.ArchivedBook, and_(Books.id == ub.ArchivedBook.book_id,
                                                      int(current_user.id) == ub.ArchivedBook.user_id))
 
@@ -777,6 +780,8 @@ class CalibreDB:
 
     def fill_indexpage_with_archived_books(self, page, database, pagesize, db_filter, order, allow_show_archived,
                                            join_archive_read, config_read_column, *join):
+        from .library_query import apply_filters
+
         pagesize = pagesize or self.config.config_books_per_page
         if current_user.show_detail_random():
             random_query = self.generate_linked_query(config_read_column, database)
@@ -808,6 +813,8 @@ class CalibreDB:
                 element += 1
         query = query.filter(db_filter)\
             .filter(self.common_filters(allow_show_archived))
+        if database is Books and join_archive_read:
+            query = apply_filters(query, config_read_column)
         entries = list()
         pagination = list()
         try:
@@ -819,6 +826,7 @@ class CalibreDB:
                 count_query = query.with_entities(Books.id, *statuses)
                 query = query.options(
                     selectinload(Books.authors),
+                    selectinload(Books.publishers),
                     selectinload(Books.series),
                     selectinload(Books.ratings),
                     selectinload(Books.data)
@@ -956,9 +964,12 @@ class CalibreDB:
 
     # read search results from calibre-database and return it (function is used for feed and simple search
     def get_search_results(self, term, config, offset=None, order=None, limit=None, *join):
+        from .library_query import apply_filters, has_list_filters, load_search_relations
+
         order = order[0] if order else [Books.sort]
         pagination = None
-        result = self.search_query(term, config, *join).order_by(*order).all()
+        query = self.search_query(term, config, *join)
+        result = apply_filters(query, config.config_read_column).order_by(*order).all()
         result_count = len(result)
         if offset != None and limit != None:
             offset = int(offset)
@@ -968,7 +979,9 @@ class CalibreDB:
             offset = 0
             limit_all = result_count
 
-        ub.store_combo_ids(result)
+        if not has_list_filters():
+            ub.store_combo_ids(result)
+        load_search_relations(self.session, result[offset:limit_all])
         entries = self.order_authors(result[offset:limit_all], list_return=True, combined=True)
 
         return entries, result_count, pagination

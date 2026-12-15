@@ -94,6 +94,9 @@
     </div>
    {% endif %}
   {% endif %}
+  {% if library_controls %}
+    {% include 'library_books.html' %}
+  {% else %}
   <div class="row display-flex" id="row-grid">
     {% if entries[0] %}
     {% for entry in entries %}
@@ -163,7 +166,7 @@
   {% endif %}
   </div>
 
-  <div id="row-list" {% if library_controls %}hidden{% else %}class="row display-flex" style="display: none"{% endif %}>
+  <div id="row-list" class="row display-flex" style="display: none">
   <template id="row-list-template">
   {% if entries[0] %}
     <table id="books-table" class="table table-no-bordered table-bordered table-hover">
@@ -180,7 +183,7 @@
       <div class="meta">
         <td>
         <div class="hover_img">
-        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false and not library_controls %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
+        <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
           <p title="{{ entry.Books.title }}" class="title">{{entry.Books.title}}</p>
           <span class="img" title="{{ entry.Books.title }}">{{ image.book_cover(entry.Books, defer=True) }}</span>
         </a>
@@ -252,5 +255,6 @@
   {% endif %}
   </template>
   </div>
+  {% endif %}
 </div>
 {% endblock %}
