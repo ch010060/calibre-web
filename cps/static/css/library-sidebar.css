@@ -1,0 +1,146 @@
+/* caliBlur moves this same navigation between the sidebar, touch drawer and phone menu. */
+#library-sidebar:has(.library-sidebar), #gallery-navigation:has(.library-sidebar) {
+    background: #121419;
+    scrollbar-width: thin;
+    scrollbar-color: #444852 transparent;
+}
+#library-sidebar:has(.library-sidebar) { padding-inline: 0; }
+#gallery-navigation:has(.library-sidebar)::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+#gallery-navigation:has(.library-sidebar) header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #121419;
+}
+#scnd-nav.library-sidebar {
+    --row: 42px;
+    margin: 0;
+    padding: 12px 13px max(30px, env(safe-area-inset-bottom));
+    font: 500 15px/1.5 system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+#scnd-nav.library-sidebar ul {
+    margin: 0;
+    list-style: none;
+    padding: 0;
+}
+#scnd-nav.library-sidebar li {
+    min-height: 0;
+    max-width: none;
+    margin: 2px 0;
+    padding: 0;
+    background: transparent;
+}
+#scnd-nav.library-sidebar li.ls-group {
+    border-top: 1px solid #ffffff18;
+    margin-top: 12px;
+    padding-top: 9px;
+    position: relative;
+}
+#scnd-nav.library-sidebar .ls-custom {
+    border-top: 1px solid #ffffff18;
+    padding-top: 8px;
+    margin-top: 8px;
+}
+#scnd-nav.library-sidebar li :is(a, summary) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 12px;
+    min-height: var(--row);
+    height: auto;
+    font: inherit;
+    text-decoration: none;
+    color: #d6dae4;
+    background: transparent;
+    border-radius: 8px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+#scnd-nav.library-sidebar a > span {
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+#scnd-nav.library-sidebar li :is(a, summary):hover { background: #ffffff0f; }
+#scnd-nav.library-sidebar li :is(a, summary):focus-visible {
+    outline: 2px solid #ffd166;
+    outline-offset: -2px;
+}
+#scnd-nav.library-sidebar li a[aria-current] {
+    background: #3a3224;
+    color: #ffd166;
+    font-weight: 650;
+}
+#scnd-nav.library-sidebar li a[aria-current]::before {
+    position: absolute;
+    content: "";
+    inset: 10px auto 10px 0;
+    width: 3px;
+    border-radius: 4px;
+    background: currentColor;
+}
+#scnd-nav.library-sidebar svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+}
+.library-sidebar #nav_favorite svg { color: #ff90a9; }
+.library-sidebar #nav_later svg { color: #ffd166; }
+.library-sidebar #nav_reading svg { color: #73d5c2; }
+#scnd-nav.library-sidebar small {
+    margin-left: auto;
+    padding: 0 7px;
+    color: inherit;
+    background: #ffffff10;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 22px;
+    font-weight: 550;
+}
+#scnd-nav.library-sidebar small:empty { display: none; }
+#scnd-nav.library-sidebar .ls-group > details > summary {
+    color: #aeb5c2;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: .05em;
+}
+.library-sidebar summary::-webkit-details-marker { display: none; }
+.library-sidebar summary::after {
+    content: "";
+    margin-left: auto;
+    margin-right: 4px;
+    width: 8px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+}
+.library-sidebar details[open] > summary::after { transform: rotate(45deg); }
+#scnd-nav.library-sidebar .ls-personal summary { margin-right: var(--row); }
+#scnd-nav.library-sidebar a.ls-create {
+    position: absolute;
+    right: 0;
+    width: var(--row);
+    padding: 0;
+    justify-content: center;
+}
+#scnd-nav.library-sidebar [data-group="more"] a {
+    padding-left: 30px;
+    color: #c1c6d1;
+    font-size: 14px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+    #scnd-nav.library-sidebar { --row: 48px; font-size: 16px; }
+    #scnd-nav.library-sidebar svg { width: 22px; height: 22px; }
+}

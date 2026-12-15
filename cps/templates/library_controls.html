@@ -21,6 +21,13 @@
     ('readasc', 'read_asc', '未讀優先' if zh else _('Unread first')),
     ('readdesc', 'read_desc', '已讀優先' if zh else _('Read first'))
 ] %}
+{% if page in ('personal-favorite','personal-later','personal-reading') %}
+  {% set reading = page == 'personal-reading' %}
+  {% set options = [
+    ('new', 'new', ('最近閱讀' if zh else _('Recently read')) if reading else ('最近加入' if zh else _('Recently added'))),
+    ('old', 'old', ('最早閱讀' if zh else _('Least recently read')) if reading else ('最早加入' if zh else _('Oldest added')))
+  ] + options[2:] %}
+{% endif %}
 {% if page == 'hot' %}
   {% set options = [
     ('hotdesc', 'hot_desc', '下載最多' if zh else _('Most downloads')),

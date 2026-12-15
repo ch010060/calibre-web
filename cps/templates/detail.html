@@ -18,6 +18,9 @@
            data-close-label="{{ _('Close') }}"
            data-download-label="{{ _('Download') }}">
         <div class="btn-group" role="group" aria-label="Download, send to E-Reader, reading">
+          {% if g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
+            <span class="ps-gallery" data-ps-pair="{{ entry.id }}"></span>
+          {% endif %}
           {% if g.user.role_download() %}
             {% if entry.data|length %}
             <div class="btn-group" role="group">

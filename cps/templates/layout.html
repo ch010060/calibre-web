@@ -23,6 +23,15 @@
     <link rel="manifest" href="{{ url_for('static', filename='site.webmanifest') }}">
     <link rel="shortcut icon" href="{{ url_for('static', filename='favicon.ico') }}">
     <link href="{{ url_for('static', filename='css/libs/bootstrap.min.css') }}" rel="stylesheet" media="screen">
+    {% set personal_nav = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
+    {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
+    {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+    {% if personal_nav %}
+      <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
+            data-zh="{{ 1 if nav_tw else 0 }}" data-csrf="{{ csrf_token() }}">
+      <script defer src="{{ url_for('static', filename='js/personal-shelves.js') }}"></script>
+      <script defer src="{{ url_for('static', filename='js/library-sidebar.js') }}"></script>
+    {% endif %}
     {% block header %}{% endblock %}
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet" media="screen">
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
@@ -37,6 +46,10 @@
        {% if library_controls %}
          <link href="{{ url_for('static', filename='css/library-books.css') }}" rel="stylesheet" media="screen">
        {% endif %}
+       {% if personal_nav %}
+         <link href="{{ url_for('static', filename='css/personal-shelves.css') }}" rel="stylesheet" media="screen">
+         <link href="{{ url_for('static', filename='css/library-sidebar.css') }}" rel="stylesheet" media="screen">
+       {% endif %}
     {% endif %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->
     <!-- WARNING: Respond.js doesn't work if you view the page via file:// -->
@@ -45,8 +58,6 @@
       <script src="https://oss.maxcdn.com/libs/respond.js/1.3.0/respond.min.js"></script>
     <![endif]-->
   </head>
-  {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
-  {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
   <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{ '返回' if nav_tw else _('Back') }}">
     <!-- Static navbar -->
     <div class="navbar navbar-default navbar-static-top" role="navigation"{% if library_nav %} id="library-nav"{% endif %}
@@ -149,7 +160,10 @@
       <div class="row-fluid">
         {% if g.user.is_authenticated or g.allow_anonymous %}
         <div class="col-sm-2">
-          <nav class="navigation">
+          <nav class="navigation"{% if personal_nav %} data-account="{{ g.user.id }}"{% endif %}>
+            {% if personal_nav %}
+            {% include 'library_sidebar.html' %}
+            {% else %}
             {# caliBlur moves the entire navigation. Intention would detach its list when resizing. #}
             <ul class="list-unstyled" id="scnd-nav"{% if g.current_theme != 1 %} intent in-standard-append="nav.navigation" in-mobile-after="#main-nav" in-mobile-class="nav navbar-nav"{% endif %}>
               <li class="nav-head hidden-xs">{{_('Browse')}}</li>
@@ -169,6 +183,7 @@
               {% endif %}
               {% endif %}
             </ul>
+            {% endif %}
           </nav>
         </div>
         {% endif %}

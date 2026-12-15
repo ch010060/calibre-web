@@ -159,7 +159,35 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
     .ph-rail { scroll-behavior: smooth; }
 }
 .ph-rail::-webkit-scrollbar { display: none; }
-#personal-home article { min-width: 0; }
+#personal-home article { min-width: 0; position: relative; }
+#personal-home [data-kind=reading] .ph-heading :is(h1,h2) svg { color: #73d5c2; }
+#personal-home [data-kind=favorite] .ph-heading :is(h1,h2) svg { color: #ff90a9; }
+#personal-home .ph-quick {
+    display: flex;
+    gap: 5px;
+    position: absolute;
+    inset: 8px 8px auto auto;
+}
+#personal-home .ph-feature .ph-quick { inset: 8px auto auto 8px; }
+#personal-home .ph-quick .ps-toggle {
+    width: 44px;
+    background: #101219e8;
+    box-shadow: inset 0 0 0 1px #ffffff30;
+    color: white;
+}
+#personal-home .ph-quick .ps-toggle:hover { background: #343740; }
+#personal-home .ph-quick .ps-toggle[aria-pressed=false] {
+    opacity: 0;
+    pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+    #personal-home article:hover .ph-quick .ps-toggle { opacity: 1; pointer-events: auto; }
+}
+#personal-home article:focus-within .ph-quick .ps-toggle { opacity: 1; pointer-events: auto; }
+#personal-home .ph-quick { pointer-events: none; }
+#personal-home .ph-quick [aria-pressed=true] { pointer-events: auto; }
+#personal-home .ph-quick .ps-toggle[aria-pressed=true] svg path,
+#personal-home .ph-actions .ps-toggle[aria-pressed=true] svg path { fill: var(--ps-accent); }
 #personal-home :is(.ph-rail,.ph-similar) article {
     display: flex;
     flex-direction: column;
@@ -269,44 +297,39 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
 #personal-home .ph-feature article {
     display: flex;
     align-items: center;
-    gap: clamp(20px, 2vw, 40px);
-    padding: clamp(20px, 2vw, 40px);
-    background: #242431;
+    padding: 0;
+    gap: 0;
+    border: 1px solid #ffffff1c;
+    background: linear-gradient(108deg, #363049, #23262e 85%);
     isolation: isolate;
 }
 #personal-home .ph-feature article:only-child { grid-column: 1 / -1; }
-#personal-home .ph-feature article + article { background: #193238; }
+#personal-home .ph-feature article + article { background: linear-gradient(108deg, #173b46, #23262e 85%); }
 #personal-home .ph-feature article + article .ph-resume {
     background: #285055;
     color: #efffff;
     border-color: #81b7b9;
 }
-#personal-home .ph-scene {
-    position: absolute;
-    inset: 0 0 0 auto;
-    width: 74%;
-    height: 100%;
-    object-fit: cover;
-    object-position: 50% 28%;
-    mask-image: linear-gradient(to right, transparent, #0002 30%, #000a);
-    z-index: -1;
-    opacity: .62;
+#personal-home .ph-feature article .ph-cover {
+    width: clamp(130px, 12cqw, 176px);
+    flex: none;
+    border-radius: 0;
+    align-self: stretch;
 }
-#personal-home .ph-feature .ph-cover { width: clamp(136px, 12.5cqw, 220px); flex: none; box-shadow: 0 9px 24px #0006; }
-#personal-home .ph-feature article:only-child .ph-cover { width: clamp(164px, 13.5cqw, 250px); }
-#personal-home .ph-feature .ph-caption { padding: 0; max-width: 420px; text-shadow: 0 1px 4px #0006; }
 #personal-home .ph-feature .ph-caption .ph-meta { justify-content: flex-start; }
-#personal-home .ph-feature .ph-name { font-size: clamp(24px, 2.1cqw, 34px); }
-#personal-home .ph-feature article:only-child .ph-name { font-size: clamp(28px, 2.6cqw, 42px); }
 #personal-home .ph-feature .ph-title { padding-inline-end: 32px; }
-#personal-home .ph-feature .ph-icon { position: absolute; inset: 12px 14px auto auto; background: #11131acc; color: white; }
+#personal-home .ph-feature .ph-icon { position: absolute; inset: 8px 6px auto auto; color: white; }
 #personal-home .ph-feature small { color: #ffdc87; }
-#personal-home .ph-feature .ph-status { margin-top: 10px; max-width: 330px; }
 #personal-home .ph-feature .ph-buttons .ph-btn { min-height: 48px; padding-inline: 16px; }
 @container home (max-width: 1060px) {
     .ph-feature { grid-template-columns: 1fr; }
-    #personal-home .ph-feature article { padding: 18px 22px; }
 }
+#personal-home .ph-feature article .ph-caption { max-width: none; padding: 14px 18px; }
+#personal-home .ph-feature article .ph-name { font-size: 20px; }
+#personal-home .ph-feature article .ph-status { margin-top: 2px; max-width: none; }
+#personal-home .ph-feature article .ph-title { min-height: 30px; }
+#personal-home .ph-feature article .ph-resume { flex: 1; }
+#personal-home .ph-feature article .ph-meta { font-size: 14px; }
 
 /* Reading timeline */
 #personal-home .ph-top { gap: 18px; margin-bottom: 18px; }

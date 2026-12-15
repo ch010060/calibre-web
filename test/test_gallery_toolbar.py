@@ -435,22 +435,44 @@ class GalleryToolbarTest(unittest.TestCase):
         env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
         env.filters.update(shortentitle=lambda text, length: text, url_for_other_page=str,
                            get_series_srcset=str, get_cover_srcset=str, cache_timestamp=str, last_modified=str)
-        user = dict(is_authenticated=True, is_anonymous=False, role_upload=lambda: False,
+        user = dict(id=11, is_authenticated=True, is_anonymous=False, role_upload=lambda: False,
                     role_admin=lambda: False, check_visibility=lambda mask: True)
         html = env.get_template("layout.html").render(
-            g=dict(user=user, current_theme=1), page="root", instance="Library", _=str,
+            g=dict(user=user, current_theme=1, shelves_access=[dict(id=2, name="Favorites", is_public=1)]),
+            page="root", instance="Library", _=str,
             csrf_token=lambda: "", get_flashed_messages=lambda **kwargs: [],
-            url_for=lambda endpoint, **kwargs: "/static/" + kwargs.get("filename", endpoint),
-            sidebar=[dict(id="new", text="Books", public=True, link="books")])
+            url_for=lambda endpoint, **kwargs: "/static/" + kwargs["filename"] if endpoint == "static" else "/" + endpoint,
+            sidebar=[dict(id="new", text="Books", public=True, page="newest", link="books"),
+                     dict(id="hot", text="Popular", public=True, page="hot", link="books")])
         page = self.gallery()
         page.set_viewport_size(dict(width=390, height=844))
         page.route("**/library", lambda route: route.fulfill(body=html, content_type="text/html"))
+        state = dict(favorite=[], later=[], reading=[], custom=[])
+        page.route("**/web.personal_shelves_api", lambda route: route.fulfill(json=state))
         page.goto("http://gallery.test/library")
         page.locator(".navbar-toggle").tap()
         page.locator(".navbar-collapse.in #nav_new a").wait_for()
         page.set_viewport_size(dict(width=834, height=1112))
         page.locator("#gallery-navigation-toggle").tap()
         page.locator("dialog[open] #scnd-nav #nav_new a").wait_for()
+        self.assertEqual(page.locator("#scnd-nav").count(), 1)
+        self.assertFalse(page.locator("#nav_favorite").is_visible())
+        self.assertFalse(page.locator("#nav_shelf-2").is_visible())
+        state["favorite"] = [1, 2]
+        page.evaluate("() => window.PersonalShelves.refresh()")
+        self.assertEqual(page.locator("#nav_favorite small").inner_text(), "2")
+        self.assertFalse(page.locator("#nav_shelf-2").is_visible())
+        page.locator("[data-group=personal] summary").tap()
+        page.evaluate("() => window.PersonalShelves.refresh()")
+        self.assertFalse(page.locator("#nav_favorite").is_visible())
+        page.locator("[data-group=browse] > summary").tap()
+        self.assertFalse(page.locator("#nav_hot").is_visible())
+        page.locator("[data-group=more] summary").tap()
+        self.assertTrue(page.locator("#nav_hot").is_visible())
+        page.set_viewport_size(dict(width=1194, height=834))
+        page.locator("#gallery-navigation").wait_for(state="hidden")
+        page.locator("#gallery-navigation-toggle").tap()
+        page.locator("dialog[open] #nav_hot").wait_for()
         self.assertEqual(page.locator("#scnd-nav").count(), 1)
         self.assertEqual(self.errors, [])
 

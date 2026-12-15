@@ -1,0 +1,172 @@
+/* Personal actions use one visual language across the library and reader. */
+[data-ps-pair] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+}
+button.ps-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  color: #d6dbe6;
+  background: transparent;
+  cursor: pointer;
+  font: 600 15px/1.3 system-ui, sans-serif;
+  white-space: nowrap;
+}
+button.ps-toggle:disabled { opacity: .5; cursor: default; }
+button.ps-toggle:focus-visible { outline: 2px solid #ffd166; outline-offset: 1px; }
+button.ps-toggle:not(:disabled):hover { background: #ffffff1a; }
+button.ps-toggle svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+button.ps-toggle[data-personal-kind=favorite] { --ps-accent: #ff90a9; }
+button.ps-toggle[data-personal-kind=later] { --ps-accent: #ffd166; }
+button.ps-toggle[aria-pressed=true] svg path {
+  color: var(--ps-accent);
+  fill: currentColor;
+}
+.ps-toggle .ps-label { padding-inline-end: 12px; }
+.ps-toggle:has(.ps-label) { padding-inline-start: 12px; background: #0003; }
+.ps-gallery { order: -1; gap: var(--gallery-gap, 8px); }
+#gallery-toolbar .ps-toggle {
+  min-height: 48px;
+  min-width: 48px;
+  border-radius: 12px;
+  pointer-events: auto;
+}
+@media (max-width: 1120px) {
+  #gallery-toolbar .ps-label { display: none; }
+  #gallery-toolbar .ps-toggle { padding: 0; }
+}
+@media (min-width: 834px) and (max-width: 1120px) and (orientation: portrait) and (pointer: coarse) {
+  #gallery-toolbar .ps-label { display: inline; padding-inline-end: 6px; }
+  #gallery-toolbar .ps-toggle { padding-inline-start: 6px; gap: 4px; }
+}
+#library-preview .ps-toggle { margin: 0 8px 10px 0; }
+
+/* On small reader viewports keep the existing title controls on one line. */
+@media (max-width: 400px) {
+  #titlebar:has(.ps-reader) :is(#opener, #title-controls), #titlebar .ps-reader { gap: 0; }
+  #titlebar:has(.ps-reader) :is(button, #closeTab) { min-width: 42px; }
+}
+@media (max-width: 350px) {
+  #titlebar:has(.ps-reader) :is(button, #closeTab) { min-width: 37px; }
+}
+
+.ps-notice:not([hidden]) {
+  display: flex;
+  position: fixed;
+  z-index: 10000;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  align-items: center;
+  padding: 6px 16px;
+  min-height: 46px;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  color: #202128;
+  background: #f5f3ed;
+  border-radius: 10px;
+  font: 600 15px/1.4 system-ui, sans-serif;
+  box-shadow: 0 8px 24px #0004;
+}
+.ps-notice button {
+  padding: 0 8px;
+  min-height: 44px;
+  font: inherit;
+  color: #724504;
+  background: transparent;
+  white-space: nowrap;
+  border: none;
+  cursor: pointer;
+}
+
+/* The cover stays clickable under passive badges. On touch use the ellipsis
+   or long press for full-size actions instead of tiny overlaid targets. */
+.library-jacket .ps-grid {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  pointer-events: none;
+}
+.library-jacket .ps-toggle {
+  color: white;
+  background: #12131bee;
+  box-shadow: 0 2px 8px #0003;
+  border: 1px solid #ffffff33;
+}
+.library-jacket .ps-toggle:hover:not(:disabled) { background: #34363e; }
+.library-jacket:not(:focus-within) .ps-toggle:not([aria-pressed=true]) {
+  position: absolute;
+  opacity: 0;
+}
+.library-jacket .ps-toggle {
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 7px;
+}
+.library-jacket .ps-toggle svg { width: 17px; height: 17px; }
+.library-jacket:focus-within .ps-grid { pointer-events: auto; }
+@media (hover:hover) {
+  .library-jacket:is(:hover, :focus-within) .ps-grid {
+    inset: 8px 8px auto auto;
+    pointer-events: auto;
+  }
+  .library-jacket:is(:hover, :focus-within) .ps-grid .ps-toggle {
+    position: static;
+    min-width: 44px;
+    min-height: 44px;
+    opacity: 1;
+  }
+  .library-jacket:is(:hover, :focus-within) .ps-toggle svg { width: 22px; height: 22px; }
+}
+@media (hover:none) {
+  .library-jacket:has(.ps-grid) .library-peek { opacity: 1; pointer-events: auto; }
+}
+
+#row-list .ps-col { width: 102px; text-align: center; padding-inline: 4px; }
+#row-list td:nth-child(6) .library-none { font-size: 14px; }
+#row-list .ps-publisher { display: none; }
+@container library (max-width: 1100px) {
+  #row-list:has(.ps-col) col:nth-child(3) { width: 13%; }
+  #row-list:has(.ps-col) col:nth-child(4) { width: 14%; }
+}
+/* Keep long titles readable on portrait tablets. The sort menu still offers
+   independent publisher sorting when both credits share a column. */
+@container library (max-width: 915px) {
+  #row-list table:has(.ps-col) :is(col, td, th):nth-child(3) { display: none; }
+  #row-list table:has(.ps-col) col:nth-child(2) { width: 17%; }
+  #row-list th .ps-publisher { display: inline; }
+  #row-list td .ps-publisher { display: block; color: #c7cbd5; font-size: 13px; }
+  #row-list td:has(.ps-publisher) a { min-height: 34px; padding-block: 7px; }
+}
+
+#library-preview .ps-custom,
+#personal-home .ps-custom {
+    min-width: 0;
+    width: 100%;
+    margin-block: 6px;
+    padding-inline: 12px;
+    min-height: 46px;
+    background: #272a32;
+    color: #f1f1f4;
+    border: 1px solid #515360;
+    border-radius: 8px;
+    font-size: 16px;
+}

@@ -749,6 +749,10 @@ def get_sort_function(sort_param, data):
 
 
 def render_books_list(data, sort_param, book_id, page):
+    if data in ("personal-favorite", "personal-later", "personal-reading"):
+        if not current_user.is_authenticated or current_user.is_anonymous:
+            abort(403)
+        return _personal_list(data, page, get_sort_function(sort_param, data))
     order = get_sort_function(sort_param, data)
     if data == "rated":
         return render_rated_books(page, book_id, order=order)
@@ -792,6 +796,47 @@ def render_books_list(data, sort_param, book_id, page):
                                                                 True, config.config_read_column)
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                      title=_(u"Books"), page=website, order=order[1])
+
+
+def _personal_list(data, page, order):
+    """Use the library query for permissions, full-list filters and natural sorting."""
+    from sqlalchemy import case
+    from . import personal_shelves
+
+    zh = current_user.locale in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW")
+    titles = {
+        "personal-favorite": "我的最愛" if zh else _("Favorites"),
+        "personal-later": "想讀" if zh else _("Want to read"),
+        "personal-reading": "繼續閱讀" if zh else _("Continue reading"),
+    }
+    fields, sort = order
+    joins = ()
+    if data == "personal-reading":
+        keys = personal_shelves.reading_ids()
+        predicate = db.Books.id.in_(keys)
+        if keys and sort in ("new", "old"):
+            rank = case({key: pos for pos, key in enumerate(keys)}, value=db.Books.id)
+            fields = [rank if sort == "new" else rank.desc()]
+    else:
+        model = ub.PersonalShelf
+        stamp = model.favorite_at if data == "personal-favorite" else model.later_at
+        joins = (model, and_(model.book_id == db.Books.id, model.user_id == current_user.id))
+        predicate = stamp.isnot(None)
+        if sort in ("new", "old"):
+            fields = [stamp.desc(), db.Books.id.desc()] if sort == "new" else [stamp, db.Books.id]
+    entries, _random, pagination = calibre_db.fill_indexpage(
+        page, 0, db.Books, predicate, fields, True, config.config_read_column, *joins)
+    if pagination and page > max(1, pagination.pages):
+        # Removing the final entry on a page can invalidate a filtered shelf URL.
+        filters = {key: request.args[key] for key in ("quick", "read_state", "stars") if key in request.args}
+        response = redirect(url_for("web.books_list", data=data, sort_param=sort,
+                                    book_id=1, page=max(1, pagination.pages), **filters))
+    else:
+        response = make_response(render_title_template(
+            "index.html", entries=entries, random=[], pagination=pagination,
+            title=titles[data], page=data, order=sort))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def render_rated_books(page, book_id, order):
@@ -1131,6 +1176,13 @@ def index(page):
 def reading_history():
     from . import personal_home
     return personal_home.render(history=True)
+
+
+@web.route('/ajax/personal-shelves', methods=['GET', 'POST'])
+@login_required
+def personal_shelves_api():
+    from . import personal_shelves
+    return personal_shelves.state()
 
 
 @web.route('/ajax/personal-home', methods=['POST'])

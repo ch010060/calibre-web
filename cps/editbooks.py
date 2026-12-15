@@ -769,6 +769,7 @@ def delete_whole_book(book_id, book):
     ub.session.query(ub.ComicSpread).filter_by(book_id=book_id).delete()
     ub.session.query(ub.ComicHistory).filter_by(book_id=book_id).delete()
     ub.session.query(ub.HomeSignal).filter_by(book_id=book_id).delete()
+    ub.session.query(ub.PersonalShelf).filter_by(book_id=book_id).delete()
     ub.delete_download(book_id)
     ub.session_commit()
 

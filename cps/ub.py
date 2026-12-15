@@ -318,6 +318,16 @@ class Anonymous(AnonymousUserMixin, UserBase):
             flask_session['view'][page] = dict()
         flask_session['view'][page][prop] = value
 
+class PersonalShelf(Base):
+    """Built-in per-account collections, independent of user-named shelves."""
+    __tablename__ = 'personal_shelf'
+
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    favorite_at = Column(DateTime)
+    later_at = Column(DateTime)
+
+
 class HomeSignal(Base):
     __tablename__ = 'home_signal'
 
@@ -795,6 +805,20 @@ def clean_database(_session):
     _session.query(RemoteAuthToken).filter(now > RemoteAuthToken.expiration).\
         filter(RemoteAuthToken.token_type != 1).delete()
     _session.commit()
+
+
+def set_personal_membership(user_id, book_id, kind, active):
+    """Change one built-in shelf in the caller's transaction, preserving the other."""
+    table = PersonalShelf.__table__
+    column = {"favorite": table.c.favorite_at, "later": table.c.later_at}[kind]
+    match = (table.c.user_id == user_id) & (table.c.book_id == book_id)
+    # SQLite serializes writers. A retry must not reorder an existing entry.
+    if active:
+        session.execute(table.insert().prefix_with("OR IGNORE").values(user_id=user_id, book_id=book_id))
+        session.execute(table.update().where(match & column.is_(None)).values({column: datetime.datetime.utcnow()}))
+    else:
+        session.execute(table.update().where(match).values({column: None}))
+        session.execute(table.delete().where(match & table.c.favorite_at.is_(None) & table.c.later_at.is_(None)))
 
 
 # Save downloaded books per user in calibre-web's own database

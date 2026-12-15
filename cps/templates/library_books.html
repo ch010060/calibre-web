@@ -4,6 +4,7 @@
 {% set author_label = '作者' if zh else _('Authors') %}
 {% set series_label = '類型／系列' if zh else _('Series') %}
 {% set sortable = not relevance_order and page != 'hot' %}
+{% set personal = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
 
 {# Only emphasize an explicit volume marker or a short, space-separated numeric
    suffix. The book title is the source of truth, never the series index. #}
@@ -81,6 +82,7 @@
            {% if book is mapping or 'tags' in book.__dict__|default({}) %}data-tags="{{ book.tags|map(attribute='name')|join(' ') }}"{% endif %}>
     <div class="library-jacket">
       <a href="{{ href }}" class="library-cover">{{ image.book_cover(book, defer=True) }}</a>
+      {% if personal %}<span class="ps-grid" data-ps-pair="{{ book.id }}"></span>{% endif %}
       <button type="button" class="library-peek" aria-label="{{ '預覽' if zh else _('Preview') }} {{ book.title }}">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
           <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
@@ -109,7 +111,7 @@
 <div id="row-list" hidden>
   <template id="row-list-template">
     <table id="books-table" aria-label="{{ title }}">
-      <colgroup><col><col><col><col><col><col></colgroup>
+      <colgroup><col><col><col><col><col><col>{% if personal %}<col class="ps-col">{% endif %}</colgroup>
       <thead>
         <tr>
           {% for label, asc, desc in [
@@ -120,6 +122,9 @@
               ('評分' if zh else _('Ratings'), 'ratingasc', 'ratingdesc'),
               ('閱讀' if zh else _('Read Status'), 'readasc', 'readdesc')
           ] %}
+            {% if personal and asc == 'authaz' %}
+              {% set label %}{{ author_label }}<span class="ps-publisher">{{ '／社團' if zh else ' / ' ~ _('Publisher') }}</span>{% endset %}
+            {% endif %}
             <th scope="col"{% if sortable and order in (asc, desc) %} aria-sort="{{ 'ascending' if order == asc else 'descending' }}"{% endif %}>
               {% if sortable %}
                 <a href="{{ sort_url(desc if order == asc else asc) }}">{{ label }}
@@ -128,6 +133,7 @@
               {% else %}{{ label }}{% endif %}
             </th>
           {% endfor %}
+          {% if personal %}<th scope="col" class="ps-col">{{ '收藏／想讀' if zh else _('Save') }}</th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -138,7 +144,10 @@
             <th scope="row">
               <a href="{{ url_for('web.show_book', book_id=book.id) }}" class="library-title-link title">{{ list_title(book.title) }}</a>
             </th>
-            <td>{{ authors(book) }}</td>
+            <td>
+              {{ authors(book) }}
+              {% if personal and book.publishers %}<div class="ps-publisher">{{ links(book.publishers, 'publisher') }}</div>{% endif %}
+            </td>
             <td>{{ links(book.publishers, 'publisher') }}</td>
             <td>{{ series(book) }}</td>
             <td>
@@ -147,6 +156,7 @@
               {% else %}<span class="library-none">—</span>{% endif %}
             </td>
             <td>{{ status(entry[2] == 1, progress) }}</td>
+            {% if personal %}<td class="ps-col"><span data-ps-pair="{{ book.id }}"></span></td>{% endif %}
           </tr>
         {% endfor %}
       </tbody>
@@ -171,7 +181,8 @@
             }
         }
         const choice = requested || saved("view." + collection);
-        const tabular = choice === "list" || (choice !== "grid" && collection === "author");
+        const tabular = choice === "list" || (choice !== "grid" &&
+            ["author", "personal-later", "personal-reading"].includes(collection));
         const view = tabular ? "list" : "grid";
         const size = saved("density." + view);
         density.querySelector("[value=wide]").hidden = tabular;
@@ -191,6 +202,7 @@
         }
         grid.hidden = tabular;
         list.hidden = !tabular;
+        window.PersonalShelves?.mount(tabular ? list : grid);
     }
     {# A ranked search with URL filters must apply its page-local predicate
        in library.js before the browser paints any matching rows. #}

@@ -304,7 +304,8 @@ if ($("body.book").length > 0) {
     let useDrawer = false;
 
     function preferenceKey() {
-        return "caliBlur.sidebar." + (portrait.matches ? "portrait" : "landscape");
+        const account = nav.dataset.account ? nav.dataset.account + "." : "";
+        return "caliBlur.sidebar." + account + (portrait.matches ? "portrait" : "landscape");
     }
 
     function setCollapsed(collapsed) {
@@ -342,7 +343,7 @@ if ($("body.book").length > 0) {
 
     function syncGalleryNavigation() {
         if (drawer && drawer.open) drawer.close();
-        useDrawer = wide.matches && portrait.matches && touch.matches &&
+        useDrawer = wide.matches && (portrait.matches || nav.hasAttribute("data-account")) && touch.matches &&
             typeof HTMLDialogElement !== "undefined" && !!HTMLDialogElement.prototype.showModal;
         if (useDrawer && !drawer) drawer = createDrawer();
         if (useDrawer) {

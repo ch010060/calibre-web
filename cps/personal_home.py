@@ -9,12 +9,12 @@ from flask_babel import gettext as _
 from flask_login import current_user
 from sqlalchemy import text
 
-from . import calibre_db, config, db, home_history, ub
+from . import calibre_db, config, db, home_history, personal_shelves, ub
 from .helper import edit_book_read_status
 from .home_ranking import Index, is_generic_author
 from .render_template import render_title_template
 
-_DEFAULTS = dict(reading=True, added=True, recent=False, suggested=True, favorite=False, later=False)
+_DEFAULTS = dict(reading=True, later=True, suggested=True, added=True, favorite=False, recent=False)
 
 
 def _settings(value):
@@ -71,21 +71,6 @@ def _visible():
     return {k: v for k, v in books.items() if k in visible}, ranking, books.keys() - visible
 
 
-def _shelf_ids(visible):
-    shelves = {"favorite": [], "later": []}
-    aliases = {"我的最愛": "favorite", "favorites": "favorite", "favourites": "favorite",
-               "想讀": "later", "want to read": "later", "read later": "later"}
-    rows = (ub.session.query(ub.Shelf.name, ub.BookShelf.book_id)
-            .join(ub.BookShelf, ub.BookShelf.shelf == ub.Shelf.id)
-            .filter(ub.Shelf.user_id == current_user.id)
-            .order_by(ub.BookShelf.date_added.desc()))
-    for label, key in rows:
-        name = aliases.get(label.strip().casefold())
-        if name and key in visible and key not in shelves[name] and len(shelves[name]) < 12:
-            shelves[name].append(key)
-    return shelves
-
-
 class _Home:
     def __init__(self):
         self.books, self.ranking, self.blocked = _visible()
@@ -126,38 +111,66 @@ class _Home:
     def shelves(self):
         enabled = self.settings["enabled"]
         recent = list(dict.fromkeys(row["book_id"] for row in self.rows))
-        self.ids = _shelf_ids(self.books)
-        self.ids["reading"] = [k for k in recent if k not in self.hidden and not self.latest[k]["finished"]
-                               and self.latest[k]["page"]][:24]
+        self.ids = personal_shelves.ids(current_user.id, self.books)
+        self.ids["reading"] = personal_shelves.in_progress(self.rows, self.hidden)
         self.ids["recent"] = recent[:12]
         self.ids["added"] = list(islice(self.books, 8))
-        for name, ids in self.ids.items():
-            if enabled[name]:
-                self.blocked.update(ids)
-        return {name: [self.card(k) for k in ids] if enabled[name] else [] for name, ids in self.ids.items()}
+        # Exclude full memberships, even for hidden shelves and books beyond the preview.
+        self.blocked.update(self.ids["favorite"], self.ids["later"])
+        display = self.ids.copy()
+        if enabled["reading"]:
+            shown = set(display["reading"][:24])
+            display["later"] = [key for key in display["later"] if key not in shown]
+        self.counts = {name: len(keys) for name, keys in display.items()}
+        self.counts["started"] = len(self.ids["later"]) - self.counts["later"]
+        result = {}
+        for name, keys in display.items():
+            preview = keys[:24 if name == "reading" else 12] if enabled[name] else []
+            self.blocked.update(preview)
+            result[name] = [self.card(k) for k in preview]
+        return result
+
+    def _profile(self):
+        """Reserve room for explicit preferences even after a long reading session."""
+        recent = {}
+        for row in self.rows:
+            key = row["book_id"]
+            if key in self.hidden or (not row["finished"] and (row["page"] or 0) <= 1):
+                continue
+            if key in recent:
+                recent[key] = .9
+            elif row["finished"]:
+                recent[key] = .75
+            elif row["total"] and row["page"] * 2 >= row["total"]:
+                recent[key] = .4
+            else:
+                recent[key] = .1
+        weights = dict(list(recent.items())[:3])
+        for name, strength in (("favorite", 1.), ("later", .45)):
+            for key in self.ids[name]:
+                if key not in weights:
+                    weights[key] = max(strength, recent.get(key, 0))
+                    break
+        for key, strength in recent.items():
+            if len(weights) >= 5:
+                break
+            weights.setdefault(key, strength)
+        for name, strength in (("favorite", 1.), ("later", .45)):
+            for key in self.ids[name]:
+                if key in weights or len(weights) < 5:
+                    weights[key] = max(strength, weights.get(key, 0))
+        return weights
 
     def picks(self, similar=None, offset=0, exclude=()):
         if not self.ids:
             self.shelves()
-        if similar is not None:
-            seeds = [similar]
-        else:
-            # A skim of just the cover should not train the next batch.
-            ordered = [r["book_id"] for r in self.rows if r["when"] and r["book_id"] not in self.hidden and
-                       (r["finished"] or (r["page"] or 0) > 1)]
-            ordered.extend(k for k in self.ids["reading"] if self.latest[k]["page"] > 1)
-            # Legacy status changes are a weak fallback, never displayed as reading dates.
-            if len(set(ordered)) < 5 and not getattr(config, "config_read_column", 0):
-                ordered.extend(k for k in home_history.completed_ids(current_user.id)
-                               if k in self.books and k not in self.hidden)
-            ordered.extend(self.ids["favorite"])
-            seeds = list(dict.fromkeys(ordered))[:5]
+        weights = {similar: 1.} if similar is not None else self._profile()
         now = datetime.utcnow()
         exposures = {k: max(0, s.impressions - (now - s.last_shown).days)
                      for k, s in self.signals.items() if s.last_shown}
         reduced = {k for k, s in self.signals.items() if s.reduced}
-        picks = self.ranking.recommend(seeds, self.blocked.union(seeds, exclude), exposures=exposures,
-                                       reduced=reduced, offset=offset, limit=6)
+        picks = self.ranking.recommend(weights, self.blocked.union(exclude), exposures=exposures,
+                                       reduced=reduced, offset=offset, limit=6, weights=weights)
         return [self.card(key, reason=reason) for key, reason, score in picks if key in self.books]
 
 
@@ -173,7 +186,9 @@ def render(history=False):
     payload = dict(view="history" if history else "home", homeUrl=url_for("web.index"),
                    booksUrl=url_for("web.books_list", data="newest", sort_param="stored"),
                    historyUrl=url_for("web.reading_history"), actionUrl=url_for("web.home_action"),
-                   settings=home.settings, shelves=shelves,
+                   settings=home.settings, shelves=shelves, counts={} if history else home.counts,
+                   lists={key: url_for("web.books_list", data="personal-" + key, sort_param="stored")
+                          for key in ("favorite", "later", "reading")},
                    history=[home.card(r["book_id"], r) for r in home.rows] if history else [])
     response = make_response(render_title_template("personal_home.html", payload=payload,
                              page="reading_history" if history else "personal_home",
@@ -221,6 +236,12 @@ def action():
     if not isinstance(data, dict):
         abort(400)
     command = data.get("action")
+    if command == "shelves":
+        home = _Home()
+        shelves = home.shelves()
+        if home.settings["enabled"]["suggested"]:
+            shelves["suggested"] = home.picks()
+        return jsonify(shelves=shelves, counts=home.counts, settings=home.settings)
     if command == "settings":
         settings = _settings(data.get("settings"))
         if not settings:
