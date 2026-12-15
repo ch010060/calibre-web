@@ -17,7 +17,7 @@
 */
 /* eslint-env es6 */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
-/* global createPageQueue, createReaderNavigation, normalizeCacheMiB, ZipStream, calibre, setBookmark */
+/* global createPageQueue, createReaderNavigation, createReaderToolbar, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
             onPageCommitted, renderThumbnailFromImageFile, applyLightSharpen, applyAutoContrast, applyAutoLevels */
 
@@ -65,6 +65,7 @@ var currentImage = 0;
 var imageFiles = [];
 var pageQueue = null;
 var readerNavigation;
+var readerToolbar;
 var pageSlots = [];
 var prevScrollPosition = 0;
 var thumbnailReady = [];
@@ -367,7 +368,9 @@ function toggleReaderControls(show) {
     const bar = getElem("titlebar");
     const visible = typeof show === "boolean" ? show : !bar.classList.contains("controls-visible");
     bar.classList.toggle("controls-visible", visible);
-    if (visible && !readerNavigation.active()) hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
+    if (visible && !readerNavigation.active() && !readerToolbar.active()) {
+        hideControlsTimer = setTimeout(() => toggleReaderControls(false), 2400);
+    }
     return true;
 }
 
@@ -494,6 +497,7 @@ function updatePage() {
     setTheme();
     $("#left, #right").toggle(!!settings.arrow);
     kthoom.setSettings();
+    readerToolbar.sync();
     kthoom.saveSettings();
     pageDisplayUpdate();
 }
@@ -826,7 +830,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
-    if (readerNavigation.handleKey(evt)) return;
+    if (readerToolbar.handleKey(evt) || readerNavigation.handleKey(evt)) return;
     if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
         evt.preventDefault();
         if (!evt.repeat) closeReaderWindow();
@@ -1020,6 +1024,7 @@ async function init(filename) {
     kthoom.loadSettings();
     setTheme();
     readerNavigation = createReaderNavigation();
+    readerToolbar = createReaderToolbar();
     initProgressClick();
     document.body.classList.toggle("webkit", /AppleWebKit/.test(navigator.userAgent));
     $(document).keydown(keyHandler);

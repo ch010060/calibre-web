@@ -1,0 +1,229 @@
+/* Keep the timeline on its own row. The reader canvas never reserves space
+   for these controls, and a preview must not move the active range input. */
+#reader-navigation {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+#reader-toolbar, #reader-toolbar [role=group] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#reader-toolbar {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 100%;
+  padding-top: 10px;
+  border-top: 1px solid #ffffff21;
+  gap: clamp(8px, 1.6vw, 24px);
+  min-width: 0;
+}
+#reader-toolbar [role=separator] {
+  flex: 0 0 1px;
+  height: 26px;
+  background: #ffffff29;
+}
+#reader-toolbar [role=group] {
+  min-width: 0;
+  gap: 4px;
+}
+#reader-toolbar .reader-modes {
+  padding: 4px;
+  border-radius: 14px;
+  background: #101115;
+  box-shadow: inset 0 0 0 1px #41434c;
+}
+#reader-toolbar button {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 12px;
+  border: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f2f2f6;
+  background: transparent;
+}
+#reader-toolbar .reader-modes button {
+  min-width: min(7vw, 98px);
+}
+#reader-toolbar button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#reader-toolbar .reader-views {
+  gap: clamp(4px, 1vw, 16px);
+}
+#reader-toolbar button:hover, #reader-menu button:hover {
+  background: #ffffff14;
+}
+#reader-toolbar button[aria-pressed=true] {
+  color: #221c10;
+  background: var(--gold);
+}
+#reader-toolbar button[aria-expanded=true], #reader-menu button[aria-checked=true] {
+  background: #483a22;
+  color: #ffdc84;
+  box-shadow: inset 0 0 0 1px #a98947;
+}
+#reader-toolbar svg, #reader-menu svg {
+  flex: none;
+  width: 23px;
+  height: 23px;
+}
+#reader-toolbar .reader-views svg:first-child, #reader-contents svg {
+  color: #ffda82;
+}
+#reader-toolbar .reader-caret {
+  width: 15px;
+  height: 15px;
+  color: #c7c8cf;
+}
+#reader-toolbar [aria-expanded=true] .reader-caret {
+  transform: rotate(180deg);
+}
+#reader-preview:not([hidden]) ~ #reader-toolbar {
+  visibility: hidden;
+}
+
+#reader-navigation #reader-menu-dismiss {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 0;
+  width: 100%;
+  height: 100vh;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+#reader-menu {
+  position: absolute;
+  z-index: 4;
+  width: min(268px, 100% - 24px);
+  padding: 9px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #1d1e24;
+  border: 1px solid #54555e;
+  border-radius: 16px;
+  box-shadow: 0 12px 38px #0008;
+  font-size: 15px;
+  text-align: left;
+}
+#reader-menu-title {
+  padding: 6px 10px 12px;
+  color: #d4d6df;
+  border-bottom: 1px solid #ffffff24;
+}
+#reader-menu button {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 4px;
+  border: 0;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+}
+#reader-menu .reader-check, #reader-menu kbd {
+  margin-left: auto;
+}
+#reader-menu kbd {
+  padding: 2px 7px;
+  border: 1px solid #ffffff38;
+  border-radius: 5px;
+  color: #d4d6df;
+  font: 600 13px/1.4 system-ui, sans-serif;
+}
+#reader-menu [aria-checked=false] .reader-check, #reader-menu [aria-checked=true] kbd {
+  display: none;
+}
+
+@media (max-width: 1050px) {
+  #reader-toolbar button {
+    flex-direction: column;
+    min-height: 60px;
+    gap: 5px;
+    padding: 4px 8px;
+    font-size: 14px;
+  }
+  #reader-toolbar .reader-caret {
+    display: none;
+  }
+}
+
+/* Two thumb zones above the UI-12 rail. The gap stays transparent to taps
+   and the hidden toolbar must not intercept page turns. */
+@media (any-pointer: coarse), (max-width: 760px) {
+  #reader-toolbar {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    justify-content: space-between;
+    padding: 0;
+    border: 0;
+    gap: 8px;
+    pointer-events: none;
+  }
+  #reader-toolbar #reader-contents, #reader-toolbar [role=separator],
+  #reader-toolbar .reader-caret {
+    display: none;
+  }
+  #reader-toolbar [role=group] {
+    box-sizing: border-box;
+    max-width: calc(50% - 4px);
+    padding: 7px;
+    gap: 4px;
+    border: 1px solid #565861;
+    border-radius: 18px;
+    box-shadow: 0 8px 28px #0006;
+    background: #191a20fa;
+  }
+  #titlebar.controls-visible ~ #reader-navigation #reader-toolbar [role=group],
+  #reader-navigation:focus-within #reader-toolbar [role=group] {
+    pointer-events: auto;
+  }
+  #reader-toolbar [role=group] button {
+    flex-direction: column;
+    width: 76px;
+    min-width: 44px;
+    min-height: 66px;
+    gap: 5px;
+    padding: 4px;
+    font-size: 14px;
+  }
+  #reader-toolbar button span {
+    max-width: 100%;
+  }
+  #reader-toolbar [role=group] button svg {
+    width: 24px;
+    height: 24px;
+  }
+}
+@media (max-width: 550px) {
+  #reader-toolbar {
+    left: max(4px, env(safe-area-inset-left));
+    right: max(4px, env(safe-area-inset-right));
+    gap: 4px;
+  }
+  #reader-toolbar [role=group] {
+    padding: 4px;
+    gap: 1px;
+    border-radius: 13px;
+  }
+  #reader-toolbar [role=group] button {
+    font-size: 12px;
+    padding-inline: 1px;
+    min-height: 56px;
+  }
+}
+@media (max-width: 340px) {
+  #reader-toolbar [role=group] {
+    padding-inline: 1px;
+  }
+  #reader-toolbar [role=group] button {
+    padding-inline: 0;
+  }
+}

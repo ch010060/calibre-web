@@ -1,0 +1,67 @@
+{# Shortcuts use the same numeric values as the settings radio buttons. #}
+{% set modes = [
+  (0, '單頁' if traditional else _('Single Page'), 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM9 16h6'),
+  (2, '雙頁' if traditional else _('Two Pages'), 'M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15'),
+  (1, '長條' if traditional else _('Long Strip'), 'M6 2v3h12V2M6 22v-3h12v3M6 8h12v8H6z')
+] %}
+{% set rotation_icon = 'M4 8a9 9 0 1 1 0 8M4 3v5h5M9 10h6v6H9z' %}
+{% set menus = [
+  ('fitMode', '顯示比例' if traditional else _('Scale'), [
+    (66, '適合視窗' if traditional else _('Best'), 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 8h8v8H8z'),
+    (87, '適合寬度' if traditional else _('Width'), 'M3 4v16M21 4v16M6 12h12M9 9l-3 3 3 3M15 9l3 3-3 3'),
+    (72, '適合高度' if traditional else _('Height'), 'M4 3h16M4 21h16M12 6v12M9 9l3-3 3 3M9 15l3 3 3-3'),
+    (78, '原始尺寸' if traditional else _('Native'), 'M5 3H3v18h2M19 3h2v18h-2M6 10l2-2v8M14 10l2-2v8M12 10v.1M12 14v.1')
+  ]),
+  ('direction', '閱讀方向' if traditional else _('Direction'), [
+    (0, '左至右' if traditional else _('Left to Right'), 'M3 5h12M3 12h18m-5-5 5 5-5 5M3 19h12'),
+    (1, '右至左' if traditional else _('Right to Left'), 'M21 5H9M21 12H3m5-5-5 5 5 5M21 19H9')
+  ]),
+  ('rotateTimes', '旋轉' if traditional else _('Rotate'), [
+    (0, '0°', rotation_icon), (1, '90°', rotation_icon),
+    (2, '180°', rotation_icon), (3, '270°', rotation_icon)
+  ])
+] %}
+<div id="reader-toolbar" role="toolbar" aria-label="{{ '閱讀快捷列' if traditional else _('Reading controls') }}"
+     aria-controls="mainContent" focusgroup="toolbar wrap">
+  <button id="reader-contents" type="button" aria-controls="sidebar" title="{{ contents_label }}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16M6 9h1m-1 4h1"/></svg>
+    <span>{{ '目錄' if traditional else _('Table of Contents') }}</span>
+  </button>
+  <span role="separator" aria-orientation="vertical"></span>
+  <div class="reader-modes" role="group" aria-label="{{ '閱讀模式' if traditional else _('Display') }}">
+    {% for value, label, path in modes %}
+    <button type="button" data-mode="{{ value }}" aria-pressed="false" title="{{ label }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+      <span>{{ label }}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <span role="separator" aria-orientation="vertical"></span>
+  <div class="reader-views" role="group" aria-label="{{ '顯示方式' if traditional else _('Settings') }}">
+    {% for key, label, choices in menus %}
+    <button type="button" data-menu="{{ key }}" aria-haspopup="menu" aria-controls="reader-menu"
+            aria-expanded="false" title="{{ label }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>
+      <span></span>
+      <svg class="reader-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+    </button>
+    <template id="reader-choices-{{ key }}">
+      {% for value, text, path in choices %}
+      <button type="button" data-value="{{ value }}" role="menuitemradio" aria-checked="false" tabindex="-1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+        <span>{{ text }}</span>
+        {% if key == 'fitMode' %}
+        <kbd>{{ {66:'B', 87:'W', 72:'H', 78:'N'}[value] }}</kbd>
+        {% endif %}
+        <svg class="reader-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+      </button>
+      {% endfor %}
+    </template>
+    {% endfor %}
+  </div>
+</div>
+<button type="button" id="reader-menu-dismiss" hidden tabindex="-1" aria-label="{{ '關閉' if traditional else _('Close') }}"></button>
+<div id="reader-menu" role="menu" aria-labelledby="reader-menu-title" hidden>
+  <div id="reader-menu-title"></div>
+  <div id="reader-menu-options" role="none"></div>
+</div>
