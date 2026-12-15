@@ -1,5 +1,6 @@
 """Personal comic shelves. Keep the shared metadata index free of account data."""
 import os
+import re
 from datetime import datetime, timedelta
 from functools import lru_cache
 from itertools import islice
@@ -22,12 +23,58 @@ def _settings(value):
         return None
     order, enabled = value.get("order"), value.get("enabled")
     if not (isinstance(order, list) and all(isinstance(x, str) for x in order)
-            and sorted(order) == sorted(_DEFAULTS) and isinstance(enabled, dict)
-            and enabled.keys() == _DEFAULTS.keys() and all(type(v) is bool for v in enabled.values())
+            and isinstance(enabled, dict) and sorted(order) == sorted(enabled)
+            and _DEFAULTS.keys() <= enabled.keys()
+            and all(re.fullmatch(r"(smart|manual)-[1-9][0-9]{0,18}", key) for key in enabled.keys() - _DEFAULTS.keys())
+            and all(type(v) is bool for v in enabled.values())
             and any(enabled.values()) and type(value.get("focus")) is bool
             and value.get("density") in ("compact", "standard", "large")):
         return None
     return dict(order=order, enabled=enabled, density=value["density"], focus=value["focus"])
+
+
+def _home_items():
+    from . import shelf_center
+    return {f"{item['kind']}-{item['id']}": item for item in shelf_center.list_items()}
+
+
+def _merge_layout(settings, items):
+    # The center owns visibility. Keep the chosen order, remove stale references
+    # and append shelves newly enabled from the center in their library order.
+    enabled = {key: settings["enabled"][key] for key in _DEFAULTS}
+    enabled.update({key: True for key, item in items.items() if item["home"]})
+    if not any(enabled.values()):
+        enabled["reading"] = True
+    order = [key for key in settings["order"] if key in enabled]
+    ordered = set(order)
+    order.extend(key for key in enabled if key not in ordered)
+    return dict(settings, enabled=enabled, order=order)
+
+
+def _save_layout(settings, previous):
+    from . import shelf_center
+    items = _home_items()
+    active = {key for key, item in items.items() if item["home"]}
+    if previous is not None and (not isinstance(previous, list)
+                                 or not all(isinstance(key, str) for key in previous)
+                                 or sorted(previous) != sorted(active)):
+        abort(409)
+    requested = settings["enabled"].keys() - _DEFAULTS.keys()
+    if not requested.issubset(items):
+        abort(400)
+    # Older clients only post built-ins. Only an explicit snapshot can remove
+    # all custom sections (Restore defaults) without an individual toggle.
+    changes = requested if previous is None else active | requested
+    for key in changes:
+        item = items[key]
+        show = settings["enabled"].get(key, False)
+        if item["home"] != show:
+            shelf_center.set_home(item["kind"], item["id"], show)
+    # Persist both the center flags and the layout as one account update.
+    views = dict(current_user.view_settings or {})
+    views["personal_home"] = dict(views.get("personal_home") or {}, layout=settings)
+    current_user.view_settings = views
+    ub.session.commit()
 
 
 def _stamp(path):
@@ -86,6 +133,7 @@ class _Home:
         self.blocked.update(self.latest)
         self.blocked.update(k for k, s in self.signals.items() if s.dismissed or s.reduced)
         self.ids = {}
+        self.custom = {}
 
     def card(self, key, row=None, reason=""):
         book = self.books[key]
@@ -108,7 +156,30 @@ class _Home:
                     page=page, total=row.get("total"), finished=finished, hidden=key in self.hidden,
                     when=date.isoformat() + "Z" if date else None, reason=reason)
 
-    def shelves(self):
+    def _custom_shelves(self):
+        from . import shelf_center
+        items = _home_items()
+        self.settings = _merge_layout(self.settings, items)
+        result = {}
+        for name, item in items.items():
+            self.custom[name] = {field: item[field] for field in ("kind", "name", "url")}
+            if not item["home"]:
+                continue
+            try:
+                query = shelf_center.book_query(item)
+            except ValueError:
+                # A removed filter target must not break the rest of the home page.
+                result[name] = []
+                continue
+            query = query.with_entities(db.Books.id).filter(
+                db.Books.data.any(db.Data.format.in_(("CBZ", "CBR", "CBT"))))
+            preview = [key for key, in query.limit(12) if key in self.books]
+            self.blocked.update(preview)
+            result[name] = [self.card(key) for key in preview]
+        return result
+
+    def shelves(self, include_custom=True):
+        result = self._custom_shelves() if include_custom else {}
         enabled = self.settings["enabled"]
         recent = list(dict.fromkeys(row["book_id"] for row in self.rows))
         self.ids = personal_shelves.ids(current_user.id, self.books)
@@ -123,7 +194,6 @@ class _Home:
             display["later"] = [key for key in display["later"] if key not in shown]
         self.counts = {name: len(keys) for name, keys in display.items()}
         self.counts["started"] = len(self.ids["later"]) - self.counts["later"]
-        result = {}
         for name, keys in display.items():
             preview = keys[:24 if name == "reading" else 12] if enabled[name] else []
             self.blocked.update(preview)
@@ -163,7 +233,7 @@ class _Home:
 
     def picks(self, similar=None, offset=0, exclude=()):
         if not self.ids:
-            self.shelves()
+            self.shelves(include_custom=False)
         weights = {similar: 1.} if similar is not None else self._profile()
         now = datetime.utcnow()
         exposures = {k: max(0, s.impressions - (now - s.last_shown).days)
@@ -186,7 +256,7 @@ def render(history=False):
     payload = dict(view="history" if history else "home", homeUrl=url_for("web.index"),
                    booksUrl=url_for("web.books_list", data="newest", sort_param="stored"),
                    historyUrl=url_for("web.reading_history"), actionUrl=url_for("web.home_action"),
-                   settings=home.settings, shelves=shelves, counts={} if history else home.counts,
+                   settings=home.settings, shelves=shelves, custom=home.custom, counts={} if history else home.counts,
                    lists={key: url_for("web.books_list", data="personal-" + key, sort_param="stored")
                           for key in ("favorite", "later", "reading")},
                    history=[home.card(r["book_id"], r) for r in home.rows] if history else [])
@@ -241,12 +311,12 @@ def action():
         shelves = home.shelves()
         if home.settings["enabled"]["suggested"]:
             shelves["suggested"] = home.picks()
-        return jsonify(shelves=shelves, counts=home.counts, settings=home.settings)
+        return jsonify(shelves=shelves, custom=home.custom, counts=home.counts, settings=home.settings)
     if command == "settings":
         settings = _settings(data.get("settings"))
         if not settings:
             abort(400)
-        current_user.set_view_property("personal_home", "layout", settings)
+        _save_layout(settings, data.get("previous"))
     elif command in ("refresh", "similar"):
         home = _Home()
         key = data.get("id") if command == "similar" else None

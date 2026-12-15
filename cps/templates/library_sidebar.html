@@ -8,6 +8,7 @@
   'later': 'M6 3h12v18l-6-4-6 4z',
   'reading': 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14',
   'shelf': 'M3 21h18M5 17V5h4v12zm5-15h4v15h-4zm5 4 3-1 3 11-3 1Z',
+  'smart': 'M3 5h18l-7 8v6l-4 2v-8zM17 14h5m-2.5-2.5v5',
   'recent': 'M3 9h18v11H3zM5 5h14M8 2h8M10 13h4',
   'unread': 'M5 19V5q0-2 3-2h11v14H8q-5 0-2 4h13M9 3v14',
   'read': 'M4 12l5 5 11-11',
@@ -75,9 +76,11 @@
   {% endif %}
   {{ item('history', '閱讀紀錄' if nav_tw else _('Reading History'), url_for('web.reading_history'), page == 'reading_history') }}
   <li class="ls-group ls-personal">
-    <a class="ls-create" aria-label="{{ _('Create a Shelf') }}" href="{{ url_for('shelf.create_shelf') }}">{{ symbol('create') }}</a>
-    <details data-group="personal"{% if private or page in ['personal-favorite','personal-later','personal-reading','page_favorites'] %} open{% endif %}>
-      <summary>{{ '我的書架' if nav_tw else _('My Shelves') }}</summary>
+    {% set heading = '我的書架' if nav_tw else _('My Shelves') %}
+    <a class="ls-heading" href="{{ url_for('web.shelf_center') }}"{% if page == 'shelf_center' %} aria-current="page"{% endif %}>{{ heading }}</a>
+    <a class="ls-create" aria-label="{{ '建立書架' if nav_tw else _('Create a Shelf') }}" href="{{ url_for('web.shelf_center', new=1) }}">{{ symbol('create') }}</a>
+    <details data-group="personal"{% if page in ['personal-favorite','personal-later','personal-reading','page_favorites','shelf_center','shelf','smart'] %} open{% endif %}>
+      <summary aria-label="{{ '展開或收合我的書架' if nav_tw else _('Toggle my shelves') }}"></summary>
       <ul>
         {% for key, label in [('favorite','我的最愛' if nav_tw else _('Favorites')),
                               ('later','想讀' if nav_tw else _('Want to read')),
@@ -88,9 +91,14 @@
           {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery'), page == 'page_favorites', 'pages') }}
         {% endif %}
       </ul>
-      {% if private %}
-        <ul class="ls-custom">{% for entry in private %}{{ shelf_link(entry) }}{% endfor %}</ul>
-      {% endif %}
+      <ul class="ls-custom" data-selected="{% if page == 'smart' %}smart-{{ smart_shelf_id }}{% elif page == 'shelf' and shelf is defined %}manual-{{ shelf.id }}{% endif %}" hidden>
+        {% for entry in private %}{{ shelf_link(entry) }}{% endfor %}
+      </ul>
+      <template data-symbol="manual">{{ symbol('shelf') }}</template>
+      <template data-symbol="smart">{{ symbol('smart') }}</template>
+      <ul class="ls-manage">
+        {{ item('more', '查看全部書架' if nav_tw else _('View all shelves'), url_for('web.shelf_center')) }}
+      </ul>
     </details>
   </li>
   {% if available %}

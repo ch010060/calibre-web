@@ -318,6 +318,37 @@ class Anonymous(AnonymousUserMixin, UserBase):
             flask_session['view'][page] = dict()
         flask_session['view'][page][prop] = value
 
+class SearchSnapshot(Base):
+    """Bounded per-user snapshot for sorting and paging an advanced search."""
+    __tablename__ = 'search_snapshot'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True)
+    token = Column(String, unique=True, nullable=False)
+    values_json = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+
+
+class SmartShelf(Base):
+    __tablename__ = 'smart_shelf'
+    __table_args__ = (UniqueConstraint('user_id', 'name'), {'sqlite_autoincrement': True})
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    name = Column(String, nullable=False)
+    rules_json = Column(String, nullable=False)
+    sort = Column(String, nullable=False, default='new')
+
+
+class ShelfPreference(Base):
+    """Manual shelves use their UUID so a recycled shelf ID cannot inherit settings."""
+    __tablename__ = 'shelf_preference'
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    kind = Column(String, primary_key=True)
+    reference = Column(String, primary_key=True)
+    position = Column(Integer)
+    pinned = Column(Boolean, nullable=False, default=True)
+    home = Column(Boolean, nullable=False, default=False)
+
+
 class PersonalShelf(Base):
     """Built-in per-account collections, independent of user-named shelves."""
     __tablename__ = 'personal_shelf'

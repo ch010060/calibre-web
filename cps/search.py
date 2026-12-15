@@ -15,17 +15,19 @@
 #  along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import json
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
 
-from flask import Blueprint, request, redirect, url_for, flash, jsonify
+from flask import Blueprint, request, redirect, url_for, abort, jsonify
 from flask import session as flask_session
 from flask_login import current_user
 from flask_babel import format_date
 from flask_babel import gettext as _
-from sqlalchemy.sql.expression import func, not_, and_, or_, text, true
+from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
+from . import smart_filters
 from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
@@ -57,13 +59,46 @@ def simple_search():
 @search.route("/advsearch", methods=['POST'])
 @login_required_if_no_ano
 def advanced_search():
-    values = dict(request.form)
-    params = ['include_tag', 'exclude_tag', 'include_serie', 'exclude_serie', 'include_shelf', 'exclude_shelf',
-              'include_language', 'exclude_language', 'include_extension', 'exclude_extension']
-    for param in params:
-        values[param] = list(request.form.getlist(param))
-    flask_session['query'] = json.dumps(values)
-    return redirect(url_for('web.books_list', data="advsearch", sort_param='stored', query=""))
+    values = request.form.to_dict()
+    for key in smart_filters.MULTI:
+        if key in values:
+            values[key] = request.form.getlist(key)
+    try:
+        values = smart_filters.normalize({"advanced": values}).get("advanced", {})
+    except ValueError:
+        abort(400)
+    token = ""
+    if current_user.is_authenticated and not current_user.is_anonymous:
+        token = secrets.token_urlsafe(18)
+        model = ub.SearchSnapshot
+        uid = int(current_user.id)
+        ub.session.add(model(user_id=uid, token=token, values_json=json.dumps(values)))
+        ub.session.flush()
+        # A tab keeps its own filters through pagination, sorting and saving.
+        owned = ub.session.query(model.id).filter(model.user_id == uid)
+        keep = owned.order_by(model.id.desc()).limit(12)
+        ub.session.query(model).filter(model.user_id == uid, or_(
+            model.created_at < datetime.utcnow() - timedelta(days=1),
+            model.id.notin_(keep))).delete(synchronize_session=False)
+        ub.session.commit()
+    else:
+        flask_session['query'] = json.dumps(values)
+    return redirect(url_for('web.books_list', data="advsearch", sort_param='stored', query=token))
+
+
+def search_snapshot():
+    token = request.args.get("query")
+    if not token:
+        if current_user.is_authenticated and not current_user.is_anonymous:
+            abort(404)
+        return json.loads(flask_session.get("query", "{}"))
+    model = ub.SearchSnapshot
+    row = ub.session.query(model).filter(
+        model.user_id == int(current_user.id), model.token == token,
+        model.created_at >= datetime.utcnow() - timedelta(days=1)).first()
+    if row is None:
+        abort(404)
+    return json.loads(row.values_json)
 
 
 @search.route("/advsearch", methods=['GET'])
@@ -103,23 +138,31 @@ def adv_search_custom_columns(cc, term, q):
     return q
 
 
-def adv_search_language(q, include_languages_inputs, exclude_languages_inputs):
-    if current_user.filter_language() != "all":
-        q = q.filter(db.Books.languages.any(db.Languages.lang_code == current_user.filter_language()))
-    else:
-        for language in include_languages_inputs:
-            q = q.filter(db.Books.languages.any(db.Languages.id == language))
-        for language in exclude_languages_inputs:
-            q = q.filter(not_(db.Books.languages.any(db.Languages.id == language)))
+def _filter_related(q, book, field, include, exclude):
+    # One group per book keeps "match all" semantics without building an
+    # unbounded chain of EXISTS expressions when a whole list is selected.
+    linked = q.session.query(book).filter(book.isnot(None))
+    if include:
+        matched = linked.filter(field.in_(include))
+        if len(include) > 1:
+            matched = matched.group_by(book).having(func.count(func.distinct(field)) == len(include))
+        q = q.filter(db.Books.id.in_(matched))
+    if exclude:
+        q = q.filter(~db.Books.id.in_(linked.filter(field.in_(exclude))))
     return q
+
+
+def adv_search_language(q, include_languages_inputs, exclude_languages_inputs):
+    link = db.books_languages_link.c
+    return _filter_related(q, link.book, link.lang_code, include_languages_inputs, exclude_languages_inputs)
 
 
 def adv_search_ratings(q, rating_high, rating_low):
     if rating_high:
-        rating_high = int(rating_high) * 2
+        rating_high = int(float(rating_high) * 2)
         q = q.filter(db.Books.ratings.any(db.Ratings.rating <= rating_high))
     if rating_low:
-        rating_low = int(rating_low) * 2
+        rating_low = int(float(rating_low) * 2)
         q = q.filter(db.Books.ratings.any(db.Ratings.rating >= rating_low))
     return q
 
@@ -138,211 +181,110 @@ def adv_search_read_status(read_status):
             else:
                 db_filter = coalesce(db.cc_classes[config.config_read_column].value, False) != True
         except (KeyError, AttributeError, IndexError):
-            log.error("Custom Column No.{} does not exist in calibre database".format(config.config_read_column))
-            flash(_("Custom Column No.%(column)d does not exist in calibre database",
-                    column=config.config_read_column),
-                  category="error")
-            return true()
+            raise ValueError("已讀欄位已失效")
     return db_filter
 
 
 def adv_search_extension(q, include_extension_inputs, exclude_extension_inputs):
-    for extension in include_extension_inputs:
-        q = q.filter(db.Books.data.any(db.Data.format == extension))
-    for extension in exclude_extension_inputs:
-        q = q.filter(not_(db.Books.data.any(db.Data.format == extension)))
-    return q
+    return _filter_related(q, db.Data.book, db.Data.format, include_extension_inputs, exclude_extension_inputs)
 
 
 def adv_search_tag(q, include_tag_inputs, exclude_tag_inputs):
-    for tag in include_tag_inputs:
-        q = q.filter(db.Books.tags.any(db.Tags.id == tag))
-    for tag in exclude_tag_inputs:
-        q = q.filter(not_(db.Books.tags.any(db.Tags.id == tag)))
-    return q
+    link = db.books_tags_link.c
+    return _filter_related(q, link.book, link.tag, include_tag_inputs, exclude_tag_inputs)
 
 
 def adv_search_serie(q, include_series_inputs, exclude_series_inputs):
-    for serie in include_series_inputs:
-        q = q.filter(db.Books.series.any(db.Series.id == serie))
-    for serie in exclude_series_inputs:
-        q = q.filter(not_(db.Books.series.any(db.Series.id == serie)))
-    return q
+    link = db.books_series_link.c
+    return _filter_related(q, link.book, link.series, include_series_inputs, exclude_series_inputs)
+
 
 def adv_search_shelf(q, include_shelf_inputs, exclude_shelf_inputs):
-    q = q.outerjoin(ub.BookShelf, db.Books.id == ub.BookShelf.book_id)\
-        .filter(or_(ub.BookShelf.shelf == None, ub.BookShelf.shelf.notin_(exclude_shelf_inputs)))
-    if len(include_shelf_inputs) > 0:
-        q = q.filter(ub.BookShelf.shelf.in_(include_shelf_inputs))
+    links = (q.session.query(ub.BookShelf.book_id).join(ub.Shelf)
+             .filter(ub.BookShelf.book_id.isnot(None),
+                     or_(ub.Shelf.user_id == int(current_user.id), ub.Shelf.is_public == 1)))
+    if include_shelf_inputs:
+        q = q.filter(db.Books.id.in_(links.filter(ub.BookShelf.shelf.in_(include_shelf_inputs))))
+    if exclude_shelf_inputs:
+        q = q.filter(~db.Books.id.in_(links.filter(ub.BookShelf.shelf.in_(exclude_shelf_inputs))))
     return q
 
-def extend_search_term(searchterm,
-                       author_name,
-                       book_title,
-                       publisher,
-                       pub_start,
-                       pub_end,
-                       tags,
-                       rating_high,
-                       rating_low,
-                       read_status,
-                       ):
-    searchterm.extend((author_name.replace('|', ','), book_title, publisher))
-    if pub_start:
-        try:
-            searchterm.extend([_(u"Published after ") +
-                               format_date(datetime.strptime(pub_start, "%Y-%m-%d"),
-                                           format='medium')])
-        except ValueError:
-            pub_start = u""
-    if pub_end:
-        try:
-            searchterm.extend([_(u"Published before ") +
-                               format_date(datetime.strptime(pub_end, "%Y-%m-%d"),
-                                           format='medium')])
-        except ValueError:
-            pub_end = u""
-    elements = {'tag': db.Tags, 'serie':db.Series, 'shelf':ub.Shelf}
-    for key, db_element in elements.items():
-        tag_names = calibre_db.session.query(db_element).filter(db_element.id.in_(tags['include_' + key])).all()
-        searchterm.extend(tag.name for tag in tag_names)
-        tag_names = calibre_db.session.query(db_element).filter(db_element.id.in_(tags['exclude_' + key])).all()
-        searchterm.extend(tag.name for tag in tag_names)
-    language_names = calibre_db.session.query(db.Languages). \
-        filter(db.Languages.id.in_(tags['include_language'])).all()
-    if language_names:
-        language_names = calibre_db.speaking_language(language_names)
-    searchterm.extend(language.name for language in language_names)
-    language_names = calibre_db.session.query(db.Languages). \
-        filter(db.Languages.id.in_(tags['exclude_language'])).all()
-    if language_names:
-        language_names = calibre_db.speaking_language(language_names)
-    searchterm.extend(language.name for language in language_names)
-    if rating_high:
-        searchterm.extend([_(u"Rating <= %(rating)s", rating=rating_high)])
-    if rating_low:
-        searchterm.extend([_(u"Rating >= %(rating)s", rating=rating_low)])
-    if read_status:
-        searchterm.extend([_(u"Read Status = %(status)s", status=read_status)])
-    searchterm.extend(ext for ext in tags['include_extension'])
-    searchterm.extend(ext for ext in tags['exclude_extension'])
-    # handle custom columns
-    searchterm = " + ".join(filter(None, searchterm))
-    return searchterm, pub_start, pub_end
+
+def extend_search_term(term, selected, labels):
+    """Use the validated labels instead of querying names again by unscoped ID."""
+    parts = [term.get("author_name", "").replace("|", ","), term.get("book_title"), term.get("publisher"),
+             term.get("comment")]
+    for key, prefix in (("publishstart", _("Published after ")), ("publishend", _("Published before "))):
+        if key in term:
+            parts.append(prefix + format_date(datetime.strptime(term[key], "%Y-%m-%d"), format="medium"))
+    for key, options in selected.items():
+        prefix = "− " if key.startswith("exclude_") else ""
+        parts.extend(prefix + entry["name"] for entry in options)
+    if "ratinglow" in term:
+        parts.append(_("Rating <= %(rating)s", rating=term["ratinglow"]))
+    if "ratinghigh" in term:
+        parts.append(_("Rating >= %(rating)s", rating=term["ratinghigh"]))
+    if "read_status" in term:
+        parts.append(_("Read Status = %(status)s", status=_("Yes") if term["read_status"] == "True" else _("No")))
+    parts.extend(label + " " + term[key] for key, label in labels.items())
+    return " + ".join(filter(None, parts))
+
+
+def advanced_query(term):
+    """Build the same authorized book selection for live searches and smart shelves."""
+    calibre_db.session.connection().connection.create_function("lower", 1, db.lcase)
+    q = calibre_db.generate_linked_query(config.config_read_column, db.Books)
+    q = q.filter(calibre_db.common_filters())
+    author = term.get("author_name", "").lower().replace(",", "|")
+    if author:
+        q = q.filter(db.Books.authors.any(func.lower(db.Authors.name).ilike("%" + author + "%")))
+    if term.get("book_title"):
+        q = q.filter(func.lower(db.Books.title).ilike("%" + term["book_title"].lower() + "%"))
+    if term.get("publishstart"):
+        q = q.filter(func.datetime(db.Books.pubdate) > func.datetime(term["publishstart"]))
+    if term.get("publishend"):
+        q = q.filter(func.datetime(db.Books.pubdate) < func.datetime(term["publishend"]))
+    if term.get("read_status"):
+        q = q.filter(adv_search_read_status(term["read_status"]))
+    if term.get("publisher"):
+        q = q.filter(db.Books.publishers.any(func.lower(db.Publishers.name).ilike(
+            "%" + term["publisher"].lower() + "%")))
+    if term.get("comment"):
+        q = q.filter(db.Books.comments.any(func.lower(db.Comments.text).ilike("%" + term["comment"] + "%")))
+    for key, predicate in (("tag", adv_search_tag), ("serie", adv_search_serie), ("shelf", adv_search_shelf),
+                           ("extension", adv_search_extension), ("language", adv_search_language)):
+        q = predicate(q, term.get("include_" + key, []), term.get("exclude_" + key, []))
+    q = adv_search_ratings(q, term.get("ratinglow"), term.get("ratinghigh"))
+    if any(key.startswith("custom_column_") for key in term):
+        cc = calibre_db.get_cc_columns(config, filter_config_custom_read=True)
+        q = adv_search_custom_columns(cc, term, q)
+    return q
 
 
 def render_adv_search_results(term, offset=None, order=None, limit=None):
     sort = order[0] if order else [db.Books.sort]
     pagination = None
+    try:
+        term, selected, labels = smart_filters.advanced_values(term)
+        q = advanced_query(term)
+    except ValueError:
+        abort(400)
+    search_term = extend_search_term(term, selected, labels)
 
-    cc = calibre_db.get_cc_columns(config, filter_config_custom_read=True)
-    calibre_db.session.connection().connection.connection.create_function("lower", 1, db.lcase)
-    query = calibre_db.generate_linked_query(config.config_read_column, db.Books)
-    q = query.outerjoin(db.books_series_link, db.Books.id == db.books_series_link.c.book)\
-        .outerjoin(db.Series)\
-        .filter(calibre_db.common_filters(True))
-
-    # parse multi selects to a complete dict
-    tags = dict()
-    elements = ['tag', 'serie', 'shelf', 'language', 'extension']
-    for element in elements:
-        tags['include_' + element] = term.get('include_' + element)
-        tags['exclude_' + element] = term.get('exclude_' + element)
-
-    author_name = term.get("author_name")
-    book_title = term.get("book_title")
-    publisher = term.get("publisher")
-    pub_start = term.get("publishstart")
-    pub_end = term.get("publishend")
-    rating_low = term.get("ratinghigh")
-    rating_high = term.get("ratinglow")
-    description = term.get("comment")
-    read_status = term.get("read_status")
-    if author_name:
-        author_name = author_name.strip().lower().replace(',', '|')
-    if book_title:
-        book_title = book_title.strip().lower()
-    if publisher:
-        publisher = publisher.strip().lower()
-
-    search_term = []
-    cc_present = False
-    for c in cc:
-        if c.datatype == "datetime":
-            column_start = term.get('custom_column_' + str(c.id) + '_start')
-            column_end = term.get('custom_column_' + str(c.id) + '_end')
-            if column_start:
-                search_term.extend([u"{} >= {}".format(c.name,
-                                                       format_date(datetime.strptime(column_start, "%Y-%m-%d").date(),
-                                                                   format='medium')
-                                                       )])
-                cc_present = True
-            if column_end:
-                search_term.extend([u"{} <= {}".format(c.name,
-                                                       format_date(datetime.strptime(column_end, "%Y-%m-%d").date(),
-                                                                   format='medium')
-                                                       )])
-                cc_present = True
-        elif term.get('custom_column_' + str(c.id)):
-            search_term.extend([(u"{}: {}".format(c.name, term.get('custom_column_' + str(c.id))))])
-            cc_present = True
-
-    if any(tags.values()) or author_name or book_title or publisher or pub_start or pub_end or rating_low \
-       or rating_high or description or cc_present or read_status:
-        search_term, pub_start, pub_end = extend_search_term(search_term,
-                                                             author_name,
-                                                             book_title,
-                                                             publisher,
-                                                             pub_start,
-                                                             pub_end,
-                                                             tags,
-                                                             rating_high,
-                                                             rating_low,
-                                                             read_status)
-        if author_name:
-            q = q.filter(db.Books.authors.any(func.lower(db.Authors.name).ilike("%" + author_name + "%")))
-        if book_title:
-            q = q.filter(func.lower(db.Books.title).ilike("%" + book_title + "%"))
-        if pub_start:
-            q = q.filter(func.datetime(db.Books.pubdate) > func.datetime(pub_start))
-        if pub_end:
-            q = q.filter(func.datetime(db.Books.pubdate) < func.datetime(pub_end))
-        q = q.filter(adv_search_read_status(read_status))
-        if publisher:
-            q = q.filter(db.Books.publishers.any(func.lower(db.Publishers.name).ilike("%" + publisher + "%")))
-        q = adv_search_tag(q, tags['include_tag'], tags['exclude_tag'])
-        q = adv_search_serie(q, tags['include_serie'], tags['exclude_serie'])
-        q = adv_search_shelf(q, tags['include_shelf'], tags['exclude_shelf'])
-        q = adv_search_extension(q, tags['include_extension'], tags['exclude_extension'])
-        q = adv_search_language(q, tags['include_language'], tags['exclude_language'])
-        q = adv_search_ratings(q, rating_high, rating_low)
-
-        if description:
-            q = q.filter(db.Books.comments.any(func.lower(db.Comments.text).ilike("%" + description + "%")))
-
-        # search custom columns
-        try:
-            q = adv_search_custom_columns(cc, term, q)
-        except AttributeError as ex:
-            log.debug_or_exception(ex)
-            flash(_("Error on search for custom columns, please restart Calibre-Web"), category="error")
-
-    q = apply_filters(q, config.config_read_column).order_by(*sort).all()
-    flask_session['query'] = json.dumps(term)
-    if not has_list_filters():
-        ub.store_combo_ids(q)
-    result_count = len(q)
+    q = apply_filters(q, config.config_read_column)
     if offset is not None and limit is not None:
-        offset = int(offset)
-        limit_all = offset + int(limit)
-        pagination = Pagination((offset / (int(limit)) + 1), limit, result_count)
+        offset, limit = int(offset), int(limit)
+        result_count = q.with_entities(db.Books.id).distinct().count()
+        pagination = Pagination(offset // limit + 1, limit, result_count)
+        rows = q.distinct().order_by(*sort, db.Books.id).offset(offset).limit(limit).all()
     else:
-        offset = 0
-        limit_all = result_count
-    load_search_relations(calibre_db.session, q[offset:limit_all])
-    entries = calibre_db.order_authors(q[offset:limit_all], list_return=True, combined=True)
+        rows = q.order_by(*sort, db.Books.id).all()
+        result_count = len(rows)
+    load_search_relations(calibre_db.session, rows)
+    entries = calibre_db.order_authors(rows, list_return=True, combined=True)
     return render_title_template('search.html',
                                  adv_searchterm=search_term,
+                                 query=request.args.get("query", ""), advanced_values=term,
                                  pagination=pagination,
                                  entries=entries,
                                  result_count=result_count,

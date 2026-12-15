@@ -63,12 +63,26 @@
           {% endfor %}
         </div>
       </details>
-      {% if page not in ('hot', 'author') and not searching %}
+      {% if page not in ('hot', 'author', 'smart') and not searching %}
         <a id="random" href="{{ sort_url('random') }}"
            aria-label="{{ shuffle }}" title="{{ shuffle }}" {% if order == 'random' %}aria-current="true"{% endif %}>
           {{ icon('random') }}<span>{{ shuffle }}</span>
         </a>
       {% endif %}
+    {% endif %}
+    {% if personal_nav and not relevance_order and (advanced_values is defined or smart_item is defined or
+          page in ('newest','all','personal-later','personal-favorite','read','unread') or
+          (page in ('category','series','author','publisher') and id is defined and id|int != 0)) %}
+      {% set label = ('編輯條件' if zh else _('Edit criteria')) if smart_item is defined else
+                     ('儲存為智慧書架' if zh else _('Save as smart shelf')) %}
+      <button type="button" class="smart-save" title="{{ label }}" aria-label="{{ label }}"
+              data-smart-save="{{ page }}" data-key="{{ id|default('') }}" data-order="{{ order }}"
+              data-item="{{ smart_item|default(none)|tojson|forceescape }}"
+              data-advanced="{{ advanced_values|default({})|tojson|forceescape }}">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18l-7 8v7l-4 2v-9zM17 15h5m-2.5-2.5v5"/></svg>
+        <span>{{ label }}</span>
+      </button>
     {% endif %}
   </div>
   <div class="library-view" role="group" aria-label="{{ '顯示方式' if zh else _('View') }}">

@@ -108,18 +108,25 @@ def search_to_shelf(shelf_id):
         flash(_(u"You are not allowed to add a book to the shelf"), category="error")
         return redirect(url_for('web.index'))
 
-    if current_user.id in ub.searched_ids and ub.searched_ids[current_user.id]:
-        books_for_shelf = list()
-        books_in_shelf = ub.session.query(ub.BookShelf).filter(ub.BookShelf.shelf == shelf_id).all()
-        if books_in_shelf:
-            book_ids = list()
-            for book_id in books_in_shelf:
-                book_ids.append(book_id.book_id)
-            for searchid in ub.searched_ids[current_user.id]:
-                if searchid not in book_ids:
-                    books_for_shelf.append(searchid)
-        else:
-            books_for_shelf = ub.searched_ids[current_user.id]
+    if "query" in request.args:
+        # Resolve this tab's search with current visibility, independent of
+        # other searches subsequently run by the same account.
+        from . import smart_filters
+        from .search import search_snapshot
+        from .web import get_sort_function
+
+        try:
+            matches = smart_filters.query({"advanced": search_snapshot()})
+        except ValueError:
+            abort(400)
+        order, _sort = get_sort_function(request.args.get("order", "stored"), "advsearch")
+        ids = [row.id for row in matches.with_entities(db.Books.id).order_by(*order)]
+    else:
+        ids = ub.searched_ids.get(current_user.id, [])
+
+    if ids:
+        existing = {row.book_id for row in ub.session.query(ub.BookShelf.book_id).filter_by(shelf=shelf_id)}
+        books_for_shelf = [key for key in ids if key not in existing]
 
         if not books_for_shelf:
             log.error("Books are already part of {}".format(shelf.name))
@@ -386,6 +393,8 @@ def delete_shelf_helper(cur_shelf):
     if not cur_shelf or not check_shelf_edit_permissions(cur_shelf):
         return False
     shelf_id = cur_shelf.id
+    ub.session.query(ub.ShelfPreference).filter_by(
+        user_id=cur_shelf.user_id, kind="manual", reference=cur_shelf.uuid).delete()
     ub.session.delete(cur_shelf)
     ub.session.query(ub.BookShelf).filter(ub.BookShelf.shelf == shelf_id).delete()
     ub.session.add(ub.ShelfArchive(uuid=cur_shelf.uuid, user_id=cur_shelf.user_id))

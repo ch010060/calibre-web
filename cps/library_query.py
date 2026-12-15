@@ -100,10 +100,15 @@ def has_list_filters():
 def apply_filters(query, read_column):
     if not has_list_filters():
         return query
+    return apply_list_filters(query, read_column, request.args)
+
+
+def apply_list_filters(query, read_column, values):
+    """Apply the same intersection to request parameters or a persisted filter."""
     books = db.Books
     # Bound the number of expressions for pasted text. Keep the remainder as
     # a single phrase. INSTR treats % and _ literally, unlike LIKE.
-    for part in _fold(request.args.get("quick", "")).strip().split(None, 7):
+    for part in _fold(values.get("quick", "")).strip().split(None, 7):
         def matches(column):
             return func.instr(func.cw_fold(column), part) > 0
 
@@ -115,10 +120,13 @@ def apply_filters(query, read_column):
             books.series.any(matches(series)),
             books.tags.any(matches(db.Tags.name)),
         ))
-    state = {"unread": 0, "reading": 1, "read": 2}.get(request.args.get("read_state"))
+    state = {"unread": 0, "reading": 1, "read": 2}.get(values.get("read_state"))
     if state is not None:
         query = query.filter(_read_order(query.session, read_column) == state)
-    stars = request.args.get("stars", type=int)
+    try:
+        stars = int(values.get("stars", ""))
+    except (TypeError, ValueError):
+        stars = None
     if stars == 0:
         query = query.filter(~books.ratings.any(db.Ratings.rating > 0))
     elif stars is not None and 1 <= stars <= 5:
