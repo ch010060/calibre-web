@@ -1,4 +1,5 @@
 """Personal comic shelves. Keep the shared metadata index free of account data."""
+import json
 import os
 import re
 from datetime import datetime, timedelta
@@ -8,7 +9,7 @@ from itertools import islice
 from flask import abort, jsonify, make_response, request, url_for
 from flask_babel import gettext as _
 from flask_login import current_user
-from sqlalchemy import text
+from sqlalchemy import func, text
 
 from . import calibre_db, config, db, home_history, personal_shelves, ub
 from .helper import edit_book_read_status
@@ -16,6 +17,46 @@ from .home_ranking import Index, is_generic_author
 from .render_template import render_title_template
 
 _DEFAULTS = dict(reading=True, later=True, suggested=True, added=True, favorite=False, recent=False)
+_DEVICES = ("desktop", "tablet", "phone")
+_PREVIEW = 24
+_MAX_COLUMNS = 12
+_MAX_IDS = 60
+
+
+def _valid_width(width):
+    # An explicit zero selects the responsive standard even with a legacy density.
+    return type(width) is int and (width == 0 or 112 <= width <= 4096)
+
+
+def _sizes():
+    saved = (current_user.view_settings or {}).get("personal_home")
+    sizes = saved.get("sizes") if isinstance(saved, dict) else None
+    if not isinstance(sizes, dict):
+        return {}
+    return {k: v for k, v in sizes.items() if k in _DEVICES and _valid_width(v)}
+
+
+def _size(value):
+    if (not isinstance(value, dict) or value.get("device") not in _DEVICES
+            or not _valid_width(value.get("width"))):
+        abort(400)
+    return value["device"], value["width"]
+
+
+def _save_preferences(settings=None, size=None):
+    # Patch just the requested paths in SQLite. A stale tab must not overwrite
+    # the preferences another device saved after this request loaded the user.
+    updates = []
+    if settings is not None:
+        updates.extend(("$.personal_home.layout", func.json(json.dumps(settings))))
+    if size is not None:
+        device, width = size
+        updates.extend(("$.personal_home.sizes." + device, width))
+    table = ub.User.__table__
+    views = func.coalesce(func.nullif(table.c.view_settings, "null"), "{}")
+    ub.session.execute(table.update().where(table.c.id == current_user.id).values(
+        view_settings=func.json_set(views, *updates)))
+    ub.session.commit()
 
 
 def _settings(value):
@@ -51,7 +92,7 @@ def _merge_layout(settings, items):
     return dict(settings, enabled=enabled, order=order)
 
 
-def _save_layout(settings, previous):
+def _save_layout(settings, previous, size=None):
     from . import shelf_center
     items = _home_items()
     active = {key for key, item in items.items() if item["home"]}
@@ -70,11 +111,7 @@ def _save_layout(settings, previous):
         show = settings["enabled"].get(key, False)
         if item["home"] != show:
             shelf_center.set_home(item["kind"], item["id"], show)
-    # Persist both the center flags and the layout as one account update.
-    views = dict(current_user.view_settings or {})
-    views["personal_home"] = dict(views.get("personal_home") or {}, layout=settings)
-    current_user.view_settings = views
-    ub.session.commit()
+    _save_preferences(settings, size)
 
 
 def _stamp(path):
@@ -173,7 +210,7 @@ class _Home:
                 continue
             query = query.with_entities(db.Books.id).filter(
                 db.Books.data.any(db.Data.format.in_(("CBZ", "CBR", "CBT"))))
-            preview = [key for key, in query.limit(12) if key in self.books]
+            preview = [key for key, in query.limit(_PREVIEW) if key in self.books]
             self.blocked.update(preview)
             result[name] = [self.card(key) for key in preview]
         return result
@@ -185,17 +222,25 @@ class _Home:
         self.ids = personal_shelves.ids(current_user.id, self.books)
         self.ids["reading"] = personal_shelves.in_progress(self.rows, self.hidden)
         self.ids["recent"] = recent[:12]
-        self.ids["added"] = list(islice(self.books, 8))
         # Exclude full memberships, even for hidden shelves and books beyond the preview.
         self.blocked.update(self.ids["favorite"], self.ids["later"])
+        added = list(islice(self.books, _PREVIEW))
+        if enabled["suggested"] and enabled["added"]:
+            # On small shelves keep a full row of arrivals while reserving
+            # candidates for recommendations. Stop after one spare row.
+            spare = sum(1 for _ in islice((key for key in islice(self.books, _PREVIEW, None)
+                                           if key not in self.blocked), _MAX_COLUMNS))
+            while len(added) > _MAX_COLUMNS and spare < _MAX_COLUMNS:
+                spare += added.pop() not in self.blocked
+        self.ids["added"] = added
         display = self.ids.copy()
         if enabled["reading"]:
-            shown = set(display["reading"][:24])
+            shown = set(display["reading"][:_PREVIEW])
             display["later"] = [key for key in display["later"] if key not in shown]
         self.counts = {name: len(keys) for name, keys in display.items()}
         self.counts["started"] = len(self.ids["later"]) - self.counts["later"]
         for name, keys in display.items():
-            preview = keys[:24 if name == "reading" else 12] if enabled[name] else []
+            preview = keys[:_PREVIEW] if enabled[name] else []
             self.blocked.update(preview)
             result[name] = [self.card(k) for k in preview]
         return result
@@ -233,14 +278,16 @@ class _Home:
 
     def picks(self, similar=None, offset=0, exclude=()):
         if not self.ids:
-            self.shelves(include_custom=False)
+            # At the request limit the browser may have truncated shelf previews.
+            self.shelves(include_custom=similar is None and len(exclude) >= _MAX_IDS)
         weights = {similar: 1.} if similar is not None else self._profile()
         now = datetime.utcnow()
         exposures = {k: max(0, s.impressions - (now - s.last_shown).days)
                      for k, s in self.signals.items() if s.last_shown}
         reduced = {k for k, s in self.signals.items() if s.reduced}
         picks = self.ranking.recommend(weights, self.blocked.union(exclude), exposures=exposures,
-                                       reduced=reduced, offset=offset, limit=6, weights=weights)
+                                       reduced=reduced, offset=offset, limit=6 if similar is not None else _MAX_COLUMNS,
+                                       weights=weights)
         return [self.card(key, reason=reason) for key, reason, score in picks if key in self.books]
 
 
@@ -256,7 +303,8 @@ def render(history=False):
     payload = dict(view="history" if history else "home", homeUrl=url_for("web.index"),
                    booksUrl=url_for("web.books_list", data="newest", sort_param="stored"),
                    historyUrl=url_for("web.reading_history"), actionUrl=url_for("web.home_action"),
-                   settings=home.settings, shelves=shelves, custom=home.custom, counts={} if history else home.counts,
+                   settings=home.settings, sizes=_sizes(), shelves=shelves, custom=home.custom,
+                   counts={} if history else home.counts,
                    lists={key: url_for("web.books_list", data="personal-" + key, sort_param="stored")
                           for key in ("favorite", "later", "reading")},
                    history=[home.card(r["book_id"], r) for r in home.rows] if history else [])
@@ -268,7 +316,7 @@ def render(history=False):
 
 
 def _ids(value):
-    if not isinstance(value, list) or len(value) > 60 or any(type(i) is not int for i in value):
+    if not isinstance(value, list) or len(value) > _MAX_IDS or any(type(i) is not int for i in value):
         abort(400)
     return set(value)
 
@@ -311,12 +359,14 @@ def action():
         shelves = home.shelves()
         if home.settings["enabled"]["suggested"]:
             shelves["suggested"] = home.picks()
-        return jsonify(shelves=shelves, custom=home.custom, counts=home.counts, settings=home.settings)
-    if command == "settings":
+        return jsonify(shelves=shelves, custom=home.custom, counts=home.counts, settings=home.settings, sizes=_sizes())
+    if command == "size":
+        _save_preferences(size=_size(data))
+    elif command == "settings":
         settings = _settings(data.get("settings"))
         if not settings:
             abort(400)
-        _save_layout(settings, data.get("previous"))
+        _save_layout(settings, data.get("previous"), _size(data["size"]) if "size" in data else None)
     elif command in ("refresh", "similar"):
         home = _Home()
         key = data.get("id") if command == "similar" else None
