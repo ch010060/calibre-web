@@ -76,6 +76,7 @@ class SmartFiltersTest(unittest.TestCase):
             user.start()
             self.addCleanup(user.stop)
         for mod, attrs in [(search, dict(calibre_db=library, config=library.config)),
+                           (shelf, dict(calibre_db=library)),
                            (smart_filters, dict(calibre_db=library, config=library.config)),
                            (ub, dict(session=self.sql))]:
             p = patch.multiple(mod, **attrs)
@@ -163,6 +164,15 @@ class SmartFiltersTest(unittest.TestCase):
             self.assertEqual(next_page["result_count"], 3)
             self.assertEqual(next_page["pagination"].page, 2)
             self.assertEqual([row[0].id for row in next_page["entries"]], [2])
+
+    def test_stale_result(self):
+        self.app.add_url_rule("/advanced", endpoint="search.advanced_search_form")
+        self.user.locale = "zh_Hant_TW"
+        with self.app.test_request_context("/"), patch.object(search, "advanced_query") as query:
+            result = search.render_adv_search_results({"exclude_tag": ["999"]})
+            self.assertEqual(result.location, "/advanced")
+            self.assertEqual(session["_flashes"][0][0], "warning")
+            query.assert_not_called()
 
     def test_snapshot_bulk_action(self):
         with self.app.test_request_context("/", method="POST", data={"include_tag": ["1"]}):

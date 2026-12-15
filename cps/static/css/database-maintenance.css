@@ -1,0 +1,46 @@
+#db-maintenance {
+    --dm-line: rgba(128, 128, 140, .42);
+    margin-top: 22px;
+    padding-block: 4px 14px;
+    border-top: 1px solid var(--dm-line);
+}
+#db-maintenance [hidden] { display: none; }
+#db-maintenance .dm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+    gap: 14px;
+}
+#db-maintenance .dm-grid > div, #db-maintenance [data-report] {
+    border: 1px solid var(--dm-line);
+    border-radius: 12px;
+    padding: 18px;
+    background: rgba(128, 128, 140, .08);
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+}
+#db-maintenance h3 { color: inherit; font: 650 18px/1.4 system-ui, sans-serif; margin: 0 0 10px; }
+#db-maintenance p { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; max-width: 100%; }
+#db-maintenance .dm-detail, #db-maintenance [data-latest] { font-size: 14px; opacity: .88; }
+#db-maintenance .dm-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#db-maintenance .dm-grid > div > :last-child { margin-top: auto; }
+#db-maintenance .btn { min-height: 44px; padding-inline: 16px; border-radius: 8px; font-size: 15px; }
+#db-maintenance [data-job] { background: #ffd16c; color: #241a07; border-color: #ffd16c; font-weight: 650; }
+#db-maintenance :focus-visible { outline: 3px solid #ba8b29; outline-offset: 3px; }
+#db-maintenance [data-status] { margin: 13px 0; }
+#db-maintenance [data-report][hidden] { display: none; }
+#db-maintenance dl {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr));
+    gap: 8px 26px;
+    margin: 12px 0 0;
+}
+#db-maintenance dl div { display: flex; justify-content: space-between; border-top: 1px solid var(--dm-line); padding-block: 6px; }
+#db-maintenance dd { font-variant-numeric: tabular-nums; margin: 0; }
+#db-maintenance summary { display: list-item; cursor: pointer; padding: 16px 0; }
+#db-maintenance dialog { width: min(92vw,490px); background: #212329; color: #fff; margin: auto; border: 1px solid #54565f; border-radius: 14px; padding: 22px; }
+#db-maintenance dialog::backdrop { background: rgba(0,0,0,.68); }
+#db-maintenance dialog label { display: flex; gap: 10px; padding: 10px 0 20px; }
+#db-maintenance input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+#db-maintenance dialog .dm-actions { justify-content: end; }

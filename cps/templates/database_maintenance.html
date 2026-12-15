@@ -1,0 +1,46 @@
+{% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
+<section class="row form-group" id="db-maintenance" aria-labelledby="db-heading" data-zh="{{ 1 if tw else 0 }}"
+         data-url="{{ url_for('admin.database_maintenance') }}" data-csrf="{{ csrf_token() }}">
+  <h2 id="db-heading">{{ tr('資料庫維護','Database maintenance') }}</h2>
+  <div class="dm-grid">
+    <div>
+      <h3>{{ tr('資料庫備份','Database backup') }}</h3>
+      <p>{{ tr('備份帳號資料 app.db 和書庫目錄 metadata.db，完成後自動檢查兩份備份的完整性。漫畫原檔須另外備份。','Back up and verify app.db and metadata.db. Back up book files separately.') }}</p>
+      <p class="dm-detail">{{ tr('備份保存在 app.db 旁的 .calibre-web-backups 資料夾，保留所有版本。','Copies are kept in .calibre-web-backups next to app.db. All versions are retained.') }}</p>
+      <p data-latest></p>
+      <button class="btn btn-default" type="button" data-job="backup" disabled>{{ tr('立即備份','Back up now') }}</button>
+    </div>
+    <div>
+      <h3>{{ tr('失聯資料清理','Missing book references') }}</h3>
+      <p>{{ tr('比對完整書庫，找出所有帳號中已不存在書籍的關聯。掃描不會修改資料。','Check all accounts against the full catalog. Scans are read-only.') }}</p>
+      <p class="dm-detail">{{ tr('排程只會掃描。清理前請先停止在 Calibre 編輯書庫，並手動掃描確認範圍。','Scheduled scans never clean up. Pause edits in Calibre and run a fresh manual scan before cleanup.') }}</p>
+      <div class="dm-actions">
+        <button class="btn btn-default" type="button" data-job="scan" disabled>{{ tr('掃描失聯資料','Scan references') }}</button>
+        <button class="btn btn-default" type="button" data-review disabled>{{ tr('檢視並清理','Review cleanup') }}</button>
+      </div>
+    </div>
+  </div>
+  <p role="status" aria-live="polite" data-status></p>
+  <div data-report hidden>
+    <strong data-total></strong>
+    <dl data-breakdown></dl>
+  </div>
+  <details>
+    <summary>{{ tr('其他工具 · OPF 書目資料','Other tools · OPF metadata') }}</summary>
+    <p>{{ tr('只標記所有書籍等待匯出 metadata.opf。目前此服務的自動匯出排程已停用，排入佇列不會產生資料庫備份。','Marks books for metadata.opf export. Automatic OPF export is disabled. Queuing does not create database backups.') }}</p>
+    <button type="button" class="btn btn-default" id="metadata_backup" data-toggle="modal" data-target="#StatusDialog">{{ tr('標記全部書籍待匯出 OPF','Queue all books for metadata backup') }}</button>
+  </details>
+  <dialog aria-labelledby="dm-confirm">
+    <form method="dialog">
+      <h3 id="dm-confirm">{{ tr('確認清理失聯資料','Confirm cleanup') }}</h3>
+      <p data-impact></p>
+      <p>{{ tr('將先備份兩個資料庫，再移除所有帳號的失聯紀錄。保留書架、智慧書架條件和書籍檔案。此操作無法直接復原。','Both databases will be backed up first. Missing book references will be removed for all accounts. Shelves, rules and files are preserved. This cannot be undone in the panel.') }}</p>
+      <label><input type="checkbox" required> {{ tr('已確認書庫完整掛載，並已停止編輯','The correct library is mounted and edits have stopped') }}</label>
+      <div class="dm-actions">
+        <button type="button" class="btn btn-default" data-cancel autofocus>{{ tr('取消','Cancel') }}</button>
+        <button type="submit" class="btn btn-danger">{{ tr('備份並清理','Back up and clean up') }}</button>
+      </div>
+    </form>
+  </dialog>
+</section>

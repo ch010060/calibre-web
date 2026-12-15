@@ -28,7 +28,6 @@ from flask import Blueprint, request, render_template, Response, g, make_respons
 from flask_login import current_user
 from flask_babel import get_locale
 from sqlalchemy.sql.expression import func, text, or_, and_, true
-from sqlalchemy.exc import InvalidRequestError, OperationalError
 from werkzeug.security import check_password_hash
 
 from . import constants, logger, config, db, calibre_db, ub, services, isoLanguages
@@ -137,22 +136,15 @@ def feed_best_rated():
 @opds.route("/opds/hot")
 @requires_basic_auth_if_no_ano
 def feed_hot():
-    off = request.args.get("offset") or 0
-    all_books = ub.session.query(ub.Downloads, func.count(ub.Downloads.book_id)).order_by(
-        func.count(ub.Downloads.book_id).desc()).group_by(ub.Downloads.book_id)
-    hot_books = all_books.offset(off).limit(config.config_books_per_page)
-    entries = list()
-    for book in hot_books:
-        query = calibre_db.generate_linked_query(config.config_read_column, db.Books)
-        download_book = query.filter(calibre_db.common_filters()).filter(
-            book.Downloads.book_id == db.Books.id).first()
-        if download_book:
-            entries.append(download_book)
-        else:
-            ub.delete_download(book.Downloads.book_id)
-    num_books = entries.__len__()
-    pagination = Pagination((int(off) / (int(config.config_books_per_page)) + 1),
-                            config.config_books_per_page, num_books)
+    off = int(request.args.get("offset") or 0)
+    size = int(config.config_books_per_page)
+    # Rank only visible books, without altering any user's download history.
+    ranked = (calibre_db.session.query(ub.Downloads.book_id, func.count().label("downloads"))
+              .group_by(ub.Downloads.book_id).subquery())
+    query = (calibre_db.generate_linked_query(config.config_read_column, db.Books)
+             .join(ranked, db.Books.id == ranked.c.book_id).filter(calibre_db.common_filters()))
+    entries = query.order_by(ranked.c.downloads.desc(), db.Books.id).offset(off).limit(size).all()
+    pagination = Pagination(off // size + 1, size, query.count())
     return render_xml_template('feed.xml', entries=entries, pagination=pagination)
 
 
@@ -374,28 +366,12 @@ def feed_shelf(book_id):
                                                            ub.Shelf.id == book_id),
                                                       and_(ub.Shelf.is_public == 1,
                                                            ub.Shelf.id == book_id))).first()
-    result = list()
-    # user is allowed to access shelf
-    if shelf:
-        result, __, pagination = calibre_db.fill_indexpage((int(off) / (int(config.config_books_per_page)) + 1),
-                                                           config.config_books_per_page,
-                                                           db.Books,
-                                                           ub.BookShelf.shelf == shelf.id,
-                                                           [ub.BookShelf.order.asc()],
-                                                           True, config.config_read_column,
-                                                           ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
-        # delete shelf entries where book is not existent anymore, can happen if book is deleted outside calibre-web
-        wrong_entries = calibre_db.session.query(ub.BookShelf) \
-            .join(db.Books, ub.BookShelf.book_id == db.Books.id, isouter=True) \
-            .filter(db.Books.id == None).all()
-        for entry in wrong_entries:
-            log.info('Not existing book {} in {} deleted'.format(entry.book_id, shelf))
-            try:
-                ub.session.query(ub.BookShelf).filter(ub.BookShelf.book_id == entry.book_id).delete()
-                ub.session.commit()
-            except (OperationalError, InvalidRequestError) as e:
-                ub.session.rollback()
-                log.error_or_exception("Settings Database error: {}".format(e))
+    if shelf is None:
+        abort(404)
+    result, __, pagination = calibre_db.fill_indexpage(
+        int(off) // int(config.config_books_per_page) + 1, config.config_books_per_page,
+        db.Books, ub.BookShelf.shelf == shelf.id, [ub.BookShelf.order.asc()], True,
+        config.config_read_column, ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
     return render_xml_template('feed.xml', entries=result, pagination=pagination)
 
 

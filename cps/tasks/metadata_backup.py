@@ -16,13 +16,15 @@
 #   You should have received a copy of the GNU General Public License
 #   along with this program. If not, see <http://www.gnu.org/licenses/>.
 
+import json
 import os
-from lxml import objectify
+import stat
+from tempfile import TemporaryDirectory
 from urllib.request import urlopen
-from lxml import etree
-from html import escape
 
-from cps import config, db, fs, gdriveutils, logger, ub
+from lxml import etree
+
+from cps import config, db, gdriveutils, logger
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
 from flask_babel import lazy_gettext as N_
 
@@ -72,32 +74,41 @@ class TaskBackupMetadata(CalibreTask):
         self.calibre_db.session.close()
 
     def backup_metadata(self):
+        session = self.calibre_db.session
+        book_id = None
+        failures = []
         try:
-            metadata_backup = self.calibre_db.session.query(db.Metadata_Dirtied).all()
-            custom_columns = self.calibre_db.session.query(db.CustomColumns).order_by(db.CustomColumns.label).all()
-            count = len(metadata_backup)
-            i = 0
-            for backup in metadata_backup:
-                book = self.calibre_db.session.query(db.Books).filter(db.Books.id == backup.book).one_or_none()
-                self.calibre_db.session.query(db.Metadata_Dirtied).filter(
-                    db.Metadata_Dirtied.book == backup.book).delete()
-                self.calibre_db.session.commit()
-                if book:
-                    self.open_metadata(book, custom_columns)
+            dirty = db.Metadata_Dirtied
+            metadata_backup = session.query(dirty.id, dirty.book).order_by(dirty.id).all()
+            custom_columns = session.query(db.CustomColumns).order_by(db.CustomColumns.label).all()
+            for index, (marker, book_id) in enumerate(metadata_backup, 1):
+                if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                    return
+                book = session.query(db.Books).filter_by(id=book_id).one_or_none()
+                try:
+                    if book:
+                        self.open_metadata(book, custom_columns)
+                    else:
+                        self.log.debug("Discarding metadata backup for deleted book %s", book_id)
+                except OSError as ex:
+                    # Keep the marker for retry without blocking the rest of the queue.
+                    failures.append(book_id)
+                    self.log.debug("Cannot back up metadata for book %s: %s", book_id, ex)
                 else:
-                    self.log.error("Book {} not found in database".format(backup.book))
-                    # self._handleError("Book {} not found in database".format(backup.book))
-                i += 1
-                self.progress = (1.0 / count) * i
-            self._handleSuccess()
-            self.calibre_db.session.close()
-
+                    session.query(dirty).filter_by(id=marker, book=book_id).delete()
+                    session.commit()
+                self.progress = index / len(metadata_backup)
+            if failures:
+                self._handleError("Metadata backup failed for {} book(s), first ID: {}".format(
+                    len(failures), failures[0]))
+            else:
+                self._handleSuccess()
         except Exception as ex:
-            b = "NaN" if not hasattr(book, 'id') else book.id
-            self.log.debug('Error creating metadata backup for book {}: '.format(b) + str(ex))
+            self.log.debug("Error creating metadata backup for book %s: %s", book_id, ex)
             self._handleError('Error creating metadata backup: ' + str(ex))
-            self.calibre_db.session.rollback()
-            self.calibre_db.session.close()
+            session.rollback()
+        finally:
+            session.close()
 
     def open_metadata(self, book, custom_columns):
         if config.config_use_google_drive:
@@ -119,31 +130,10 @@ class TaskBackupMetadata(CalibreTask):
                 if stream is not None:
                     stream.close()
         else:
-            # ToDo: Handle book folder not found or not readable
             book_metadata_filepath = os.path.join(config.config_calibre_dir, book.path, 'metadata.opf')
-            #if not os.path.isfile(book_metadata_filepath):
-            self.create_new_metadata_backup(book,  custom_columns, book_metadata_filepath)
-            # else:
-            '''namespaces = {'dc': PURL_NAMESPACE, 'opf': OPF_NAMESPACE}
-            test = etree.parse(book_metadata_filepath)
-            root = test.getroot()
-            for i in root.iter():
-                self.log.info(i)
-            title = root.find("dc:metadata", namespaces)
-            pass
-            with open(book_metadata_filepath, "rb") as f:
-                xml = f.read()
+            self.create_new_metadata_backup(book, custom_columns, book_metadata_filepath)
 
-            root = objectify.fromstring(xml)
-            # root.metadata['{http://purl.org/dc/elements/1.1/}title']
-            # root.metadata[PURL + 'title']
-            # getattr(root.metadata, PURL +'title')
-            # test = objectify.parse()
-            pass
-            # backup not found has to be created
-            #raise Exception('Book cover file not found')'''
-
-    def create_new_metadata_backup(self, book,  custom_columns, book_metadata_filepath):
+    def create_new_metadata_backup(self, book, custom_columns, book_metadata_filepath):
         # generate root package element
         package = etree.Element(OPF + "package", nsmap=OPF_NS)
         package.set("unique-identifier", "uuid_id")
@@ -186,7 +176,7 @@ class TaskBackupMetadata(CalibreTask):
             subject = etree.SubElement(metadata, PURL + "subject", nsmap=NSMAP)
             subject.text = str(b.name)
         etree.SubElement(metadata, "meta", name="calibre:author_link_map",
-                         content="{" + ", ".join(['"' + str(a.name) + '": ""' for a in book.authors]) + "}",
+                         content=json.dumps({a.name: "" for a in book.authors}, ensure_ascii=False),
                          nsmap=NSMAP)
         for b in book.series:
             etree.SubElement(metadata, "meta", name="calibre:series",
@@ -208,9 +198,11 @@ class TaskBackupMetadata(CalibreTask):
             value = None
             extra = None
             cc_entry = getattr(book, "custom_column_" + str(cc.id))
-            if cc_entry.__len__():
-                value = cc_entry[0].get("value")
-                extra = cc_entry[0].get("extra")
+            if cc_entry:
+                value = [entry.value for entry in cc_entry] if cc.is_multiple else cc_entry[0].value
+                if cc.datatype == "datetime" and value is not None:
+                    value = value.isoformat()
+                extra = getattr(cc_entry[0], "extra", None)
             etree.SubElement(metadata, "meta", name="calibre:user_metadata:#{}".format(cc.label),
                              content=cc.to_json(value, extra, sequence),
                              nsmap=NSMAP)
@@ -221,16 +213,20 @@ class TaskBackupMetadata(CalibreTask):
         guide = etree.SubElement(package, "guide")
         etree.SubElement(guide, "reference", type="cover", title=self.translated_title, href="cover.jpg")
 
-        # prepare finalize everything and output
+        # Keep a previous OPF intact if serialization or the filesystem fails.
         doc = etree.ElementTree(package)
-        # doc = etree.tostring(package, xml_declaration=True, encoding='utf-8', pretty_print=True) # .replace(b"&amp;quot;", b"&quot;")
-        try:
-            with open(book_metadata_filepath, 'wb') as f:
-                # f.write(doc)
+        with TemporaryDirectory(dir=os.path.dirname(book_metadata_filepath)) as folder:
+            temporary = os.path.join(folder, "metadata.opf")
+            with open(temporary, "wb") as f:
                 doc.write(f, xml_declaration=True, encoding='utf-8', pretty_print=True)
-        except Exception:
-            # ToDo: Folder not writeable error
-            pass
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(book_metadata_filepath):
+                if not os.access(book_metadata_filepath, os.W_OK):
+                    raise PermissionError(book_metadata_filepath)
+                os.chmod(temporary, stat.S_IMODE(os.stat(book_metadata_filepath).st_mode))
+            os.replace(temporary, book_metadata_filepath)
+
     @property
     def name(self):
         return "Metadata backup"

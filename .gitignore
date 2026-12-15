@@ -34,3 +34,4 @@ gdrive_credentials
 client_secrets.json
 gmail.json
 .omx/
+.calibre-web-backups/
