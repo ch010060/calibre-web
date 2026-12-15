@@ -41,6 +41,7 @@ class PageFavoritesTest(TestCase):
             mock.start()
             self.addCleanup(mock.stop)
         app = Flask(__name__)
+        app.secret_key = os.urandom(32)
         app.testing = True
         login = LoginManager(app)
 

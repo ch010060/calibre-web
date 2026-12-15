@@ -45,15 +45,17 @@ class DetailPageFavoritesTest(unittest.TestCase):
                 file = ROOT / path.lstrip("/")
                 return route.fulfill(path=file if file.exists() else gallery.ROOT / path.lstrip("/"))
             if path == "/favorites":
+                token = None
                 if route.request.method == "POST":
                     data = route.request.post_data_json
                     self.writes.append(data)
-                    p = data["pages"][0]["page"]
-                    if data["active"]:
+                    p = 31 if "undo" in data else data["pages"][0]["page"]
+                    if "undo" in data or data["active"]:
                         self.items[p] = dict(page=p, id=100 + p, name=f"{p}.png")
                     else:
                         self.items.pop(p)
-                return route.fulfill(json={"items": list(self.items.values()), "revision": "one", "unresolved": []})
+                        token = "restore"
+                return route.fulfill(json={"items": list(self.items.values()), "revision": "one", "undo": token})
             return route.fulfill(content_type="image/svg+xml", body=(
                 '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="460">'
                 '<rect width="320" height="460" fill="#456"/></svg>'))
@@ -71,7 +73,8 @@ class DetailPageFavoritesTest(unittest.TestCase):
         page.locator(".wide-page .page-star").tap()
         page.locator("#favorite-pages [role=status] button").tap()
         page.locator("#thumbs-grid a[data-page='31']").wait_for()
-        self.assertEqual([d["active"] for d in self.writes], [False, True])
+        self.assertFalse(self.writes[0]["active"])
+        self.assertEqual(self.writes[1], dict(revision="one", undo="restore"))
         self.assertEqual(self.writes[0]["pages"], [dict(name="31.png", page=31)])
         self.assertTrue(page.url.endswith("#favorite-pages"))
 

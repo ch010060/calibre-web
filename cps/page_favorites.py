@@ -132,7 +132,14 @@ def _changes(book, fmt, payload):
 
 
 def _update(book, fmt, version):
+    from . import page_gallery
+
     payload = request.get_json(silent=True)
+    if isinstance(payload, dict) and set(payload) == {"revision", "undo"}:
+        if payload["revision"] != version:
+            abort(409)
+        page_gallery.restore_rows(payload["undo"], _key(book, fmt))
+        return None
     if (not isinstance(payload, dict) or set(payload) != {"revision", "active", "pages"}
             or type(payload["active"]) is not bool or not isinstance(payload["pages"], list)
             or not 1 <= len(payload["pages"]) <= 2):
@@ -143,12 +150,17 @@ def _update(book, fmt, version):
     changes = _changes(book, fmt, payload)
     key = _key(book, fmt)
     model = ub.PageFavorite
+    removed = []
     try:
         for name, values in changes.items():
             member = dict(key, name=name)
             query = ub.session.query(model).filter_by(**member)
             if values is None:
-                query.delete(synchronize_session=False)
+                row = query.first()
+                if row:
+                    if query.filter_by(id=row.id).delete(synchronize_session=False) != 1:
+                        abort(409)
+                    removed.append(row)
             else:
                 # An explicit save of a replaced image gets a fresh ID. Network
                 # retries for the same page preserve creation time and ordering.
@@ -159,7 +171,9 @@ def _update(book, fmt, version):
                     dict(revision=version, page=values["page"]), synchronize_session=False)
         if revision(book, fmt) != version:
             abort(409)
+        undo = page_gallery.undo_token(removed) if removed else None
         ub.session.commit()
+        return undo
     except Exception:
         ub.session.rollback()
         raise
@@ -177,8 +191,7 @@ def book_state(book_id, book_format):
     version = revision(book, fmt)
     if not version:
         abort(404)
-    if request.method == "POST":
-        _update(book, fmt, version)
+    undo = _update(book, fmt, version) if request.method == "POST" else None
     rows = (ub.session.query(ub.PageFavorite).filter_by(**_key(book, fmt))
             .order_by(ub.PageFavorite.id).all())
     pages = resolve(book, fmt, rows)
@@ -186,6 +199,6 @@ def book_state(book_id, book_format):
         abort(409)
     items = [dict(id=row.id, name=row.name, page=pages[row.id], wide=row.wide) for row in rows if pages[row.id]]
     unresolved = [dict(id=row.id, page=row.page) for row in rows if not pages[row.id]]
-    response = jsonify(revision=version, items=items, unresolved=unresolved)
+    response = jsonify(revision=version, items=items, unresolved=unresolved, undo=undo)
     response.headers["Cache-Control"] = "private, no-store"
     return response

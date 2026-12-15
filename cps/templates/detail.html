@@ -382,7 +382,13 @@
               img.loading = 'eager';
               img.fetchPriority = 'high';
             }
-            img.src = pageUrl + '?w=160&' + revision;
+            var thumbnailUrl = pageUrl + '?w=160&' + revision;
+            {% if page_stars %}
+            if (favorites && favorites.filtered) {
+              thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
+            }
+            {% endif %}
+            img.src = thumbnailUrl;
             var card = document.createElement('div');
             card.className = 'thumb-card';
             card.appendChild(img);

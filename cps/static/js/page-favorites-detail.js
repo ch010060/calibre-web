@@ -68,7 +68,8 @@ window.createDetailFavorites = function(bar, grid, render) {
             if (page) {
                 options.method = "POST";
                 options.headers = {"Content-Type": "application/json", "X-CSRFToken": bar.dataset.csrf};
-                options.body = JSON.stringify({revision, pages: [page], active});
+                options.body = JSON.stringify(typeof undo === "string" ?
+                    {revision, undo} : {revision, pages: [page], active});
             }
             const response = await fetch(bar.dataset.url, options);
             if (!response.ok || response.redirected) throw new Error("Unavailable");
@@ -88,7 +89,7 @@ window.createDetailFavorites = function(bar, grid, render) {
                 const button = document.createElement("button");
                 button.type = "button";
                 button.textContent = zh ? "復原" : "Undo";
-                button.onclick = () => load(page, !active, true);
+                button.onclick = () => load(page, !active, data.undo || true);
                 status.append(button);
                 timer = setTimeout(sync, 5000);
             }

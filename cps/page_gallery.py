@@ -1,6 +1,5 @@
 """Cross-book views for a viewer's saved comic pages."""
 import hashlib
-import os
 from collections import defaultdict
 from datetime import datetime
 
@@ -86,7 +85,6 @@ def _resize(raw, ext):
 
 def media(favorite_id):
     from . import web
-    from .fs import FileSystem
 
     if not 0 < favorite_id < 2**63 or not web.config.config_content_thumbs_enabled:
         abort(404)
@@ -99,15 +97,13 @@ def media(favorite_id):
     page = page_favorites.resolve(book, fmt, [row])[row.id]
     if not page:
         abort(404)
-    response = None
-    if version == row.revision and fmt == web._first_reader_format(book):
-        path = web._comic_archive_path(book, fmt)
-        try:
-            response = web._send_cached_content_thumbnail_if_available(
-                FileSystem(), book.id, page, 160, path, min_mtime_ns=os.stat(path).st_ctime_ns)
-        except OSError:
-            pass
-    if response is None:
+    # Legacy thumbnails have no format or source digest. Only reuse previews
+    # rendered from a verified member, even when the preferred format changes.
+    key = ('favorite', row.digest, 160)
+    cached = web.cached_preview(key)
+    if cached:
+        data, mime = cached
+    else:
         try:
             names, extract = web._open_comic_archive(book, fmt)
             raw = extract(page - 1) if names[page - 1] == row.name else None
@@ -118,18 +114,28 @@ def media(favorite_id):
                 data, mime = web.gevent.get_hub().threadpool.apply(_resize, (raw, ext))
             else:
                 data, mime = _resize(raw, ext)
-            response = make_response(data)
-            response.mimetype = mime
+            web.remember_preview(key, data, mime)
         except Exception:
             abort(404)
     if version != page_favorites.revision(book, fmt):
         abort(409)
+    response = make_response(data)
+    response.mimetype = mime
     response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 
 def _serializer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='page-favorite-undo-v1')
+
+
+def undo_token(rows):
+    fields = ('user_id', 'book_id', 'book_uuid', 'format', 'name', 'page', 'wide', 'revision', 'digest')
+    records = []
+    for row in rows:
+        values = {field: getattr(row, field) for field in fields}
+        records.append(dict(values, created_at=row.created_at.isoformat()))
+    return _serializer().dumps(records)
 
 
 def remove():
@@ -142,9 +148,7 @@ def remove():
     if not row:
         abort(404)
     _book(row.book_id, row.book_uuid)
-    fields = ('user_id', 'book_id', 'book_uuid', 'format', 'name', 'page', 'wide', 'revision', 'digest')
-    values = {field: getattr(row, field) for field in fields}
-    token = _serializer().dumps(dict(values, created_at=row.created_at.isoformat()))
+    token = undo_token([row])
     if query.delete(synchronize_session=False) != 1:
         ub.session.rollback()
         abort(409)
@@ -158,21 +162,31 @@ def restore():
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or set(body) != {'undo'} or not isinstance(body['undo'], str):
         abort(400)
+    response = jsonify(id=restore_rows(body['undo']))
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def restore_rows(token, scope=None):
+    if not isinstance(token, str):
+        abort(400)
     try:
-        values = _serializer().loads(body['undo'], max_age=60)
+        records = _serializer().loads(token, max_age=60)
     except BadData:
         abort(400)
-    if current_user.is_anonymous or values['user_id'] != current_user.id:
-        abort(403)
-    _book(values['book_id'], values['book_uuid'])
-    values['created_at'] = datetime.fromisoformat(values['created_at'])
-    row = ub.PageFavorite(**values)
+    rows = []
+    for values in records:
+        if current_user.is_anonymous or values['user_id'] != current_user.id:
+            abort(403)
+        if scope and any(values[field] != value for field, value in scope.items()):
+            abort(409)
+        _book(values['book_id'], values['book_uuid'])
+        values['created_at'] = datetime.fromisoformat(values['created_at'])
+        rows.append(ub.PageFavorite(**values))
     try:
-        ub.session.add(row)
+        ub.session.add_all(rows)
         ub.session.commit()
     except IntegrityError:
         ub.session.rollback()
         abort(409)
-    response = jsonify(id=row.id)
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
+    return rows[0].id

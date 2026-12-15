@@ -91,6 +91,25 @@ class PageGalleryTest(TestCase):
         for model in (ub.Bookmark, ub.PersonalShelf, ub.ComicHistory, ub.ReadBook):
             self.assertEqual(self.session.query(model).count(), 0)
 
+    def test_book_undo_keeps_original_order(self):
+        first = self.session.query(ub.PageFavorite).filter_by(id=1).one().created_at
+        deleted = self.fixture.change((1, None), active=False).json
+        restore = dict(revision=deleted["revision"], undo=deleted["undo"])
+        self.assertEqual(self.client.post("/1/cbz", json=restore).status_code, 200)
+        self.assertEqual(self.session.query(ub.PageFavorite).filter_by(page=1).one().created_at, first)
+        self.assertEqual([i["page"] for i in self.gallery().json["items"]], [2, 1])
+        deleted = self.fixture.change((1, None), (2, None), active=False).json
+        self.assertFalse(self.gallery().json["items"])
+        restored = self.client.post("/1/cbz", json=dict(revision=deleted["revision"], undo=deleted["undo"]))
+        self.assertEqual(len(restored.json["items"]), 2)
+
+    def test_thumbnail_source_and_reuse(self):
+        thumb = self.gallery().json["items"][0]["thumb"]
+        with patch.object(web, "_send_cached_content_thumbnail_if_available", side_effect=AssertionError):
+            self.assertEqual(self.client.get(thumb).status_code, 200)
+        with patch.object(web, "_open_comic_archive", side_effect=AssertionError):
+            self.assertEqual(self.client.get(thumb).status_code, 200)
+
     def test_undo_is_short_lived_and_account_bound(self):
         other = {"X-Account": "2"}
         self.assertEqual(self.client.post("/remove", json=dict(id=True)).status_code, 400)
