@@ -67,7 +67,7 @@
   <div class="library-view" role="group" aria-label="{{ '顯示方式' if zh else _('View') }}">
     {% for key, label in [('grid', '網格' if zh else _('Grid')), ('list', '清單' if zh else _('List'))] %}
       <button type="button" id="{{ key }}-button" aria-controls="row-{{ key }}"
-              aria-pressed="{{ 'true' if key == 'grid' else 'false' }}" aria-label="{{ label }}" title="{{ label }}">
+              aria-label="{{ label }}" title="{{ label }}">
         {{ icon(key) }}<span>{{ label }}</span>
       </button>
     {% endfor %}

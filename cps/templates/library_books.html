@@ -66,7 +66,7 @@
   {% endif %}
 {%- endmacro %}
 
-<div id="row-grid" data-density="standard">
+<div id="row-grid">
 {% for entry in entries %}
   {% set book = entry.Books %}
   {% set href = url_for('web.show_book', book_id=book.id) %}
@@ -106,7 +106,7 @@
 {% endfor %}
 </div>
 
-<div id="row-list" data-density="standard" hidden>
+<div id="row-list" hidden>
   <template id="row-list-template">
     <table id="books-table" aria-label="{{ title }}">
       <colgroup><col><col><col><col><col><col></colgroup>
@@ -153,3 +153,48 @@
     </table>
   </template>
 </div>
+
+{# Apply the saved layout as soon as the results are parsed, before deferred
+   scripts or the theme can paint a default grid. Also used for filtered rows. #}
+<script>
+    function showLibraryView(requested) {
+        const toolbar = document.querySelector(".library-toolbar");
+        const collection = toolbar.dataset.collection;
+        const density = document.getElementById("library-density");
+        const grid = document.getElementById("row-grid");
+        const list = document.getElementById("row-list");
+        function saved(key) {
+            try {
+                return localStorage.getItem("library." + key);
+            } catch {
+                return null;
+            }
+        }
+        const choice = requested || saved("view." + collection);
+        const tabular = choice === "list" || (choice !== "grid" && collection === "author");
+        const view = tabular ? "list" : "grid";
+        const size = saved("density." + view);
+        density.querySelector("[value=wide]").hidden = tabular;
+        density.value = size === "tight" || (!tabular && size === "wide") ? size : "standard";
+        (tabular ? list : grid).dataset.density = density.value;
+        toolbar.querySelectorAll(".library-view button").forEach((button) => {
+            button.setAttribute("aria-pressed", String(button.id === view + "-button"));
+        });
+        if (tabular) {
+            const template = list.querySelector("template");
+            if (template) template.replaceWith(template.content);
+        } else {
+            grid.querySelectorAll("img[data-src]").forEach((image) => {
+                image.src = image.dataset.src;
+                delete image.dataset.src;
+            });
+        }
+        grid.hidden = tabular;
+        list.hidden = !tabular;
+    }
+    {# A ranked search with URL filters must apply its page-local predicate
+       in library.js before the browser paints any matching rows. #}
+    {% if not (relevance_order and filtering) %}
+    showLibraryView();
+    {% endif %}
+</script>

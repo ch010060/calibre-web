@@ -1,3 +1,15 @@
+/* Leave book links usable without scripting. Otherwise wait for the chosen
+   density before revealing either the grid or its controls. */
+@media not (scripting: none) {
+  .library-results #row-grid:not([data-density]) { display: none; }
+  .library-results:not(:has(.library-view [aria-pressed])) :is(.library-view, .library-density) {
+    visibility: hidden;
+  }
+}
+@media (scripting: none) {
+  .library-results :is(.library-view, .library-density, .library-jacket) { display: none; }
+}
+
 /* The scroll pane is the query container. A collapsed sidebar can change
    the number of columns without changing the viewport. */
 .library-results #row-grid {
@@ -183,8 +195,8 @@
 #row-list col:nth-child(5) { width: 7%; }
 #row-list col:nth-child(6) { width: 9%; }
 #row-list :is(th, td) {
-  border-bottom: 1px solid #37393f;
-  color: #d2d5de;
+  border-bottom: 1px solid #414650;
+  color: #e0e4ee;
   vertical-align: middle;
   text-align: start;
   font-weight: 400;
@@ -195,22 +207,37 @@
   position: sticky;
   top: var(--library-tools-height, 0px);
   z-index: 2;
-  background: var(--library-panel);
-  color: #c3c7d2;
+  background: #353a45;
+  color: #f0f3fb;
   font-size: 14px;
-  font-weight: 580;
+  font-weight: 650;
   height: 46px;
-  border-block: 1px solid #40434b;
+  border-block: 1px solid #505661;
+}
+#row-list thead th + th::before {
+  content: "";
+  position: absolute;
+  inset: 26% auto 26% 0;
+  border-inline-start: 1px solid #646b79;
 }
 #row-list thead th:first-child { border-start-start-radius: 8px; }
 #row-list thead th:last-child { border-start-end-radius: 8px; }
 #row-list thead a { display: flex; align-items: center; gap: 6px; min-height: 46px; }
 #row-list thead th[aria-sort], .library-star { color: var(--library-gold); }
-#row-list thead th:not([aria-sort]) span { opacity: .55; }
-#row-list tbody tr:nth-child(even) { background: #202126; }
-#row-list tbody tr:is(:hover, :focus-within) { background: #323238; }
-#row-list tbody tr:is(:hover, :focus-within) th { box-shadow: inset 3px 0 var(--library-gold); }
-#row-list tbody th { font-size: 16px; font-weight: 520; color: #efeff2; }
+#row-list thead th[aria-sort] { box-shadow: inset 0 -2px var(--library-gold); }
+#row-list thead th:not([aria-sort]) span { color: #bbc4d5; }
+#row-list thead th:has(a:is(:hover, :focus-visible)) { background: #444b59; }
+#row-list tbody tr { background: #202229; }
+#row-list tbody tr:nth-child(even of :not([hidden])) { background: #2a2e37; }
+.library-results #row-list tbody tr:is(:hover, :focus-within, :active) { background: #374051; }
+#row-list tbody tr:is(:hover, :focus-within, :active) th { box-shadow: inset 3px 0 var(--library-gold); }
+#row-list tbody th { font-size: 16px; font-weight: 650; color: #fff; }
+#row-list tbody td:first-of-type { color: #a9d7ff; font-weight: 550; }
+#row-list tbody td { border-inline-start: 1px solid #ffffff0e; }
+#row-list :is(th,td):nth-child(5) { text-align: end; font-variant-numeric: tabular-nums; }
+#row-list thead th:nth-child(5) a { justify-content: flex-end; }
+#row-list :is(th,td):nth-child(6) { text-align: center; }
+#row-list thead th:nth-child(6) a { justify-content: center; }
 #row-list .library-title-link {
   display: block;
   line-height: 1.54;
@@ -219,7 +246,33 @@
   white-space: pre-wrap;
 }
 #row-list .library-volume { color: #ffda83; font-weight: 660; white-space: nowrap; }
-#row-list .library-finished { color: #b5e1ce; }
+#row-list .library-series > span:first-child {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #413b56;
+  color: #e7ddff;
+  font-size: .93em;
+  font-weight: 550;
+}
+#row-list .library-series:is(:hover, :focus-visible) > span:first-child {
+  background: #524a69;
+  text-decoration: underline;
+}
+#row-list .library-index { color: #d1d7e5; }
+#row-list .library-finished { color: #91eac3; }
+#row-list td:last-child .library-none { color: #d0d6e2; font-size: 14px; }
+#row-list td:last-child .library-none::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+  vertical-align: .08em;
+}
 #row-list .library-reading { display: inline-block; min-width: 48px; }
 #row-list .library-track { margin-top: 4px; border-radius: 3px; }
 #row-list[data-density=tight] tbody th { font-size: 15px; }
@@ -247,6 +300,7 @@
   #row-list col:nth-child(6) { width: 10%; }
   #row-list :is(th, td) { padding-inline: 6px; font-size: 14px; }
   #row-list thead a { gap: 3px; }
+  #row-list .library-series > span:first-child { padding-inline: 4px; }
   #row-list tbody th { font-size: 15px; }
 }
 @container library (max-width: 760px) {

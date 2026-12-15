@@ -1,4 +1,4 @@
-/* global hydrateDeferredTemplate, hydrateDeferredImages */
+/* global showLibraryView */
 (function () {
     "use strict";
     const toolbar = document.querySelector(".library-toolbar");
@@ -42,13 +42,6 @@
     let list = root.querySelector("#row-list");
     if (!grid || !list) return;
 
-    function preference(key, fallback) {
-        try {
-            return localStorage.getItem(key) || fallback;
-        } catch {
-            return fallback;
-        }
-    }
     function remember(key, value) {
         try {
             localStorage.setItem(key, value);
@@ -56,22 +49,13 @@
             // Private browsing can deny storage. Keep this document usable.
         }
     }
-    let view = preference(viewKey, collection === "author" ? "list" : "grid");
-    function showView() {
-        const tabular = view === "list";
-        grid.hidden = tabular;
-        list.hidden = !tabular;
-        if (tabular) hydrateDeferredTemplate(list);
-        else hydrateDeferredImages(grid);
-        buttons.forEach((item) => item.setAttribute("aria-pressed", String(item.id === view + "-button")));
-        density.querySelector("[value=wide]").hidden = tabular;
-        density.value = preference("library.density." + view, "standard");
-        (tabular ? list : grid).dataset.density = density.value;
-    }
+    // Ranked searches with URL filters wait for filterPage() in this task.
+    if (!toolbar.querySelector(".library-view [aria-pressed]")) showLibraryView();
+    let view = list.hidden ? "grid" : "list";
     buttons.forEach((button) => button.addEventListener("click", () => {
         view = button.id === "list-button" ? "list" : "grid";
         remember(viewKey, view);
-        showView();
+        showLibraryView(view);
         if (filter.hasAttribute("data-local")) filterPage();
     }));
     density.addEventListener("change", () => {
@@ -82,7 +66,6 @@
         const height = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
         root.style.setProperty("--library-tools-height", height + "px");
     }).observe(toolbar);
-    showView();
 
     // Relevance-ranked searches only have the current page available locally.
     const fields = filter.elements;
@@ -142,7 +125,7 @@
             list.replaceWith(nextList);
             grid = nextGrid;
             list = nextList;
-            showView();
+            showLibraryView(view);
             feedback.firstElementChild.hidden = !nextGrid.querySelector(".book");
             toolbar.querySelector(".library-title").replaceWith(next.querySelector(".library-title"));
             toolbar.querySelectorAll(".library-order a").forEach((link) => {

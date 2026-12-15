@@ -278,6 +278,68 @@ class LibraryControlsTest(unittest.TestCase):
         self.assertFalse(page.locator("#books-table").is_visible())
         self.assertTrue(page.locator("#row-grid").is_visible())
 
+    def test_page_links_restore_view_and_density_before_deferred_scripts(self):
+        # Hold the interaction script until the next page has actually painted.
+        # A check after the load event alone cannot detect the transient grid.
+        for section, view, density in (("newest", "list", "tight"), ("author", "grid", "wide"),
+                                       ("author", "list", "standard"), ("search", "list", "tight")):
+            with self.subTest(section=section, view=view):
+                page = self.library(section=section)
+                page.locator(f"#{view}-button").click()
+                page.select_option("#library-density", density)
+                target = library_page(section=section, current=37)
+                page.route(f"**/{section}/new/7/37?*", lambda route: route.fulfill(
+                    body=target, content_type="text/html"))
+                pending = []
+                page.route("**/static/js/library.js", lambda route: pending.append(route))
+                page.add_init_script("""window.paints = [];
+                    requestAnimationFrame(function record() {
+                        const grid = document.querySelector('#row-grid');
+                        const table = document.querySelector('#books-table');
+                        const active = grid?.offsetWidth ? grid : table?.offsetWidth ? table.closest('#row-list') : null;
+                        if (active) window.paints.push([active.id, active.dataset.density,
+                            document.querySelector('.library-view [aria-pressed=true]')?.id]);
+                        requestAnimationFrame(record);
+                    });""")
+                with page.expect_navigation(wait_until="commit"):
+                    page.locator('.library-toolbar a[rel=next]').evaluate("link => link.click()")
+                page.wait_for_function("window.paints.length >= 3")
+                self.assertEqual(len(pending), 1)
+                pending[0].fulfill(path=ROOT / "static/js/library.js")
+                page.wait_for_load_state()
+                frames = page.evaluate("window.paints")
+                self.assertEqual(frames, [[f"row-{view}", density, f"{view}-button"]] * len(frames))
+                self.assertTrue(page.locator(f"#row-{view}").is_visible())
+                if view == "list":
+                    self.assertFalse(page.locator("#row-grid img[src]").count())
+                else:
+                    self.assertFalse(page.locator("#books-table").count())
+
+    def test_book_links_remain_available_without_scripting(self):
+        page = self.browser.new_page(java_script_enabled=False)
+        self.addCleanup(page.close)
+        html = library_page(section="author")
+        page.route("**/*", lambda route: serve_library(route, html))
+        page.goto(SITE)
+        self.assertTrue(page.locator("#row-grid .library-title-link").first.is_visible())
+        self.assertTrue(page.locator("#list-button").is_hidden())
+        self.assertTrue(page.locator("#library-density").is_hidden())
+
+    def test_ranked_url_does_not_flash_unfiltered_results(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.set_default_timeout(3000)
+        html = library_page(section="search", relevance=True, metadata=True, params={"read_state": "reading"})
+        page.route("**/*", lambda route: serve_library(route, html))
+        pending = []
+        page.route("**/static/js/library.js", lambda route: pending.append(route))
+        page.goto(SITE, wait_until="commit")
+        page.locator("#row-list").wait_for(state="attached")
+        self.assertTrue(page.locator("#row-grid").is_hidden())
+        pending[0].fulfill(path=ROOT / "static/js/library.js")
+        page.wait_for_load_state()
+        self.assertEqual(page.locator("#row-grid .book:visible").count(), 6)
+
     def test_grid_reflows_after_rotating_in_list_view(self):
         page = self.library(width=834, height=1112, touch=True)
         page.locator("#list-button").tap()
