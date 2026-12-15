@@ -1,0 +1,188 @@
+#reader-toolbar #reader-adjust {
+  border: 1px solid #ffffff40;
+  margin-left: 3px;
+}
+#reader-toolbar #reader-adjust.corrected {
+  color: #ffdc84;
+  background: #483a22;
+  border-color: #a98947;
+}
+#reader-toolbar #reader-adjust svg { color: #ffda82; }
+#reader-pair-dialog, #reader-pair-toast {
+  --accent: #ffce57;
+  position: fixed;
+  inset: auto 0 calc(154px + env(safe-area-inset-bottom));
+  color: #f5f5f8;
+  background: #1d1e24;
+  border: 1px solid #595961;
+  border-radius: 18px;
+  padding: 10px 18px 17px;
+  margin: 0 auto;
+  font: 600 15px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 12px 45px #0009;
+  text-align: left;
+  width: min(576px, 100% - 24px);
+  box-sizing: border-box;
+}
+#reader-pair-dialog {
+  max-height: calc(100% - 224px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#reader-pair-dialog::backdrop { background: #0002; }
+#reader-pair-dialog [hidden], #reader-pair-toast[hidden], #reader-pair-undo[hidden] {
+  display: none;
+}
+#reader-pair-dialog button, #reader-pair-reset, #reader-pair-undo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 46px;
+  font: inherit;
+  color: #ffdc84;
+  border-radius: 10px;
+  padding: 6px 14px;
+  background: #ffffff10;
+  border: 1px solid transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#reader-pair-dialog button:focus-visible, #reader-pair-reset:focus-visible, #reader-pair-undo:focus-visible {
+  outline: 2px solid #ffdc84;
+  outline-offset: 2px;
+}
+#reader-pair-dialog button:disabled, #reader-pair-reset:disabled { opacity: .46; cursor: default; }
+#reader-pair-dialog button:enabled:hover, #reader-pair-undo:hover { background: #ffffff21; }
+#reader-pair-dialog svg, #reader-pair-toast svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+#reader-pair-dialog header, #reader-pair-dialog footer, #reader-pair-choices, #reader-pair-film,
+#reader-pair-dialog .pair-caption, #reader-pair-strip, #reader-pair-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#reader-pair-dialog header { margin-bottom: 8px; }
+#reader-pair-dialog h2 { margin: 0; font: 700 19px/1.4 system-ui, sans-serif; color: inherit; }
+#reader-pair-dialog #reader-pair-cancel { color: inherit; padding: 0; background: none; margin-right: -8px; }
+#reader-pair-dialog small, #reader-pair-note { font-size: 14px; color: #c5c6d0; }
+#reader-pair-note { margin-right: auto; }
+#reader-pair-dialog footer { margin-top: 16px; }
+#reader-pair-dialog #reader-pair-apply { color: #211b0c; background: var(--accent); }
+#reader-pair-dialog button[data-pair-start] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  color: inherit;
+  padding: 7px;
+  background: #121318;
+  border: 2px solid #494a51;
+  border-radius: 12px;
+}
+#reader-pair-dialog button[aria-pressed=true] {
+  border-color: var(--accent);
+  color: #ffda80;
+  background: #3a3021;
+}
+#reader-pair-dialog .pair-caption {
+  width: 100%;
+  padding: 2px 5px;
+  box-sizing: border-box;
+}
+#reader-pair-choices button:not(.current) small, #reader-pair-choices button[aria-pressed=false] svg,
+#reader-pair-choices .current svg { display: none; }
+#reader-pair-choices .pair-images {
+  display: flex;
+  justify-content: center;
+  aspect-ratio: 1.4;
+  width: 100%;
+  background: #09090b;
+  border-radius: 5px;
+  overflow: hidden;
+}
+#reader-pair-dialog .pair-tile {
+  display: grid;
+  position: relative;
+  place-items: center;
+  flex: 0 0 50%;
+  min-width: 0;
+  color: #eeeef2;
+  background: #30313a;
+}
+#reader-pair-dialog .pair-tile img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: right center;
+}
+#reader-pair-dialog .pair-tile + .pair-tile img { object-position: left center; }
+#reader-pair-dialog .pair-tile:only-child img { object-position: center; }
+#reader-pair-strip { flex: 1; min-width: 0; gap: 0; }
+#reader-pair-strip .pair-tile {
+  flex: 1;
+  aspect-ratio: .7;
+  opacity: .54;
+}
+#reader-pair-strip .pair-tile.selected {
+  opacity: 1;
+  z-index: 1;
+  outline: 2px solid var(--accent);
+}
+#reader-pair-strip .pair-tile b {
+  position: absolute;
+  bottom: 3px;
+  right: 2px;
+  border-radius: 4px;
+  background: #121318ec;
+  font-size: 13px;
+  padding: 1px 4px;
+}
+#reader-pair-strip .anchor b { color: #201b11; background: var(--accent); }
+#reader-pair-dialog:has(#reader-pair-film:not([hidden])) { width: min(740px, 100% - 24px); }
+#reader-pair-film button { padding: 4px; }
+#reader-pair-error, #reader-pair-settings-error { color: #ffb1a4; }
+#reader-pair-toast { width: fit-content; max-width: 95%; padding: 7px 9px 7px 16px; z-index: 15; }
+#reader-pair-toast span { color: #ffda83; }
+@media (any-pointer: coarse), (max-width: 760px) {
+  #reader-pair-dialog, #reader-pair-toast { bottom: calc(178px + env(safe-area-inset-bottom)); }
+  #reader-pair-dialog { max-height: calc(100% - 245px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  #reader-toolbar .reader-modes:has(#reader-adjust:not([hidden])) { max-width: calc(57% - 4px); }
+  #reader-toolbar #reader-adjust { width: 84px; margin: 0; }
+}
+@media (max-width: 550px) {
+  #reader-pair-dialog { padding: 7px 11px 12px; font-size: 13px; }
+  #reader-pair-dialog footer { flex-wrap: wrap; gap: 5px; }
+  #reader-pair-note { width: 100%; }
+  #reader-pair-choices button[data-pair-start] { padding: 3px; }
+  #reader-pair-dialog .pair-caption { gap: 2px; }
+  #reader-pair-choices button.current small { font-size: 11px; }
+  #reader-toolbar .reader-modes:has(#reader-adjust:not([hidden])) ~ .reader-views { max-width: 43%; }
+}
+@media (max-height: 630px) {
+  #reader-pair-dialog { bottom: 8px; max-height: calc(100% - 16px); }
+}
+@media (max-width: 368px) {
+  #reader-toolbar:has(#reader-adjust:not([hidden])) {
+    left: 0;
+    right: 0;
+    gap: 2px;
+  }
+  #reader-toolbar:has(#reader-adjust:not([hidden])) [role=group] {
+    padding-inline: 0;
+    gap: 0;
+  }
+  #reader-toolbar:has(#reader-adjust:not([hidden])) button { font-size: 11px; }
+  #reader-toolbar #reader-adjust { padding-inline: 0; border: 0; }
+}

@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-toolbar.css') }}" type="text/css"/>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-spreads.css') }}">
 
   <script src="{{ url_for('static', filename='js/libs/jquery.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
@@ -30,6 +31,7 @@
   <script src="{{ url_for('static', filename='js/kthoom-pages.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-navigation.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-toolbar.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/kthoom-spreads.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
 </head>
 <body>
@@ -49,6 +51,7 @@
   {% set fullscreen_label = '全螢幕' if traditional else _('Fullscreen') %}
   {% set jump_label = '跳至指定頁' if traditional else _('Go to page') %}
   {% set preview_label = '預覽' if traditional else _('Preview') %}
+  {% set pair_label = '跨頁校正' if traditional else _('Align pages') %}
   <div id="main" class="main">
     <nav id="titlebar" aria-label="{{ _('Comic Reader') }}">
       <div id="opener">
@@ -130,6 +133,7 @@
     <div id="right" class="arrow" onclick="showRightPage()">›</div>
   </div>
 
+  {% include 'reader_spreads.html' %}
   <div class="modal md-effect-1" id="settings-modal" role="dialog" aria-modal="true" aria-label="{{ settings_label }}">
     <div class="md-content">
       <h3>{{ settings_label }}</h3>
@@ -144,6 +148,7 @@
           <tr><td id="next_page_key">&rarr;</td> <td>{{_('Next Page')}}</td></tr>
           <tr><td>S</td>      <td>{{_('Single Page Display')}}</td></tr>
           <tr><td>O</td>      <td>{{_('Long Strip Display')}}</td></tr>
+          <tr><td>P</td>      <td>{{ pair_label }}</td></tr>
           <tr><td>B</td>      <td>{{_('Scale to Best')}}</td></tr>
           <tr><td>W</td>      <td>{{_('Scale to Width')}}</td></tr>
           <tr><td>H</td>      <td>{{_('Scale to Height')}}</td></tr>
@@ -179,6 +184,13 @@
                     <label for="longStrip"><input type="radio" id="longStrip" name="pageDisplay" value="1" /> {{_('Long Strip')}}</label>
                     <label for="twoPages"><input type="radio" id="twoPages" name="pageDisplay" value="2" /> {{_('Two Pages')}}</label>
                   </div>
+                </td>
+              </tr>
+              <tr>
+                <th>{{ pair_label }}</th>
+                <td>
+                  <button id="reader-pair-reset" type="button" disabled>{{ '還原本書預設配對' if traditional else _('Reset alignment for this book') }}</button>
+                  <span id="reader-pair-settings-error" role="alert"></span>
                 </td>
               </tr>
               <tr>
@@ -357,6 +369,7 @@
       srUrl: {{ url_for('web.api_super_resolution', book_id=comicfile) | tojson }},
       comicPageUrl: {{ url_for('web.get_comic_book', book_id=comicfile, book_format=extension.lower(), page=0) | tojson }}.replace(/0$/, ''),
       readerThumbsUrl: {{ (url_for('web.reader_thumbnails', book_id=comicfile, book_format=extension.lower()) if reader_thumbs else none) | tojson }},
+      spreadConfig: {{ spread_config|default(none)|tojson }},
       filePath: "{{ url_for('static', filename='js/libs/') }}",
       cssPath: "{{ url_for('static', filename='css/') }}",
       bookUrl: "{{ url_for('static', filename=comicfile) }}/",
@@ -394,7 +407,8 @@
     </script>
   <script>
     $(window).on('wheel', function(event){
-      if (event.target.closest && event.target.closest("#reader-navigation")) return;
+      if (document.getElementById("reader-pair-dialog").open ||
+          (event.target.closest && event.target.closest("#reader-navigation, #reader-pair-toast, #settings-modal"))) return;
       // Only react to vertical wheel movement
       var dy = event && event.originalEvent ? event.originalEvent.deltaY : 0;
       if (dy === 0) return;

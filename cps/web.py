@@ -474,6 +474,89 @@ def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_widt
     return None
 
 
+def _spread_archive(book, fmt):
+    """Bind page offsets to this user's copy of this particular archive."""
+    if fmt not in ("cbz", "cbr", "cbt") or not current_user.is_authenticated or current_user.is_anonymous:
+        return None
+    path = _comic_archive_path(book, fmt)
+    if not path:
+        return None
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    identity = (current_user.id, book.id, book.uuid, fmt, stat.st_mtime_ns, stat.st_size)
+    return hashlib.sha256(json.dumps(identity).encode("utf-8")).hexdigest()
+
+
+def _spread_key(book_id, fmt):
+    return dict(user_id=int(current_user.id), book_id=book_id, format=fmt)
+
+
+def _reader_spread_config(book, fmt):
+    archive = _spread_archive(book, fmt)
+    if not archive:
+        return None
+    model = ub.ComicSpread
+    row = ub.session.query(model.archive, model.version, model.rule).filter_by(**_spread_key(book.id, fmt)).first()
+    return {
+        "url": url_for("web.set_reader_spread", book_id=book.id, book_format=fmt),
+        "revision": "{}:{}".format(archive, row.version if row else 0),
+        "rule": row.rule if row and row.archive == archive else None,
+    }
+
+
+def _valid_spread_rule(rule):
+    if rule is None:
+        return True
+    if not isinstance(rule, dict) or set(rule) != {"first", "cuts"}:
+        return False
+    if type(rule["first"]) is not int or rule["first"] not in (1, 2):
+        return False
+    cuts = rule["cuts"]
+    return (isinstance(cuts, list) and len(cuts) <= 512
+            and all(type(n) is int and 2 <= n <= 2147483647 for n in cuts)
+            and cuts == sorted(set(cuts)))
+
+
+@web.route("/ajax/reader_spread/<int:book_id>/<book_format>", methods=["POST"])
+@login_required
+@viewer_required
+def set_reader_spread(book_id, book_format):
+    book = calibre_db.get_filtered_book(book_id)
+    fmt = book_format.lower()
+    archive = _spread_archive(book, fmt) if book else None
+    if not archive:
+        abort(404)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "rule" not in body or not _valid_spread_rule(body["rule"]):
+        abort(400)
+    revision = body.get("revision")
+    if not isinstance(revision, str):
+        abort(400)
+    stamp, _, number = revision.partition(":")
+    if stamp != archive or not number.isascii() or not number.isdigit() or len(number) > 18:
+        abort(409)
+
+    # Only the browser holding the latest revision can change the rule.
+    # Keep a version even on reset so older open tabs cannot restore it.
+    version = int(number)
+    table = ub.ComicSpread.__table__
+    key = _spread_key(book_id, fmt)
+    changes = dict(archive=archive, version=version + 1, rule=body["rule"])
+    try:
+        with ub.session.get_bind().begin() as connection:
+            if version:
+                where = and_(table.c.version == version, *(table.c[k] == v for k, v in key.items()))
+                if not connection.execute(table.update().where(where).values(**changes)).rowcount:
+                    abort(409)
+            else:
+                connection.execute(table.insert().values(**key, **changes))
+    except IntegrityError:
+        abort(409)
+    return jsonify(rule=body["rule"], revision="{}:{}".format(archive, version + 1))
+
+
 @web.route("/ajax/reader_thumbnails/<int:book_id>/<book_format>")
 @login_required_if_no_ano
 @viewer_required
@@ -1865,6 +1948,7 @@ def read_book(book_id, book_format):
                 log.debug(u"Start comic reader for %d", book_id)
                 return render_title_template('readcbr.html', comicfile=all_name, title=title,
                                              extension=fileExt, bookmark=bookmark,
+                                             spread_config=_reader_spread_config(book, fileExt),
                                              reader_thumbs=config.config_content_thumbs_enabled)
         log.debug(u"Oops! Selected book title is unavailable. File does not exist or is not accessible")
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),

@@ -1,0 +1,51 @@
+<dialog id="reader-pair-dialog" aria-labelledby="reader-pair-heading" closedby="any"
+        data-local="{{ '從第 %s 頁套用' if traditional else _('Apply from page %s') }}"
+        data-solo="{{ '第 %s 頁單獨顯示，之前的配對不變。' if traditional else _('Page %s will stand alone. Earlier pairs stay unchanged.') }}"
+        data-scope="{{ '取代後續校正' if traditional else _('Replaces later adjustments') }}"
+        data-anchor="{{ '保留第 %s 頁' if traditional else _('Keep page %s') }}"
+        data-current="{{ '目前配對' if traditional else _('Current alignment') }}"
+        data-pages="{{ '第 %s 頁' if traditional else _('Page %s') }}"
+        data-reset="{{ '已還原預設配對' if traditional else _('Default alignment restored') }}"
+        data-applied="{{ '已校正跨頁' if traditional else _('Alignment updated') }}"
+        data-undo="{{ '已復原配對' if traditional else _('Alignment undone') }}"
+        data-stale="{{ '書檔或配對已變更，請重新載入。' if traditional else _('Book or alignment changed. Reload the reader.') }}"
+        data-failed="{{ '未能儲存，配對維持不變。' if traditional else _('Save failed. Alignment unchanged.') }}">
+  <header>
+    <h2 id="reader-pair-heading">{{ pair_label }}</h2>
+    <button id="reader-pair-cancel" type="button" aria-label="{{ _('Close') }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </header>
+  <div id="reader-pair-choices">
+    {% for first in [1, 2] %}
+    <button type="button" data-pair-start="{{ first }}" aria-pressed="false">
+      <span class="pair-images"></span>
+      <span class="pair-caption"><strong></strong>
+        <small>{{ '目前' if traditional else _('Current') }}</small>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5 11-12"/></svg>
+      </span>
+    </button>
+    {% endfor %}
+  </div>
+  <div id="reader-pair-film" hidden>
+    <button type="button" aria-label="{{ _('Previous Page') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+    <div id="reader-pair-strip"></div>
+    <button type="button" aria-label="{{ _('Next Page') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+  </div>
+  <footer>
+    <span id="reader-pair-note" aria-live="polite"></span>
+    <button type="button" id="reader-pair-local">{{ '從這裡校正' if traditional else _('Adjust from here') }}</button>
+    <button type="button" id="reader-pair-apply">{{ '套用整本' if traditional else _('Apply to book') }}</button>
+  </footer>
+  {% if not spread_config|default(none) %}
+  <small>{{ '只套用於這次閱讀' if traditional else _('Applies to this reading session only') }}</small>
+  {% endif %}
+  <div role="alert" id="reader-pair-error"></div>
+</dialog>
+<div id="reader-pair-toast" hidden>
+  <span role="status"></span>
+  <button id="reader-pair-undo" type="button">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h12a5 5 0 0 1 0 10h-3"/></svg>
+    {{ '復原' if traditional else _('Undo') }}
+  </button>
+</div>

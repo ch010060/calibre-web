@@ -34,6 +34,7 @@ function createPageQueue(entries, slots) {
     const failed = new Set();
     const failedThumbnails = new Set();
     const thumbnails = new Set();
+    const previews = new Map();
     const strip = new Set();
     let preference = settings.cacheMiB;
     let capacity = readerCapacity(preference);
@@ -389,6 +390,22 @@ function createPageQueue(entries, slots) {
         }
     }
 
+    // Spread previews share the TOC's cached JPEGs and bounded decode queue.
+    // Two candidates may both need the same page.
+    function previewThumbnail(index, img) {
+        if (!previews.has(index)) previews.set(index, []);
+        previews.get(index).push(img);
+        pump();
+    }
+
+    function clearPreviews() {
+        for (const i of previews.keys()) {
+            const job = jobs.get(i);
+            if (job && job.thumb && !thumbnails.has(i)) cancel(job);
+        }
+        previews.clear();
+    }
+
     // A visible cache miss can reuse an existing canvas. Encode at most one per frame.
     function scheduleThumbnails() {
         if (thumbnailScheduled) return;
@@ -401,8 +418,8 @@ function createPageQueue(entries, slots) {
                 scheduleThumbnails();
                 return;
             }
-            if (sidebar.classList.contains("open")) {
-                const visible = Array.from(thumbnails).find((i) =>
+            if (previews.size || sidebar.classList.contains("open")) {
+                const visible = Array.from(previews.size ? previews.keys() : thumbnails).find((i) =>
                     cache.has(i) && !thumbnailReady[i] && !failedThumbnails.has(i));
                 if (visible >= 0) thumbnailFromCache(visible);
                 pump();
@@ -436,7 +453,8 @@ function createPageQueue(entries, slots) {
             }
             if (thumb) {
                 await new Promise((resolve) => renderThumbnailFromImageFile(file, index, resolve,
-                    () => !job.cancelled && thumbnails.has(index) && sidebar.classList.contains("open")));
+                    () => !job.cancelled && (previews.has(index) ||
+                        (thumbnails.has(index) && sidebar.classList.contains("open")))));
                 if (!job.cancelled && !thumbnailReady[index]) failedThumbnails.add(index);
                 return;
             }
@@ -499,6 +517,15 @@ function createPageQueue(entries, slots) {
 
     function pump() {
         if (!layout) return;
+        if (previews.size) {
+            for (const [i, images] of previews) {
+                if (thumbnailReady[i]) {
+                    const src = document.getElementById("thumbnails").children[i].querySelector("img").src;
+                    for (const img of images) img.src = src;
+                }
+                if (thumbnailReady[i] || failedThumbnails.has(i) || failed.has(i)) previews.delete(i);
+            }
+        }
         const missing = target.filter((i) => !ready(i));
         if (missing.length) {
             missing.forEach((i) => {
@@ -546,8 +573,8 @@ function createPageQueue(entries, slots) {
                 return;
             }
         }
-        if (sidebar.classList.contains("open")) {
-            const thumb = Array.from(thumbnails).find((i) =>
+        if (previews.size || sidebar.classList.contains("open")) {
+            const thumb = Array.from(previews.size ? previews.keys() : thumbnails).find((i) =>
                 !thumbnailReady[i] && !failed.has(i) && !failedThumbnails.has(i));
             if (thumb >= 0) {
                 if (cache.has(thumb)) scheduleThumbnails();
@@ -695,5 +722,5 @@ function createPageQueue(entries, slots) {
         pump();
     }
 
-    return {request, refreshThumbs, getThumbnailIndex, thumbnailUrl};
+    return {request, refreshThumbs, getThumbnailIndex, thumbnailUrl, previewThumbnail, clearPreviews};
 }
