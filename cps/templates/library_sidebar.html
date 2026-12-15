@@ -2,6 +2,7 @@
 {% set paths = {
   'home': 'M3 10l9-7 9 7M5 9v11h5v-7h4v7h5V9',
   'newest': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'pages': 'M5 3h14v18H5zM12 6l1.6 3.4 3.7.4-2.7 2.6.7 3.6-3.3-1.8L8.7 16l.7-3.6-2.7-2.6 3.7-.4z',
   'history': 'M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v6l3 1.5',
   'favorite': 'M12 21 3.8 13C-2 6.4 6.5-.5 12 5.8 17.5-.5 26 6.4 20.2 13Z',
   'later': 'M6 3h12v18l-6-4-6 4z',
@@ -75,7 +76,7 @@
   {{ item('history', '閱讀紀錄' if nav_tw else _('Reading History'), url_for('web.reading_history'), page == 'reading_history') }}
   <li class="ls-group ls-personal">
     <a class="ls-create" aria-label="{{ _('Create a Shelf') }}" href="{{ url_for('shelf.create_shelf') }}">{{ symbol('create') }}</a>
-    <details data-group="personal"{% if private or page in ['personal-favorite','personal-later','personal-reading'] %} open{% endif %}>
+    <details data-group="personal"{% if private or page in ['personal-favorite','personal-later','personal-reading','page_favorites'] %} open{% endif %}>
       <summary>{{ '我的書架' if nav_tw else _('My Shelves') }}</summary>
       <ul>
         {% for key, label in [('favorite','我的最愛' if nav_tw else _('Favorites')),
@@ -83,6 +84,9 @@
                               ('reading','繼續閱讀' if nav_tw else _('Continue reading'))] %}
           {{ item(key, label, url_for('web.books_list', data='personal-' ~ key, sort_param='stored'), page == 'personal-' ~ key, key) }}
         {% endfor %}
+        {% if g.user.role_viewer is defined and g.user.role_viewer() %}
+          {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery'), page == 'page_favorites', 'pages') }}
+        {% endif %}
       </ul>
       {% if private %}
         <ul class="ls-custom">{% for entry in private %}{{ shelf_link(entry) }}{% endfor %}</ul>

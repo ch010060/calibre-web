@@ -104,6 +104,11 @@ def state():
     data["reading"] = _reading(uid, {k: visible[k] for k in reading if k in visible})
     data["custom"] = [dict(id=shelf, count=len(members.intersection(visible)))
                       for shelf, members in custom.items()]
+    if current_user.role_viewer():
+        from . import page_gallery
+        count = page_gallery.visible_counts()
+        if count:
+            data["page_count"] = count
     response = jsonify(data)
     response.headers["Cache-Control"] = "private, no-store"
     return response

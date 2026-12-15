@@ -48,7 +48,7 @@ class PersonalShelvesTest(TestCase):
         def user(req):
             uid = int(req.headers.get("X-Account", "1"))
             return SimpleNamespace(id=uid, is_authenticated=True, is_anonymous=uid == 0,
-                                   filter_language=lambda: "all", list_denied_tags=lambda: [""],
+                                   role_viewer=lambda: True, filter_language=lambda: "all", list_denied_tags=lambda: [""],
                                    list_allowed_tags=lambda: [""])
 
         app.add_url_rule("/", "web.personal_shelves_api", web.personal_shelves_api, methods=["GET", "POST"])

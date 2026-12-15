@@ -1,0 +1,178 @@
+"""Cross-book views for a viewer's saved comic pages."""
+import hashlib
+import os
+from collections import defaultdict
+from datetime import datetime
+
+from flask import abort, current_app, jsonify, make_response, request, url_for
+from flask_login import current_user
+from itsdangerous import BadData, URLSafeTimedSerializer
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
+
+from . import calibre_db, db, page_favorites, ub
+
+
+def _owned():
+    if current_user.is_anonymous:
+        abort(403)
+    return ub.session.query(ub.PageFavorite).filter_by(user_id=current_user.id)
+
+
+def _books(ids, details=False):
+    keys = list(set(ids))
+    if not keys:
+        return {}
+    if details:
+        query = calibre_db.session.query(db.Books).options(
+            selectinload(db.Books.authors), selectinload(db.Books.data))
+    else:
+        query = calibre_db.session.query(db.Books.id, db.Books.uuid)
+    query = query.filter(calibre_db.common_filters())
+    return {(book.id, book.uuid): book for offset in range(0, len(keys), 800)
+            for book in query.filter(db.Books.id.in_(keys[offset:offset + 800]))}
+
+
+def visible_counts():
+    model = ub.PageFavorite
+    counts = {(book, uuid): total for book, uuid, total in
+              _owned().with_entities(model.book_id, model.book_uuid, func.count(model.id))
+              .group_by(model.book_id, model.book_uuid)}
+    return sum(counts.get(key, 0) for key in _books(k[0] for k in counts))
+
+
+def gallery_payload():
+    model = ub.PageFavorite
+    rows = _owned().order_by(model.created_at.desc(), model.id.desc()).all()
+    books = _books((row.book_id for row in rows), details=True)
+    groups = defaultdict(list)
+    for row in rows:
+        if (row.book_id, row.book_uuid) in books:
+            groups[row.book_id, row.book_uuid, row.format].append(row)
+    pages = {}
+    for (key, uuid, fmt), group in groups.items():
+        pages.update(page_favorites.resolve(books[key, uuid], fmt, group))
+    items = []
+    for row in rows:
+        book = books.get((row.book_id, row.book_uuid))
+        if book is None:
+            continue
+        number = pages[row.id]
+        items.append(dict(
+            id=row.id, book=book.id, page=number or row.page, wide=row.wide, title=book.title,
+            author=', '.join(a.name.replace('|', ',') for a in book.authors),
+            cover=url_for('web.get_cover', book_id=book.id),
+            gallery=url_for('web.show_book', book_id=book.id),
+            thumb=url_for('web.favorite_thumb', favorite_id=row.id) if number else None,
+            reader=url_for('web.read_book', book_id=book.id, book_format=row.format,
+                           favorite=row.id) if number else None,
+            unresolved=not number))
+    return dict(items=items, remove=url_for('web.remove_favorite_page'), undo=url_for('web.undo_favorite_page'))
+
+
+def _book(key, uuid):
+    book = calibre_db.get_filtered_book(key)
+    if not book or book.uuid != uuid:
+        abort(404)
+    return book
+
+
+def _resize(raw, ext):
+    from . import web
+    with web.render_slots:
+        return web._resize_content(raw, 160, ext)
+
+
+def media(favorite_id):
+    from . import web
+    from .fs import FileSystem
+
+    if not 0 < favorite_id < 2**63 or not web.config.config_content_thumbs_enabled:
+        abort(404)
+    row = _owned().filter_by(id=favorite_id).first()
+    if not row:
+        abort(404)
+    book = _book(row.book_id, row.book_uuid)
+    fmt = row.format
+    version = page_favorites.revision(book, fmt)
+    page = page_favorites.resolve(book, fmt, [row])[row.id]
+    if not page:
+        abort(404)
+    response = None
+    if version == row.revision and fmt == web._first_reader_format(book):
+        path = web._comic_archive_path(book, fmt)
+        try:
+            response = web._send_cached_content_thumbnail_if_available(
+                FileSystem(), book.id, page, 160, path, min_mtime_ns=os.stat(path).st_ctime_ns)
+        except OSError:
+            pass
+    if response is None:
+        try:
+            names, extract = web._open_comic_archive(book, fmt)
+            raw = extract(page - 1) if names[page - 1] == row.name else None
+            if not raw or hashlib.sha256(raw).hexdigest() != row.digest:
+                abort(404)
+            ext = row.name.rpartition('.')[-1].lower()
+            if web.gevent and isinstance(web.gevent.getcurrent(), web.gevent.Greenlet):
+                data, mime = web.gevent.get_hub().threadpool.apply(_resize, (raw, ext))
+            else:
+                data, mime = _resize(raw, ext)
+            response = make_response(data)
+            response.mimetype = mime
+        except Exception:
+            abort(404)
+    if version != page_favorites.revision(book, fmt):
+        abort(409)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def _serializer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt='page-favorite-undo-v1')
+
+
+def remove():
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or set(body) != {'id'} or type(body['id']) is not int
+            or not 0 < body['id'] < 2**63):
+        abort(400)
+    query = _owned().filter_by(id=body['id'])
+    row = query.first()
+    if not row:
+        abort(404)
+    _book(row.book_id, row.book_uuid)
+    fields = ('user_id', 'book_id', 'book_uuid', 'format', 'name', 'page', 'wide', 'revision', 'digest')
+    values = {field: getattr(row, field) for field in fields}
+    token = _serializer().dumps(dict(values, created_at=row.created_at.isoformat()))
+    if query.delete(synchronize_session=False) != 1:
+        ub.session.rollback()
+        abort(409)
+    ub.session.commit()
+    response = jsonify(undo=token)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def restore():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) != {'undo'} or not isinstance(body['undo'], str):
+        abort(400)
+    try:
+        values = _serializer().loads(body['undo'], max_age=60)
+    except BadData:
+        abort(400)
+    if current_user.is_anonymous or values['user_id'] != current_user.id:
+        abort(403)
+    _book(values['book_id'], values['book_uuid'])
+    values['created_at'] = datetime.fromisoformat(values['created_at'])
+    row = ub.PageFavorite(**values)
+    try:
+        ub.session.add(row)
+        ub.session.commit()
+    except IntegrityError:
+        ub.session.rollback()
+        abort(409)
+    response = jsonify(id=row.id)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response

@@ -1,0 +1,97 @@
+{% extends 'layout.html' %}
+{% from 'library_pager.html' import icon, zh with context %}
+
+{% block header %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-gallery.css') }}">
+  <script defer src="{{ url_for('static', filename='js/page-favorites-gallery.js') }}"></script>
+{% endblock %}
+
+{% block body %}
+  {% set words = {
+    'count': '{pages} 頁 · {books} 部作品' if zh else _('{pages} pages · {books} books'),
+    'pages': '共 {n} 頁' if zh else _('{n} saved pages'),
+    'page': '第 {n} 頁' if zh else _('Page {n}'),
+    'gallery': '本書畫廊' if zh else _('Book details'),
+    'missing': '無法定位，請回本書畫廊查看。' if zh else _('Page unavailable. Check the book for changes.'),
+    'noThumb': '暫無縮圖' if zh else _('No thumbnail'),
+    'remove': '取消收藏' if zh else _('Remove page'),
+    'removed': '已從收藏移除' if zh else _('Page removed'),
+    'error': '更新失敗，請重新整理後再試。' if zh else _('Update failed. Refresh and try again.')
+  } %}
+  <main id="favorite-gallery" data-owner="{{ g.user.id }}" data-csrf="{{ csrf_token() }}">
+    <div class="fg-content">
+      <div class="fg-heading">
+        <h1>{{ '收藏頁面' if zh else _('Favorite pages') }}</h1>
+        <span id="fg-count" role="status"></span>
+        <div class="fg-modes">
+          <button type="button" data-view="time">{{ icon('grid') }} {{ '依時間' if zh else _('By date') }}</button>
+          <button type="button" data-view="book">{{ icon('list') }} {{ '依作品' if zh else _('By book') }}</button>
+          <button type="button" id="fg-preview" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4h20v16H2zM2 17l6-6 4 4 3-3 7 7M17 8h.1"/></svg>
+            {{ '逐頁看' if zh else _('Slideshow') }}
+          </button>
+        </div>
+      </div>
+      {% set search = '搜尋作品、作者或頁碼' if zh else _('Search title, author or page') %}
+      <div class="fg-filters" role="search">
+        <label>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>
+          <input id="fg-search" type="search" placeholder="{{ search }}" aria-label="{{ search }}" autocomplete="off">
+        </label>
+        <select id="fg-book" aria-label="{{ '作品' if zh else _('Book') }}">
+          <option value="">{{ '全部作品' if zh else _('All books') }}</option>
+        </select>
+        <select id="fg-orientation" aria-label="{{ '頁面方向' if zh else _('Orientation') }}">
+          <option value="">{{ '全部方向' if zh else _('All orientations') }}</option>
+          <option value="portrait">{{ '直向頁' if zh else _('Portrait') }}</option>
+          <option value="landscape">{{ '橫向頁' if zh else _('Landscape') }}</option>
+        </select>
+        <label for="fg-order">{{ '排序' if zh else _('Sort') }}</label>
+        <select id="fg-order">
+          <option value="recent">{{ '最近收藏' if zh else _('Newest saved') }}</option>
+          <option value="oldest">{{ '最早收藏' if zh else _('Oldest saved') }}</option>
+          <option value="title">{{ '作品與頁碼' if zh else _('Title and page') }}</option>
+        </select>
+      </div>
+      <div id="fg-results"></div>
+      <div class="fg-empty" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4l3 6.1 6.7 1-4.9 4.7 1.2 6.7-6-3.1-6 3.1 1.2-6.7-4.9-4.7 6.7-1z"/></svg>
+        <div id="fg-no-match">
+          <h2>{{ '找不到符合的頁面' if zh else _('No matching pages') }}</h2>
+          <button type="button">{{ '清除篩選' if zh else _('Clear filters') }}</button>
+        </div>
+        <div id="fg-first-use">
+          <h2>{{ '還沒有收藏頁面' if zh else _('No saved pages yet') }}</h2>
+          <p>{{ '閱讀時點快捷列的星號，就能在這裡找到喜歡的畫面。' if zh else _('Use the star on the reader toolbar to save a page here.') }}</p>
+          <a href="{{ url_for('web.books_list', data='newest', sort_param='stored') }}">{{ '瀏覽書庫' if zh else _('Browse books') }}</a>
+        </div>
+      </div>
+      <nav class="fg-pager" hidden aria-label="{{ '分頁' if zh else _('Pagination') }}">
+        <button type="button" id="fg-prev">{{ icon('prev') }} {{ '上一頁' if zh else _('Previous') }}</button>
+        <span></span>
+        <button type="button" id="fg-next">{{ '下一頁' if zh else _('Next') }} {{ icon('next') }}</button>
+      </nav>
+      <div id="fg-notice" role="status" hidden><span></span><button type="button">{{ '復原' if zh else _('Undo') }}</button></div>
+    </div>
+    <template id="fg-card">
+      <article>
+        <a class="fg-picture"><img alt=""><span class="fg-page"></span></a>
+        <button type="button" class="fg-remove">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4l3 6.1 6.7 1-4.9 4.7 1.2 6.7-6-3.1-6 3.1 1.2-6.7-4.9-4.7 6.7-1z"/></svg>
+        </button>
+        <a class="fg-caption"><strong></strong><small></small></a>
+      </article>
+    </template>
+    <template id="fg-work">
+      <section>
+        <div class="fg-description">
+          <img alt="" loading="lazy">
+          <div><h2></h2><small></small></div>
+          <a>{{ words.gallery }} {{ icon('next') }}</a>
+        </div>
+        <div class="fg-grid"></div>
+      </section>
+    </template>
+  </main>
+  <script type="application/json" id="fg-state">{{ {'payload': payload, 'words': words}|tojson }}</script>
+{% endblock %}

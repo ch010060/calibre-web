@@ -1,0 +1,145 @@
+"""Browser tests for the per-account page gallery with invented book records."""
+import unittest
+from urllib.parse import urlsplit
+
+from jinja2 import Environment, FileSystemLoader
+
+if __package__:
+    from .test_library_controls import ROOT, SITE, serve_library, sync_playwright
+else:
+    from test_library_controls import ROOT, SITE, serve_library, sync_playwright
+
+
+def gallery_page(items):
+    def url_for(endpoint, **kwargs):
+        return "/static/" + kwargs["filename"] if endpoint == "static" else "/" + endpoint
+
+    env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+    env.filters.update(shortentitle=str, get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
+                       last_modified=str, url_for_other_page=str)
+    env.globals.update(url_for=url_for, _=str, csrf_token=lambda: "test", get_flashed_messages=lambda **kw: [])
+    user = dict(id=1, is_authenticated=True, is_anonymous=False, locale="zh_Hant_TW", role_upload=lambda: False,
+                role_admin=lambda: False, role_viewer=lambda: True, check_visibility=lambda _: True, name="Reader")
+    return env.get_template("page_favorites.html").render(
+        instance="Calibre-Web", title="Gallery", sidebar=[], page="page_favorites",
+        g=dict(user=user, current_theme=1, shelves_access=[], constants=dict(EXTENSIONS_AUDIO=[])),
+        payload={"items": items, "remove": "/remove", "undo": "/undo"}
+    )
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class FavoriteGalleryUITest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def open_gallery(self, count=6, touch=False, preview=False):
+        page = self.browser.new_page(viewport={"width": 834 if touch else 1440, "height": 960}, has_touch=touch)
+        self.addCleanup(page.close)
+        page.set_default_timeout(4000)
+        if preview:
+            page.add_init_script("""window.FavoritePreview = {
+                open: (list, item) => { window.opened = [list.map(x => x.id), item.id]; }
+            }""")
+        items = [
+            dict(id=i, title="Title " + ("10" if i % 2 else "2"), author="Writer " + str(i % 2),
+                 book=1 + i % 2, page=count - i + 1, wide=i == 2, unresolved=i == 3,
+                 gallery="/book/" + str(1 + i % 2), cover="/cover/1", thumb="/cover/" + str(i),
+                 reader="/reader?favorite=" + str(i))
+            for i in range(1, count + 1)
+        ]
+        self.changes = []
+        removed = []
+
+        def serve(route):
+            path = urlsplit(route.request.url).path
+            if path == "/":
+                return route.fulfill(body=gallery_page(items), content_type="text/html")
+            if path in ("/remove", "/undo"):
+                self.changes.append(route.request.post_data_json)
+                if path == "/remove":
+                    removed.append(items.pop())
+                    return route.fulfill(json={"undo": "once"})
+                items.append(dict(removed.pop(), id=100))
+                return route.fulfill(json={"id": 100})
+            if path == "/web.personal_shelves_api":
+                return route.fulfill(json=dict(favorite=[], later=[], reading=[], custom=[]))
+            return serve_library(route, "")
+
+        page.route("**/*", serve)
+        page.goto(SITE)
+        page.locator("#fg-count:not(:empty)").wait_for()
+        return page
+
+    def test_modes_filter_and_preview_order(self):
+        page = self.open_gallery(preview=True)
+        self.assertEqual(page.locator(".fg-wide").count(), 1)
+        self.assertTrue(page.locator(".fg-wide img").evaluate("el => el.clientWidth === el.parentElement.clientWidth"))
+        page.locator("#fg-preview").click()
+        self.assertEqual(page.evaluate("opened"), [[1, 2, 4, 5, 6], 1])
+        page.locator(".fg-missing").wait_for()
+        page.locator('[data-view="book"]').click()
+        self.assertEqual(page.locator("#fg-results section").count(), 2)
+        page.locator(".fg-picture").first.click()
+        self.assertEqual(page.evaluate("opened"), [[5, 1, 6, 4, 2], 5])
+        page.select_option("#fg-order", "title")
+        page.locator("#fg-preview").click()
+        self.assertEqual(page.evaluate("opened"), [[6, 4, 2, 5, 1], 6])
+        page.fill("#fg-search", "writer 0")
+        page.select_option("#fg-orientation", "landscape")
+        self.assertEqual(page.locator("#fg-results article").count(), 1)
+        self.assertNotIn("writer", page.url)
+        page.reload()
+        self.assertEqual(page.input_value("#fg-search"), "writer 0")
+        self.assertEqual(page.locator("#fg-results article").count(), 1)
+        page.fill("#fg-search", "unknown")
+        page.locator("#fg-no-match button").click()
+        self.assertEqual(page.locator("#fg-results article").count(), 6)
+
+    def test_last_page_removal_and_undo_on_tablet(self):
+        page = self.open_gallery(count=49, touch=True)
+        self.assertEqual(page.locator("#fg-results article").count(), 48)
+        page.locator("#fg-next").tap()
+        page.locator(".fg-remove").tap()
+        page.locator("#fg-notice button").wait_for()
+        self.assertEqual(page.locator("#fg-results article").count(), 48)
+        self.assertTrue(page.locator(".fg-pager").is_hidden())
+        with page.expect_navigation():
+            page.locator("#fg-notice button").tap()
+        page.locator("#fg-next").wait_for()
+        self.assertEqual(self.changes, [{"id": 49}, {"undo": "once"}])
+
+    def test_tablet_and_phone_layout(self):
+        page = self.open_gallery(touch=True)
+        for width in (1194, 834, 390, 320):
+            page.set_viewport_size({"width": width, "height": 1024})
+            for mode in ("book", "time"):
+                page.locator('[data-view="' + mode + '"]').tap()
+                self.assertTrue(page.locator("#favorite-gallery").evaluate("el => el.scrollWidth <= el.clientWidth"))
+                self.assertGreaterEqual(page.locator(".fg-remove").first.bounding_box()["width"], 44)
+        self.assertEqual(page.locator(".fg-picture").first.get_attribute("href"), "/reader?favorite=1")
+        self.assertTrue(page.locator("#fg-preview").is_hidden())
+
+    def test_return_from_reader_preserves_group_page_and_scroll(self):
+        page = self.open_gallery(count=90)
+        page.route("**/reader?*", lambda route: route.fulfill(body="Reader", content_type="text/html"))
+        page.locator('[data-view="book"]').click()
+        page.locator("#fg-next").click()
+        picture = page.locator(".fg-picture").nth(30)
+        picture.scroll_into_view_if_needed()
+        scroll_y = "el => el.closest('.col-sm-10').scrollTop + window.scrollY"
+        before = picture.evaluate(scroll_y)
+        self.assertGreater(before, 0)
+        picture.click()
+        page.go_back()
+        self.assertEqual(page.locator(".fg-pager span").text_content(), "2 / 2")
+        self.assertTrue(page.locator("#fg-results section").first.is_visible())
+        self.assertAlmostEqual(before, picture.evaluate(scroll_y), delta=2)
+
+    def test_empty_state(self):
+        page = self.open_gallery(count=0)
+        self.assertTrue(page.locator("#fg-first-use").is_visible())
+        self.assertTrue(page.locator(".fg-filters").is_hidden())

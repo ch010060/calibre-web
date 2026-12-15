@@ -73,7 +73,7 @@ class PageFavoritesTest(TestCase):
 
     def test_exact_reader_name_precedes_index_and_fallback_uses_server_order(self):
         state = self.change((1, "02.jpg")).json
-        self.assertEqual(state["items"], [dict(id=1, name="02.jpg", page=2)])
+        self.assertEqual(state["items"], [dict(id=1, name="02.jpg", page=2, wide=False)])
         before = self.session.query(ub.PageFavorite).one().created_at
         self.assertEqual(self.change((2, None)).json, state)
         self.assertEqual(self.session.query(ub.PageFavorite).one().created_at, before)
@@ -114,11 +114,11 @@ class PageFavoritesTest(TestCase):
         self.pack({"00.jpg": b"intro", "01.jpg": b"first", "02.jpg": b"replaced"})
         self.assertEqual(self.change((1, None), revision=before["revision"]).status_code, 409)
         after = self.snapshot()
-        self.assertEqual(after["items"], [dict(id=1, name="01.jpg", page=2)])
+        self.assertEqual(after["items"], [dict(id=1, name="01.jpg", page=2, wide=False)])
         self.assertEqual(after["unresolved"], [dict(id=2, page=2)])
         new = self.change((3, "02.jpg")).json
         self.assertEqual(new["unresolved"], [])
-        self.assertEqual(new["items"][1], dict(id=3, name="02.jpg", page=3))
+        self.assertEqual(new["items"][1], dict(id=3, name="02.jpg", page=3, wide=False))
         self.pack({"00.jpg": b"intro"})
         self.assertFalse(self.snapshot()["items"])
 

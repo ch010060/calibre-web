@@ -147,13 +147,15 @@
 
   {% include 'reader_spreads.html' %}
   {% if page_favorites_config %}
+  {% set saved_pages_link %}{% if page_favorites_config.detail %}<a class="saved-pages-link" href="{{ url_for('web.show_book', book_id=comicfile) }}#favorite-pages">{{ '本書收藏' if traditional else _('Saved pages') }}</a>{% endif %}{% endset %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
   <dialog id="reader-favorite-dialog" closedby="any" aria-labelledby="reader-favorite-heading">
     <header>
       <strong id="reader-favorite-heading">{{ '選擇要收藏的頁面' if traditional else _('Choose a page') }}</strong>
       <button type="button" id="reader-favorite-close" aria-label="{{ _('Close') }}">×</button>
     </header>
     <div id="reader-favorite-pair"></div>
-    <footer><button type="button" id="reader-favorite-both"></button></footer>
+    <footer><button type="button" id="reader-favorite-both"></button>{{ saved_pages_link }}</footer>
   </dialog>
   <div id="reader-favorite-notice" role="status" hidden></div>
   {% endif %}
@@ -171,6 +173,9 @@
           <tr><td id="next_page_key">&rarr;</td> <td>{{_('Next Page')}}</td></tr>
           <tr><td>S</td>      <td>{{_('Single Page Display')}}</td></tr>
           <tr><td>O</td>      <td>{{_('Long Strip Display')}}</td></tr>
+          {% if page_favorites_config %}
+          <tr><td>M</td><td>{{ '收藏頁面' if traditional else _('Save page') }}{% if saved_pages_link %} · {{ saved_pages_link }}{% endif %}</td></tr>
+          {% endif %}
           <tr><td>P</td>      <td>{{ pair_label }}</td></tr>
           <tr><td>B</td>      <td>{{_('Scale to Best')}}</td></tr>
           <tr><td>W</td>      <td>{{_('Scale to Width')}}</td></tr>

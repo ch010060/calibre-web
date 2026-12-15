@@ -184,7 +184,7 @@ def book_state(book_id, book_format):
     pages = resolve(book, fmt, rows)
     if revision(book, fmt) != version:
         abort(409)
-    items = [dict(id=row.id, name=row.name, page=pages[row.id]) for row in rows if pages[row.id]]
+    items = [dict(id=row.id, name=row.name, page=pages[row.id], wide=row.wide) for row in rows if pages[row.id]]
     unresolved = [dict(id=row.id, page=row.page) for row in rows if not pages[row.id]]
     response = jsonify(revision=version, items=items, unresolved=unresolved)
     response.headers["Cache-Control"] = "private, no-store"

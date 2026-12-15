@@ -49,13 +49,13 @@
 
     function updateCounts(state) {
         if (!state) return;
-        const counts = {};
+        const counts = {pages: state.page_count || 0};
         for (const kind of ["favorite", "later", "reading"]) counts[kind] = state[kind].length;
         for (const entry of state.custom) counts["custom-" + entry.id] = entry.count;
         for (const badge of sidebar.querySelectorAll("[data-count]")) {
             badge.textContent = counts[badge.dataset.count] || "";
         }
-        autoOpen(personal, !!(state.custom.length || counts.favorite || counts.later || counts.reading));
+        autoOpen(personal, !!(state.custom.length || counts.favorite || counts.later || counts.reading || counts.pages));
     }
     document.addEventListener("personal-shelves", (event) => updateCounts(event.detail));
     if (window.PersonalShelves) updateCounts(window.PersonalShelves.get());
