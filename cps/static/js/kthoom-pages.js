@@ -8,7 +8,7 @@ function normalizeCacheMiB(value) {
     return [128, 256, 512].includes(value) ? value : 0;
 }
 
-// An explicit per-origin choice overrides a missing or rounded deviceMemory hint.
+// An explicit cache budget overrides a missing or rounded deviceMemory hint.
 // Canvas dimensions have their own safety checks, independent of queue capacity.
 function readerCapacity(value) {
     const memory = navigator.deviceMemory || (isLikelyIOSWebKit() ? 2 : 4);
