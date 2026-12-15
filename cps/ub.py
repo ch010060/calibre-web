@@ -41,7 +41,7 @@ except ImportError as e:
         OAuthConsumerMixin = BaseException
         oauth_support = False
 from sqlalchemy import create_engine, exc, exists, event, text
-from sqlalchemy import Column, ForeignKey
+from sqlalchemy import Column, ForeignKey, Index, UniqueConstraint
 from sqlalchemy import String, Integer, SmallInteger, Boolean, DateTime, Float, JSON
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.expression import func
@@ -326,6 +326,28 @@ class PersonalShelf(Base):
     book_id = Column(Integer, primary_key=True)
     favorite_at = Column(DateTime)
     later_at = Column(DateTime)
+
+
+class PageFavorite(Base):
+    """A reader's reference to one member of a particular comic archive."""
+    __tablename__ = 'personal_page_favorite'
+    __table_args__ = (
+        UniqueConstraint('user_id', 'book_id', 'book_uuid', 'format', 'name'),
+        Index('ix_page_favorite_recent', 'user_id', 'created_at', 'id'),
+        {'sqlite_autoincrement': True},
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    book_id = Column(Integer, nullable=False)
+    book_uuid = Column(String, nullable=False)
+    format = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    page = Column(Integer, nullable=False)
+    wide = Column(Boolean, nullable=False, default=False)
+    revision = Column(String, nullable=False)
+    digest = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
 
 
 class HomeSignal(Base):

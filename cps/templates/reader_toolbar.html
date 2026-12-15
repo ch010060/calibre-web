@@ -63,6 +63,13 @@
       {% endfor %}
     </template>
     {% endfor %}
+    {% if page_favorites_config %}
+    <button type="button" id="reader-favorite" disabled aria-keyshortcuts="M"
+            data-zh="{{ 1 if traditional else 0 }}" title="{{ '收藏此頁' if traditional else _('Save page') }} (M)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4l2.98 6.13 6.74.96-4.87 4.79 1.16 6.72-6.01-3.19-6.01 3.19 1.16-6.72-4.87-4.79 6.74-.96Z"/></svg>
+      <span>{{ '收藏此頁' if traditional else _('Save page') }}</span>
+    </button>
+    {% endif %}
   </div>
 </div>
 <button type="button" id="reader-menu-dismiss" hidden tabindex="-1" aria-label="{{ '關閉' if traditional else _('Close') }}"></button>

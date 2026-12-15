@@ -16,6 +16,7 @@
 
 */
 /* eslint-env es6 */
+/* global createPageFavorites */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
 /* global createPageQueue, createReaderNavigation, createReaderToolbar, createSpreadControls, spreadIndices, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
@@ -67,6 +68,7 @@ var pageQueue = null;
 var readerNavigation;
 var readerToolbar;
 var readerSpreads;
+var pageFavorites;
 var pageSlots = [];
 var prevScrollPosition = 0;
 var thumbnailReady = [];
@@ -400,8 +402,29 @@ function openPages(entries) {
     }
     document.getElementById("thumbnails").appendChild(thumbs);
     document.getElementById("mainContent").appendChild(pages);
-    pageQueue = createPageQueue(entries, pageSlots);
-    updatePage();
+    function start() {
+        pageQueue = createPageQueue(entries, pageSlots);
+        updatePage();
+    }
+    if (calibre.pageFavorites) {
+        pageFavorites = createPageFavorites(calibre.pageFavorites, entries, pageSlots);
+        const favorite = new URLSearchParams(location.search).get("favorite");
+        const ready = pageFavorites.load();
+        if (favorite !== null) {
+            // Never commit or bookmark the previous position before resolving the saved page.
+            ready.then(() => {
+                const index = pageFavorites.find(favorite);
+                if (!Number.isInteger(index)) {
+                    pageFavorites.unavailable();
+                    return;
+                }
+                currentImage = index;
+                start();
+            });
+            return;
+        }
+    }
+    start();
 }
 
 function tryServerComicFallback() {
@@ -510,6 +533,7 @@ function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
     updateProgress(100);
     readerNavigation.commit(currentImage);
+    if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);
     scrollTocToActive();
     if (savedPage !== currentImage) {
         savedPage = currentImage;
@@ -829,6 +853,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (pageFavorites && pageFavorites.handleKey(evt)) return;
     if (readerSpreads.handleKey(evt)) return;
     if (readerToolbar.handleKey(evt) || readerNavigation.handleKey(evt)) return;
     if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
