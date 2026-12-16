@@ -396,8 +396,68 @@
         nameOf("snap").textContent = off;
         snapshots.textContent = off;
     }
+    const cache = get("#ad-search-cache");
+    const warm = cache.querySelector("[data-action=warm]");
+    const clear = cache.querySelector("[data-action=clear]");
+    const feedback = cache.querySelector(".ad-cache-controls small");
+    const warmLabels = {
+        never: t("尚未預熱", "No warmup yet"), running: t("預熱中", "Warming up"),
+        ok: t("預熱完成", "Warmup completed"), failed: t("預熱失敗", "Warmup failed"),
+        disabled: t("預熱未啟用", "Warmup disabled")
+    };
+    let pending = false;
+    function updateCache(data) {
+        if (!data || pending) return;
+        const status = data.enabled ? data.warm_status : "disabled";
+        const finished = ["ok", "failed"].includes(status) && data.warm_at;
+        const label = warmLabels[status] + (finished ? " · " + new Date(data.warm_at * 1000).toLocaleString() : "");
+        if (nameOf("warmup").textContent !== label) {
+            check("warmup", status === "failed" ? "warn" : status === "ok" ? "ok" : "off", label);
+        }
+        warm.disabled = status === "disabled" || status === "running";
+        clear.disabled = !(data.hits + data.misses + data.vector_hits + data.vector_misses + data.size + data.vector_size);
+        cache.querySelector("[data-latency]").textContent =
+            Number.isFinite(data.avg_ms) ? data.avg_ms.toFixed(1) + " ms" : "—";
+        for (const usage of cache.querySelectorAll("[data-usage]")) {
+            const prefix = usage.dataset.usage === "vector" ? "vector_" : "";
+            const size = data[prefix + "size"];
+            const capacity = data[prefix + "capacity"];
+            const hits = data[prefix + "hits"];
+            const count = hits + data[prefix + "misses"];
+            const meter = usage.querySelector("meter");
+            meter.max = Math.max(1, capacity);
+            meter.value = size;
+            usage.querySelector("span").textContent = size.toLocaleString() + " / " + capacity.toLocaleString();
+            usage.querySelector("small").textContent = count ?
+                t("命中率 ", "Hit rate ") + (hits * 100 / count).toFixed(1) + "% · " +
+                hits.toLocaleString() + " / " + count.toLocaleString() : t("尚無查詢", "No lookups yet");
+        }
+    }
+    async function cacheAction(event) {
+        const button = event.currentTarget;
+        const disabled = [warm.disabled, clear.disabled];
+        pending = warm.disabled = clear.disabled = true;
+        feedback.textContent = t("處理中", "Working");
+        try {
+            const response = await fetch(cache.dataset.url, {
+                method: "POST", headers: {"Content-Type": "application/json", "X-CSRFToken": cache.dataset.csrf},
+                body: JSON.stringify({action: button.dataset.action})
+            });
+            if (!response.ok || response.redirected) throw new Error();
+            const data = await response.json();
+            pending = false;
+            updateCache(data);
+            feedback.textContent = button === warm ? "" : t("已清除快取與統計", "Cache and counters cleared");
+        } catch {
+            pending = false;
+            [warm.disabled, clear.disabled] = disabled;
+            feedback.textContent = t("操作失敗，請稍後再試。", "Action failed. Try again later.");
+        }
+    }
+    warm.onclick = clear.onclick = cacheAction;
     let workerOffline = false;
     root.addEventListener("monitor-update", (event) => {
+        updateCache(event.detail.search_cache);
         taskStates.clear();
         for (const task of event.detail.tasks) taskStates.set(task.id, task.state);
         for (const [key, state] of manual) {

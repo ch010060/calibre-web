@@ -18,7 +18,7 @@
 
 import datetime
 
-from . import config, constants
+from . import config, constants, search_warmup
 from .services.background_scheduler import BackgroundScheduler, use_APScheduler
 from .tasks.database import TaskReconnectDatabase
 from .tasks.daily_maintenance import DailyMaintenance
@@ -99,6 +99,7 @@ def register_scheduled_tasks(reconnect=True):
 
 
 def register_startup_tasks():
+    search_warmup.warm_async()
     scheduler = BackgroundScheduler()
 
     if scheduler:

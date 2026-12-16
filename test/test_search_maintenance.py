@@ -10,11 +10,65 @@ from flask_login import LoginManager
 import cps
 
 with NamedTemporaryFile() as gd, patch.object(cps.cli_param, "gd_path", gd.name, create=True):
-    from cps import admin, schedule
+    from cps import admin, schedule, search_cache, tasks_status
     from cps.tasks import library_maintenance, meilisearch_index, search_maintenance as jobs
 
 
+class SearchCacheAdmin(TestCase):
+    def test_admin_only_cache_commands_and_live_stats(self):
+        app = Flask(__name__)
+        app.secret_key = "test"
+        login = LoginManager(app)
+
+        @login.request_loader
+        def account(req):
+            return SimpleNamespace(is_authenticated=True, role_admin=lambda: req.headers.get("Role") == "admin")
+
+        app.add_url_rule("/cache", view_func=admin.search_cache_action, methods=["POST"])
+        app.add_url_rule("/monitor", view_func=tasks_status.monitor)
+        worker = SimpleNamespace(tasks=[], is_alive=lambda: True)
+        client = app.test_client()
+        headers = {"Role": "admin"}
+        info = dict(hits=5, misses=2, warm_status="ok")
+        with patch.object(tasks_status.WorkerThread, "get_instance", return_value=worker), \
+                patch.object(tasks_status.task_monitor, "scope", return_value=("test", "test")), \
+                patch.object(tasks_status.maintenance_history, "history", return_value=[]), \
+                patch.object(search_cache, "stats", return_value=info) as stats, \
+                patch.object(search_cache, "clear") as clear, patch.object(search_cache, "warm_async") as warm:
+            self.assertEqual(client.post("/cache", json={"action": "warm"}).status_code, 403)
+            self.assertEqual(client.post("/cache", json={"action": "clear"}).status_code, 403)
+            self.assertNotIn("search_cache", client.get("/monitor?live=1").json)
+            self.assertNotIn("search_cache", client.get("/monitor?recent=1", headers=headers).json)
+            self.assertEqual(client.post("/cache", json=["clear"], headers=headers).status_code, 400)
+            self.assertEqual(client.post("/cache", json={"action": "invalid"}, headers=headers).status_code, 400)
+            stats.assert_not_called()
+            clear.assert_not_called()
+            warm.assert_not_called()
+            response = client.get("/monitor?live=1", headers=headers)
+            self.assertTrue(response.cache_control.no_store)
+            self.assertEqual(response.json["search_cache"], info)
+            for action in ("warm", "clear"):
+                self.assertEqual(client.post("/cache", json={"action": action}, headers=headers).json, info)
+            info["warm_status"] = "disabled"
+            self.assertEqual(client.post("/cache", json={"action": "warm"}, headers=headers).status_code, 409)
+            clear.assert_called_once_with()
+            warm.assert_called_once_with()
+
+
 class SearchJobs(TestCase):
+    def test_standalone_schedule_warms_once_without_warming_manual_or_edit_sync(self):
+        scheduled = next(factory() for factory, name, _ in schedule.get_scheduled_tasks(False)
+                         if name == "sync Meilisearch index")
+        scheduled.scheduled = True  # Set by BackgroundScheduler for cron and immediate jobs.
+        with patch.object(schedule.search_warmup, "warm_async") as warm:
+            jobs.SearchMaintenance("scan").start(None)
+            jobs.SearchMaintenance("sync").start(None)
+            jobs.request_sync()
+            self.queue.pop().start(None)
+            warm.assert_not_called()
+            scheduled.start(None)
+            warm.assert_called_once_with()
+
     def setUp(self):
         self.conf = SimpleNamespace(config_meilisearch_enabled=True, config_meilisearch_host="http://example.invalid",
                                     config_use_google_drive=False, schedule_meilisearch_sync=True,

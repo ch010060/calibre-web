@@ -1,7 +1,7 @@
 """Serialize web, daily and admin index jobs on the existing library worker."""
 from flask import abort
 
-from .. import config, logger
+from .. import config, logger, search_warmup
 from ..services.worker import STAT_WAITING
 from ..task_progress import skipped
 from .library_maintenance import Panel
@@ -32,6 +32,10 @@ class SearchMaintenance(TaskReindexMeilisearch):
                 return
             search_panel.active = self
         super().run(worker_thread)
+        # The standalone cron path runs without DailyMaintenance. Manual scans
+        # and catalog edits use the same worker but should not renew keep-alive.
+        if self.scheduled and self.action == "sync":
+            search_warmup.warm_async()
 
     def finished(self, result, plan):
         with search_panel.lock:

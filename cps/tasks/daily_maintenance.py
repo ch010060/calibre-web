@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from .. import constants, database_maintenance as dbm, meili_sync, snapshots, task_progress, ub
+from .. import constants, database_maintenance as dbm, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
 from . import maintenance_history
@@ -141,6 +141,8 @@ class DailyMaintenance(CalibreTask):
                     task_progress.phase(phase, state="skipped")
             else:
                 task_progress.phase("retention", state="skipped")
+            if search and getattr(cfg, "ai_search_enabled", False):
+                search_warmup.warm_async()
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             report["errors"].append(phase + "/" + reason)
