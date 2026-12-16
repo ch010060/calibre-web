@@ -1,4 +1,5 @@
 """Exercise ranked searches with isolated SQLite data and a fake Meilisearch."""
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -19,6 +20,9 @@ class VisibleSearchTest(unittest.TestCase):
         self.library.config.ai_search_enabled = True
         self.library.config.config_columns_to_ignore = ""
         self.engine = fixture.search.meili
+        activity = patch.object(self.engine, "_last_semantic_at", time.monotonic())
+        activity.start()
+        self.addCleanup(activity.stop)
         for target, name in [(self.engine, "is_enabled"), (fixture.ub, "store_combo_ids")]:
             mock = patch.object(target, name, return_value=True)
             mock.start()
@@ -72,6 +76,39 @@ class VisibleSearchTest(unittest.TestCase):
             self.assertNotIn(8, keys)
             for operation in (keyword, embed, vector):
                 operation.assert_called_once()
+
+    def test_cold_loopback_embedder_uses_normalized_endpoint_then_returns_to_native(self):
+        config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
+                                 ai_embeddings_model="example", ai_embeddings_url="http://localhost:11434/api/embed")
+        settings = {"ollama": dict(source="ollama", model="example", url="http://host.docker.internal:11434/api/embed")}
+        hits = dict(response([8, 4, 3]), semanticHitCount=3)
+        with patch.object(self.engine, "app_config", config), \
+                patch.object(self.engine.requests, "get") as get, \
+                patch.object(self.engine, "_embed", return_value=[0.1]) as embed, \
+                patch.object(self.engine, "hybrid_search", return_value=hits) as request:
+            get.return_value.json.return_value = settings
+            self.engine._last_semantic_at = None
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertEqual(request.call_args.kwargs["vector"], [0.1])
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertNotIn("vector", request.call_args.kwargs)
+            embed.assert_called_once()
+            get.assert_called_once()
+            self.engine._last_semantic_at -= self.engine._IDLE_SECONDS + 1
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertEqual(request.call_args.kwargs["vector"], [0.1])
+            self.assertEqual(embed.call_count, 2)
+
+    def test_cold_vector_rejection_falls_back_to_native_once(self):
+        self.engine._last_semantic_at = None
+        cold = dict(response([1]), semanticHitCount=0, processingTimeMs=1500)
+        with patch.object(self.engine, "_same_ollama_embedder", return_value=True), \
+                patch.object(self.engine, "hybrid_search", side_effect=[None, cold]) as request, \
+                patch.object(self.engine, "_embed", return_value=[0.1]) as embed:
+            self.assertEqual(self.page(ai="1"), ([1], 1))
+            embed.assert_called_once()
+            self.assertEqual(request.call_count, 2)
+            self.assertNotIn("vector", request.call_args.kwargs)
 
     def test_slow_keyword_only_response_retries_with_matching_vector_before_paging(self):
         config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
