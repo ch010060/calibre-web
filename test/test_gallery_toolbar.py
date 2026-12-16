@@ -133,6 +133,7 @@ class GalleryToolbarTest(unittest.TestCase):
         page.set_viewport_size(dict(width=1024, height=768))
         for button, number in (("#thumbs-next", "29"), ("#thumbs-prev", "1")):
             page.locator(button).click()
+            page.locator(f"#thumbs-grid a[data-page='{number}']").wait_for()
             first = page.locator("#thumbs-grid a").first
             self.assertEqual(first.get_attribute("data-page"), number)
             toolbar = page.locator("#gallery-toolbar").bounding_box()
@@ -222,6 +223,7 @@ class GalleryToolbarTest(unittest.TestCase):
                                 ("#thumbs-prev", range(1, 29))):
             if button:
                 page.locator(button).tap()
+                page.locator(f"#thumbs-grid a[data-page='{numbers.start}']").wait_for()
             self.assertEqual(links.locator(".thumb-page-number").all_text_contents(), list(map(str, numbers)))
             self.assertEqual(links.evaluate_all("links => links.map(a => a.search)"),
                              [f"?p={n}" for n in numbers])

@@ -249,8 +249,31 @@
     preview.addEventListener("click", () => window.FavoritePreview.open(playable, playable[0]));
     window.PageFavoriteGallery = {remove};
     window.addEventListener("pagehide", remember);
-    window.addEventListener("pageshow", (event) => {
-        if (event.persisted) location.reload();
+    let validation;
+    window.addEventListener("pagehide", () => validation?.abort());
+    window.addEventListener("pageshow", async (event) => {
+        if (!event.persisted) return;
+        validation?.abort();
+        validation = new AbortController();
+        const {signal} = validation;
+        try {
+            const response = await fetch(location.href, {cache: "no-store", signal});
+            if (!response.ok || response.redirected) throw new Error();
+            const fragment = document.createElement("template");
+            fragment.innerHTML = await response.text();
+            if (signal.aborted) return;
+            const fresh = fragment.content.querySelector("#favorite-gallery");
+            if (!fresh || !fresh.dataset.owner || fresh.dataset.owner !== root.dataset.owner) throw new Error();
+            const next = JSON.parse(fragment.content.querySelector("#fg-state").textContent);
+            root.dataset.csrf = fresh.dataset.csrf;
+            if (JSON.stringify(next.payload) !== JSON.stringify(payload) ||
+                JSON.stringify(next.words) !== JSON.stringify(words)) {
+                remember();
+                location.reload();
+            }
+        } catch {
+            if (!signal.aborted) location.reload();
+        }
     });
     render();
     if (saved) {

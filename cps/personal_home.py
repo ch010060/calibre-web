@@ -293,6 +293,10 @@ class _Home:
         return [self.card(key, reason=reason) for key, reason, score in picks if key in self.books]
 
 
+def _history_cards(home):
+    return [home.card(r["book_id"], r) for r in home.rows]
+
+
 def render(history=False):
     if current_user.is_anonymous:
         abort(403)
@@ -302,14 +306,14 @@ def render(history=False):
     shelves = {} if history else home.shelves()
     if not history and home.settings["enabled"]["suggested"]:
         shelves["suggested"] = home.picks()
-    payload = dict(view="history" if history else "home", homeUrl=url_for("web.index"),
+    payload = dict(view="history" if history else "home", account=current_user.id, homeUrl=url_for("web.index"),
                    booksUrl=url_for("web.books_list", data="newest", sort_param="stored"),
                    historyUrl=url_for("web.reading_history"), actionUrl=url_for("web.home_action"),
                    settings=home.settings, sizes=_sizes(), shelves=shelves, custom=home.custom,
                    counts={} if history else home.counts,
                    lists={key: url_for("web.books_list", data="personal-" + key, sort_param="stored")
                           for key in ("favorite", "later", "reading")},
-                   history=[home.card(r["book_id"], r) for r in home.rows] if history else [])
+                   history=_history_cards(home) if history else [])
     response = make_response(render_title_template("personal_home.html", payload=payload,
                              page="reading_history" if history else "personal_home",
                              title=_("Reading History") if history else _("Home")))
@@ -357,8 +361,12 @@ def action():
         abort(400)
     command = data.get("action")
     # A tab opened before an account switch must not read or write the new user's preferences.
-    if command in ("size", "settings", "sizes", "shelves") and data.get("account", current_user.id) != current_user.id:
+    if data.get("account", current_user.id) != current_user.id:
         abort(409)
+    if command == "history":
+        response = jsonify(history=_history_cards(_Home()))
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if command == "sizes":
         return jsonify(sizes=_sizes())
     if command == "shelves":

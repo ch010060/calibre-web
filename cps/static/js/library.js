@@ -108,29 +108,143 @@
 
     // Refresh just the result rows and navigation so typing never loses focus.
     const end = document.getElementById("library-end");
+    const pane = root.closest(".col-sm-10");
+    const account = document.getElementById("cover-editor")?.dataset.account;
+    const preview = root.querySelector("#library-preview");
+    const positions = new Map();
+    let currentEntry = history.state?.libraryPage?.entry || 0;
+    let lastEntry = currentEntry;
     let pending;
     let timer;
-    async function refresh(keepPage = false) {
-        const url = new URL(keepPage ? window.location.href : filter.action);
-        for (const [key, value] of new FormData(filter)) {
-            if (value) url.searchParams.set(key, value);
-            else if (keepPage) url.searchParams.delete(key);
+
+    // Decode the actual nodes we are about to insert. A template's inert
+    // document cannot load images. Never expose the staging grid to layout.
+    async function prepareCovers(nextGrid, top, signal) {
+        if (view !== "grid" || !grid.offsetWidth) return;
+        const images = nextGrid.querySelectorAll(".library-cover img[data-src]");
+        if (!images.length) return;
+        const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+        const cards = grid.children;
+        const first = cards[0]?.getBoundingClientRect();
+        const stride = first && cards[columns] ? cards[columns].getBoundingClientRect().top - first.top : 0;
+        const height = pane.clientHeight || window.innerHeight;
+        const origin = first ? first.top - pane.getBoundingClientRect().top + pane.scrollTop : 0;
+        const start = stride > 0 ? Math.max(0, Math.floor((top - origin) / stride)) * columns : 0;
+        const rows = stride > 0 ? Math.ceil(height / stride) : 1;
+        const visible = Array.from(images).slice(start, start + (columns * Math.min(rows, 3)));
+        document.adoptNode(nextGrid);
+        const ready = visible.map((image, i) => {
+            image.loading = "eager";
+            image.setAttribute("fetchpriority", i === 0 ? "high" : "auto");
+            image.src = image.dataset.src;
+            delete image.dataset.src;
+            return image.decode();
+        });
+        // A single slow or broken cover must not hold up navigation.
+        let timeout;
+        let cancel;
+        const limit = new Promise((resolve) => {
+            cancel = () => {
+                visible.forEach((image) => image.removeAttribute("src"));
+                resolve();
+            };
+            signal.addEventListener("abort", cancel, {once: true});
+            timeout = setTimeout(resolve, 150);
+        });
+        await Promise.race([Promise.allSettled(ready), limit]);
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", cancel);
+    }
+
+    function navigate(url, restoreEntry = null) {
+        // The same URL can occur twice in history with different scroll offsets.
+        positions.delete(currentEntry);
+        positions.set(currentEntry, pane.scrollTop);
+        if (positions.size > 32) positions.delete(positions.keys().next().value);
+        clearTimeout(timer);
+        if (pending) pending.abort();
+        refresh(false, url, restoreEntry);
+    }
+
+    function canPage(url) {
+        return grid.dataset.pageOrder && url.origin === location.origin && !url.hash &&
+            !new URL(location.href).searchParams.has("no_partial");
+    }
+
+    // Plain hrefs remain the fallback for direct links, new tabs and other collections.
+    pane.addEventListener("click", (event) => {
+        const link = event.target.closest(".library-pager a[href]");
+        if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+            event.shiftKey || event.altKey || link.target || link.hasAttribute("download")) return;
+        const url = new URL(link.href);
+        if (!canPage(url)) return;
+        event.preventDefault();
+        navigate(url);
+    });
+    window.addEventListener("popstate", (event) => {
+        const saved = event.state?.libraryPage;
+        if (saved?.collection !== collection) return;
+        if (saved.entry === currentEntry && !pending) return;
+        navigate(new URL(location.href), saved.entry);
+    });
+    window.addEventListener("pagehide", () => {
+        clearTimeout(timer);
+        if (pending) pending.abort();
+    });
+
+    async function refresh(keepPage = false, destination = null, restoreEntry = null) {
+        const back = restoreEntry !== null;
+        const url = destination || new URL(keepPage ? window.location.href : filter.action);
+        if (!destination) {
+            for (const [key, value] of new FormData(filter)) {
+                if (value) url.searchParams.set(key, value);
+                else if (keepPage) url.searchParams.delete(key);
+            }
         }
         const request = new AbortController();
         pending = request;
         root.setAttribute("aria-busy", "true");
         try {
             const response = await fetch(url, {signal: request.signal});
-            if (!response.ok) throw new Error("Library query failed");
+            if (!response.ok || (destination && response.redirected)) throw new Error("Library query failed");
             const result = document.createElement("template");
             result.innerHTML = await response.text();
             if (pending !== request || request.signal.aborted) return;
             const next = result.content;
             const nextGrid = next.querySelector("#row-grid");
             const nextList = next.querySelector("#row-list");
-            if (!nextGrid || !nextList || next.querySelector("#library-filter[data-local]")) {
-                window.location.assign(url.href);
+            const nextFilter = next.querySelector("#library-filter");
+            const nextToolbar = next.querySelector(".library-toolbar");
+            const nextEnd = next.getElementById("library-end");
+            if (!nextGrid || !nextList || !nextEnd || !nextFilter || nextFilter.hasAttribute("data-local") ||
+                nextToolbar?.dataset.collection !== collection || !nextToolbar.querySelector(".library-title") ||
+                account !== next.getElementById("cover-editor")?.dataset.account ||
+                (destination && nextGrid.dataset.pageOrder !== grid.dataset.pageOrder)) {
+                if (back) location.reload();
+                else window.location.assign(url.href);
                 return;
+            }
+            const top = back ? positions.get(restoreEntry) || 0 : 0;
+            if (grid.dataset.pageOrder) await prepareCovers(nextGrid, top, request.signal);
+            if (pending !== request || request.signal.aborted) return;
+            feedback.lastElementChild.hidden = true;
+            if (destination) {
+                for (const key of ["quick", "read_state", "stars"]) {
+                    fields[key].value = nextFilter.elements[key].value;
+                }
+                if (back) {
+                    currentEntry = restoreEntry;
+                } else {
+                    history.replaceState({...history.state, libraryPage: {collection, entry: currentEntry}}, "");
+                    history.pushState({libraryPage: {collection, entry: ++lastEntry}}, "", url);
+                    currentEntry = lastEntry;
+                }
+                if (preview.open) preview.close();
+                hideCover();
+                const title = next.querySelector("title");
+                if (title) document.title = title.textContent;
+            } else {
+                history.replaceState(history.state, "", response.redirected ? response.url : url);
             }
             grid.replaceWith(nextGrid);
             list.replaceWith(nextList);
@@ -139,7 +253,7 @@
             window.PersonalShelves?.mount(root);
             showLibraryView(view);
             feedback.firstElementChild.hidden = !nextGrid.querySelector(".book");
-            toolbar.querySelector(".library-title").replaceWith(next.querySelector(".library-title"));
+            toolbar.querySelector(".library-title").replaceWith(nextToolbar.querySelector(".library-title"));
             toolbar.querySelectorAll(".library-order a").forEach((link) => {
                 const replacement = next.getElementById(link.id);
                 if (replacement) link.href = replacement.getAttribute("href");
@@ -147,20 +261,30 @@
             toolbar.querySelector(".library-pager")?.remove();
             const pager = next.querySelector(".library-toolbar .library-pager");
             if (pager) toolbar.append(pager);
-            end.replaceChildren(...next.querySelector("#library-end").childNodes);
+            end.replaceChildren(...nextEnd.childNodes);
             initPager();
-            history.replaceState(history.state, "", response.redirected ? response.url : url);
             const shelf = next.querySelector("#shelf-actions");
             if (shelf) {
                 document.getElementById("shelf-actions")?.remove();
                 grid.before(shelf);
             }
             updateShelf();
-            if (!keepPage) root.closest(".col-sm-10").scrollTop = 0;
+            if (!keepPage) pane.scrollTop = top;
+            if (destination && !back) {
+                const heading = toolbar.querySelector("h2");
+                heading.tabIndex = -1;
+                heading.focus({preventScroll: true});
+            }
         } catch (error) {
-            if (!request.signal.aborted) feedback.lastElementChild.hidden = false;
+            if (request.signal.aborted) return;
+            if (!destination) feedback.lastElementChild.hidden = false;
+            else if (back || location.href === url.href) location.reload();
+            else location.assign(url.href);
         } finally {
-            if (pending === request) root.removeAttribute("aria-busy");
+            if (pending === request) {
+                pending = null;
+                root.removeAttribute("aria-busy");
+            }
         }
     }
     if (["personal-favorite", "personal-later", "personal-reading"].includes(collection)) {
@@ -202,7 +326,6 @@
     initPager();
 
     // A list stays text-only until the reader asks to preview a particular cover.
-    const preview = root.querySelector("#library-preview");
     const statusForm = preview.querySelector("form");
     const uncertain = new Set();
     let updating = false;
@@ -341,7 +464,9 @@
             const url = new URL(form.dataset.lastUrl, window.location.href);
             url.pathname = url.pathname.replace(/\d+\/?$/, String(input.valueAsNumber));
             dialog.close();
-            if (input.valueAsNumber !== Number(input.defaultValue)) window.location.assign(url.href);
+            if (input.valueAsNumber === Number(input.defaultValue)) return;
+            if (canPage(url)) navigate(url);
+            else window.location.assign(url.href);
         });
     }
 }());

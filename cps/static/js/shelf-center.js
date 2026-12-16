@@ -25,6 +25,7 @@
     // Do not run a saved query for every shelf when opening the center.
     const queue = new Set();
     let pending = 0;
+    let previewGeneration = 0;
     const previews = new IntersectionObserver((changes) => {
         for (const change of changes) {
             if (change.isIntersecting) queue.add(change.target);
@@ -43,23 +44,35 @@
         }
     }
     async function requestPreview(card) {
+        const generation = previewGeneration;
         const {kind, id} = payload.items[card.dataset.index];
         const count = card.querySelector(".sc-count");
+        const stack = card.querySelector(".sc-stack");
         try {
             const data = await post(payload.preview, {kind, id});
-            count.textContent = words.count.replace("{n}", data.count);
-            if (!data.covers.length) return;
-            const stack = card.querySelector(".sc-stack");
-            stack.replaceChildren();
-            for (const url of data.covers.slice(0, 4)) {
-                const image = document.createElement("img");
-                image.alt = "";
-                image.decoding = "async";
-                image.src = url;
-                stack.append(image);
+            if (generation !== previewGeneration) return;
+            const label = words.count.replace("{n}", data.count);
+            if (count.textContent !== label) count.textContent = label;
+            const covers = data.covers.slice(0, 4);
+            const images = stack.querySelectorAll("img");
+            if (images.length === covers.length &&
+                covers.every((url, i) => images[i].getAttribute("src") === url)) return;
+            stack.querySelector("svg").style.display = covers.length ? "none" : "";
+            for (const [i, url] of covers.entries()) {
+                const image = images[i] || document.createElement("img");
+                if (!images[i]) {
+                    image.alt = "";
+                    image.decoding = "async";
+                    stack.append(image);
+                }
+                if (image.getAttribute("src") !== url) image.src = url;
             }
+            for (let i = covers.length; i < images.length; i++) images[i].remove();
         } catch (error) {
+            if (generation !== previewGeneration) return;
             count.textContent = words.missing;
+            stack.querySelectorAll("img").forEach((image) => image.remove());
+            stack.querySelector("svg").style.display = "";
         } finally {
             pending--;
             startNext();
@@ -233,7 +246,44 @@
         window.history.replaceState(window.history.state, "", url);
         picker.showModal();
     }
-    window.addEventListener("pageshow", (event) => {
-        if (event.persisted) window.location.reload();
+    let validation;
+    window.addEventListener("pagehide", () => validation?.abort());
+    window.addEventListener("pageshow", async (event) => {
+        if (!event.persisted) return;
+        validation?.abort();
+        validation = new AbortController();
+        const {signal} = validation;
+        try {
+            const response = await fetch(location.href, {cache: "no-store", signal});
+            if (!response.ok || response.redirected) throw new Error();
+            const fragment = document.createElement("template");
+            fragment.innerHTML = await response.text();
+            if (signal.aborted) return;
+            const fresh = fragment.content.querySelector("#shelf-center");
+            if (!fresh || !fresh.dataset.owner || fresh.dataset.owner !== root.dataset.owner) throw new Error();
+            const next = JSON.parse(fresh.querySelector("#sc-state").textContent);
+            root.dataset.csrf = fresh.dataset.csrf;
+            // Manual moves reorder the cards without changing their payload indices.
+            const items = Array.from(grid.children, (card) => payload.items[card.dataset.index]);
+            if (JSON.stringify(next.payload.items) !== JSON.stringify(items) ||
+                JSON.stringify(next.words) !== JSON.stringify(words)) {
+                const draft = document.querySelector("#sc-editor[open], #smart-editor[open]");
+                if (draft) {
+                    draft.addEventListener("close", () => {
+                        if (!signal.aborted) location.reload();
+                    }, {once: true});
+                } else {
+                    location.reload();
+                }
+                return;
+            }
+            // Shelf membership can change independently from the shelf settings.
+            previewGeneration++;
+            queue.clear();
+            previews.disconnect();
+            for (const card of grid.children) previews.observe(card);
+        } catch {
+            if (!signal.aborted) location.reload();
+        }
     });
 }());

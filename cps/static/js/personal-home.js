@@ -29,12 +29,12 @@
     const dayFormat = new Intl.DateTimeFormat(locale, {year: "numeric", month: "short", day: "numeric"});
     const timeFormat = new Intl.DateTimeFormat(locale, {hour: "2-digit", minute: "2-digit", hour12: false});
     const count = (key, n) => t[key].replace("{n}", n);
-    const recent = new Date();
-    const yesterday = new Date(recent);
-    yesterday.setDate(recent.getDate() - 1);
+    let today = new Date().toDateString();
     const dateLabel = (date) => {
         if (!date) return t.unknown;
-        if (date.toDateString() === recent.toDateString()) return t.today;
+        if (date.toDateString() === today) return t.today;
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
         if (date.toDateString() === yesterday.toDateString()) return t.yesterday;
         return dayFormat.format(date);
     };
@@ -101,8 +101,14 @@
         const response = await fetch(data.actionUrl, {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-CSRFToken": root.dataset.csrf},
-            body: JSON.stringify({action, ...args})
+            body: JSON.stringify({action, ...args, account: data.account})
         });
+        if (response.redirected || [401, 403].includes(response.status) ||
+            (["shelves", "history"].includes(action) && [400, 409].includes(response.status))) {
+            // A restored tab may belong to a previous login or have an expired CSRF token.
+            root.hidden = true;
+            location.reload();
+        }
         if (!response.ok || response.redirected) throw new Error(t.error);
         return response;
     }
@@ -129,12 +135,13 @@
         }
     }, {rootMargin: "350px 0px", scrollMargin: "180px"});
 
-    function cover(book, defer = false) {
+    function cover(book, defer = false, leading = false) {
         const img = node("img");
         img.alt = "";
-        img.loading = "lazy";
+        img.loading = leading ? "eager" : "lazy";
+        if (leading) img.fetchPriority = "high";
         img.decoding = "async";
-        if (defer) {
+        if (defer && !leading) {
             img.dataset.cover = book.cover;
             nearShelf.observe(img);
         } else {
@@ -233,9 +240,12 @@
         };
     }
 
-    function tile(book, kind, feature = false) {
+    function tile(book, kind, feature = false, leading = false, previous) {
         const reading = kind === "reading";
-        const a = link((reading && book.reader) || book.gallery, "ph-cover", cover(book, kind && !feature));
+        const image = previous?.querySelector(".ph-cover img");
+        const kept = image?.getAttribute("src") === book.cover;
+        const a = link((reading && book.reader) || book.gallery, "ph-cover",
+            kept ? image : cover(book, kind && !feature, leading));
         a.setAttribute("aria-label", (reading && book.reader ? t.reading : t.gallery) + " · " + book.title);
         a.append(icon(reading && book.reader ? "reading" : "gallery"));
         const title = node("div", "ph-title", titleLink(book));
@@ -286,17 +296,12 @@
         if (ids.length) post("expose", {ids}).catch(() => ids.forEach((id) => exposed.delete(id)));
     }, {threshold: 0.25});
 
+    let revision = 0;
     let offset = 0;
     function replaceSuggestions(items) {
+        revision++;
         data.shelves.suggested = items;
-        const previous = content.querySelector("[data-kind=suggested]");
-        if (!previous) return;
-        const rail = previous.querySelector(".ph-rail");
-        if (rail) size.unobserve(rail);
-        exposures.disconnect();
-        previous.querySelectorAll("img[data-cover]").forEach((img) => nearShelf.unobserve(img));
-        previous.replaceWith(shelf("suggested", previous === content.firstElementChild));
-        densityControl.mountHome(paintSize);
+        home();
     }
 
     function actions(book, kind) {
@@ -371,13 +376,30 @@
         content.querySelectorAll(".ph-rail").forEach(updateSteps);
     }
 
-    function shelf(key, first) {
+    const rendered = new WeakMap();
+    function shelf(key, first, previous) {
         const books = data.shelves[key] || [];
         const custom = data.custom?.[key];
+        const signature = JSON.stringify([books, custom, first, data.counts[key],
+            key === "later" && data.counts.started, key === "reading" && data.settings.focus, today]);
+        if (previous && signature === rendered.get(previous)) return previous;
+        const cards = new Map(Array.from(previous?.querySelectorAll("article") || [],
+            (card) => [card.dataset.book, card]));
+        function cardFor(book, feature, leading) {
+            const id = String(book.id);
+            const prior = cards.get(id);
+            const version = JSON.stringify([book, feature, leading, today]);
+            if (prior && rendered.get(prior) === version) return prior;
+            const card = tile(book, key, feature, leading, prior);
+            card.dataset.book = id;
+            rendered.set(card, version);
+            return card;
+        }
         const title = custom?.name || t[key];
         const heading = node(first ? "h1" : "h2", "", icon(custom?.kind || key), title);
         const tools = node("div", "ph-tools");
         const section = node("section", "ph-shelf", node("div", "ph-heading", heading, tools));
+        rendered.set(section, signature);
         section.dataset.kind = key;
         section.setAttribute("aria-label", title);
         if (custom) tools.append(link(custom.url, "ph-all", t.all, icon("next")));
@@ -422,15 +444,15 @@
             books.length : Number(key === "reading" && data.settings.focus);
         if (countFeatured) {
             const row = node("div", "ph-feature");
-            books.slice(0, countFeatured).forEach((book) => row.append(tile(book, key, true)));
+            books.slice(0, countFeatured).forEach((book, i) => row.append(cardFor(book, true, first && i === 0)));
             section.append(row);
             if (countFeatured === books.length) return section;
         }
         const rail = node("div", "ph-rail");
         rail.setAttribute("aria-label", title);
         rail.tabIndex = 0;
-        books.slice(countFeatured).forEach((book) => {
-            const item = tile(book, key);
+        books.slice(countFeatured).forEach((book, i) => {
+            const item = cardFor(book, false, first && !countFeatured && i === 0);
             rail.append(item);
             if (key === "suggested") {
                 item.dataset.suggestion = book.id;
@@ -451,38 +473,60 @@
     }
 
     function home() {
-        size.disconnect();
-        nearShelf.disconnect();
-        exposures.disconnect();
         const settings = data.settings;
         const active = settings.order.filter((k) => settings.enabled[k] && (data.custom?.[k] || data.shelves[k]?.length));
-        content.replaceChildren(...active.map((k, index) => shelf(k, index === 0)));
-        if (!active.length) {
-            content.append(shelf(settings.order.find((k) => settings.enabled[k]), true),
-                link(data.booksUrl, "ph-btn", t.all));
+        const sections = new Map(Array.from(content.children, (el) => [el.dataset.kind || "", el]));
+        const offsets = new Map();
+        const keys = active.length ? active : [settings.order.find((k) => settings.enabled[k])];
+        const next = keys.map((key, i) => {
+            const current = sections.get(key);
+            const left = current?.querySelector(".ph-rail")?.scrollLeft;
+            const updated = shelf(key, i === 0, current);
+            if (updated !== current && left) offsets.set(updated, left);
+            return updated;
+        });
+        if (!active.length) next.push(sections.get("") || link(data.booksUrl, "ph-btn", t.all));
+        if (next.length === content.children.length && next.every((item, i) => item === content.children[i])) return;
+        for (const previous of sections.values()) {
+            if (next.includes(previous)) continue;
+            const rail = previous.querySelector(".ph-rail");
+            if (rail) size.unobserve(rail);
+            previous.querySelectorAll("[data-suggestion]").forEach((card) => exposures.unobserve(card));
+            previous.querySelectorAll("img[data-cover]").forEach((img) => nearShelf.unobserve(img));
+            previous.remove();
         }
+        next.forEach((section, i) => {
+            if (content.children[i] !== section) content.insertBefore(section, content.children[i] || null);
+        });
         densityControl.mountHome(paintSize);
+        for (const [section, left] of offsets) {
+            const rail = section.querySelector(".ph-rail");
+            if (rail) rail.scrollTo({left, behavior: "instant"});
+        }
     }
 
     // Refill capped rails after a change, including the item after the preview limit.
-    let revision = 0;
+    let updateHistory;
     async function syncShelves() {
-        if (data.view === "history") return;
         const requested = ++revision;
-        const sizeRevision = densityControl.revision;
+        const sizeRevision = densityControl?.revision;
         try {
-            const response = await post("shelves", {account: densityControl.account});
+            const response = await post(updateHistory ? "history" : "shelves");
             const updated = await response.json();
             if (requested !== revision) return;
-            const offsets = Array.from(content.querySelectorAll(".ph-rail"),
-                (rail) => [rail.closest("section").dataset.kind, rail.scrollLeft]);
+            const day = new Date().toDateString();
+            if (updateHistory) {
+                if (day !== today || JSON.stringify(updated.history) !== JSON.stringify(data.history)) {
+                    today = day;
+                    data.history = updated.history;
+                    updateHistory();
+                }
+                return;
+            }
+            today = day;
             if (sizeRevision === densityControl.revision) densityControl.receive(updated.sizes?.[densityControl.device]);
             Object.assign(data, updated);
             home();
-            offsets.forEach(([key, left]) => {
-                const rail = content.querySelector("[data-kind=" + key + "] .ph-rail");
-                if (rail) rail.scrollLeft = left;
-            });
         } catch {
             if (requested === revision) notify(t.error);
         }
@@ -614,8 +658,8 @@
             button(t.cancel, () => dialog.close(), null, "ph-btn"), save));
     }
 
-    function historyRow(book, date) {
-        const coverLink = link(book.gallery, "ph-thumb", cover(book));
+    function historyRow(book, date, leading) {
+        const coverLink = link(book.gallery, "ph-thumb", cover(book, false, leading));
         coverLink.setAttribute("aria-label", t.gallery + " · " + book.title);
         return node("article", "ph-entry",
             node("time", "", date ? timeFormat.format(date) : "—"), coverLink,
@@ -639,17 +683,13 @@
         const counter = node("small");
         const heading = node("div", "ph-top", link(data.homeUrl, "", icon("previous"), t.home),
             node("h1", "", t.history), counter);
-        const items = data.history.map((b) => ({
-            book: b, date: b.when ? new Date(b.when) : null,
-            search: [b.title, b.author, b.publisher].join(" ").normalize("NFKC").toLowerCase()
-        }));
+        let items;
         const search = node("input");
         search.type = "search";
         search.placeholder = t.search;
         search.setAttribute("aria-label", t.search);
         const state = menu(t.state, [["reading", t.progress], ["done", t.read]]);
-        const types = new Set(data.history.map((b) => b.type).filter(Boolean));
-        const type = menu(t.type, Array.from(types).sort().map((v) => [v, v]));
+        const type = menu(t.type, []);
         const range = menu(t.date, [[1, t.today], [7, t.week], [30, t.month]]);
         const clear = button(t.clear, () => {
             search.value = state.value = type.value = range.value = "";
@@ -664,14 +704,14 @@
             counter.textContent = count("count", selected.length);
             if (!selected.length) timeline.append(node("p", "ph-empty", t.none));
             let day;
-            selected.slice(0, limit).forEach(({book, date}) => {
+            selected.slice(0, limit).forEach(({book, date}, i) => {
                 const label = dateLabel(date);
                 if (day !== label) {
                     const calendar = date && (label === t.today || label === t.yesterday) ? dayFormat.format(date) : "";
                     timeline.append(node("h2", "", label, node("small", "", calendar)));
                     day = label;
                 }
-                timeline.append(historyRow(book, date));
+                timeline.append(historyRow(book, date, i === 0));
             });
             if (selected.length > limit) {
                 timeline.append(button(t.load, () => {
@@ -680,7 +720,7 @@
                 }, null, "ph-btn"));
             }
         }
-        function update() {
+        function update(keepLimit = false) {
             const terms = search.value.normalize("NFKC").toLowerCase().trim().split(/\s+/);
             const start = new Date();
             start.setHours(0, 0, 0, 0);
@@ -690,12 +730,24 @@
                 (!range.value || (date && date >= start)) &&
                 (!state.value || (book.finished ? "done" : "reading") === state.value) &&
                 terms.every((term) => haystack.includes(term)));
-            limit = 80;
+            if (!keepLimit || !limit) limit = 80;
             render();
         }
-        filters.oninput = update;
+        filters.oninput = () => update();
         content.append(heading, filters, timeline);
-        update();
+        updateHistory = () => {
+            items = data.history.map((b) => ({
+                book: b, date: b.when ? new Date(b.when) : null,
+                search: [b.title, b.author, b.publisher].join(" ").normalize("NFKC").toLowerCase()
+            }));
+            const current = type.value;
+            const types = new Set(data.history.map((b) => b.type).filter(Boolean));
+            if (current) types.add(current);
+            type.replaceChildren(type.firstChild, ...Array.from(types).sort().map((v) => new Option(v, v)));
+            type.value = current;
+            update(true);
+        };
+        updateHistory();
     }
 
     root.addEventListener("pointerdown", () => dialog.setAttribute("closedby", "any"), true);
@@ -714,10 +766,17 @@
             densityControl.mountHome(paintSize);
         }).observe(content);
     }
-    document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) syncShelves();
-    });
+    // A BFCache return can fire both events before the first visible frame.
+    let scheduled;
+    function scheduleSync() {
+        if (document.hidden || scheduled) return;
+        scheduled = requestAnimationFrame(() => {
+            scheduled = null;
+            if (!document.hidden) syncShelves();
+        });
+    }
+    document.addEventListener("visibilitychange", scheduleSync);
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted) location.reload();
+        if (event.persisted) scheduleSync();
     });
 })();

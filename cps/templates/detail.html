@@ -5,6 +5,7 @@
     <div class="col-sm-3 col-lg-3 col-xs-5">
       <div class="cover">
         <img id="detailcover" title="{{entry.title}}"
+             loading="eager" fetchpriority="high"
              src="{{url_for('web.get_cover', book_id=entry.id, resolution='lg', c=entry|last_modified)}}"
              data-original-src="{{url_for('web.get_cover', book_id=entry.id, resolution='og', c=entry|last_modified)}}"
              decoding="async" />
@@ -299,7 +300,7 @@
           var gallery = document.body.matches('body.book.blur') && !grid.closest('#bookDetailsModal');
           var pageCount = grid.closest('.book-meta').querySelector('.gallery-page-count');
           var perPage = gallery ? 28 : 24;
-          var eagerCount = 8;
+          var pending = null;
           var saved = history.state && history.state.comicGallery;
           if (saved && saved.book !== bookId) saved = null;
           var start = saved ? Math.floor((saved.start - 1) / perPage) * perPage + 1 : 1;
@@ -321,6 +322,7 @@
           function rememberPosition(e) {
             if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0 ||
                 !grid.isConnected || !e.target.closest('a[data-comic-reader], #thumbs-grid a')) return;
+            cancelBatch();
             var pane = grid.closest('.col-sm-10');
             var position = {book: bookId, start: start, y: window.scrollY, pane: pane && pane.scrollTop};
             history.replaceState(Object.assign({}, history.state, {comicGallery: position}), '');
@@ -344,8 +346,24 @@
             });
           }
 
+          function updateButtons(first) {
+            var length = listLength();
+            prevBtn.disabled = !length || first <= 1;
+            nextBtn.disabled = first + perPage > length;
+          }
+
+          function cancelBatch() {
+            if (!pending) return;
+            clearTimeout(pending.timer);
+            pending.cards.querySelectorAll('img').forEach(function(img) { img.removeAttribute('src'); });
+            pending = null;
+            grid.removeAttribute('aria-busy');
+            updateButtons(start);
+          }
+          if (gallery) window.addEventListener('pagehide', cancelBatch);
+
           function render(){
-            grid.innerHTML = '';
+            cancelBatch();
             var length = listLength();
             if (length && start > length) start = Math.floor((length - 1) / perPage) * perPage + 1;
             if (gallery) {
@@ -356,74 +374,84 @@
                 pageCount.hidden = false;
               }
             }
-            var end = Math.min(length, start + perPage - 1);
-            if (length === 0){ rangeEl.textContent = '0 / 0'; prevBtn.disabled = true; nextBtn.disabled = true; return; }
-            rangeEl.textContent = start + '–' + end + ' / ' + length;
-            prevBtn.disabled = (start <= 1);
-            nextBtn.disabled = (end >= length);
+            // The first batch can be parsed before caliBlur finishes the layout.
+            var eagerCount = 8;
+            showBatch(start, buildCards(start, eagerCount));
+          }
+
+          function buildCards(first, eagerCount) {
+            var cards = document.createDocumentFragment();
+            var end = Math.min(listLength(), first + perPage - 1);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
             var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
             var revision = 'c={{ comic_revision or entry|last_modified }}-{{ page_order_version }}';
-          for (var i = start; i <= end; i++){
-            var p = favorites && favorites.filtered ? favorites.pages[i - 1].page : i;
-            var col = document.createElement('div');
-            col.className = 'thumb-col';
-            var a = document.createElement('a');
-            a.href = baseUrl + '?p=' + p;
-            a.dataset.page = p;
-            var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
-            a.setAttribute('data-preview-src', pageUrl + '?w=512&' + revision);
-            a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?' + revision);
-            var img = document.createElement('img');
-            img.loading = 'lazy';
-            img.alt = 'Page ' + p;
-            img.decoding = 'async';
-            if (i < start + eagerCount) {
-              img.loading = 'eager';
-              img.fetchPriority = 'high';
+            for (var i = first; i <= end; i++){
+              var p = favorites && favorites.filtered ? favorites.pages[i - 1].page : i;
+              var col = document.createElement('div');
+              col.className = 'thumb-col';
+              var a = document.createElement('a');
+              a.href = baseUrl + '?p=' + p;
+              a.dataset.page = p;
+              var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
+              a.setAttribute('data-preview-src', pageUrl + '?w=512&' + revision);
+              a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?' + revision);
+              var img = document.createElement('img');
+              img.loading = i < first + eagerCount ? 'eager' : 'lazy';
+              img.alt = 'Page ' + p;
+              img.decoding = 'async';
+              if (i === first) img.fetchPriority = 'high';
+              var thumbnailUrl = pageUrl + '?w=160&' + revision;
+              {% if page_stars %}
+              if (favorites && favorites.filtered) {
+                thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
+              }
+              {% endif %}
+              img.src = thumbnailUrl;
+              var card = document.createElement('div');
+              card.className = 'thumb-card';
+              card.appendChild(img);
+              if (gallery || favorites) {
+                var number = document.createElement('span');
+                number.className = 'thumb-page-number';
+                number.setAttribute('aria-hidden', 'true');
+                number.textContent = p;
+                card.appendChild(number);
+              }
+              a.appendChild(card);
+              col.appendChild(a);
+              cards.appendChild(col);
             }
-            var thumbnailUrl = pageUrl + '?w=160&' + revision;
-            {% if page_stars %}
-            if (favorites && favorites.filtered) {
-              thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
-            }
-            {% endif %}
-            img.src = thumbnailUrl;
-            var card = document.createElement('div');
-            card.className = 'thumb-card';
-            card.appendChild(img);
-            if (gallery || favorites) {
-              var number = document.createElement('span');
-              number.className = 'thumb-page-number';
-              number.setAttribute('aria-hidden', 'true');
-              number.textContent = p;
-              card.appendChild(number);
-            }
-            a.appendChild(card);
-            col.appendChild(a);
-            grid.appendChild(col);
+            return cards;
           }
-          if (favorites) favorites.decorate();
-          markProgress();
-          if (saved && length) {
-            var restore = saved;
-            saved = null;
-            // caliBlur sets the scroll pane width after the grid script runs.
-            // Earlier restoration can be clamped to the old layout's scroll range.
-            var restorePosition = function() {
-              if (!grid.isConnected) return;
-              var pane = grid.closest('.col-sm-10');
-              if (pane) pane.scrollTop = restore.pane || 0;
-              window.scrollTo(0, restore.y);
-            };
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', function() {
+
+          function showBatch(first, cards) {
+            start = first;
+            var length = listLength();
+            var end = Math.min(length, start + perPage - 1);
+            rangeEl.textContent = length ? start + '–' + end + ' / ' + length : '0 / 0';
+            updateButtons(first);
+            grid.replaceChildren(cards);
+            if (favorites) favorites.decorate();
+            markProgress();
+            if (saved && length) {
+              var restore = saved;
+              saved = null;
+              // caliBlur sets the scroll pane width after the grid script runs.
+              // Earlier restoration can be clamped to the old layout's scroll range.
+              var restorePosition = function() {
+                if (!grid.isConnected) return;
+                var pane = grid.closest('.col-sm-10');
+                if (pane) pane.scrollTop = restore.pane || 0;
+                window.scrollTo(0, restore.y);
+              };
+              if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', function() {
+                  requestAnimationFrame(restorePosition);
+                }, {once: true});
+              } else {
                 requestAnimationFrame(restorePosition);
-              }, {once: true});
-            } else {
-              requestAnimationFrame(restorePosition);
+              }
             }
-          }
           }
           function fetchCount(){
             if (cachedTotal > 0) {
@@ -445,12 +473,41 @@
             }
           }
           function changeBatch(offset) {
-            var next = start + offset;
+            // Repeated taps advance the requested batch. Only the visible batch
+            // belongs in history if a reader link is followed during the wait.
+            var next = (pending ? pending.first : start) + offset;
             if (next < 1 || next > listLength()) return;
-            start = next;
-            render();
+            cancelBatch();
+            if (next === start) return;
+            if (!gallery) {
+              start = next;
+              render();
+              return;
+            }
+            var columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+            var batch = {first: next, cards: buildCards(next, columns)};
+            pending = batch;
+            grid.setAttribute('aria-busy', 'true');
+            updateButtons(next);
+            function reveal() {
+              if (pending !== batch) return;
+              clearTimeout(batch.timer);
+              pending = null;
+              grid.removeAttribute('aria-busy');
+              showBatch(next, batch.cards);
+              focusBatch();
+            }
+            // Decode only the first row, using the same nodes we will display.
+            // A slow or damaged file must not block the rest of the gallery.
+            var row = batch.cards.querySelectorAll('img[loading=eager]');
+            if (!row.length || !row[0].decode) return reveal();
+            batch.timer = setTimeout(reveal, 150);
+            Promise.allSettled(Array.from(row, function(img) { return img.decode(); })).then(reveal);
+          }
+
+          function focusBatch() {
             // A manual batch change starts at its first page. Browser Back still
-            // restores the saved position in render(), including the selected batch.
+            // restores the saved position in showBatch(), including the selected batch.
             var pane = grid.closest('.comic-pane');
             if (!pane) return;
             var toolbar = pane.querySelector('#gallery-toolbar');
