@@ -1,0 +1,189 @@
+"""Render the complete admin layout without importing cps or connecting to a library."""
+import unittest
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
+
+from jinja2 import Environment, FileSystemLoader
+
+if __package__:
+    from .test_library_controls import ROOT, SITE, serve_library, sync_playwright
+else:
+    from test_library_controls import ROOT, SITE, serve_library, sync_playwright
+
+
+def dashboard_page(locale="zh_Hant_TW", **overrides):
+    def url_for(endpoint, **kwargs):
+        return "/static/" + kwargs["filename"] if endpoint == "static" else "/" + endpoint
+
+    env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+    env.filters.update(shortentitle=lambda value, length: value[:length], last_modified=str,
+                       get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str)
+    env.globals.update(url_for=url_for, _=str, csrf_token=lambda: "csrf", get_flashed_messages=lambda **kw: [])
+    user = dict(id=1, name="Demo", locale=locale, is_authenticated=True, is_anonymous=False,
+                view_settings={}, role_admin=lambda: True, role_upload=lambda: False,
+                role_anonymous=lambda: False, role_edit_shelfs=lambda: True, role_edit=lambda: True,
+                role_passwd=lambda: False, role_download=lambda: True, role_delete_books=lambda: False,
+                role_viewer=lambda: True, downloads=dict(count=lambda: 0), email="demo@example.org")
+    config = dict(schedule_auto_maintenance=True, schedule_start_time=4, schedule_duration=30,
+                  config_meilisearch_enabled=True, config_meilisearch_host="demo", schedule_meilisearch_sync=True,
+                  config_calibre_dir="/library", config_port=8083, config_books_per_page=60,
+                  get_mail_server_configured=lambda: False, get_log_level=lambda: "INFO",
+                  config_content_thumbs_enabled=True, schedule_generate_book_covers=True)
+    names = ["自然", "旅行", "天文", "建築", "海洋", "攝影", "植物", "音樂", "藝術", "設計"]
+    metrics = dict(books=2000, authors=400, publishers=150, tags=64, group_by="category",
+                   categories=[("文學", 1000), ("科普", 600), ("雜誌", 300), ("圖鑑", 100)],
+                   top_tags=list(zip(names, [1210, 980, 670, 532, 417, 320, 205, 180, 90, 65])))
+    today = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    steps = [dict(name=name, start=start, duration=duration) for name, start, duration in (
+        ("database", 0, 50), ("search", 50, 80), ("cache", 130, 150), ("covers", 280, 40),
+        ("pages", 320, 255), ("retention", 575, 25))]
+    history = [dict(time=(today - timedelta(days=i)).strftime("%Y-%m-%d 04:00:00"),
+                    duration=600 + i % 4 * 55, steps=steps, errors=[], rows=0, files=1, backup="sample",
+                    unknown=0, index=0, uploaded=5, covers=1, pages=6, retired=0) for i in range(29, -1, -1)]
+    context = dict(instance="Calibre-Web", title="Admin", page="admin", allUser=[user], config=config,
+                   g=dict(user=user, current_theme=1, meilisearch_enabled=True, shelves_access=[]),
+                   feature_support=dict(scheduler=True, updater=True), request=dict(args={}),
+                   schedule_time="04:00", schedule_duration="30 min", server_time=today, metrics=metrics,
+                   history=history, commit="demo")
+    context.update(overrides)
+    context["daily_report"] = context["history"][-1] if context["history"] else None
+    return env.get_template("admin.html").render(**context)
+
+
+def serve_dashboard(route, html, responses=None):
+    path = urlsplit(route.request.url).path
+    if responses and path in responses:
+        return route.fulfill(json=responses[path])
+    if path == "/admin.snapshots_api":
+        now = datetime.now().astimezone().replace(hour=4, minute=0, second=0)
+        rows = [dict(id=f"sample{i}", created=(now - timedelta(days=i)).isoformat(), kind="daily",
+                     pinned=False, bytes=30000000, books=2000, protected=False, expires=False, valid=True)
+                for i in range(7)]
+        return route.fulfill(json=dict(snapshots=rows, automatic=True, last=None))
+    if path == "/admin.database_maintenance":
+        return route.fulfill(json=dict(backups=7, latest="sample0"))
+    if path in ("/admin.thumbnail_maintenance", "/admin.search_maintenance"):
+        return route.fulfill(json=dict(running=None, last=None))
+    return serve_library(route, html)
+
+
+class DashboardTemplateTest(unittest.TestCase):
+    def test_empty_library_and_no_report_still_render_all_admin_tools(self):
+        empty = dict(books=0, authors=0, publishers=0, tags=0, top_tags=[], categories=[], group_by="series")
+        for metrics in (None, empty):
+            with self.subTest(metrics=metrics):
+                html = dashboard_page(metrics=metrics, history=[])
+                self.assertNotIn('id="ad-tags-toggle"', html)
+                for name in ("snapshot-open", "admin_new_user", "admin_edit_scheduled_tasks", "admin_restart"):
+                    self.assertIn(f'id="{name}"', html)
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class AdminDashboardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def dashboard(self, width, responses=None, **kwargs):
+        html = dashboard_page(**kwargs)
+        page = self.browser.new_page(viewport=dict(width=width, height=1080), has_touch=width < 1100)
+        self.addCleanup(page.close)
+        page.set_default_timeout(4000)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda req: errors.append(req.url) if req.method != "GET" else None)
+        self.addCleanup(self.assertEqual, errors, [])
+        page.route("**/*", lambda route: serve_dashboard(route, html, responses))
+        page.goto(SITE)
+        return page
+
+    def check_width(self, page):
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(page.locator("#admin-dashboard").evaluate("node => node.scrollWidth <= node.clientWidth"))
+
+    def test_responsive_overview_and_navigation(self):
+        for width, locale in ((1536, "zh_Hant_TW"), (1024, "zh_Hant_TW"), (820, "zh_Hant_TW"), (390, "en")):
+            with self.subTest(width=width, locale=locale):
+                page = self.dashboard(width, locale=locale)
+                page.locator('#ad-health[data-state="ok"]').wait_for()
+                self.assertEqual(page.locator(".ad-days i").count(), 30)
+                self.assertEqual(page.locator(".ad-step").count(), 6)
+                self.assertEqual(page.locator(".ad-tag:visible").count(), 6)
+                self.check_width(page)
+                page.locator("#ad-tags-toggle").click()
+                self.assertEqual(page.locator(".ad-tag:visible").count(), 10)
+                self.assertEqual(page.locator(".ad-tag:visible b").last.inner_text(), "65")
+                self.check_width(page)
+                page.locator("[data-show-runs]").first.click()
+                page.locator("#ad-runs[open]").wait_for()
+                self.assertEqual(page.locator("#ad-log details").count(), 30)
+                self.assertEqual(page.locator("#ad-trend .ad-bars i").count(), 30)
+                page.keyboard.press("Escape")
+                for tab, control in (("maintenance", "#library-maintenance"), ("accounts", "#admin_new_user"),
+                                     ("settings", "#admin_edit_scheduled_tasks"), ("tools", "#admin_restart"),
+                                     ("backups", "#snapshot-open"), ("overview", "#ad-health")):
+                    page.locator(f'#admin-dashboard [href="#{tab}"]').first.click()
+                    page.locator(control).wait_for()
+                    self.assertEqual(page.locator("[data-panel]:visible").count(), 1)
+                    self.check_width(page)
+                page.locator("[data-open-backups]").first.click()
+                page.locator("#snapshot-history tbody tr").first.wait_for()
+                page.keyboard.press("Escape")
+
+    def test_recent_scans_show_coverage_and_pending_changes_without_running_tasks(self):
+        stamp = datetime.now().replace(hour=11).astimezone().isoformat()
+        search = dict(action="scan", time=stamp, library=2000, missing=2, changed=0, stale=1)
+        cache = dict(action="scan", time=stamp, covers=500, missing_covers=0, pages=3000, missing_pages=30)
+        page = self.dashboard(1024, responses={"/admin.search_maintenance": dict(last=search),
+                                              "/admin.thumbnail_maintenance": dict(last=cache)})
+        page.locator('#ad-health[data-state="warn"]').wait_for()
+        self.assertIn("3", page.locator('[data-check="search"]').inner_text())
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        for key, percentage in (("search", "99.9%"), ("covers", "100%"), ("pages", "99%")):
+            self.assertEqual(page.locator(f'[data-meter="{key}"] b').inner_text(), percentage)
+
+    def test_newer_daily_run_supersedes_previous_manual_error(self):
+        last = dict(time=(datetime.now().astimezone() - timedelta(days=2)).isoformat(),
+                    action="scan", error="offline")
+        page = self.dashboard(1024, responses={"/admin.search_maintenance": dict(last=last)})
+        page.locator('#library-maintenance [data-kind="search"] [data-job="scan"]:enabled').wait_for(state="attached")
+        page.locator('#ad-health[data-state="ok"]').wait_for()
+        self.assertEqual(page.locator('[data-check="search"]').inner_text(), "已完成")
+
+    def test_cache_inventory_does_not_clear_coverage_findings(self):
+        previous = (datetime.now().astimezone() - timedelta(days=2)).isoformat()
+        for broken, status in ((0, "warn"), (1, "error")):
+            scan = dict(time=previous, action="scan", pages=100, missing_pages=5,
+                        covers=30, missing_covers=0, bad_sources=broken)
+            page = self.dashboard(1024, responses={"/admin.thumbnail_maintenance": dict(last=scan)})
+            page.locator(f'#ad-health[data-state="{status}"]').wait_for()
+            self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "95%")
+
+    def test_unverified_snapshot_does_not_confirm_health(self):
+        row = dict(created=datetime.now().astimezone().isoformat(), valid=None, bytes=100)
+        page = self.dashboard(1024, responses={"/admin.snapshots_api": dict(snapshots=[row])})
+        page.locator('#ad-health[data-state="warn"]').wait_for()
+        self.assertIn("未驗證", page.locator('[data-check="snap"]').inner_text())
+
+    def test_new_install_shows_plan_not_completed_jobs(self):
+        page = self.dashboard(820, history=[], responses={
+            "/admin.snapshots_api": dict(snapshots=[], last=None),
+            "/admin.database_maintenance": dict(backups=0),
+        })
+        page.locator('#ad-health[data-state="warn"]').wait_for()
+        self.assertTrue(page.locator(".ad-planned").is_visible())
+        self.assertEqual(page.locator(".ad-step").count(), 0)
+        self.assertEqual(page.locator('.ad-days [data-state="idle"]').count(), 30)
+
+    def test_missing_and_failed_reports_do_not_show_success(self):
+        now = datetime.now().strftime("%Y-%m-%d 04:00:00")
+        failed = dict(time=now, duration=10, errors=["database/failed"], steps=[])
+        for history in ([], [failed]):
+            with self.subTest(history=history):
+                page = self.dashboard(1024, history=history)
+                page.locator("#ad-snapshots .ad-total").wait_for()
+                state = page.locator("#ad-health").get_attribute("data-state")
+                self.assertIn(state, ("warn", "error") if history else ("idle", "warn"))

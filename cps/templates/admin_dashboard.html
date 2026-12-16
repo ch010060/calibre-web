@@ -1,0 +1,148 @@
+{% set paths = {
+    'grid': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    'db': 'M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0M3 6v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0',
+    'backup': 'M3 4h18v5H3zM5 9v12h14V9M10 13h4',
+    'users': 'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20a7 6 0 0 1 14 0M16 4.2q7 3.8 0 7.6M18 14q4 1 4 6',
+    'sliders': 'M3 7h5m5 0h8M3 17h9m5 0h4M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+    'tools': 'M4 4l6 6M3 2l3 1-2 2zM14 14l7 7M10 14l-7 7-1-2 7-7 3-3q-1-7 6-7l-3 4 3 3 4-3q0 7-7 7l-2 2',
+    'clock': 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+    'pulse': 'M2 12h5l3-9 4 18 3-9h5',
+    'tag': 'M3 3h9l10 10-9 9L3 12zM8 7a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+    'pie': 'M11 3a9 9 0 1 0 10 10H11zM14 2v8h8a9 9 0 0 0-8-8',
+    'task': 'M3 6l1.5 1.5L8 4M12 6h9M3 13l1.5 1.5L8 11M12 13h9M3 20l1.5 1.5L8 18M12 20h9',
+    'shield': 'M12 2Q7 5 3.5 5v6Q4 18 12 22q8-4 8.5-11V5Q17 5 12 2zM8 12l3 3 5-6',
+    'warn': 'M12 2 1 21h22zM12 9v5m0 3v.2',
+    'history': 'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v6l4 2',
+    'search': 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6',
+    'img': 'M3 3H21V21H3zM3 17l5-5 4 4 4-5 5 6M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0'
+} %}
+{% macro icon(name) %}
+<svg aria-hidden="true" viewBox="0 0 24 24" class="ad-icon"><path d="{{ paths[name] }}" /></svg>
+{% endmacro %}
+<div class="ad-heading">
+  <h1>{{ tr('管理中心','Administration') }}</h1>
+  <small>{{ tr('最後更新','Updated') }}　{{ server_time.strftime('%m/%d %H:%M') }}</small>
+  <a class="ad-button" href="{{ url_for('tasks.get_tasks_status') }}">{{ icon('task') }}{{ tr('查看任務','Tasks') }}</a>
+</div>
+<nav class="ad-nav" aria-label="{{ tr('管理中心','Administration') }}">
+  {% for key, glyph, title in [
+    ('overview','grid',tr('總覽','Overview')), ('maintenance','db',tr('書庫維護','Library maintenance')),
+    ('backups','backup',tr('備份與還原','Backups and restore')), ('accounts','users',tr('帳號管理','Users')),
+    ('settings','sliders',tr('系統設定','Settings')), ('tools','tools',tr('系統工具','Tools'))] %}
+    <a href="#{{ key }}">{{ icon(glyph) }}{{ title }}</a>
+  {% endfor %}
+</nav>
+<section data-panel="overview">
+  <div id="ad-health" data-state="idle">
+    <div class="ad-badge">{{ icon('shield') }}{{ icon('warn') }}</div>
+    <div role="status">
+      <h2>{{ tr('正在讀取狀態','Loading status') }}</h2>
+      <p></p>
+    </div>
+    <div class="ad-month">
+      <div>{{ tr('近 30 天維護紀錄','Last 30 days') }} <small></small></div>
+      <div class="ad-days" aria-hidden="true"></div>
+    </div>
+  </div>
+  <div class="ad-grid">
+    <section class="ad-card ad-library">
+      <h2>{{ icon('pie') }}{{ tr('書庫組成','Library') }}
+        {% if metrics %}<small>{{ tr('依主分類','By category') if metrics.group_by == 'category' else tr('依類型／系列','By series') }}</small>{% endif %}
+      </h2>
+      {% if metrics %}
+      <div class="ad-pair">
+        <div class="ad-ring">
+          <svg aria-hidden="true" viewBox="0 0 100 100">
+            {% set arc = namespace(offset=0) %}
+            {% for name, n in metrics.categories if metrics.books %}
+              {% set size = 100*n/metrics.books %}
+              <circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="{{ size }} 100" stroke-dashoffset="{{ -arc.offset }}" />
+              {% set arc.offset = arc.offset + size %}
+            {% endfor %}
+          </svg>
+          <strong>{{ '{:,}'.format(metrics.books) }}</strong><small>{{ tr('可見書籍','Visible books') }}</small>
+        </div>
+        <ul>
+          {% for name, n in metrics.categories if metrics.books %}
+          <li><span title="{{ name }}">{{ name }}</span><b>{{ '{:,}'.format(n) }}</b><small>{{ '%.1f'|format(100*n/metrics.books) }}%</small></li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="ad-counts">
+        {% for label, n in [(tr('作者','Authors'),metrics.authors),(tr('社團／出版社','Publishers'),metrics.publishers),(tr('標籤','Tags'),metrics.tags)] %}
+        <div><b>{{ '{:,}'.format(n) }}</b><small>{{ label }}</small></div>
+        {% endfor %}
+      </div>
+      {% else %}<p>{{ tr('無法取得書庫統計','Library statistics unavailable') }}</p>{% endif %}
+    </section>
+    <section class="ad-card ad-ranking">
+      <h2>{{ icon('tag') }}{{ tr('標籤排行（本）','Books by tag') }}</h2>
+      {% macro tags(rows) %}
+        {% for name, n in rows %}
+        <div class="ad-tag"><span title="{{ name }}">{{ name }}</span><i><i style="width:{{ n*100/metrics.top_tags[0][1] }}%"></i></i><b>{{ '{:,}'.format(n) }}</b></div>
+        {% endfor %}
+      {% endmacro %}
+      {% if metrics and metrics.top_tags %}
+        <div class="ad-tags">{{ tags(metrics.top_tags[:6]) }}</div>
+        {% if metrics.top_tags|length > 6 %}
+        <details><summary id="ad-tags-toggle">{{ tr('前','Top') }} {{ metrics.top_tags|length }} {{ '名' if tw else '' }}</summary>
+          <div class="ad-tags">{{ tags(metrics.top_tags[6:]) }}</div>
+        </details>
+        {% endif %}
+        <small>{{ tr('每本書可計入多個標籤','Books may have multiple tags') }}</small>
+      {% else %}<p>{{ tr('尚無標籤資料','No tag data') }}</p>{% endif %}
+    </section>
+    <section class="ad-card ad-services">
+      <h2>{{ icon('pulse') }}{{ tr('服務狀態','Services') }}</h2>
+      <div class="ad-checks">
+        {% for key, glyph, label in [('db','db',tr('資料庫','Database')),('search','search',tr('搜尋索引','Search')),
+            ('cache','img',tr('縮圖快取','Thumbnails')),('snap','backup',tr('快照清單','Snapshots')),('auto','clock',tr('維護排程','Schedule'))] %}
+        <div>{{ icon(glyph) }}{{ label }}<span data-label="{{ label }}" data-check="{{ key }}">—</span></div>
+        {% endfor %}
+      </div>
+      <a href="#maintenance">{{ tr('檢查明細','View checks') }} ›</a>
+    </section>
+    <section class="ad-card ad-timeline">
+      <h2>{{ icon('clock') }}{{ tr('每日自動維護','Daily maintenance') }}
+        <button data-show-runs aria-haspopup="dialog">{{ tr('執行明細','History') }} ›</button>
+      </h2>
+      <div id="ad-gantt">
+        {% if automatic and not history %}
+        <p>{{ tr('預定執行順序','Planned steps') }}</p>
+        <div class="ad-planned">
+          <span>{{ tr('備份與清理','Backup & cleanup') }}</span>
+          {% if config.schedule_meilisearch_sync and config.config_meilisearch_enabled and config.config_meilisearch_host %}<span>{{ tr('索引同步','Index sync') }}</span>{% endif %}
+          <span>{{ tr('縮圖清理','Cache cleanup') }}</span>
+          {% if config.schedule_reconnect %}<span>{{ tr('重新連線','Reconnect') }}</span>{% endif %}
+          {% if config.schedule_generate_book_covers %}<span>{{ tr('封面','Covers') }}</span>{% endif %}
+          {% if config.config_content_thumbs_enabled %}<span>{{ tr('內頁','Pages') }}</span>{% endif %}
+          {% if config.schedule_generate_series_covers %}<span>{{ tr('系列封面','Series covers') }}</span>{% endif %}
+          <span>{{ tr('快照淘汰','Retention') }}</span>
+        </div>
+        {% endif %}
+      </div>
+      <div class="ad-foot">
+        {{ icon('clock') }}
+        {% if automatic %}{{ tr('每日','Daily') }} {{ schedule_time }} · {{ tr('上限','Limit') }} {{ schedule_duration }}
+        {% else %}{{ tr('自動維護未啟用','Automatic maintenance off') }}{% endif %}
+        {% if feature_support.scheduler %}<a href="{{ url_for('admin.edit_scheduledtasks') }}">{{ tr('排程設定','Schedule') }} ›</a>{% endif %}
+      </div>
+    </section>
+    <section class="ad-card ad-backup">
+      <h2>{{ icon('backup') }}{{ tr('備份與還原','Backups and restore') }}
+        <small>{{ tr('自動管理','Automatic') if automatic else tr('手動','Manual') }}</small>
+      </h2>
+      <div id="ad-snapshots"></div>
+      <div class="ad-actions">
+        <button class="ad-button ad-primary" data-backup disabled>{{ icon('db') }}{{ tr('完整備份','Full backup') }}</button>
+        <button class="ad-button" data-open-backups>{{ icon('history') }}{{ tr('快照歷史與還原','History and restore') }}</button>
+      </div>
+    </section>
+  </div>
+  <dialog id="ad-runs" aria-labelledby="ad-runs-title">
+    <form method="dialog"><h2 id="ad-runs-title">{{ tr('維護執行明細','Maintenance history') }}</h2><button class="ad-button">{{ tr('關閉','Close') }}</button></form>
+    <h3>{{ tr('近 30 天維護耗時','Duration over the last 30 days') }}</h3>
+    <div id="ad-trend"></div>
+    <div id="ad-log"></div>
+  </dialog>
+</section>

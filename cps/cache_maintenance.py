@@ -106,7 +106,7 @@ def _inventory(connection, root, live, known):
 
 def _coverage(connection, cache, library):
     from PIL import Image
-    result = Counter(missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
+    result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
     existing = {}
     for bid, resolution, name in connection.execute(
             "SELECT entity_id, resolution, filename FROM thumbnail WHERE type=?",
@@ -122,9 +122,9 @@ def _coverage(connection, cache, library):
         except (OSError, ValueError, Image.DecompressionBombError):
             result["bad_sources"] += 1
             continue
-        result["missing_covers"] += sum(
-            height > get_resize_height(size) and size not in existing.get(bid, ())
-            for size in (1, 2, 3))
+        required = {size for size in (1, 2, 3) if height > get_resize_height(size)}
+        result["covers"] += len(required)
+        result["missing_covers"] += len(required - existing.get(bid, set()))
     task = TaskGenerateContentThumbnails()
     rows = connection.execute(
         "SELECT b.id, b.path, d.name, d.format FROM catalog.books b JOIN catalog.data d ON b.id=d.book "

@@ -271,6 +271,9 @@ def migrate_content_thumbnail_cache():
 @login_required
 @admin_required
 def admin():
+    from .admin_metrics import library_metrics
+    from .tasks.daily_maintenance import dashboard_history
+
     version = updater_thread.get_current_version_info()
     if version is False:
         commit = _(u'Unknown')
@@ -295,9 +298,11 @@ def admin():
     t = timedelta(hours=config.schedule_duration // 60, minutes=config.schedule_duration % 60)
     schedule_duration = format_timedelta(t, threshold=.99)
 
+    history = dashboard_history(config)
     return render_title_template("admin.html", allUser=all_user, email=email_settings, config=config, commit=commit,
+                                 metrics=library_metrics(), history=history, server_time=datetime.now(),
                                  feature_support=feature_support, schedule_time=schedule_time,
-                                 schedule_duration=schedule_duration, daily_report=schedule.DailyMaintenance.latest,
+                                 schedule_duration=schedule_duration, daily_report=history[-1] if history else None,
                                  title=_(u"Admin page"), page="admin")
 
 
