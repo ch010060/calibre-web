@@ -1,6 +1,7 @@
 """Account-local search history. No query is inferred from browsing or suggestion traffic."""
 from datetime import datetime
 from hashlib import sha256
+import json
 import time
 
 from flask import abort, request, session
@@ -45,7 +46,26 @@ def _ensure_preference(connection, uid):
     connection.execute(prefs.insert().prefix_with('OR IGNORE').values(user_id=uid))
 
 
-def record(term, mode, count, entries):
+def advanced_criteria(item_id):
+    """Replay the owner's criteria, never the label or a short-lived paging token."""
+    if not current_user.is_authenticated or current_user.is_anonymous:
+        abort(403)
+    if not item_id or len(item_id) > 19 or not item_id.isdecimal() or int(item_id) >= 2**63:
+        abort(404)
+    uid = int(current_user.id)
+    history = ub.SearchHistory.__table__
+    with ub.session.get_bind().connect() as connection:
+        if not _preferences(connection, uid)['enabled']:
+            abort(404)
+        row = connection.execute(history.select().where(
+            (history.c.user_id == uid) & (history.c.id == int(item_id))
+            & (history.c.mode == 'advanced'))).first()
+        if row is None:
+            abort(404)
+        return json.loads(row.query)
+
+
+def record(term, mode, count, entries, summary=None):
     """Commit only after successful rendering, separately from the library session."""
     try:
         uid = int(current_user.id)
@@ -57,6 +77,12 @@ def record(term, mode, count, entries):
             if not prefs['enabled']:
                 return
             refs = [[entry.Books.id, entry.Books.uuid] for entry in entries[:3]] if prefs['previews'] else []
+            if mode == 'advanced':
+                # A stable key for equivalent selections. Keep the human-readable
+                # summary alongside the preview so listing history needs no library queries.
+                criteria = {k: sorted(v) if isinstance(v, list) else v for k, v in term.items()}
+                term = json.dumps(criteria, sort_keys=True, ensure_ascii=False)
+                refs = dict(summary=summary, books=refs)
             values = dict(last_used_at=datetime.utcnow(), result_count=count, preview=refs)
             match = own & (history.c.mode == mode) & (history.c.query == term)
             if not connection.execute(history.update().where(match).values(**values)).rowcount:
@@ -93,7 +119,9 @@ def manage(item_id=None):
         state['items'] = []
         if state['enabled']:
             rows = connection.execute(_recent(history, own).limit(_LIMIT))
-            state['items'] = [dict(id=r.id, query=r.query, mode=r.mode, count=r.result_count) for r in rows]
+            state['items'] = [dict(id=r.id, mode=r.mode, count=r.result_count,
+                                   query=r.preview['summary'] if r.mode == 'advanced' else r.query)
+                              for r in rows]
         return state
 
 
@@ -108,4 +136,5 @@ def preview_refs(item_id):
             (history.c.user_id == uid) & (history.c.id == item_id))).first()
         if row is None:
             abort(404)
-        return row.preview[:3]
+        refs = row.preview['books'] if row.mode == 'advanced' else row.preview
+        return refs[:3]

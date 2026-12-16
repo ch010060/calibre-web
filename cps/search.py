@@ -98,13 +98,19 @@ def history_preview(item_id):
 @search.route("/advsearch", methods=['POST'])
 @login_required_if_no_ano
 def advanced_search():
-    values = request.form.to_dict()
-    for key in smart_filters.MULTI:
-        if key in values:
-            values[key] = request.form.getlist(key)
+    replay = "history_id" in request.form
+    if replay:
+        values = search_history.advanced_criteria(request.form["history_id"])
+    else:
+        values = request.form.to_dict()
+        for key in smart_filters.MULTI:
+            if key in values:
+                values[key] = request.form.getlist(key)
     try:
         values = smart_filters.normalize({"advanced": values}).get("advanced", {})
     except ValueError:
+        if replay:
+            return _stale_advanced_search()
         abort(400)
     token = ""
     if current_user.is_authenticated and not current_user.is_anonymous:
@@ -120,6 +126,8 @@ def advanced_search():
             model.created_at < datetime.utcnow() - timedelta(days=1),
             model.id.notin_(keep))).delete(synchronize_session=False)
         ub.session.commit()
+        if values:
+            search_history.submit(token, "advanced")
     else:
         flask_session['query'] = json.dumps(values)
     return redirect(url_for('web.books_list', data="advsearch", sort_param='stored', query=token))
@@ -316,7 +324,16 @@ def advanced_query(term):
     return q
 
 
+def _stale_advanced_search():
+    tw = getattr(current_user, "locale", "") in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW")
+    flash("部分搜尋條件已失效，請重新選取。" if tw else
+          _("Some search criteria are no longer available. Please select them again."), "warning")
+    return redirect(url_for("search.advanced_search_form"))
+
+
 def render_adv_search_results(term, offset=None, order=None, limit=None):
+    token = request.args.get("query", "")
+    submitted = token and search_history.consume(token, "advanced", offset) and not has_list_filters()
     sort = order[0] if order else [db.Books.sort]
     pagination = None
     try:
@@ -325,10 +342,7 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
     except ValueError:
         # A saved tab can outlive the final book matching a selected facet.
         # Never broaden an old search by silently dropping unavailable criteria.
-        tw = getattr(current_user, "locale", "") in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW")
-        flash("部分搜尋條件已失效，請重新選取。" if tw else
-              _("Some search criteria are no longer available. Please select them again."), "warning")
-        return redirect(url_for("search.advanced_search_form"))
+        return _stale_advanced_search()
     search_term = extend_search_term(term, selected, labels)
 
     q = apply_filters(q, config.config_read_column)
@@ -342,14 +356,16 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
         result_count = len(rows)
     load_search_relations(calibre_db.session, rows)
     entries = calibre_db.order_authors(rows, list_return=True, combined=True)
-    return render_title_template('search.html',
-                                 adv_searchterm=search_term,
-                                 query=request.args.get("query", ""), advanced_values=term,
-                                 pagination=pagination,
-                                 entries=entries,
-                                 result_count=result_count,
-                                 title=_(u"Advanced Search"), page="advsearch",
-                                 order=order[1])
+    rendered = render_title_template('search.html', adv_searchterm=search_term,
+                                     query=token, advanced_values=term, pagination=pagination,
+                                     entries=entries, result_count=result_count,
+                                     title=_(u"Advanced Search"), page="advsearch", order=order[1])
+    if submitted and term:
+        summary = search_term
+        if getattr(current_user, "locale", "") in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW"):
+            summary = smart_filters.advanced_history_summary(term, selected, labels)
+        search_history.record(term, "advanced", result_count, entries, summary)
+    return rendered
 
 
 def render_prepare_search_form(cc):

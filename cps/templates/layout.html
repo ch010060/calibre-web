@@ -126,7 +126,8 @@
         {% if g.user.is_authenticated or g.allow_anonymous %}
           <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}"
                 method="{{ 'POST' if search_account else 'GET' }}" autocomplete="off"
-                {% if search_account %}data-history="{{ url_for('search.recent_searches') }}"{% endif %}>
+                {% if search_account %}data-history="{{ url_for('search.recent_searches') }}"
+                data-advanced="{{ url_for('search.advanced_search') }}"{% endif %}>
             {% if search_account %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
             <div class="form-group input-group input-group-sm has-suggestions">
               <label for="query" class="sr-only">{{_('Search')}}</label>
