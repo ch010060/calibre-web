@@ -1927,7 +1927,7 @@ def _db_configuration_update_helper():
             ub.session.query(ub.ComicHistory).delete()
             ub.session.query(ub.HomeSignal).delete()
             ub.session.query(ub.PersonalShelf).delete()
-            for model in (ub.SearchSnapshot, ub.SmartShelf, ub.ShelfPreference):
+            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).delete()
             ub.session.query(ub.PageFavorite).delete()
             ub.session.query(ub.KoboReadingState).delete()
@@ -2182,7 +2182,8 @@ def _delete_user(content):
             ub.session.query(ub.ComicHistory).filter_by(user_id=content.id).delete()
             ub.session.query(ub.HomeSignal).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PersonalShelf).filter_by(user_id=content.id).delete()
-            for model in (ub.SearchSnapshot, ub.SmartShelf, ub.ShelfPreference):
+            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference,
+                          ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PageFavorite).filter_by(user_id=content.id).delete()
             ub.session.query(ub.User).filter(ub.User.id == content.id).delete()
