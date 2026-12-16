@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import hashlib
 import os
 import re
 import shutil
@@ -11,6 +12,7 @@ import threading
 import zipfile
 from collections import OrderedDict
 from functools import lru_cache
+from pathlib import Path
 
 from . import constants
 
@@ -41,10 +43,10 @@ def preview_key(archive_path, book_id, page, width):
     if not archive_path or width == 160:
         return None
     try:
-        stat = os.stat(archive_path)
+        revision = source_revision(archive_path)
     except OSError:
         return None
-    return archive_path, stat.st_mtime_ns, stat.st_size, PAGE_ORDER_VERSION, book_id, page, width
+    return archive_path, revision, PAGE_ORDER_VERSION, book_id, page, width
 
 
 def cached_preview(key):
@@ -81,12 +83,14 @@ def magick_thumbnail(raw, width, avif):
     return result.stdout
 
 
-def publish_thumbnail(path, data):
+def publish_thumbnail(path, data, source=None, revision=None):
     """Do not expose partially written thumbnails to concurrent readers."""
     with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as directory:
         staged = os.path.join(directory, 'thumbnail')
         with open(staged, 'wb') as output:
             output.write(data)
+        if source is not None and source_revision(source) != revision:
+            raise OSError('Source changed during publication')
         os.replace(staged, path)
 
 
@@ -158,15 +162,30 @@ def content_page_count_path(cache, book_id):
 def source_revision(path):
     """Detect a replacement, including a renamed file, during expensive conversion."""
     entry = os.stat(path)
-    return entry.st_dev, entry.st_ino, entry.st_mtime_ns, entry.st_size
+    return entry.st_dev, entry.st_ino, entry.st_mtime_ns, entry.st_size, entry.st_ctime_ns
+
+
+def archive_version(path):
+    """Use the same archive identity in the gallery, reader and thumbnail manifest."""
+    try:
+        revision = source_revision(path) if path else None
+    except OSError:
+        revision = None
+    if revision is None:
+        return None
+    return hashlib.sha256(repr(revision).encode('ascii')).hexdigest()[:24]
 
 
 def cache_file_is_current(path, archive_path=None):
     try:
         entry = os.stat(path)
-        return stat.S_ISREG(entry.st_mode) and entry.st_size > 0 and (
-            not archive_path or entry.st_mtime_ns >= os.stat(archive_path).st_mtime_ns
-        )
+        if not stat.S_ISREG(entry.st_mode) or not entry.st_size:
+            return False
+        if not archive_path:
+            return True
+        # Calibre can preserve the original mtime when importing a replacement.
+        source = os.stat(archive_path)
+        return entry.st_mtime_ns >= max(source.st_mtime_ns, source.st_ctime_ns)
     except OSError:
         return False
 
@@ -182,14 +201,14 @@ def read_cached_page_count(cache, book_id, archive_path=None):
         return None
 
 
-def write_cached_page_count(cache, book_id, count):
+def write_cached_page_count(cache, book_id, count, source=None, revision=None):
     path = content_page_count_path(cache, book_id)
-    publish_thumbnail(path, str(int(count)).encode('ascii'))
+    publish_thumbnail(path, str(int(count)).encode('ascii'), source, revision)
     return path
 
 
 @lru_cache(maxsize=1024)
-def _legacy_order_matches(archive_path, mtime_ns, size):
+def _legacy_order_matches(archive_path, revision):
     """Check an old cache once per archive revision, without decompressing any pages."""
     ext = os.path.splitext(archive_path)[1].lower()
     if ext in ('.cbz', '.zip'):
@@ -229,9 +248,39 @@ def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=No
         if not cache_file_is_current(old_path, archive_path):
             return None, None, None
     try:
-        stat = os.stat(archive_path)
-        if _legacy_order_matches(archive_path, stat.st_mtime_ns, stat.st_size):
+        if _legacy_order_matches(archive_path, source_revision(archive_path)):
             return old_key, os.path.dirname(old_path), old_path
     except (OSError, zipfile.BadZipFile, tarfile.TarError, ImportError):
         pass
     return None, None, None
+
+
+_CACHED_PAGE = re.compile(r'(?:v2[sn]_)?p([0-9]{6,10})(?:_w([0-9]{1,4}))?\.(?:jpg|jpeg|png|gif|webp|avif)')
+
+
+def isolate_surplus_pages(cache, book_id, count, archive_path, revision):
+    """Retain out-of-range files for recovery only after a successful regeneration."""
+    base = Path(cache.get_cache_dir(constants.CACHE_TYPE_CONTENT_THUMBS))
+    root = base.parent.resolve()
+    directory = root / Path(content_book_dir(cache, book_id, create=False)).relative_to(base.parent)
+    if not count or not directory.is_dir():
+        return
+    if directory.resolve() != directory:
+        raise OSError("Unexpected content cache directory")
+    destination = None
+    for path in directory.iterdir():
+        match = _CACHED_PAGE.fullmatch(path.name)
+        if not match or int(match[1]) <= count:
+            continue
+        with thumbnail_lock(book_id, int(match[1]), int(match[2] or 0)):
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+            if destination is None:
+                recovery = root / 'recovered-legacy' / str(book_id)
+                if recovery.resolve() != recovery:
+                    raise OSError("Unexpected recovery directory")
+                recovery.mkdir(mode=0o700, parents=True, exist_ok=True)
+                destination = Path(tempfile.mkdtemp(prefix='trim-', dir=str(recovery)))
+            if source_revision(archive_path) != revision:
+                raise OSError("Archive changed while checking surplus pages")
+            path.rename(destination / path.name)

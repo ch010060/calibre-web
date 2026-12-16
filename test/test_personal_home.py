@@ -41,7 +41,8 @@ class HomeTest(TestCase):
         self.session.add(ub.Bookmark(user_id=1, book_id=1, format="CBZ", bookmark_key="6"))
         self.session.commit()
         with self.engine.begin() as conn:
-            conn.execute(text("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT, timestamp INTEGER)"))
+            conn.execute(text("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT, timestamp INTEGER, "
+                              "path TEXT DEFAULT '', last_modified INTEGER DEFAULT 1)"))
             conn.execute(text("CREATE TABLE data(book INTEGER, format TEXT)"))
             for key, tab in (("author", "authors"), ("publisher", "publishers"),
                              ("series", "series"), ("tag", "tags")):
@@ -51,7 +52,7 @@ class HomeTest(TestCase):
                 title = "Demo Almanac 20%02d 年 12 月號" % k if k == 1 else "Invented Book %d" % k
                 if k == 2:
                     title = "Demo Almanac 2002 年 1 月號"
-                conn.execute(text("INSERT INTO books VALUES(:k,:title,:k)"), {"k": k, "title": title})
+                conn.execute(text("INSERT INTO books(id,title,timestamp) VALUES(:k,:title,:k)"), {"k": k, "title": title})
                 conn.execute(text("INSERT INTO data VALUES(:k,'CBZ')"), {"k": k})
                 conn.execute(text("INSERT INTO authors VALUES(:k,:name)"),
                              {"k": k, "name": "Magazine" if k < 3 else "Test writer %d" % k})
@@ -125,6 +126,16 @@ class HomeTest(TestCase):
         self.assertEqual(self.payload("/reading-history")["history"][0]["page"], 7)
         self.assertEqual(self.post("unhide", id=1).status_code, 200)
         self.assertEqual(self.payload()["shelves"]["reading"][0]["page"], 7)
+
+    def test_replaced_cover_updates_home_url_while_catalog_is_warm(self):
+        cover = self.root / "cover.jpg"
+        cover.write_bytes(b"old")
+        before = self.payload()["shelves"]["reading"][0]["cover"]
+        (self.root / "replacement.jpg").write_bytes(b"new")
+        (self.root / "replacement.jpg").replace(cover)
+        after = self.payload()["shelves"]["reading"][0]["cover"]
+        self.assertNotEqual(before, after)
+        self.assertNotIn(str(self.root), after)
 
     def test_permissions_refresh_and_feedback(self):
         page = self.payload()["shelves"]
@@ -221,7 +232,7 @@ class HomeTest(TestCase):
     def test_wide_home_recommendations_and_refresh(self):
         with self.engine.begin() as conn:
             for key in range(34, 100):
-                conn.execute(text("INSERT INTO books VALUES(:k,:title,:k)"),
+                conn.execute(text("INSERT INTO books(id,title,timestamp) VALUES(:k,:title,:k)"),
                              {"k": key, "title": "Example %d journal" % key})
                 conn.execute(text("INSERT INTO data VALUES(:k,'CBZ')"), {"k": key})
         shelves = self.payload()["shelves"]

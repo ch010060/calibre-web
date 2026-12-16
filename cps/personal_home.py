@@ -12,6 +12,7 @@ from flask_login import current_user
 from sqlalchemy import func, text
 
 from . import calibre_db, config, db, home_history, personal_shelves, ub
+from .cover_cache import cover_version
 from .helper import edit_book_read_status
 from .home_ranking import Index, is_generic_author
 from .render_template import render_title_template
@@ -127,12 +128,12 @@ def _catalog(engine, stamp, wal):
     """Build once per library revision. No archive, image or per-book queries."""
     books = {}
     with engine.connect() as connection:
-        for key, title, fmt in connection.execute(text(
-                "SELECT b.id, b.title, d.format FROM books b JOIN data d ON b.id=d.book "
+        for key, title, folder, modified, fmt in connection.execute(text(
+                "SELECT b.id, b.title, b.path, b.last_modified, d.format FROM books b JOIN data d ON b.id=d.book "
                 "WHERE d.format IN ('CBZ','CBR','CBT') ORDER BY b.timestamp DESC,b.id DESC,d.format DESC")):
             if key not in books:
                 books[key] = dict(title=title, formats=[], authors=[], publishers=[], tags=[], types=[],
-                                  author_ids=[])
+                                  author_ids=[], path=folder, modified=modified)
             books[key]["formats"].append(fmt.lower())
         for table, field, attr in (("authors", "author", "authors"), ("publishers", "publisher", "publishers"),
                                    ("tags", "tag", "tags"), ("series", "series", "types")):
@@ -184,7 +185,8 @@ class _Home:
         author = book["author_ids"]
         return dict(id=key, title=book["title"], author="、".join(book["authors"]).replace("|", ","),
                     publisher="、".join(book["publishers"]), type="、".join(book["types"]),
-                    cover=url_for("web.get_cover", book_id=key, resolution="lg"),
+                    cover=url_for("web.get_cover", book_id=key, resolution="lg",
+                                  c=cover_version(config, book["path"], book["modified"])),
                     gallery=url_for("web.show_book", book_id=key),
                     reader=url_for("web.read_book", book_id=key, book_format=fmt,
                                    p=1 if finished else page) if current_user.role_viewer() else None,

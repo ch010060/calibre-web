@@ -67,7 +67,7 @@ from .kobo_sync_status import change_archived_books
 from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
-    write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, sort
+    write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, archive_version, sort
 from .content_thumbs import cache_file_is_current, cached_preview, magick_thumbnail, preview_key, publish_thumbnail, \
     remember_preview, render_slots, source_revision, thumbnail_lock
 import zipfile
@@ -384,6 +384,8 @@ def _open_comic_archive(book, fmt):
 
 
 def _comic_archive_path(book, fmt):
+    if not getattr(book, "data", None):
+        return None
     data_name = None
     for bf in book.data:
         if bf.format.lower() == fmt:
@@ -469,7 +471,7 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
                 raise OSError('Archive changed during thumbnail generation')
             if path:
                 try:
-                    publish_thumbnail(path, data)
+                    publish_thumbnail(path, data, archive_path if revision is not None else None, revision)
                 except OSError as ex:
                     log.debug('Cannot store thumbnail: %s', ex)
             else:
@@ -654,7 +656,7 @@ def reader_thumbnails(book_id, book_format):
     path = _comic_archive_path(book, book_format)
     try:
         stat = os.stat(path)
-        revision = '{}-{}-{}'.format(PAGE_ORDER_VERSION, stat.st_mtime_ns, stat.st_size)
+        revision = '{}-{}'.format(PAGE_ORDER_VERSION, archive_version(path))
         if "page" not in request.args:
             names, _extract = _open_comic_archive(book, book_format)
             if not names or len(set(names)) != len(names):
@@ -692,12 +694,14 @@ def page_count(book_id):
     # Older versions cached zero when the optional RAR reader was unavailable.
     if cached_count is not None and (cached_count > 0 or fmt not in ("cbr", "rar")):
         return jsonify({"count": cached_count})
+    source = archive_path if archive_path and os.path.isfile(archive_path) else None
+    revision = source_revision(source) if source else None
     names, extract = _open_comic_archive(book, fmt)
     if extract is None:
         return jsonify({"count": 0})
     count = len(names)
     try:
-        write_cached_page_count(fs, book_id, count)
+        write_cached_page_count(fs, book_id, count, source, revision)
     except Exception as ex:
         log.debug('Error writing content page count cache for book %s: %s', book_id, ex)
     return jsonify({"count": count})
@@ -2160,6 +2164,7 @@ def read_book(book_id, book_format):
                                  _first_reader_format(book) == fileExt) if revision else None
                 response = make_response(render_title_template(
                     'readcbr.html', comicfile=all_name, title=title,
+                    comic_revision=archive_version(_comic_archive_path(book, fileExt)),
                     return_to_favorites=bool(favorites and "favorite" in request.args
                                              and request.args.get("source") == "favorites"),
                     page_favorites_config=favorites, reader_preferences=reader_preferences.bootstrap(),
@@ -2214,6 +2219,7 @@ def show_book(book_id):
                                      page_favorites_url=favorites_url,
                                      entry=entry,
                                      page_order_version=PAGE_ORDER_VERSION,
+                                     comic_revision=archive_version(_comic_archive_path(entry, fmt) if fmt else None),
                                      cc=cc,
                                      is_xhr=request.headers.get('X-Requested-With') == 'XMLHttpRequest',
                                      title=entry.title,

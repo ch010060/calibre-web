@@ -34,6 +34,7 @@ from flask_babel import format_date
 from flask_login import current_user
 
 from . import constants, logger, config, fs
+from .cover_cache import cover_version
 from .content_thumbs import read_cached_page_count
 
 jinjia = Blueprint('jinjia', __name__)
@@ -153,7 +154,7 @@ def cache_timestamp(rolling_period='month'):
 
 @jinjia.app_template_filter('last_modified')
 def book_last_modified(book):
-    return str(int(book.last_modified.timestamp()))
+    return cover_version(config, getattr(book, 'path', None), book.last_modified)
 
 
 def _content_archive_path(book):

@@ -451,7 +451,7 @@
     
     document.onreadystatechange = function () {
       if (document.readyState == "complete") {
-        init("{{ url_for('web.serve_book', book_id=comicfile, book_format=extension) }}");
+        init({{ url_for('web.serve_book', book_id=comicfile, book_format=extension, v=comic_revision|default(none))|tojson }});
         updateArrows();
       }
     }

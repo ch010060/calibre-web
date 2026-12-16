@@ -212,6 +212,14 @@ def search_maintenance():
     return search_endpoint()
 
 
+@admi.route("/admin/orphan-review", methods=["GET", "POST"])
+@login_required
+@admin_required
+def orphan_review():
+    from .tasks.orphan_review import endpoint
+    return endpoint()
+
+
 @admi.route("/metadata_backup", methods=["POST"])
 @login_required
 @admin_required

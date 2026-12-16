@@ -53,6 +53,7 @@ from . import calibre_db, cli_param
 from .tasks.convert import TaskConvert
 from . import logger, config, db, ub, fs
 from . import gdriveutils as gd
+from .cover_cache import cover_version
 from .constants import STATIC_DIR as _STATIC_DIR, CACHE_TYPE_THUMBNAILS, THUMBNAIL_TYPE_COVER, \
     THUMBNAIL_TYPE_SERIES, COVER_THUMBNAIL_ORIGINAL
 from .subproc_wrapper import process_wait
@@ -738,28 +739,33 @@ def get_book_cover_with_uuid(book_uuid, resolution=None):
     return get_book_cover_internal(book, use_generic_cover_on_failure=False, resolution=resolution)
 
 
+def _send_book_cover(book, directory, filename):
+    revision = cover_version(config, book.path, book.last_modified)
+    # Older clients pass a timestamp or no version. A sync may preserve the
+    # original JPEG size and mtime, invalidating date-only HTTP validators.
+    response = send_cached_image_from_directory(
+        directory, filename, conditional=False, cacheable=request.args.get('c') == revision)
+    response.set_etag(revision + ('-original' if filename == 'cover.jpg' else '-thumbnail'))
+    if request.if_none_match:
+        response.make_conditional(request)
+    return response
+
+
 def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None):
     if book and book.has_cover:
 
         # Send the book cover thumbnail if it exists in cache
         if resolution:
+            cache = fs.FileSystem()
             thumbnail = get_book_cover_thumbnail(book, resolution)
+            if not cover_is_current(cache, book, thumbnail):
+                thumbnail = create_missing_book_cover_thumbnail(book, resolution)
+                if not cover_is_current(cache, book, thumbnail):
+                    thumbnail = None
             if thumbnail:
-                cache = fs.FileSystem()
-                if cover_is_current(cache, book, thumbnail):
-                    return send_cached_image_from_directory(
-                        cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                        thumbnail.filename
-                    )
-
-            thumbnail = create_missing_book_cover_thumbnail(book, resolution)
-            if thumbnail:
-                cache = fs.FileSystem()
-                if cache.get_cache_file_exists(thumbnail.filename, CACHE_TYPE_THUMBNAILS):
-                    return send_cached_image_from_directory(
-                        cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                        thumbnail.filename
-                    )
+                return _send_book_cover(
+                    book, cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS), thumbnail.filename
+                )
 
         # Send the book cover from Google Drive if configured
         if config.config_use_google_drive:
@@ -780,11 +786,7 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
         else:
             cover_file_path = os.path.join(config.config_calibre_dir, book.path)
             if os.path.isfile(os.path.join(cover_file_path, "cover.jpg")):
-                return send_cached_image_from_directory(
-                    cover_file_path,
-                    "cover.jpg",
-                    cacheable=bool(request.args.get('c'))
-                )
+                return _send_book_cover(book, cover_file_path, "cover.jpg")
             else:
                 return get_cover_on_failure(use_generic_cover_on_failure)
     else:

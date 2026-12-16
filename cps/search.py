@@ -29,6 +29,7 @@ from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
 from . import smart_filters
+from .cover_cache import cover_version
 from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
@@ -677,7 +678,8 @@ def suggest():
             'title': b.title,
             'authors': [a.name for a in b.authors],
             'href': url_for('web.show_book', book_id=b.id),
-            'cover': url_for('web.get_cover', book_id=b.id, resolution='sm', c=int(b.last_modified.timestamp()))
+            'cover': url_for('web.get_cover', book_id=b.id, resolution='sm',
+                             c=cover_version(config, b.path, b.last_modified))
         } for b in suggestions]
     except Exception as ex:
         log.error_or_exception(ex)
