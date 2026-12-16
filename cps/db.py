@@ -841,51 +841,25 @@ class CalibreDB:
 
     # Orders all Authors in the list according to authors sort
     def order_authors(self, entries, list_return=False, combined=False):
-        author_sorts = set()
-        author_ids = set()
         for entry in entries:
-            if combined:
-                book = entry.Books
-            else:
-                book = entry
-            author_sorts.update(auth.lstrip().strip() for auth in book.author_sort.split('&'))
-            author_ids.update(a.id for a in book.authors)
+            book = entry.Books if combined else entry
+            # The linked authors are authoritative. Imported sort strings can
+            # be missing, stale or use "and" instead of Calibre's "&".
+            linked = {author.sort for author in book.authors if author.sort}
+            positions = {}
+            for part in (book.author_sort or "").split("&"):
+                key = part.strip()
+                if key in linked:
+                    positions.setdefault(key, len(positions))
+                elif " and " in key:
+                    # Do not split an actual group name or partially match it.
+                    parts = [name.strip() for name in key.split(" and ")]
+                    if all(name in linked for name in parts):
+                        for name in parts:
+                            positions.setdefault(name, len(positions))
 
-        authors_by_sort = {}
-        if author_sorts:
-            for author in self.session.query(Authors).filter(Authors.sort.in_(author_sorts)).all():
-                authors_by_sort.setdefault(author.sort, []).append(author)
-        authors_by_id = {}
-        if author_ids:
-            authors_by_id = {
-                author.id: author
-                for author in self.session.query(Authors).filter(Authors.id.in_(author_ids)).all()
-            }
-
-        for entry in entries:
-            if combined:
-                book = entry.Books
-            else:
-                book = entry
-            sort_authors = book.author_sort.split('&')
-            ids = [a.id for a in book.authors]
-            authors_ordered = list()
-            # error = False
-            for auth in sort_authors:
-                results = authors_by_sort.get(auth.lstrip().strip(), [])
-                # ToDo: How to handle not found author name
-                if not len(results):
-                    log.error("Author {} not found to display name in right order".format(auth.strip()))
-                    # error = True
-                    break
-                for r in results:
-                    if r.id in ids:
-                        authors_ordered.append(r)
-                        ids.remove(r.id)
-            for author_id in ids:
-                result = authors_by_id.get(author_id)
-                if result:
-                    authors_ordered.append(result)
+            # Stable ordering keeps ties and unmatched authors in link order.
+            authors_ordered = sorted(book.authors, key=lambda a: positions.get(a.sort, len(positions)))
 
             if list_return:
                 if combined:
