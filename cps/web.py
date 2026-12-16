@@ -56,7 +56,7 @@ from .helper import check_valid_domain, check_email, check_username, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
     edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
-from .library_query import column_order
+from .library_query import column_order, natural_key
 from . import home_history
 from .redirect import redirect_back
 from .babel import get_available_locale
@@ -711,9 +711,18 @@ def _warm_original(book, fmt, page):
         abort(404)
     try:
         with zipfile.ZipFile(path) as archive:
-            names = comic_page_names(archive.namelist())
-            info = archive.getinfo(names[page - 1])
-            if max(info.compress_size, info.file_size) > 8 * 1024 * 1024:
+            # Warm the reader's numeric order even without optional natsort.
+            # Leave gallery/thumbnail page numbers intact. The reader checks
+            # CRC and size in case its Intl.Collator orders a name differently.
+            images = [entry for entry in archive.infolist()
+                      if entry.filename.rpartition(".")[-1].lower() in PAGE_MIMETYPES
+                      and not entry.filename.lower().startswith("__macosx/")
+                      and not any(part.startswith("._") for part in entry.filename.split("/"))]
+            images.sort(key=lambda entry: natural_key(entry.filename))
+            info = images[page - 1]
+            max_page = 8 * 1024 * 1024
+            remaining = request.args.get("remaining", max_page, type=int)
+            if max(info.compress_size, info.file_size) > max_page or info.file_size > remaining:
                 return "", 204, {"Cache-Control": "no-store"}
             raw = archive.read(info)
     except (OSError, IndexError, KeyError, RuntimeError, EOFError, zlib.error, zipfile.BadZipFile):
@@ -724,6 +733,7 @@ def _warm_original(book, fmt, page):
     response.mimetype = PAGE_MIMETYPES[info.filename.rpartition('.')[-1].lower()]
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Comic-CRC32"] = str(info.CRC)
+    response.headers["X-Comic-Offset"] = str(info.header_offset)
     return response
 
 
@@ -2267,8 +2277,7 @@ def show_book(book_id):
                 and not config.config_use_google_drive):
             from . import reader_preferences
             settings = reader_preferences.bootstrap()["settings"]
-            warm = dict(account=current_user.id, count=settings.get("prefetch", 5),
-                        memory=settings.get("cacheMiB", 0))
+            warm = dict(account=current_user.id, count=settings.get("prefetch", 5))
         return render_title_template('detail.html',
                                      gallery_prefetch=warm,
                                      page_favorites_url=favorites_url,

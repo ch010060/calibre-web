@@ -8,9 +8,17 @@ function normalizeCacheMiB(value) {
     return [128, 256, 512].includes(value) ? value : 0;
 }
 
+function isIPadReader() {
+    return /iPad/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 // An explicit cache budget overrides a missing or rounded deviceMemory hint.
 // Canvas dimensions have their own safety checks, independent of queue capacity.
 function readerCapacity(value) {
+    if (!normalizeCacheMiB(value) && isIPadReader()) {
+        return {budget: 128 * 1048576, parallel: 1, paired: false};
+    }
     const memory = navigator.deviceMemory || (isLikelyIOSWebKit() ? 2 : 4);
     const mib = normalizeCacheMiB(value) || (memory <= 2 ? 64 : memory <= 4 ? 128 : memory <= 8 ? 192 : 256);
     return {
@@ -30,6 +38,12 @@ function createPageQueue(entries, slots) {
     const content = document.getElementById("mainContent");
     const sidebar = document.getElementById("sidebar");
     const cache = new Map();
+    const ipad = isIPadReader();
+    // ZIP image bytes can fit when an additional decoded canvas cannot.
+    // This map is private to this open archive and charged to the same budget.
+    const originals = new Map();
+    const skippedOriginals = new Set();
+    stats.prefetchBuffered = 0;
     const jobs = new Map();
     const failed = new Set();
     const failedThumbnails = new Set();
@@ -69,9 +83,9 @@ function createPageQueue(entries, slots) {
         if (!Number.isFinite(n)) n = 5;
         const net = navigator.connection;
         if (net && net.saveData) return 0;
+        if (ipad) return n;
         const rate = Math.min(bandwidth || Infinity, (net && net.downlink) || Infinity);
         n = Math.min(n, rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
-        if (capacity.parallel === 1) n = Math.min(n, 2);
         // Limit speculative work to roughly one reading interval. In fast bursts
         // concentrate on the next spread, keeping user/network limits absolute.
         const spread = settings.pageDisplay === 2 ? 2 : 1;
@@ -208,8 +222,22 @@ function createPageQueue(entries, slots) {
         stats.prefetchEvicted++;
     }
 
+    function takeOriginal(index) {
+        const data = originals.get(index);
+        if (data) {
+            originals.delete(index);
+            bytes -= data.byteLength;
+            stats.cacheBytes = bytes;
+            stats.prefetchBuffered = originals.size;
+        }
+        return data;
+    }
+
     function prune(extra = 0) {
         const activeStrip = layout.pageDisplay === 1;
+        for (const i of originals.keys()) {
+            if (!target.includes(i) && !next.includes(i)) takeOriginal(i);
+        }
         const keep = new Set(target.concat(next, displayed));
         if (activeStrip) strip.forEach((i) => keep.add(i));
         const behind = direction > 0 ? target[0] - 1 : target[target.length - 1] + 1;
@@ -239,6 +267,15 @@ function createPageQueue(entries, slots) {
                 (strip.has(i) && content.classList.contains("long-strip"))) return;
             if (!keep.has(i) || !ready(i) || occupied() + extra > budget) evict(i);
         });
+        // Only evict originals for retained bytes. A required decode may
+        // temporarily exceed the soft budget. Evicting for its scratch space
+        // would redownload the same window as soon as that decode completes.
+        if (originals.size && bytes > budget) {
+            for (const i of next.slice().reverse()) {
+                if (bytes <= budget) break;
+                takeOriginal(i);
+            }
+        }
     }
 
     function cancel(job) {
@@ -276,11 +313,17 @@ function createPageQueue(entries, slots) {
 
     /** Read on demand, including an abortable server-backed RAR fallback. */
     function read(job) {
+        const entry = entries[job.index];
+        const buffered = originals.get(job.index);
+        if (buffered) {
+            // Thumbnails may borrow the same data, but must not consume it.
+            if (!job.thumb) takeOriginal(job.index);
+            return Promise.resolve(new kthoom.ImageFile({filename: entry.name, fileData: buffered}));
+        }
         const saved = imageFiles[job.index];
         // A render releases its own handle. Keep the immutable Blob independent
         // of the canvas layout so rotation and resizing can reuse the same bytes.
         if (saved && saved.blob) return Promise.resolve(Object.assign({}, saved));
-        const entry = entries[job.index];
         const started = performance.now();
         return new Promise((resolve, reject) => {
             entry.readData((data, error) => {
@@ -294,11 +337,12 @@ function createPageQueue(entries, slots) {
                         const mbps = entry.size_compressed * 8 / (ms * 1000);
                         bandwidth = bandwidth ? (bandwidth * 0.7) + (mbps * 0.3) : mbps;
                     }
-                    resolve(entry.server ? data : new kthoom.ImageFile({filename: entry.name, fileData: data}));
+                    resolve(entry.server || job.originalOnly ? data :
+                        new kthoom.ImageFile({filename: entry.name, fileData: data}));
                 } catch (err) {
                     reject(err);
                 }
-            }, job.controller && job.controller.signal);
+            }, job.controller && job.controller.signal, job.background ? "low" : "auto");
         });
     }
 
@@ -438,15 +482,30 @@ function createPageQueue(entries, slots) {
         });
     }
 
-    async function run(index, thumb) {
-        const job = {index, thumb, capacity, view: viewFor(index), key: key(index),
+    async function run(index, thumb, originalOnly = false) {
+        const job = {index, thumb, capacity, originalOnly, view: viewFor(index), key: key(index),
+            background: !thumb && !target.includes(index) && !strip.has(index),
             controller: window.AbortController ? new AbortController() : null};
-        const amount = estimate(index, thumb);
+        const amount = originalOnly ? entries[index].size_compressed + entries[index].size_uncompressed :
+            estimate(index, thumb);
         if (occupied() + amount > budget) prune(amount);
         reserve(job, amount);
         jobs.set(index, job);
         try {
             const file = await read(job);
+            if (originalOnly) {
+                if (job.cancelled) return;
+                reserve(job, 0);
+                if (file.byteLength === entries[index].size_uncompressed && occupied() + file.byteLength <= budget) {
+                    originals.set(index, file);
+                    bytes += file.byteLength;
+                    stats.cacheBytes = bytes;
+                    stats.prefetchBuffered = originals.size;
+                } else {
+                    skippedOriginals.add(index);
+                }
+                return;
+            }
             if (job.cancelled) {
                 releaseImageFileData(file);
                 return;
@@ -491,9 +550,13 @@ function createPageQueue(entries, slots) {
             }
         } catch (err) {
             if (!job.cancelled) {
+                if (originalOnly) {
+                    skippedOriginals.add(index);
+                    return;
+                }
                 // Retry once at the minimum budget for this book. Do not persist
                 // a transient allocation failure as the user's preference.
-                if (!thumb && err.name === "CanvasAllocationError" && capacity.parallel > 1) {
+                if (!thumb && err.name === "CanvasAllocationError" && budget > 64 * 1048576) {
                     capacity = {budget: 64 * 1048576, parallel: 1, paired: false};
                     budget = stats.cacheBudget = capacity.budget;
                     jobs.forEach(cancel);
@@ -579,7 +642,20 @@ function createPageQueue(entries, slots) {
             if (thumb >= 0) {
                 if (cache.has(thumb)) scheduleThumbnails();
                 else run(thumb, true);
+                return;
             }
+        }
+        if (ipad && !seeking && !reserved && !document.hidden) {
+            // Only stream bounded ZIP entries. Never start a full-archive fallback
+            // or evict a visible canvas just to fill the remaining page window.
+            const i = next.find((index) => {
+                const entry = entries[index];
+                return needed(index) && !originals.has(index) && !skippedOriginals.has(index) &&
+                    entry._raw && !imageFiles[index]?.blob && entry.size_uncompressed > 0 &&
+                    Math.max(entry.size_compressed, entry.size_uncompressed) <= 8 * 1048576 &&
+                    occupied() + entry.size_compressed + entry.size_uncompressed <= budget;
+            });
+            if (i >= 0) run(i, false, true);
         }
     }
 
@@ -713,6 +789,7 @@ function createPageQueue(entries, slots) {
         trackTurn(previous);
         planAhead();
         failed.clear();
+        skippedOriginals.clear();
         document.getElementById("reader-retry").hidden = true;
         jobs.forEach((job, i) => {
             if (job.thumb || job.key !== key(i) || (!target.includes(i) &&

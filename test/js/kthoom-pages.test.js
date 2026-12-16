@@ -11,9 +11,10 @@ const script = fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/ktho
 
 // Drive the actual queue with a controlled clock and a renderer with no native
 // image allocations. Simulated canvas dimensions can exceed a device's budget.
-function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 600,
+function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 600, ipad = false, rawSize = 1024,
     pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false, hardwareConcurrency} = {}) {
     const reads = [];
+    const priorities = [];
     const commits = [];
     const frames = [];
     let observe;
@@ -38,16 +39,20 @@ function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 6
         addEventListener() {}, getBoundingClientRect: () => ({width: 1400, left: 0, top: 0})
     });
     const entries = Array.from({length: 50}, (_, i) => ({
-        server: true,
-        readData(done) {
+        server: !ipad, _raw: ipad ? {} : undefined, name: String(i),
+        size_compressed: ipad ? rawSize / 2 : 0, size_uncompressed: ipad ? rawSize : 0,
+        readData(done, signal, priority) {
             reads.push(i);
-            done({filename: String(i)});
+            priorities.push(priority);
+            done(ipad ? new ArrayBuffer(rawSize) : {filename: String(i)});
         }
     }));
     const env = {
         document: {getElementById: node}, window: {devicePixelRatio: 1, IntersectionObserver},
         IntersectionObserver, innerHeight: size,
-        settings, navigator: {connection, deviceMemory, hardwareConcurrency}, kthoomRenderStats: stats,
+        settings, navigator: {connection, deviceMemory, hardwareConcurrency, userAgent: ipad ? "iPad" : "Desktop"},
+        kthoom: {ImageFile: class { constructor(file) { Object.assign(this, file); } }},
+        kthoomRenderStats: stats,
         imageFiles: [], thumbnailReady: [], totalImages: entries.length,
         getSpreadIndices: (i) => pageDisplay === 2 ? [i - (i % 2), i - (i % 2) + 1] : [i],
         performance: {now: () => now}, requestAnimationFrame: manualFrames ? (f) => frames.push(f) : queueMicrotask,
@@ -85,7 +90,7 @@ function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 6
     const queue = env.createPageQueue(entries, slots);
     const flush = () => new Promise((resolve) => setImmediate(resolve));
     return {
-        stats, reads, commits, settings, frames, thumbs: env.thumbnailReady,
+        stats, reads, priorities, commits, settings, frames, thumbs: env.thumbnailReady,
         async inView(i) {
             slots[i].dataset.page = i;
             observe([{target: slots[i], isIntersecting: true}]);
@@ -221,7 +226,7 @@ test("user and network limits bound the adaptive window", async () => {
     for (const [options, count] of [
         [{}, 5], [{prefetch: 0}, 0], [{prefetch: 99}, 20],
         [{connection: {saveData: true}}, 0], [{connection: {downlink: 2}}, 2],
-        [{deviceMemory: 2}, 2], [{ms: 280}, 2]
+        [{deviceMemory: 2}, 5], [{ms: 280}, 2]
     ]) {
         const r = reader(options);
         await r.turn(4);
@@ -243,9 +248,62 @@ test("user and network limits bound the adaptive window", async () => {
     assert.deepEqual(r.reads.slice(-5), [31, 32, 33, 34, 35]);
 });
 
-test("a per-browser budget can uncap prefetch and return to automatic limits", async () => {
-    const r = reader({deviceMemory: 2, pageDisplay: 2, prefetch: 5});
+test("iPad keeps its full window under slow decoding, rapid turns and low bandwidth hints", async () => {
+    const r = reader({ipad: true, prefetch: 20, ms: 500, connection: {downlink: 1}, pageDisplay: 2});
     await r.turn(0);
+    assert.equal(r.stats.cacheBudget, 128 << 20);
+    assert.equal(r.peak(), 1);
+    assert.equal(r.stats.prefetchPrepared, 20);
+    assert.deepEqual(r.priorities, ["auto", "auto", ...Array(20).fill("low")]);
+    await r.turn(2, 80);
+    await r.turn(4, 80);
+    assert.equal(r.stats.prefetchWindow, 20);
+    assert.equal(r.stats.prefetchUsed, 4);
+    assert.equal(r.reads.length, 26);
+    await r.turn(2);
+    assert.equal(r.stats.prefetchWindow, 2);
+    assert.equal(r.stats.prefetchDirection, -1);
+    const saver = reader({ipad: true, prefetch: 20, connection: {saveData: true}});
+    await saver.turn(0);
+    assert.deepEqual(saver.reads, [0]);
+});
+
+test("iPad buffers ZIP originals when a decoded page cannot fit, then consumes them once", async () => {
+    const r = reader({ipad: true, prefetch: 5, source: 4500, size: 1800});
+    await r.turn(0);
+    assert.equal(r.stats.prefetchPrepared, 0);
+    assert.equal(r.stats.prefetchBuffered, 5);
+    assert.deepEqual(r.reads, [0, 1, 2, 3, 4, 5]);
+    await r.turn(1);
+    assert.deepEqual(r.reads, [0, 1, 2, 3, 4, 5, 6]);
+    assert.equal(r.stats.prefetchBuffered, 5);
+    assert.ok(r.stats.cacheBytes < r.stats.cacheBudget);
+    await r.turn(32);
+    assert.equal(r.stats.prefetchBuffered, 0);
+    await r.idle();
+    assert.equal(r.stats.prefetchBuffered, 5);
+    r.settings.prefetch = 0;
+    await r.turn(33);
+    assert.equal(r.stats.prefetchBuffered, 0);
+    assert.equal(r.stats.prefetchWindow, 0);
+    assert.equal(r.stats.inFlightBytes, 0);
+});
+
+test("iPad does not redownload originals after a temporary foreground decode reservation", async () => {
+    const r = reader({ipad: true, prefetch: 20, source: 3250, size: 1800, rawSize: 1048576});
+    for (let i = 0; i <= 11; i++) {
+        await r.turn(i, 200);
+        assert.equal(r.stats.prefetchWindow, 20);
+        assert.ok(r.stats.cacheBytes <= r.stats.cacheBudget);
+        assert.equal(r.reads.length, 21 + i);
+    }
+    assert.equal(new Set(r.reads).size, 32);
+});
+
+test("a cache budget can enable parallel decoding independently of the page window", async () => {
+    const r = reader({deviceMemory: 2, pageDisplay: 2, prefetch: 4});
+    await r.turn(0);
+    assert.equal(r.stats.prefetchPrepared, 4);
     assert.equal(r.stats.cacheBudget, 64 * 1048576);
     assert.equal(r.peak(), 1);
     r.settings.cacheMiB = 256;

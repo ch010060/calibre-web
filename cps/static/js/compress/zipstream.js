@@ -19,14 +19,14 @@
 
   // A negative start requests a suffix. Scope the fallback to this open archive:
   // servers without range support should only transfer the book once.
-  async function fetchRange(source, start, endExclusive, signal) {
+  async function fetchRange(source, start, endExclusive, signal, priority = "auto") {
     checkAbort(signal);
     if (!source.full) {
       const range = start < 0 ? `bytes=${start}` : `bytes=${start}-${endExclusive - 1}`;
-      let res = await fetch(source.url, { headers: { Range: range }, signal });
+      let res = await fetch(source.url, { headers: { Range: range }, signal, priority });
       if (res.status === 416) {
         checkAbort(signal);
-        res = await fetch(source.url, { signal });
+        res = await fetch(source.url, { signal, priority });
       }
       let received;
       let bytes;
@@ -198,10 +198,10 @@
     return { size, totalEntries, cdSize, cdOffset };
   }
 
-  async function fetchLocalHeader(source, entry, signal) {
+  async function fetchLocalHeader(source, entry, signal, priority) {
     const start = entry.relOffLocalHdr;
     const end = !source.full && entry.recordEnd ? entry.recordEnd : start + 30;
-    const head = await fetchRange(source, start, end, signal);
+    const head = await fetchRange(source, start, end, signal, priority);
     const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
     const sig = dv.getUint32(0, true);
     if (sig !== SIG_LOC) throw new Error("Invalid local header signature");
@@ -217,10 +217,10 @@
     return null;
   }
 
-  async function fetchEntryData(source, entry, signal) {
+  async function fetchEntryData(source, entry, signal, priority) {
     const { compSize, compMethod } = entry;
-    const combined = typeof entry.dataStart !== "number" && await fetchLocalHeader(source, entry, signal);
-    const compBytes = combined || await fetchRange(source, entry.dataStart, entry.dataStart + compSize, signal);
+    const combined = typeof entry.dataStart !== "number" && await fetchLocalHeader(source, entry, signal, priority);
+    const compBytes = combined || await fetchRange(source, entry.dataStart, entry.dataStart + compSize, signal, priority);
     checkAbort(signal);
     if (compBytes.byteLength !== compSize) throw new Error("Incomplete ZIP entry");
 
@@ -299,9 +299,9 @@
       size_compressed: e.compSize >>> 0,
       size_uncompressed: e.uncompSize >>> 0,
       _raw: e,
-      readData: function (cb, signal) {
+      readData: function (cb, signal, priority) {
         // async; mirror existing API with cb(ab, err)
-        fetchEntryData(source, e, signal).then((ab) => {
+        fetchEntryData(source, e, signal, priority).then((ab) => {
           checkAbort(signal);
           return ab;
         }).then(
