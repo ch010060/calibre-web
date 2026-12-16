@@ -2,6 +2,9 @@
 {% set params = request.args if request is defined else {} %}
 {% macro sort_url(key, keep_filters=true) -%}
   {%- set args = {'query': query|default('')} if page in ('search','advsearch') else {'book_id': id|default(1)} -%}
+  {%- if page == 'search' and params.get('ai') == '1' -%}
+    {%- set _ignored = args.update({'ai': '1'}) -%}
+  {%- endif -%}
   {%- if keep_filters -%}
     {%- for name in ('quick', 'stars', 'read_state') if params.get(name) -%}
       {%- set _ignored = args.update({name: params.get(name)}) -%}

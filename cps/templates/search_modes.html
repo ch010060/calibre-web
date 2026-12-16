@@ -1,0 +1,14 @@
+{% if page == 'search' and ai_available and query %}
+  {% set zh_modes = (g.user.locale|string).startswith('zh') %}
+  <form class="search-modes" role="group" aria-label="{{ '搜尋模式' if zh_modes else _('Search mode') }}"
+        action="{{ url_for('search.simple_search') }}" method="{{ 'post' if search_account else 'get' }}">
+    {% if search_account %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
+    <input type="hidden" name="query" value="{{ query }}">
+    {% for mode, label in [(1, '智慧搜尋' if zh_modes else _('Smart search')),
+                           (0, '關鍵字搜尋' if zh_modes else _('Keyword search'))] %}
+      <button type="submit" name="ai" value="{{ mode }}"
+              aria-pressed="{{ 'true' if active_ai == mode else 'false' }}"
+              {% if active_ai == mode and not search_degraded %}disabled{% endif %}>{{ label }}</button>
+    {% endfor %}
+  </form>
+{% endif %}

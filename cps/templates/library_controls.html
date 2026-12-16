@@ -45,6 +45,7 @@
     {% endif %}
   </div>
   <div class="library-order">
+    {% if page == 'search' %}{% include 'search_modes.html' %}{% endif %}
     {% if relevance_order %}
       <span class="library-relevance">{{ icon('sort') }}{{ '依關聯性排列' if zh else _('Relevance') }}</span>
     {% else %}

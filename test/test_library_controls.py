@@ -22,7 +22,8 @@ SITE = "http://library.test"
 
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
-                 params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7):
+                 params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
+                 ai_enabled=True, degraded=False):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -36,7 +37,8 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
             path = f"/{values['data']}/{values['sort_param']}"
             if "query" not in values:
                 path += f"/{values.get('book_id', 1)}"
-            args = {k: v for k, v in values.items() if k in ("query", "quick", "read_state", "stars")}
+            args = {k: v for k, v in values.items() if k in ("query", "ai", "quick", "read_state", "stars")
+                    and v is not None}
             return path + ("?" + urlencode(args) if args else "")
         return "/" + endpoint
 
@@ -46,7 +48,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                        formatseriesindex=str,
                        url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1")
     labels = {"Home": "首頁", "Back": "返回", "Browse": "瀏覽", "Shelves": "書架",
-              "Advanced Search": "進階搜尋", "AI Lucky": "AI 好手氣", "Account": "帳號",
+              "Advanced Search": "進階搜尋", "Account": "帳號",
               "Toggle Navigation": "切換側欄", "Create a Shelf": "建立書架", "About": "關於"}
     translate = (lambda text: labels.get(text, text)) if locale == "zh_Hant_TW" else str
     env.globals.update(url_for=url_for, _=translate, csrf_token=lambda: "", get_flashed_messages=lambda **kw: [])
@@ -72,7 +74,15 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                                 ratings=[dict(rating=8)], series_index=i)
             if i % 3 == 1:
                 progress[i] = dict(page=12, total=30, percent=40)
-    template = {"author": "author.html", "search": "search.html", "shelf": "shelf.html"}.get(section, "index.html")
+    template = {"author": "author.html", "search": "search.html", "advsearch": "search.html",
+                "shelf": "shelf.html"}.get(section, "index.html")
+    query = (params or {}).get("query", "sea & sky")
+    search_context = {}
+    if section == "search":
+        search_context = dict(searchterm=query, ai_available=ai_enabled, search_degraded=degraded,
+                              active_ai=ai_enabled and not degraded and (params or {}).get("ai") == "1")
+    elif section == "advsearch":
+        search_context = dict(advanced_values={"book_title": "sea"})
     directory = {"authorlist": "author", "catlist": "category"}.get(section)
     if directory:
         template = "list.html"
@@ -81,12 +91,14 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     return env.get_template(template).render(
         data=directory, charlist=["A", "B"] if directory else [],
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
-        query="sea & sky", adv_searchterm="sea & sky", author=None, relevance_order=relevance,
+        query=query, adv_searchterm=query, author=None, relevance_order=relevance, result_count=total,
         request=dict(args=params or {}, endpoint=endpoint), library_progress=progress,
-        g=dict(user=user, current_theme=theme, meilisearch_enabled=True, config_authors_max=0,
+        g=dict(user=user, current_theme=theme, meilisearch_enabled=True, ai_search_enabled=ai_enabled,
+               config_authors_max=0,
                constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[dict(id=1, name="Shelf")] if metadata else []),
         page=section, id=collection_id, shelf=dict(id=7, is_public=True), order=order,
         pagination=None if directory else Pagination(current, 60, total),
+        **search_context,
     )
 
 
@@ -103,6 +115,11 @@ def serve_library(route, html):
             '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="426">'
             '<rect width="300" height="426" fill="#465572"/></svg>'))
     if route.request.is_navigation_request():
+        if path in ("/search.simple_search", "/search.advanced_search"):
+            # Match the results layout's opt-in so Chrome can finish the transition.
+            return route.fulfill(content_type="text/html",
+                                 body="<!doctype html><style>@view-transition { navigation: auto; }</style>"
+                                      "<p>Destination</p>")
         return route.fulfill(body="<p>Destination</p>", content_type="text/html")
     return route.fulfill(status=204)
 
@@ -466,8 +483,12 @@ class LibraryControlsTest(unittest.TestCase):
     def test_search_submission_and_admin_permissions(self):
         page = self.library(admin=False)
         self.assertFalse(page.locator("#top_admin").count())
-        page.locator("#query").fill("sea sky")
+        self.assertFalse(page.locator("#ai_lucky_btn, .search-modes").count())
+        with page.expect_request("**/ajax/suggest?*") as suggest:
+            page.locator("#query").fill("sea sky")
+        self.assertEqual(parse_qs(urlsplit(suggest.value.url).query)["q"], ["sea sky"])
         page.locator("#search-suggest .suggest-item").click(trial=True)
+        self.assertEqual(page.locator("#search-suggest .sh-footer button").count(), 1)
         page.keyboard.press("Escape")
         self.assertFalse(page.locator("#search-suggest").is_visible())
         with page.expect_request("**/search.simple_search") as submission:
@@ -476,7 +497,72 @@ class LibraryControlsTest(unittest.TestCase):
         fields = parse_qs(submission.value.post_data, keep_blank_values=True)
         self.assertEqual(fields["query"], ["sea sky"])
         self.assertIn("csrf_token", fields)
-        self.assertNotIn("ai", fields)
+        self.assertEqual(fields["ai"], ["1"])
+
+    def test_new_search_defaults_to_hybrid_even_from_keyword_results(self):
+        for button in ("#query_submit", "#search-suggest .sh-footer button"):
+            with self.subTest(button=button):
+                page = self.library(width=834, touch=True, section="search", params={"ai": "0"})
+                page.locator("#query").fill("new 海")
+                page.locator(".suggest-item").wait_for()
+                with page.expect_request("**/search.simple_search") as submission:
+                    page.locator(button).tap()
+                fields = parse_qs(submission.value.post_data, keep_blank_values=True)
+                self.assertEqual(fields["query"], ["new 海"])
+                self.assertEqual(fields["ai"], ["1"])
+                self.assertIn("csrf_token", fields)
+
+    def test_result_mode_switch_reuses_original_query_even_without_matches(self):
+        query = '海 & "sky" + moon'
+        for mode, other, total, touch in (("1", "0", 15, False), ("0", "1", 0, True)):
+            with self.subTest(mode=mode):
+                page = self.library(section="search", params={"ai": mode, "query": query},
+                                    current=1, total=total, relevance=True,
+                                    width=834 if touch else 1440, touch=touch)
+                buttons = page.locator(".search-modes button[name=ai]")
+                self.assertEqual(buttons.count(), 2)
+                selected = page.locator('.search-modes button[aria-pressed="true"]')
+                self.assertEqual(selected.get_attribute("value"), mode)
+                target = page.locator(f'.search-modes button[value="{other}"]')
+                with page.expect_request("**/search.simple_search") as submission:
+                    if touch:
+                        target.tap()
+                    else:
+                        target.click()
+                self.assertEqual(submission.value.method, "POST")
+                fields = parse_qs(submission.value.post_data, keep_blank_values=True)
+                self.assertEqual(fields["query"], [query])
+                self.assertEqual(fields["ai"], [other])
+                self.assertIn("csrf_token", fields)
+
+    def test_fallback_allows_explicit_keyword_search_even_with_ai_in_url(self):
+        page = self.library(section="search", params={"ai": "1"}, degraded=True, width=834, touch=True)
+        self.assertEqual(page.locator(".search-modes button:enabled").count(), 2)
+        with page.expect_request("**/search.simple_search") as submission:
+            page.locator('.search-modes button[value="0"]').tap()
+        self.assertEqual(parse_qs(submission.value.post_data), {"query": ["sea & sky"], "ai": ["0"]})
+
+    def test_no_switch_on_advanced_or_keyword_only_installation(self):
+        self.assertFalse(self.library(section="advsearch").locator(".search-modes").count())
+        page = self.library(section="search", ai_enabled=False)
+        self.assertFalse(page.locator(".search-modes").count())
+        page.locator("#query").fill("sea")
+        with page.expect_request("**/search.simple_search") as submission:
+            page.locator("#query").press("Enter")
+        self.assertEqual(parse_qs(submission.value.post_data).get("ai", ["0"]), ["0"])
+
+    def test_keyword_history_overrides_hybrid_default(self):
+        page = self.library()
+        items = [dict(id=7, query="sea", mode="keyword", count=3)]
+        page.route("**/search.recent_searches", lambda r: r.fulfill(
+            json=dict(items=items, enabled=True, previews=False)))
+        page.locator("#query").focus()
+        with page.expect_request("**/search.simple_search") as submission:
+            page.locator(".sh-replay").click()
+        self.assertEqual(submission.value.method, "POST")
+        fields = parse_qs(submission.value.post_data)
+        self.assertEqual(fields["query"], ["sea"])
+        self.assertEqual(fields["ai"], ["0"])
 
     def test_history_preview_and_replay_do_not_use_live_suggestions(self):
         for touch, width in ((False, 1440), (True, 834)):
@@ -493,6 +579,7 @@ class LibraryControlsTest(unittest.TestCase):
             first.wait_for()
             self.assertEqual(page.locator(".sh-replay").count(), 8)
             self.assertIn("Moon <1>", first.inner_text())
+            self.assertFalse(first.locator(".sh-mode:visible").count())
             if touch:
                 page.locator(".sh-toggle").first.tap()
             else:
@@ -518,7 +605,7 @@ class LibraryControlsTest(unittest.TestCase):
             page.locator("#query").focus()
             first = page.locator(".sh-replay").first
             first.wait_for()
-            self.assertEqual(page.locator(".sh-mode").all_text_contents(), ["進階", "關鍵字", "AI"])
+            self.assertEqual(page.locator(".sh-mode:visible").all_text_contents(), ["進階", "關鍵字"])
             if touch:
                 page.locator(".sh-toggle").first.tap()
                 self.assertEqual(page.locator(".sh-criteria").text_content(), items[0]["query"])

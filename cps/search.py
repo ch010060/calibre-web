@@ -47,7 +47,10 @@ log = logger.create()
 def simple_search():
     values = request.form if request.method == 'POST' else request.args
     term = (values.get('query') or '').strip()
+    # Legacy GET bookmarks without a mode must keep their keyword results.
     ai = values.get('ai') == '1'
+    if request.method == 'POST' and 'ai' not in values:
+        ai = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
     if term:
         if request.method == 'POST':
             search_history.submit(term, 'ai' if ai else 'keyword')
@@ -772,16 +775,28 @@ def render_search_results(term, offset=None, order=None, limit=None):
     use_ai = request.args.get('ai') == '1'
     mode = 'ai' if use_ai else 'keyword'
     submitted = search_history.consume(term, mode, offset) and not has_list_filters()
-    ai_mode = use_ai and getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
+    ai_available = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
+    ai_mode = use_ai and ai_available
     status = {'degraded': use_ai and not ai_mode}
 
     def finish(entries, result_count, pagination, **options):
-        if submitted and use_ai and status['degraded']:
+        notice = None
+        if status['degraded']:
             tw = getattr(current_user, 'locale', '') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW')
-            flash('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
-                  _('Full AI results unavailable. Showing available results without updating search history.'),
-                  'warning')
+            if not options.get('relevance_order'):
+                notice = ('搜尋服務暫時無法提供完整結果，已改用內建搜尋，搜尋歷史未更新。' if tw else
+                          _('Showing built-in search results without updating search history.'))
+            elif not ai_mode:
+                notice = ('智慧搜尋暫時無法使用，已改用關鍵字搜尋，搜尋歷史未更新。' if tw else
+                          _('Smart search unavailable. Showing keyword results without updating search history.'))
+            else:
+                notice = ('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
+                          _('Full AI results unavailable. Showing available results without updating search history.'))
+            if submitted:
+                flash(notice, 'warning')
         rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
+                                         ai_available=ai_available, active_ai=ai_mode,
+                                         search_degraded=status['degraded'], search_notice=None if submitted else notice,
                                          pagination=pagination, entries=entries, result_count=result_count,
                                          title=_(u"Search"), page="search", **options)
         if submitted and not status['degraded']:
@@ -792,7 +807,16 @@ def render_search_results(term, offset=None, order=None, limit=None):
     if meili.is_enabled():
         try:
             if ai_mode:
-                candidates, _estimate = meili.ai_hybrid_search(term, status=status)
+                try:
+                    candidates, _estimate = meili.ai_hybrid_search(term, status=status)
+                except Exception:
+                    log.warning("Hybrid search unavailable, using keyword search")
+                    status['degraded'] = True
+                    ai_mode = False
+            # An empty degraded response has already tried the keyword endpoint.
+            if ai_mode and status['degraded'] and not candidates:
+                ids = []
+            elif ai_mode:
                 ids = _visible_ranked_ids(candidates)
                 try:
                     top = _ai_candidate_window(term, ids)
@@ -857,6 +881,8 @@ def render_search_results(term, offset=None, order=None, limit=None):
             log.error_or_exception(ex)
 
     # Fallback to original SQL search
+    if status['degraded']:
+        ai_mode = False
     join = db.books_series_link, db.Books.id == db.books_series_link.c.book, db.Series
     entries, result_count, pagination = calibre_db.get_search_results(term,
                                                                       config,

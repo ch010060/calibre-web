@@ -7,7 +7,6 @@
 
     const form = input.form;
     const historyURL = form.dataset.history;
-    const ai = document.querySelector("#ai_lucky_btn");
     const status = document.querySelector("#search-status");
     const tw = /^zh[-_](Hant[-_])?TW$/i.test(document.documentElement.lang);
     const tr = (zh, en) => tw ? zh : en;
@@ -102,14 +101,15 @@
         }
         input.value = term;
         dismiss();
-        // Do not leave the AI flag in pages restored from browser history.
-        const flag = document.createElement("input");
-        flag.type = "hidden";
-        flag.name = "ai";
-        flag.value = "1";
-        if (mode === "ai") form.append(flag);
-        form.submit();
-        flag.remove();
+        // Replay only this request in its original mode, even on back navigation.
+        const flag = form.elements.namedItem("ai");
+        const previous = flag.value;
+        if (mode) flag.value = mode === "ai" ? "1" : "0";
+        try {
+            form.submit();
+        } finally {
+            flag.value = previous;
+        }
     }
 
     function replaySearch(item) {
@@ -149,8 +149,7 @@
         const list = element("div", "sh-scroll");
         books.forEach((book) => list.append(bookLink(book, "suggest-item")));
         const footer = element("div", "sh-footer");
-        footer.append(button("sh-keyword", tr("搜尋「" + term + "」", "Search “" + term + "”"), () => submit(term)));
-        if (ai) footer.append(button("sh-ai", tr("AI 語意搜尋", "AI search"), () => submit(term, "ai")));
+        footer.append(button("sh-search", tr("搜尋「" + term + "」", "Search “" + term + "”"), () => submit(term)));
         show([list, footer], tr("即時搜尋", "Suggestions") + " " + books.length);
     }
 
@@ -211,13 +210,14 @@
         clock.setAttribute("aria-hidden", "true");
         const semantic = item.mode === "ai";
         const advanced = item.mode === "advanced";
-        const badge = element("span", "sh-mode", advanced ? tr("進階", "Advanced") :
-            semantic ? "AI" : tr("關鍵字", "Keyword"));
-        if (semantic) badge.classList.add("sh-semantic");
-        if (advanced) badge.classList.add("sh-advanced");
         const term = element("span", advanced ? "sh-term sh-summary" : "sh-term", item.query);
         if (advanced && !previews) term.classList.add("sh-full");
-        replay.append(clock, term, badge);
+        replay.append(clock, term);
+        if (!semantic) {
+            const badge = element("span", "sh-mode", advanced ? tr("進階", "Advanced") : tr("關鍵字", "Keyword"));
+            if (advanced) badge.classList.add("sh-advanced");
+            replay.append(badge);
+        }
         row.append(replay);
         if (previews) {
             const toggle = iconButton("sh-toggle", "chevron-down", tr("預覽", "Preview") + " " + item.query, () => {
@@ -387,10 +387,6 @@
         } else {
             dismiss();
         }
-    });
-    ai?.addEventListener("click", (event) => {
-        event.preventDefault();
-        submit(input.value.trim(), "ai");
     });
 
     form.addEventListener("keydown", (event) => {
