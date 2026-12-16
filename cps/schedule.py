@@ -27,6 +27,7 @@ from .services.worker import WorkerThread
 from .tasks.metadata_backup import TaskBackupMetadata
 from .tasks.maintenance import TaskDatabaseMaintenance
 from .tasks.library_maintenance import CacheMaintenance
+from .tasks.search_maintenance import SearchMaintenance
 
 def get_scheduled_tasks(reconnect=True):
     tasks = list()
@@ -37,6 +38,10 @@ def get_scheduled_tasks(reconnect=True):
     # Reconnect Calibre database (metadata.db)
     if reconnect:
         tasks.append([lambda: TaskReconnectDatabase(), 'reconnect', False])
+
+    if (not config.config_use_google_drive and config.config_meilisearch_enabled
+            and config.config_meilisearch_host and config.schedule_meilisearch_sync):
+        tasks.append([lambda: SearchMaintenance(), 'sync Meilisearch index', False])
 
     # ToDo make configurable. Generate metadata.opf file for each changed book
     if False:

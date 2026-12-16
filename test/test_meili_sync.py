@@ -1,0 +1,300 @@
+"""Synthetic SQLite catalogs and a queued HTTP service. No external calls."""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from cps import library_history as history, meili_sync as sync
+from cps.tasks.meilisearch_index import TaskReindexMeilisearch
+
+
+class Service:
+    host = "http://example.invalid"
+    prefix = "/indexes/books"
+
+    def __init__(self):
+        self.docs = {}
+        self.exists = False
+        self.writes = []
+        self.status = "succeeded"
+        self.ignored = False
+        self.revision = 0
+        self.offset_delta = 0
+        self.on_write = None
+
+    def request(self, method, url, **args):
+        route = url[len(self.host):]
+        payload = args.get("json")
+
+        def response(data, status=200):
+            return SimpleNamespace(status_code=status, json=lambda: data)
+
+        if method != "GET":
+            self.writes.append((route, payload))
+            return response({"taskUid": len(self.writes)}, 202)
+        if route.startswith("/tasks/"):
+            uid = int(route.rsplit("/", 1)[-1])
+            path, body = self.writes[uid - 1]
+            if self.status == "succeeded" and not self.ignored:
+                self.revision += 1
+                if path == "/indexes":
+                    self.exists = True
+                elif path.endswith("/documents"):
+                    self.docs.update({doc["id"]: doc for doc in body})
+                elif path.endswith("/delete-batch"):
+                    for key in body:
+                        del self.docs[key]
+                if self.on_write:
+                    self.on_write()
+            return response({"uid": uid, "indexUid": "books", "status": self.status})
+        if route == self.prefix:
+            if not self.exists:
+                return response({"code": "index_not_found"}, 404)
+            return response(dict(uid="books", createdAt="now", updatedAt=self.revision, primaryKey="id"))
+        if route == self.prefix + "/stats":
+            return response(dict(numberOfDocuments=len(self.docs), numberOfEmbeddedDocuments=len(self.docs),
+                                 isIndexing=False))
+        if route == self.prefix + "/documents":
+            start = args["params"]["offset"]
+            page = list(self.docs.values())[start:start + args["params"]["limit"]]
+            return response(dict(total=len(self.docs), offset=start + self.offset_delta, results=page))
+        raise AssertionError(route)
+
+
+class MeiliSyncTest(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.app = self.root / "app.db"
+        self.path = self.root / "metadata.db"
+        with closing(sqlite3.connect(self.app)) as db, db:
+            db.execute("CREATE TABLE settings(config_calibre_dir, config_calibre_uuid)")
+            db.execute("INSERT INTO settings VALUES (?, 'demo')", (str(self.root),))
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executescript("""
+                CREATE TABLE library_id(uuid);
+                INSERT INTO library_id VALUES ('demo');
+                CREATE TABLE books(id INTEGER PRIMARY KEY, title);
+                CREATE TABLE comments(book, text);
+                INSERT INTO comments VALUES (1, 'sample');
+            """)
+            for table, field in (("authors", "author"), ("tags", "tag"), ("publishers", "publisher"),
+                                 ("series", "series")):
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, name)")
+                db.execute(f"CREATE TABLE books_{table}_link(book, {field})")
+                db.execute(f"INSERT INTO {table} VALUES (1, 'first')")
+                db.execute(f"INSERT INTO books_{table}_link VALUES (1, 1)")
+            db.executemany("INSERT INTO books VALUES (?, 'test')", [(n,) for n in range(1, 12)])
+        self.service = Service()
+        cfg = SimpleNamespace(config_calibre_dir=str(self.root), config_calibre_uuid="demo",
+                              config_meilisearch_host=self.service.host, config_meilisearch_api_key=None,
+                              config_meilisearch_index="books", config_use_google_drive=False)
+        for obj, name, value in ((sync, "config", cfg), (sync.ub, "app_DB_path", str(self.app)),
+                                 (sync.meili, "is_enabled", lambda: True), (sync.meili, "requests", self.service)):
+            mock = patch.object(obj, name, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def sql(self, statement):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute(statement)
+
+    def test_create_scan_idempotent_update_remove(self):
+        data, plan = sync.reconcile()
+        self.assertEqual(data["missing"], 11)
+        self.assertFalse(self.service.writes)
+        self.assertEqual(len(list(self.root.iterdir())), 2)
+        data, _ = sync.reconcile("sync", plan)
+        self.assertEqual((data["uploaded"], data["indexed"], data["embedded"]), (11, 11, 11))
+        self.assertEqual([p for p, _ in self.service.writes], ["/indexes", "/indexes/books/settings",
+                                                               "/indexes/books/documents"])
+        self.assertEqual(self.service.docs[1]["publisher"], ["first"])
+        self.service.writes.clear()
+        self.assertEqual(sync.reconcile("sync")[0]["uploaded"], 0)
+        self.assertFalse(self.service.writes)
+        self.sql("UPDATE authors SET name='example'")
+        self.sql("DELETE FROM books WHERE id=11")
+        self.sql("INSERT INTO books VALUES (12, 'new')")
+        data, _ = sync.reconcile("sync")
+        self.assertEqual((data["uploaded"], data["removed"]), (2, 1))
+        self.assertEqual(self.service.docs[1]["authors"], ["example"])
+        self.assertNotIn(11, self.service.docs)
+        self.assertIn(11, history.known_ids(self.app, "demo"))
+        self.assertFalse(history.known_ids(self.app, "other"))
+
+    def test_bulk_preview_survives_routine_sync_and_preserves_unknown(self):
+        sync.reconcile("sync")
+        self.sql("DELETE FROM books WHERE id>3")
+        self.service.docs[30] = {"id": 30, "title": "untracked"}
+        self.service.writes.clear()
+        data, _ = sync.reconcile("sync")
+        self.assertTrue(data["needs_confirmation"])
+        self.assertFalse(self.service.writes)
+        data, plan = sync.reconcile()
+        self.assertEqual((data["stale"], data["unknown"]), (8, 1))
+        data, _ = sync.reconcile("sync", plan)
+        self.assertEqual((data["removed"], data["unknown"]), (8, 1))
+        self.assertEqual(set(self.service.docs), {1, 2, 3, 30})
+        self.assertEqual(sync.reconcile()[0]["stale"], 0)
+
+    def test_backup_requires_matching_uuid_and_content(self):
+        folder = self.root / ".calibre-web-backups" / "synthetic"
+        folder.mkdir(parents=True)
+        (folder / "app.db").touch()
+        (folder / "metadata.db").write_bytes(self.path.read_bytes())
+        self.service.exists = True
+        self.service.docs = sync._catalog(self.app, self.path, "demo")[1]
+        self.service.docs[11]["title"] = "different"
+        self.sql("DELETE FROM books WHERE id>9")
+        data, _ = sync.reconcile()
+        self.assertEqual((data["stale"], data["unknown"]), (1, 1))
+        self.assertEqual(len(history.known_ids(self.app, "demo")), 11)
+        with closing(sqlite3.connect(folder / "metadata.db")) as db, db:
+            db.execute("UPDATE library_id SET uuid='other'")
+        self.assertEqual(sync.reconcile()[0]["stale"], 0)
+        self.assertFalse(history.known_ids(self.app, "demo"))
+
+    def test_rebuild_and_changed_plan(self):
+        sync.reconcile("sync")
+        _, plan = sync.reconcile()
+        self.service.writes.clear()
+        with self.assertRaisesRegex(sync.MaintenanceError, "confirmation"):
+            sync.reconcile("rebuild")
+        self.sql("UPDATE books SET title='new' WHERE id=1")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync", plan)
+        self.assertFalse(self.service.writes)
+        result, _ = sync.reconcile("rebuild", sync.reconcile()[1])
+        self.assertEqual(result["uploaded"], 11)
+        self.assertEqual([p for p, _ in self.service.writes], ["/indexes/books/documents"])
+
+    def test_fail_closed(self):
+        self.service.exists = True
+        self.service.docs[1] = {"id": 1}
+        with self.assertRaisesRegex(sync.MaintenanceError, "ownership"):
+            sync.reconcile("sync")
+        self.service.offset_delta = 1
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.sql("DELETE FROM books")
+        with self.assertRaisesRegex(sync.MaintenanceError, "empty"):
+            sync.reconcile("sync")
+        self.sql("UPDATE library_id SET uuid='other'")
+        with self.assertRaisesRegex(sync.MaintenanceError, "library"):
+            sync.reconcile("sync")
+        self.assertFalse(self.service.writes)
+
+    def test_queued_worker_failure_and_ignored_upload(self):
+        self.service.status = "failed"
+        events = []
+        task = TaskReindexMeilisearch(on_finish=lambda result, plan: events.append((result, plan)))
+        task.run(None)
+        self.assertEqual(events, [({"error": "task"}, None)])
+        self.assertTrue(task.error)
+        self.service.exists = self.service.ignored = True
+        self.service.status = "succeeded"
+        with self.assertRaisesRegex(sync.MaintenanceError, "verify"):
+            sync.reconcile("sync")
+
+    def test_source_changed_during_upload(self):
+        sync.reconcile("sync")
+        self.sql("DELETE FROM books WHERE id=11")
+        self.sql("UPDATE tags SET name='changed'")
+        self.service.on_write = lambda: self.sql("INSERT INTO books VALUES(11, 'returned')")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertIn(11, self.service.docs)
+
+    def test_repeated_edit_during_upload_can_resume(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE books SET title='intermediate' WHERE id=1")
+        self.service.on_write = lambda: self.sql("UPDATE books SET title='final' WHERE id=1")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertEqual(self.service.docs[1]["title"], "intermediate")
+        self.service.on_write = None
+        self.assertEqual(sync.reconcile()[0]["changed"], 1)
+        self.assertEqual(sync.reconcile("sync")[0]["uploaded"], 1)
+        self.assertEqual(self.service.docs[1]["title"], "final")
+        self.assertEqual(sync.reconcile("sync")[0]["uploaded"], 0)
+
+    def test_interrupted_batch_never_authorizes_auto_deletion(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE books SET title='intermediate' WHERE id=11")
+        self.service.on_write = lambda: self.sql("DELETE FROM books WHERE id=11")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.service.on_write = None
+        for _ in range(2):
+            self.assertTrue(sync.reconcile("sync")[0]["needs_confirmation"])
+            self.assertIn(11, self.service.docs)
+        self.assertEqual(sync.reconcile("sync", sync.reconcile()[1])[0]["removed"], 1)
+
+    def test_chunked_upload_and_scan(self):
+        with patch.object(sync, "_CHUNK", 4):
+            self.assertEqual(sync.reconcile("sync")[0]["indexed"], 11)
+            self.assertEqual(sync.reconcile()[0]["missing"], 0)
+            self.assertEqual([len(rows) for path, rows in self.service.writes if path.endswith("/documents")],
+                             [4, 4, 3])
+
+    def test_remote_changed_after_preview(self):
+        sync.reconcile("sync")
+        self.sql("DELETE FROM books WHERE id>3")
+        _, plan = sync.reconcile()
+        self.service.writes.clear()
+        self.service.docs[11]["title"] = "unknown source"
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync", plan)
+        self.assertFalse(self.service.writes)
+        data, _ = sync.reconcile("sync", sync.reconcile()[1])
+        self.assertEqual((data["removed"], data["unknown"]), (7, 1))
+        self.assertIn(11, self.service.docs)
+
+    def test_library_switch_same_index_is_refused(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE library_id SET uuid='other'")
+        with closing(sqlite3.connect(self.app)) as db, db:
+            db.execute("UPDATE settings SET config_calibre_uuid='other'")
+        sync.config.config_calibre_uuid = "other"
+        self.service.writes.clear()
+        with self.assertRaisesRegex(sync.MaintenanceError, "ownership"):
+            sync.reconcile("sync")
+        self.assertFalse(self.service.writes)
+
+    def test_legacy_author_order_preserves_membership_and_duplicates(self):
+        self.sql("INSERT INTO authors VALUES (2, 'another')")
+        self.sql("INSERT INTO books_authors_link VALUES (1, 2)")
+        self.service.exists = True
+        self.service.docs = sync._catalog(self.app, self.path, "demo")[1]
+        authors = self.service.docs[1]["authors"]
+        authors.reverse()
+        self.assertEqual(sync.reconcile()[0]["changed"], 0)
+        authors.append("first")
+        with self.assertRaisesRegex(sync.MaintenanceError, "ownership"):
+            sync.reconcile()
+        self.assertFalse(self.service.writes)
+
+    def test_wait_and_timeout(self):
+        self.service.status = "enqueued"
+
+        def complete(_):
+            self.service.status = "succeeded"
+
+        with patch.object(sync.time, "sleep", side_effect=complete) as wait:
+            sync.reconcile("sync")
+            wait.assert_called_once()
+        self.sql("UPDATE comments SET text='changed'")
+        with patch.object(sync.time, "monotonic", side_effect=[0, 610]):
+            with self.assertRaisesRegex(sync.MaintenanceError, "timeout"):
+                sync.reconcile("sync")
+        self.assertEqual(self.service.docs[1]["comments"], "sample")
+
+    def test_service_error_when_configuring_new_index(self):
+        self.service.on_write = lambda: setattr(self.service, "status", "canceled")
+        with self.assertRaisesRegex(sync.MaintenanceError, "task"):
+            sync.reconcile("sync")
+        self.assertFalse(self.service.docs)

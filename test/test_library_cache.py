@@ -157,6 +157,9 @@ class PanelUI(TestCase):
                 actions.append(route.request.post_data_json)
             result = dict(action="scan", books=32, cover_files=2, content_files=9, cover_rows=2, bytes=2200,
                           time="2026-01-01T12:00:00Z")
+            if route.request.url.endswith("search_maintenance"):
+                result = dict(action="scan", library=30, indexed=32, missing=2, changed=1, stale=3,
+                              unknown=1, needs_confirmation=True, time="2026-01-01T12:00:00Z")
             route.fulfill(json=dict(token="synthetic", expires=600, last=result))
 
         with sync_playwright() as browser_api:
@@ -177,6 +180,17 @@ class PanelUI(TestCase):
                     page.locator("dialog [type=submit]").click()
                 self.assertEqual(actions[-1], dict(action="cleanup", confirm=True, token="synthetic"))
                 page.locator('[data-kind="cache"] summary').click()
+                page.locator('[data-kind="search"] [data-job="scan"]').click()
+                page.locator('[data-job="sync"]').click()
+                self.assertIn("移除 3", page.locator("[data-impact]").inner_text())
+                page.keyboard.press("Escape")
+                page.locator('[data-kind="search"] summary').click()
+                page.locator('[data-job="rebuild"]').click()
+                self.assertIn("全部書籍 30", page.locator("[data-impact]").inner_text())
+                page.locator("dialog input").check()
+                with page.expect_response(SITE + "/admin.search_maintenance"):
+                    page.locator("dialog [type=submit]").click()
+                self.assertEqual(actions[-1], dict(action="rebuild", confirm=True, token="synthetic"))
                 self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                 page.close()
             browser.close()

@@ -41,6 +41,10 @@
       <label for="schedule_reconnect">{{_('Reconnect to Calibre Library')}}</label>
     </div>
 
+    <div class="form-group">
+      <input type="checkbox" id="schedule_meilisearch_sync" name="schedule_meilisearch_sync" {% if config.schedule_meilisearch_sync %}checked{% endif %}>
+      <label for="schedule_meilisearch_sync">{{ '每日同步 Meilisearch 索引（啟用搜尋服務時）' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Sync the Meilisearch index daily when enabled') }}</label>
+    </div>
     <button type="submit" name="submit" value="submit" class="btn btn-default">{{_('Save')}}</button>
     <a href="{{ url_for('admin.admin') }}" id="email_back" class="btn btn-default">{{_('Cancel')}}</a>
   </form>

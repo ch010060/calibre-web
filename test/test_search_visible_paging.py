@@ -1,0 +1,109 @@
+"""Exercise ranked searches with isolated SQLite data and a fake Meilisearch."""
+import unittest
+from unittest.mock import patch
+
+from sqlalchemy import event
+
+import test_library_query as fixture
+
+
+def response(ids):
+    return {"hits": [{"id": key} for key in ids], "estimatedTotalHits": 9999}
+
+
+class VisibleSearchTest(unittest.TestCase):
+    def setUp(self):
+        # Share the synthetic book, series, read and permission records.
+        fixture.LibraryQueryTest.setUp(self)
+        self.library.config.ai_search_enabled = True
+        self.library.config.config_columns_to_ignore = ""
+        self.engine = fixture.search.meili
+        for target, name in [(self.engine, "is_enabled"), (fixture.ub, "store_combo_ids")]:
+            mock = patch.object(target, name, return_value=True)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def page(self, offset=0, **params):
+        with self.app.test_request_context("/", query_string=params):
+            result = fixture.search.render_search_results("海", offset, None, 2)
+        self.assertEqual(result["result_count"], result["pagination"].total_count)
+        return [row.Books.id for row in result["entries"]], result["result_count"]
+
+    def test_keyword_refills_before_paging_and_filters(self):
+        ids = list(range(101, 161)) + [8, 4, 3, 4, 8, 2, 1]
+        with patch.object(self.engine, "search", return_value=response(ids)) as request:
+            self.assertEqual(self.page(), ([4, 3], 4))
+            self.assertEqual(self.page(2), ([2, 1], 4))
+            self.assertEqual(self.page(4), ([], 4))
+            self.assertEqual(self.page(stars="5"), ([3], 1))
+            self.assertEqual(self.page(read_state="read"), ([1], 1))
+            self.assertEqual(self.page(quick="南川 1.5"), ([3], 1))
+            self.assertEqual(request.call_count, 6)
+
+    def test_keyword_finds_visible_books_beyond_first_batch(self):
+        ids = list(range(101, 1601)) + [4, 2, 1]
+        with patch.object(self.engine, "search", side_effect=lambda q, o, n: response(ids[o:o+n])) as request:
+            self.assertEqual(self.page(), ([4, 2], 3))
+            self.assertLessEqual(request.call_count, 3)
+
+    def test_default_window_uses_one_request(self):
+        ids = list(range(101, 1098)) + [4, 2, 1]
+        with patch.object(self.engine, "search", side_effect=lambda q, o, n: response(ids[o:o+n])) as request:
+            self.assertEqual(self.page(), ([4, 2], 3))
+            request.assert_called_once()
+
+    def test_ai_filters_before_reranking_and_slices_afterwards(self):
+        ids = list(range(101, 201)) + [1, 8, 2, 3, 4]
+        with patch.object(self.engine, "hybrid_search",
+                          side_effect=lambda q, **kwargs: response(ids[:kwargs["limit"]])), \
+                patch.object(fixture.search, "_ai_rerank_ids", side_effect=lambda term, keys: keys[::-1]) as rank:
+            self.assertEqual(self.page(ai="1"), ([4, 3], 4))
+            self.assertEqual(self.page(2, ai="1"), ([2, 1], 4))
+            rank.assert_called_with("海", [1, 2, 3, 4])
+
+    def test_local_ai_blend_uses_each_source_once_and_hides_forbidden_hits(self):
+        with patch.object(self.engine, "hybrid_search", return_value=None), \
+                patch.object(self.engine, "search", return_value=response([100, 8, 2, 4])) as keyword, \
+                patch.object(self.engine, "_embed", return_value=[0.1]) as embed, \
+                patch.object(self.engine, "vector_search", return_value=response([8, 2, 101, 3])) as vector:
+            keys, count = self.page(ai="1")
+            self.assertEqual((keys[0], count), (2, 3))
+            self.assertNotIn(8, keys)
+            for operation in (keyword, embed, vector):
+                operation.assert_called_once()
+
+    def test_suggestion_refill_stops_after_enough_visible_hits(self):
+        ids = list(range(101, 201)) + [8, 4, 4, 3, 2] + list(range(300, 3000))
+        with self.app.test_request_context("/ajax/suggest?q=abc&limit=2"), \
+                patch.object(fixture.search, "url_for", return_value="/"), \
+                patch.object(self.engine, "search", side_effect=lambda q, o, n: response(ids[o:o+n])) as request:
+            result = fixture.search.suggest.__wrapped__().json
+            self.assertEqual([row["id"] for row in result["suggestions"]], [4, 3])
+            self.assertLessEqual(request.call_count, 2)
+
+    def test_empty_index_or_unavailable_engine_uses_sql(self):
+        for value in (None, response([]), response([9999, 8])):
+            with patch.object(self.engine, "search", return_value=value):
+                self.assertEqual(self.page(stars="5"), ([3], 1))
+
+    def test_failure_during_refill_discards_partial_total(self):
+        def fetch(term, offset, limit):
+            return None if offset else response([1] + list(range(100, 99 + limit)))
+
+        with patch.object(self.engine, "search", side_effect=fetch):
+            self.assertEqual(self.page(stars="5"), ([3], 1))
+
+    def test_suggestions_do_not_query_authors_per_book(self):
+        statements = []
+
+        def record_sql(*args):
+            statements.append(args[2])
+
+        event.listen(self.library.session.bind, "before_cursor_execute", record_sql)
+        with self.app.test_request_context("/ajax/suggest?q=abc"), \
+                patch.object(fixture.search, "url_for", return_value="/"), \
+                patch.object(self.engine, "search", return_value=response(range(1, 9))) as request:
+            result = fixture.search.suggest.__wrapped__().json
+            self.assertEqual([row["id"] for row in result["suggestions"]], list(range(1, 8)))
+            request.assert_called_once()
+            self.assertEqual(len(statements), 3)  # Visible IDs, books and authors.

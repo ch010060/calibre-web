@@ -46,6 +46,7 @@ from . import config, ub, db, calibre_db
 from .book_cleanup import cleanup_books
 from .services.worker import WorkerThread
 from .tasks.upload import TaskUpload
+from .tasks.search_maintenance import request_sync
 from .render_template import render_title_template
 from .usermanagement import login_required_if_no_ano
 from .kobo_sync_status import change_archived_books
@@ -208,6 +209,7 @@ def edit_book(book_id):
 
         calibre_db.session.merge(book)
         calibre_db.session.commit()
+        request_sync()
         if config.config_use_google_drive:
             gdriveutils.updateGdriveCalibreFromLocal()
         if meta is not False \
@@ -283,6 +285,7 @@ def upload():
                     calibre_db.set_metadata_dirty(book_id)
                 # save data to database, reread data
                 calibre_db.session.commit()
+                request_sync()
 
                 if config.config_use_google_drive:
                     gdriveutils.updateGdriveCalibreFromLocal()
@@ -446,6 +449,7 @@ def edit_list_book(param):
         book.last_modified = datetime.utcnow()
 
         calibre_db.session.commit()
+        request_sync()
         # revert change for sort if automatic fields link is deactivated
         if param == 'title' and vals.get('checkT') == "false":
             book.sort = sort_param
@@ -564,6 +568,7 @@ def table_xchange_author_title():
                 calibre_db.set_metadata_dirty(book.id)
             try:
                 calibre_db.session.commit()
+                request_sync()
             except (OperationalError, IntegrityError, StaleDataError) as e:
                 calibre_db.session.rollback()
                 log.error_or_exception("Database error: %s", e)
@@ -873,6 +878,8 @@ def delete_book_from_table(book_id, book_format, json_response):
                         ub.session.query(ub.PageFavorite).filter_by(book_id=book_id, format=book_format.lower()).delete()
                         ub.session_commit()
                 calibre_db.session.commit()
+                if not book_format:
+                    request_sync()
             except Exception as ex:
                 log.error_or_exception(ex)
                 calibre_db.session.rollback()

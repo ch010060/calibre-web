@@ -149,6 +149,7 @@ class _Settings(_Base):
     schedule_generate_book_covers = Column(Boolean, default=False)
     schedule_generate_series_covers = Column(Boolean, default=False)
     schedule_reconnect = Column(Boolean, default=False)
+    schedule_meilisearch_sync = Column(Boolean, default=True)
 
     # Meilisearch integration (optional)
     config_meilisearch_enabled = Column(Boolean, default=False)

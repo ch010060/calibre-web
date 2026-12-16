@@ -50,7 +50,7 @@ from .helper import check_valid_domain, send_test_mail, reset_password, generate
     valid_email, check_username
 from .gdriveutils import is_gdrive_ready, gdrive_support
 from .render_template import render_title_template, get_sidebar_config
-from .tasks.meilisearch_index import TaskReindexMeilisearch
+from .tasks.search_maintenance import request_sync, search_endpoint
 from .services.worker import WorkerThread
 from .babel import get_available_translations, get_available_locale, get_user_locale_language
 from . import debug_info
@@ -171,6 +171,7 @@ def shutdown():
     if task == 2:
         log.warning("reconnecting to calibre database")
         calibre_db.reconnect_db(config, ub.app_DB_path)
+        request_sync()
         show_text['text'] = _(u'Reconnect successful')
         return json.dumps(show_text)
 
@@ -194,6 +195,13 @@ def thumbnail_maintenance():
     return cache_endpoint()
 
 
+@admi.route("/admin/search-maintenance", methods=["GET", "POST"])
+@login_required
+@admin_required
+def search_maintenance():
+    return search_endpoint()
+
+
 @admi.route("/metadata_backup", methods=["POST"])
 @login_required
 @admin_required
@@ -211,6 +219,7 @@ def queue_metadata_backup():
 def reconnect():
     if cli_param.reconnect_enable:
         calibre_db.reconnect_db(config, ub.app_DB_path)
+        request_sync()
         return json.dumps({})
     else:
         log.debug("'/reconnect' was accessed but is not enabled")
@@ -465,10 +474,9 @@ def delete_user():
 @login_required
 @admin_required
 def reindex_meilisearch():
-    if not config.config_meilisearch_enabled or not config.config_meilisearch_host:
+    if not request_sync():
         return Response(json.dumps({'type': 'danger', 'message': _('Meilisearch is not enabled or configured')}),
                         mimetype='application/json', status=400)
-    WorkerThread.add(current_user.name, TaskReindexMeilisearch())
     return Response(json.dumps({'type': 'success', 'message': _('Meilisearch reindex queued. See Tasks for progress.')}),
                     mimetype='application/json')
 
@@ -507,7 +515,8 @@ def test_meili_ai():
             emb = e.json() if e.status_code == 200 else {}
         except Exception:
             emb = {}
-        res['steps'].append({'step': 'get-embedders', 'ok': bool(emb), 'status': e.status_code, 'embedders': emb})
+        if config.ai_search_enabled:
+            res['steps'].append({'step': 'get-embedders', 'ok': bool(emb), 'status': e.status_code})
 
         # Stats
         s = requests.get(f"{host}/indexes/{index}/stats", headers=headers, timeout=5)
@@ -519,6 +528,10 @@ def test_meili_ai():
                              'numberOfDocuments': stats.get('numberOfDocuments'),
                              'numberOfEmbeddings': stats.get('numberOfEmbeddings'),
                              'numberOfEmbeddedDocuments': stats.get('numberOfEmbeddedDocuments')})
+
+        if not config.ai_search_enabled:
+            res['ok'] = all(step['ok'] for step in res['steps'])
+            return Response(json.dumps(res), mimetype='application/json')
 
         # Hybrid test
         payload = {
@@ -537,12 +550,10 @@ def test_meili_ai():
         if ok:
             j = h.json()
             out['hits'] = len(j.get('hits', []) or [])
-        else:
-            out['error'] = h.text[:500]
         res['steps'].append(out)
-        res['ok'] = True
+        res['ok'] = all(step['ok'] for step in res['steps'])
     except Exception as ex:
-        res['steps'].append({'step': 'exception', 'ok': False, 'error': str(ex)})
+        res['steps'].append({'step': 'exception', 'ok': False, 'error': type(ex).__name__})
     return Response(json.dumps(res), mimetype='application/json')
 
 
@@ -1515,6 +1526,7 @@ def update_scheduledtasks():
     _config_checkbox(to_save, "schedule_generate_book_covers")
     _config_checkbox(to_save, "schedule_generate_series_covers")
     _config_checkbox(to_save, "schedule_reconnect")
+    _config_checkbox(to_save, "schedule_meilisearch_sync")
     # Save additional non-scheduled toggle
     _config_checkbox(to_save, "config_content_thumbs_enabled")
 
@@ -1886,6 +1898,7 @@ def _db_configuration_update_helper():
 
 def _configuration_update_helper():
     reboot_required = False
+    sync_config = (config.config_meilisearch_enabled, config.config_meilisearch_host)
     to_save = request.form.to_dict()
     try:
         reboot_required |= _config_int(to_save, "config_port")
@@ -1990,6 +2003,9 @@ def _configuration_update_helper():
 
     # Save settings first
     config.save()
+    if (schedule.use_APScheduler and not reboot_required and
+            sync_config != (config.config_meilisearch_enabled, config.config_meilisearch_host)):
+        schedule.register_scheduled_tasks(config.schedule_reconnect)
 
     # If Meilisearch + AI embeddings are enabled, ensure embedder and/or vector store are configured on index
     try:
