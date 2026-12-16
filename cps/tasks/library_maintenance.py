@@ -11,6 +11,7 @@ from .. import config, constants, logger, ub
 from ..cache_maintenance import maintain_cache
 from ..database_maintenance import MaintenanceError
 from ..services.worker import CalibreTask, WorkerThread, STAT_FINISH_SUCCESS
+from ..task_progress import partial
 from .thumbnail import TaskGenerateContentThumbnails, TaskGenerateCoverThumbnails, TaskMigrateContentThumbnailCache
 
 
@@ -20,6 +21,12 @@ class Panel:
         self.protected = protected
         self.lock = RLock()
         self.active = self.last = self.approval = None
+
+    def discard(self, task):
+        with self.lock:
+            task.approved = None
+            if self.active is task:
+                self.active = self.last = self.approval = None
 
     def finish(self, task, result, plan):
         with self.lock:
@@ -44,6 +51,7 @@ class Panel:
                     abort(409)
                 plan = pending["plan"]
             task = self.factory(action, owner, plan)
+            task.on_scope_change = self.discard
             self.approval = None
             self.active = task
             try:
@@ -62,6 +70,7 @@ class Panel:
                 abort(409)
         with self.lock:
             state = dict(running=self.active.action if self.active else None, last=self.last)
+            state["task_id"] = str(self.active.id) if self.active else None
             pending = self.approval
             if pending and pending["owner"] == current_user.id and pending["until"] > time.monotonic():
                 state.update(token=pending["token"], expires=pending["until"] - time.monotonic())
@@ -95,6 +104,8 @@ class CacheMaintenance(CalibreTask):
                 result = dict(generated=getattr(worker, "generated", getattr(worker, "migrated", 0)),
                               skipped=worker.skipped, failed=worker.failed)
                 if worker.stat != STAT_FINISH_SUCCESS or worker.failed:
+                    if result["generated"] or worker.skipped:
+                        partial()
                     raise MaintenanceError("partial")
             else:
                 if config.config_use_google_drive or (self.action == "cleanup" and not self.approved):

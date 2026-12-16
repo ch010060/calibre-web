@@ -25,10 +25,11 @@ try:
     import queue
 except ImportError:
     import Queue as queue
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import namedtuple
 
-from cps import logger
+from cps import logger, task_monitor
+from cps.task_progress import Progress
 
 log = logger.create()
 
@@ -66,19 +67,21 @@ class ImprovedQueue(queue.Queue):
 # Class for all worker tasks in the background
 class WorkerThread(threading.Thread):
     _instance = None
+    _creation_lock = threading.Lock()
 
     @classmethod
     def get_instance(cls):
-        if cls._instance is None:
-            cls._instance = WorkerThread()
-        return cls._instance
+        with cls._creation_lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
 
     def __init__(self):
         threading.Thread.__init__(self)
 
         self.dequeued = list()
 
-        self.doLock = threading.Lock()
+        self.doLock = threading.RLock()
         self.queue = ImprovedQueue()
         self.num = 0
         self.start()
@@ -86,16 +89,20 @@ class WorkerThread(threading.Thread):
     @classmethod
     def add(cls, user, task, hidden=False):
         ins = cls.get_instance()
-        ins.num += 1
         username = user if user is not None else 'System'
         log.debug("Add Task for user: {} - {}".format(username, task))
-        ins.queue.put(QueuedTask(
-            num=ins.num,
-            user=username,
-            added=datetime.now(),
-            task=task,
-            hidden=hidden
-        ))
+        task.system = user is None
+        task_monitor.bind(task, username)
+        with ins.doLock:
+            ins.num += 1
+            task.queued_tick = time.monotonic()
+            item = QueuedTask(ins.num, username, datetime.now(), task, hidden)
+            if task.activity:
+                # Events have already happened. They need no worker time.
+                ins.dequeued.append(item)
+                ins.cleanup_tasks()
+            else:
+                ins.queue.put(item)
 
     @property
     def tasks(self):
@@ -105,20 +112,18 @@ class WorkerThread(threading.Thread):
 
     def cleanup_tasks(self):
         with self.doLock:
-            dead = []
-            alive = []
-            for x in self.dequeued:
-                (dead if x.task.dead else alive).append(x)
-
-            # if the ones that we need to keep are within the trigger, do nothing else
-            delta = len(self.dequeued) - len(dead)
-            if delta > TASK_CLEANUP_TRIGGER:
-                ret = alive
-            else:
-                # otherwise, loop off the oldest dead tasks until we hit the target trigger
-                ret = sorted(dead, key=lambda y: y.task.end_time)[-TASK_CLEANUP_TRIGGER:] + alive
-
-            self.dequeued = sorted(ret, key=lambda y: y.num)
+            # Keep separate windows for activity and jobs. A cancelled task may
+            # have never started, so timestamps are not a reliable sort key.
+            keep = []
+            counts = {True: 0, False: 0}
+            for item in sorted(self.dequeued, key=lambda entry: entry.num, reverse=True):
+                if item.task.dead and item.task.end_time is not None:
+                    group = item.task.activity
+                    counts[group] += 1
+                    if counts[group] > TASK_CLEANUP_TRIGGER:
+                        continue
+                keep.append(item)
+            self.dequeued = keep[::-1]
 
     # Main thread loop starting the different tasks
     def run(self):
@@ -132,39 +137,56 @@ class WorkerThread(threading.Thread):
                 # possible file / database corruption
                 item = self.queue.get(timeout=1)
             except queue.Empty:
-                time.sleep(1)
                 continue
 
             with self.doLock:
                 # add to list so that in-progress tasks show up
                 self.dequeued.append(item)
 
-            # once we hit our trigger, start cleaning up dead tasks
-            if len(self.dequeued) > TASK_CLEANUP_TRIGGER:
-                self.cleanup_tasks()
-
-            # sometimes tasks (like Upload) don't actually have work to do and are created as already finished
-            if item.task.stat is STAT_WAITING:
-                # CalibreTask.start() should wrap all exceptions in its own error handling
-                item.task.start(self)
-
-            # remove self_cleanup tasks and hidden "System Tasks" from list
-            if item.task.self_cleanup or item.hidden:
-                self.dequeued.remove(item)
-
-            self.queue.task_done()
+            try:
+                item.task.start(self, queued_item=item)
+            except Exception as ex:
+                log.error_or_exception(ex)
+            finally:
+                task_monitor.record(item)
+                self.queue.task_done()
+                try:
+                    with self.doLock:
+                        if (item.task.self_cleanup or item.hidden) and item in self.dequeued:
+                            self.dequeued.remove(item)
+                        if len(self.dequeued) > TASK_CLEANUP_TRIGGER:
+                            self.cleanup_tasks()
+                except Exception as ex:
+                    log.error_or_exception(ex)
 
     def end_task(self, task_id):
-        ins = self.get_instance()
-        for __, __, __, task, __ in ins.tasks:
-            if str(task.id) == str(task_id) and task.is_cancellable:
-                task.stat = STAT_CANCELLED if task.stat == STAT_WAITING else STAT_ENDED
+        for item in self.tasks:
+            task = item.task
+            if str(task.id) != str(task_id):
+                continue
+            with task.lifecycle:
+                if task.stat not in (STAT_WAITING, STAT_STARTED) or not task.is_cancellable:
+                    return False
+                if task.stat == STAT_WAITING:
+                    task.end_time = datetime.now()
+                    task.end_tick = time.monotonic()
+                    task.stat = STAT_CANCELLED
+                else:
+                    task.stat = STAT_ENDED
+                return True
+        return False
 
 
 class CalibreTask:
     __metaclass__ = abc.ABCMeta
 
     def __init__(self, message):
+        self.lifecycle = threading.RLock()
+        self.tracker = Progress()
+        self.queued_tick = self.start_tick = self.end_tick = None
+        self.scope = self.account = None
+        self.on_scope_change = None
+        self.system = False
         self._progress = 0
         self.stat = STAT_WAITING
         self.error = None
@@ -190,18 +212,49 @@ class CalibreTask:
         """Does this task gracefully handle being cancelled (STAT_ENDED, STAT_CANCELLED)?"""
         raise NotImplementedError
 
-    def start(self, *args):
-        self.start_time = datetime.now()
-        self.stat = STAT_STARTED
-
-        # catch any unhandled exceptions in a task and automatically fail it
+    def start(self, *args, queued_item=None):
+        with self.lifecycle:
+            if self.stat != STAT_WAITING:
+                return
+            self.start_time = datetime.now()
+            self.start_tick = time.monotonic()
+            self.stat = STAT_STARTED
+        token = self.tracker.enter()
         try:
+            # An operator can change the active library while this job is queued.
+            # Reject stale work, including approvals, before consulting live settings.
+            if self.scope is not None and self.scope != task_monitor.scope():
+                self._handleError("Library changed while queued")
+                if self.on_scope_change is not None:
+                    self.on_scope_change(self)
+                return
+            if queued_item is not None:
+                task_monitor.record(queued_item, starting=True)
             self.run(*args)
         except Exception as ex:
             self._handleError(str(ex))
             log.error_or_exception(ex)
+        finally:
+            with self.lifecycle:
+                if self.stat == STAT_STARTED:
+                    self._handleError("Task exited without a result")
+                self.end_time = datetime.now()
+                self.end_tick = time.monotonic()
+                self.tracker.finish(token, self.state)
 
-        self.end_time = datetime.now()
+    @property
+    def activity(self):
+        return type(self).__name__ in ("TaskRead", "TaskUpload")
+
+    @property
+    def state(self):
+        if self.stat == STAT_ENDED:
+            return "stopped" if self.end_time else "stopping"
+        if self.stat == STAT_FAIL:
+            return "partial" if self.tracker.partial else "failed"
+        if self.stat == STAT_FINISH_SUCCESS:
+            return "skipped" if self.tracker.skipped else "done"
+        return {STAT_CANCELLED: "cancelled", STAT_WAITING: "queued", STAT_STARTED: "running"}.get(self.stat, "unknown")
 
     @property
     def stat(self):
@@ -231,6 +284,10 @@ class CalibreTask:
 
     @property
     def runtime(self):
+        if self.start_tick is not None:
+            return timedelta(seconds=(self.end_tick or time.monotonic()) - self.start_tick)
+        if self.start_time is None:
+            return timedelta()
         return (self.end_time or datetime.now()) - self.start_time
 
     @property
@@ -259,10 +316,13 @@ class CalibreTask:
         self._scheduled = is_scheduled
 
     def _handleError(self, error_message):
-        self.stat = STAT_FAIL
-        self.progress = 1
-        self.error = error_message
+        with self.lifecycle:
+            if self.stat not in (STAT_ENDED, STAT_CANCELLED) and self.end_time is None:
+                self.stat = STAT_FAIL
+                self.error = error_message
 
     def _handleSuccess(self):
-        self.stat = STAT_FINISH_SUCCESS
-        self.progress = 1
+        with self.lifecycle:
+            if self.stat not in (STAT_FAIL, STAT_ENDED, STAT_CANCELLED):
+                self.stat = STAT_FINISH_SUCCESS
+                self.progress = 1

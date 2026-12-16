@@ -48,8 +48,10 @@ def history(app, library):
         path = _file(app)
         if path.is_file():
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
-                for day, payload in db.execute("SELECT day, report FROM runs WHERE library=? "
-                                               "AND day BETWEEN ? AND ?", (library, first, last)):
+                exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone()
+                records = db.execute("SELECT day, report FROM runs WHERE library=? "
+                                     "AND day BETWEEN ? AND ?", (library, first, last)) if exists else ()
+                for day, payload in records:
                     try:
                         record = json.loads(payload)
                         if (isinstance(record, dict) and isinstance(record.get("time"), str)

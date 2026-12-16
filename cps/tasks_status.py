@@ -16,13 +16,14 @@
 
 from markupsafe import escape
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
 from flask_babel import gettext as _
 from flask_babel import format_datetime
 from babel.units import format_unit
 
-from . import logger
+from . import logger, task_monitor
+from .tasks import maintenance_history
 from .render_template import render_title_template
 from .services.worker import WorkerThread, STAT_WAITING, STAT_FAIL, STAT_STARTED, STAT_FINISH_SUCCESS, STAT_ENDED, \
     STAT_CANCELLED
@@ -42,17 +43,45 @@ def get_email_status_json():
 @tasks.route("/tasks")
 @login_required
 def get_tasks_status():
-    # if current user admin, show all email, otherwise only own emails
-    tasks = WorkerThread.get_instance().tasks
-    answer = render_task_status(tasks)
-    return render_title_template('tasks.html', entries=answer, title=_(u"Tasks"), page="tasks")
+    return render_title_template('tasks.html', title=_(u"Tasks"), page="tasks")
+
+
+@tasks.route("/ajax/task-monitor")
+@login_required
+def monitor():
+    worker = WorkerThread.get_instance()
+    live = request.args.get("live") == "1"
+    admin = current_user.role_admin()
+    rows, activities = [], []
+    for item in reversed(worker.tasks):
+        if not task_monitor.visible(item, current_user):
+            continue
+        if live and item.task.state not in task_monitor.ACTIVE:
+            continue
+        row = task_monitor.snapshot(item)
+        row["cancellable"] &= bool(admin)
+        (activities if item.task.activity else rows).append(row)
+    history = []
+    if not live and request.args.get("recent") != "1":
+        by_id = {r["id"]: r for r in task_monitor.history(current_user)}
+        for row in rows:
+            if row["state"] in task_monitor.ACTIVE:
+                by_id.pop(row["id"], None)
+            else:
+                by_id[row["id"]] = row
+        history = sorted(by_id.values(), key=lambda r: r.get("ended_at") or r.get("added_at") or "", reverse=True)
+    response = jsonify(tasks=rows, history=history, activities=activities, worker_alive=worker.is_alive(),
+                       daily=maintenance_history.history(*task_monitor.scope()) if admin else [])
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 # helper function to apply localize status information in tasklist entries
 def render_task_status(tasklist):
     rendered_tasklist = list()
-    for __, user, __, task, __ in tasklist:
-        if user == current_user.name or current_user.role_admin():
+    for item in tasklist:
+        user, task = item.user, item.task
+        if task_monitor.visible(item, current_user):
             ret = {}
             if task.start_time:
                 ret['starttime'] = format_datetime(task.start_time, format='short')
@@ -76,13 +105,14 @@ def render_task_status(tasklist):
                     ret['status'] = _(u'Unknown Status')
 
             ret['taskMessage'] = "{}: {}".format(task.name, task.message) if task.message else task.name
-            ret['progress'] = "{} %".format(int(task.progress * 100))
+            progress = task_monitor.percent(task, task.tracker.snapshot(False))
+            ret['progress'] = "{} %".format(int(progress)) if progress is not None else "—"
             ret['user'] = escape(user)  # prevent xss
 
             # Hidden fields
             ret['task_id'] = task.id
             ret['stat'] = task.stat
-            ret['is_cancellable'] = task.is_cancellable
+            ret['is_cancellable'] = task.stat in (STAT_WAITING, STAT_STARTED) and task.is_cancellable
 
             rendered_tasklist.append(ret)
 
@@ -91,6 +121,10 @@ def render_task_status(tasklist):
 
 # helper function for displaying the runtime of tasks
 def format_runtime(runtime):
+    if runtime.total_seconds() < 1:
+        return "{} ms".format(runtime.microseconds // 1000)
+    if runtime.total_seconds() < 60:
+        return "{:.2f}s".format(runtime.total_seconds())
     ret_val = ""
     if runtime.days:
         ret_val = format_unit(runtime.days, 'duration-day', length="long") + ', '

@@ -8,6 +8,7 @@ import time
 
 from . import config, library_history, search_meilisearch as meili, ub
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity
+from .task_progress import report
 
 _CHUNK = 500
 _SETTINGS = {
@@ -48,6 +49,7 @@ def _documents(db, schema):
 
 
 def _catalog(app, path, library):
+    report("catalog")
     stamp = _catalog_stamp(path)
     with closing(_connect(app)) as db:
         db.execute("ATTACH DATABASE ? AS catalog", (path.as_uri() + "?mode=ro",))
@@ -78,13 +80,19 @@ class _Index:
             raise MaintenanceError("service")
         return response.json()
 
-    def write(self, method, route, body):
+    def write(self, method, route, body, *, upload_progress=None):
         uid = self.request(method, route, json=body).get("taskUid")
         if type(uid) is not int:
             raise MaintenanceError("task")
         deadline = time.monotonic() + 600
         pause = 0.2
         while time.monotonic() < deadline:
+            if upload_progress is None:
+                report("wait_index")
+            else:
+                # Only previously acknowledged batches count while this job is queued.
+                uploaded, total = upload_progress
+                report("wait_index", uploaded, total, "documents")
             task = self.request("GET", "/tasks/" + str(uid))
             if task.get("indexUid") != self.uid or task.get("uid") != uid:
                 raise MaintenanceError("task")
@@ -104,7 +112,8 @@ class _Index:
             raise MaintenanceError("index")
         return _digest([self.host, self.uid, info["createdAt"]]), info["updatedAt"]
 
-    def snapshot(self):
+    def snapshot(self, label="index"):
+        report(label)
         identity = self.identity()
         if identity is None:
             return None, {}, 0
@@ -113,6 +122,7 @@ class _Index:
         if stats["isIndexing"] or type(total) is not int or total < 0:
             raise MaintenanceError("busy")
         hashes = {}
+        report(label, 0, total or None, "documents")
         while len(hashes) < total:
             page = self.request("GET", self.prefix + "/documents", params={"offset": len(hashes), "limit": _CHUNK})
             if page["total"] != total or not page["results"] or page["offset"] != len(hashes):
@@ -122,6 +132,7 @@ class _Index:
                 if type(key) is not int or key in hashes:
                     raise MaintenanceError("index")
                 hashes[key] = _document_digest(doc)
+            report(label, len(hashes), total, "documents")
         if len(hashes) != total or self.identity() != identity:
             raise MaintenanceError("changed")
         return identity, hashes, stats.get("numberOfEmbeddedDocuments")
@@ -133,6 +144,7 @@ class _Index:
 
 def _ownership(app, library, identity, current, remote, *, individual_review=False):
     """Legacy documents require exact matches, never just overlapping numeric IDs."""
+    report("compare_index", checked=len(remote))
     if not identity:
         return set(), False
     with library_history.history(app) as db:
@@ -228,6 +240,7 @@ def reconcile(action="scan", approved=None):
     result = dict(library=len(docs), indexed=len(remote), embedded=embedded, missing=len(missing),
                   changed=len(changed), stale=len(stale), unknown=len(unknown), uploaded=0, removed=0,
                   needs_confirmation=bulk)
+    report("compare_index", checked=len(remote), missing=len(missing), unknown=len(unknown))
     if action == "scan":
         return result, plan
     if approved is not None and approved != plan:
@@ -260,11 +273,14 @@ def reconcile(action="scan", approved=None):
             if latest is None or latest[0] != identity[0]:
                 raise MaintenanceError("changed")
         batch = upload[start:start + _CHUNK]
-        client.write("POST", client.prefix + "/documents", [docs[k] for k in batch])
+        report("upload_index", start, len(upload), "documents", uploaded=start)
+        client.write("POST", client.prefix + "/documents", [docs[k] for k in batch],
+                     upload_progress=(start, len(upload)))
         _save_batch(app, library, identity[0], batch, current)
+        report("upload_index", start + len(batch), len(upload), "documents", uploaded=start + len(batch))
 
     def verify(expected):
-        snapshot, actual, coverage = client.snapshot()
+        snapshot, actual, coverage = client.snapshot("verify_index")
         if not snapshot or snapshot[0] != identity[0] or actual != expected:
             raise MaintenanceError("verify")
         guard()
@@ -281,6 +297,7 @@ def reconcile(action="scan", approved=None):
         if client.identity() != identity:
             raise MaintenanceError("changed")
         guard()
+        report("remove_index", 0, len(stale), "documents")
         client.write("POST", client.prefix + "/documents/delete-batch", sorted(stale))
         for key in stale:
             del expected[key]
@@ -289,4 +306,5 @@ def reconcile(action="scan", approved=None):
     guard()
     _remember(app, library, identity[0], current, stale if result["removed"] else ())
     result.update(indexed=len(expected), uploaded=len(upload), embedded=embedded, missing=0, changed=0)
+    report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"], unknown=len(unknown))
     return result, None

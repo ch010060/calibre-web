@@ -10,6 +10,7 @@ from flask import abort, request
 from .. import cache_maintenance as cache, config, constants, library_history, meili_sync as search, snapshots, ub
 from ..database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from ..services.worker import CalibreTask
+from ..task_progress import report
 from .library_maintenance import Panel
 
 
@@ -27,6 +28,7 @@ def _fingerprint(folder):
         signature = snapshots._regular(path)
         files[path.name] = (signature, snapshots._sha(path))
         _require(signature == snapshots._regular(path))
+        report("fingerprint", len(files), unit="files")
     return files
 
 
@@ -107,12 +109,14 @@ def _review(bid=None, approved=None):
         _require(context == _context())
 
     guard()
+    report("archive")
     target = _archive(root, bid, library, folder, files, doc, identity, guard)
     if doc is not None:
         _require(search._digest(json.loads((target / "document.json").read_bytes())) == plan[-1])
         guard()
+        report("remove_index", 0, 1, "documents")
         client.write("POST", client.prefix + "/documents/delete-batch", [bid])
-        final, after, _ = client.snapshot()
+        final, after, _ = client.snapshot("verify_index")
         _require(final and final[0] == identity[0] and bid not in after)
     return dict(book=bid, location=str(target.relative_to(root))), None
 

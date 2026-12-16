@@ -9,6 +9,7 @@ from itertools import zip_longest
 from pathlib import Path
 
 from . import book_cleanup, library_history
+from .task_progress import report
 
 
 class MaintenanceError(Exception):
@@ -54,13 +55,18 @@ def _identity(connection, catalog, expected):
 def _copy(source, target):
     # Use SQLite's backup API so that committed WAL pages are included.
     deadline = time.monotonic() + 120
+    label = "copy_app" if target.name == "app.db" else "copy_catalog"
+    report(label)
 
     def progress(_code, _remaining, _total):
         if time.monotonic() > deadline:
             raise MaintenanceError("busy")
+        if _total > 0 and 0 <= _remaining <= _total:
+            report(label, _total - _remaining, _total, "db_pages")
 
     with closing(_connect(source)) as src, closing(sqlite3.connect(str(target))) as dest:
         src.backup(dest, pages=256, progress=progress)
+        report("verify_db")
         _verify(dest)
     with closing(sqlite3.connect(target.as_uri() + "?mode=ro&immutable=1", uri=True)) as restored:
         _verify(restored)
@@ -124,9 +130,11 @@ def _already_saved(connection, app):
         return False
     expected = connection.execute("SELECT config_calibre_uuid FROM main.settings").fetchone()[0]
     try:
+        report("verify_db")
         snapshots.verify_pair(app, expected, latest.name)
     except MaintenanceError:
         return False
+    report("compare_db")
     for schema, name in (("main", "app.db"), ("catalog", "metadata.db")):
         path = latest / name
         if path.is_symlink() or not path.is_file():
@@ -159,6 +167,7 @@ def maintain(app_path, library_path, expected, action, approved=None):
         total = _identity(connection, catalog, expected)
         if daily and connection.execute("SELECT schedule_auto_maintenance FROM settings").fetchone() != (1,):
             raise MaintenanceError("disabled")
+        report("verify_db")
         _verify(connection)
         _verify(connection, "catalog")
         result = {"books": total}
@@ -167,6 +176,7 @@ def maintain(app_path, library_path, expected, action, approved=None):
         if action != "backup":
             if not total:
                 raise MaintenanceError("empty")
+            report("scan_links")
             ids = book_cleanup.missing_ids(connection)
             if daily and ids:
                 known = library_history.known_ids(app, expected)
@@ -174,6 +184,7 @@ def maintain(app_path, library_path, expected, action, approved=None):
                 ids &= known
             counts = book_cleanup.count_books(connection, ids)
             result.update(missing=len(ids), counts=counts, rows=sum(counts.values()))
+            report("scan_links", missing=len(ids), checked=result["rows"], unknown=result.get("unknown", 0))
             plan = (expected, stamp, total, frozenset(ids), counts)
             if action == "cleanup" and (not ids or approved != plan):
                 raise MaintenanceError("changed")
@@ -185,6 +196,7 @@ def maintain(app_path, library_path, expected, action, approved=None):
             if removed != counts or len(book_cleanup.missing_ids(connection)) != result.get("unknown", 0):
                 raise MaintenanceError("changed")
             _verify(connection)
+            report("cleanup_links", len(ids), len(ids), "books", removed=result["rows"])
         if _catalog_stamp(catalog) != stamp or _identity(connection, catalog, expected) != total:
             raise MaintenanceError("changed")
         return result, plan

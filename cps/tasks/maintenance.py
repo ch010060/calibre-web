@@ -27,12 +27,21 @@ def _settings():
     return ub.app_DB_path, config.config_calibre_dir, config.config_calibre_uuid
 
 
+def _discard(task):
+    global _running, _last, _scan, _approval
+    with _lock:
+        task.approval = None
+        if _running is task:
+            _running = _last = _scan = _approval = None
+
+
 class TaskDatabaseMaintenance(CalibreTask):
     def __init__(self, action="scan", owner=None, approval=None):
         super().__init__("")
         self.action = action
         self.owner = owner
         self.approval = approval
+        self.on_scope_change = _discard
 
     @property
     def name(self):
@@ -87,6 +96,7 @@ def status():
     with _lock:
         now = time.monotonic()
         values = dict(running=_running.action if _running else None, last=_last, scan=_scan)
+        values["task_id"] = str(_running.id) if _running else None
         if (_approval and not _running and _approval["user"] == current_user.id
                 and now < _approval["until"]):
             values["token"] = _approval["token"]

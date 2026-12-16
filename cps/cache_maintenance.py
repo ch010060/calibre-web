@@ -12,6 +12,7 @@ from .cover_cache import current_cover_file
 from .content_thumbs import content_thumb_key, existing_content_cache, legacy_content_thumb_key
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from .library_history import known_ids, remember_ids
+from .task_progress import report
 from .tasks.thumbnail import TaskGenerateContentThumbnails, CONTENT_THUMB_WIDTH, get_resize_height
 
 _PAGE = re.compile(r"(?:v2[sn]_)?p[0-9]{6,}(?:_w[0-9]+)?\.(?:jpg|jpeg|png|gif|webp|avif)")
@@ -56,6 +57,7 @@ def _entries(folder):
 
 
 def _inventory(connection, root, live, known, *, unknown_ids=None):
+    report("inventory")
     content = root / constants.CACHE_TYPE_CONTENT_THUMBS / "books"
     covers = root / constants.CACHE_TYPE_THUMBNAILS
     for folder in (covers, content):
@@ -84,6 +86,7 @@ def _inventory(connection, root, live, known, *, unknown_ids=None):
             sizes["cover_files"] += 1
             sizes["bytes"] += info.st_size
         records[row] = bid, path, signature
+    checked = 0
     for shard in _dirs(content):
         if not shard.name.isdecimal():
             continue
@@ -91,6 +94,8 @@ def _inventory(connection, root, live, known, *, unknown_ids=None):
             if not folder.name.isdecimal():
                 continue
             bid = int(folder.name)
+            checked += 1
+            report("inventory", checked=checked, unknown=len(unknown))
             if bid in live or str(bid) != folder.name or shard.name != format(bid // 1000, "03d"):
                 continue
             if bid not in known:
@@ -103,24 +108,32 @@ def _inventory(connection, root, live, known, *, unknown_ids=None):
                 sizes["bytes"] += sum(item[2] for item in files.values())
     if unknown_ids is not None:
         unknown_ids.update(unknown)
+    report("inventory", checked=checked, unknown=len(unknown))
     sizes.update(unknown=len(unknown), cover_rows=len(records), content_books=len(directories))
     return dict(sizes), (directories, records)
 
 
 def _coverage(connection, cache, library):
     from PIL import Image
+    report("scan_covers")
     result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
     existing = {}
-    for bid, resolution, name in connection.execute(
-            "SELECT entity_id, resolution, filename FROM thumbnail WHERE type=?",
-            (constants.THUMBNAIL_TYPE_COVER,)):
+    registered = connection.execute("SELECT entity_id, resolution, filename FROM thumbnail WHERE type=?",
+                                    (constants.THUMBNAIL_TYPE_COVER,))
+    for index, (bid, resolution, name) in enumerate(registered):
+        if index and index % 128 == 0:
+            report("scan_covers", checked=index)
         if _COVER.fullmatch(name or ""):
             path = Path(cache.get_cache_file_path(name, constants.CACHE_TYPE_THUMBNAILS))
             try:
                 existing.setdefault(bid, {})[resolution] = path.stat()
             except FileNotFoundError:
                 continue
-    for bid, folder in connection.execute("SELECT id, path FROM catalog.books WHERE has_cover=1"):
+    cover_count = connection.execute("SELECT count(*) FROM catalog.books WHERE has_cover=1").fetchone()[0]
+    sources = connection.execute("SELECT id, path FROM catalog.books WHERE has_cover=1")
+    for index, (bid, folder) in enumerate(sources):
+        report("scan_covers", index, cover_count, "books", missing=result["missing_covers"],
+               failed=result["bad_sources"])
         try:
             source = library / folder / "cover.jpg"
             stamp = source.stat()
@@ -134,11 +147,17 @@ def _coverage(connection, cache, library):
         available = existing.get(bid, {})
         result["missing_covers"] += sum(
             size not in available or not current_cover_file(stamp, available[size]) for size in required)
+    if cover_count:
+        report("scan_covers", cover_count, cover_count, "books", missing=result["missing_covers"],
+               failed=result["bad_sources"])
     task = TaskGenerateContentThumbnails()
     rows = connection.execute(
         "SELECT b.id, b.path, d.name, d.format FROM catalog.books b JOIN catalog.data d ON b.id=d.book "
         "WHERE upper(d.format) IN ('CBZ','ZIP','CBR','RAR','CBT','TAR')")
-    for book in task._books_from_archive_rows(rows):
+    books = task._books_from_archive_rows(rows)
+    for index, book in enumerate(books):
+        report("scan_pages", index, len(books), "books", pages=result["pages"],
+               missing=result["missing_pages"], failed=result["bad_archives"])
         try:
             archive = task._first_reader_archive(book)
             if not archive:
@@ -148,6 +167,7 @@ def _coverage(connection, cache, library):
             try:
                 if not names:
                     result["bad_archives"] += 1
+                previous = result["pages"]
                 result["pages"] += len(names)
                 for page, name in enumerate(names, 1):
                     ext = name.rpartition(".")[-1].lower()
@@ -155,15 +175,23 @@ def _coverage(connection, cache, library):
                     legacy = legacy_content_thumb_key(book.id, page, CONTENT_THUMB_WIDTH, ext)
                     if not existing_content_cache(cache, book.id, key, legacy, archive[0])[2]:
                         result["missing_pages"] += 1
+                    if page % 128 == 0:
+                        report("scan_pages", index, len(books), "books", pages=previous + page,
+                               missing=result["missing_pages"], failed=result["bad_archives"])
             finally:
                 close()
         except Exception:
             result["bad_archives"] += 1
+    if books:
+        report("scan_pages", len(books), len(books), "books", pages=result["pages"],
+               missing=result["missing_pages"], failed=result["bad_archives"])
     return dict(result)
 
 
-def _remove(connection, plan, check):
+def _remove(connection, plan, check, total_files):
     directories, records = plan
+    removed = 0
+    report("clean_cache", 0, total_files or None, "files")
     for folder, expected in directories.items():
         check()
         files, digest = _entries(folder)
@@ -175,6 +203,9 @@ def _remove(connection, plan, check):
             if signature != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
                 raise MaintenanceError("changed")
             path.unlink()
+            removed += 1
+            if removed % 128 == 0:
+                report("clean_cache", removed, total_files, "files")
         if not any(folder.iterdir()):
             folder.rmdir()
     # Reserve app.db only for the small final batch of cover records.
@@ -191,6 +222,8 @@ def _remove(connection, plan, check):
             if signature != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
                 raise MaintenanceError("changed")
             path.unlink()
+            removed += 1
+            report("clean_cache", removed, total_files, "files")
 
 
 def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False):
@@ -212,6 +245,7 @@ def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, s
         connection.execute("ATTACH DATABASE ? AS catalog", (catalog.as_uri() + "?mode=ro",))
         if not _identity(connection, catalog, expected):
             raise MaintenanceError("empty")
+        report("verify_db")
         _verify(connection, "catalog")
         live = {row[0] for row in connection.execute("SELECT id FROM catalog.books")}
         result, candidates = _inventory(connection, root, live, known)
@@ -225,11 +259,12 @@ def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, s
         else:
             if approved != plan or not any(candidates):
                 raise MaintenanceError("changed")
-            _remove(connection, candidates, check)
+            _remove(connection, candidates, check, result["cover_files"] + result["content_files"])
             _, remaining = _inventory(connection, root, live, known)
             if any(remaining):
                 raise MaintenanceError("changed")
             result["removed"] = result["cover_files"] + result["content_files"]
+            report("clean_cache", removed=result["removed"])
         check()
         if _identity(connection, catalog, expected) != len(live):
             raise MaintenanceError("changed")

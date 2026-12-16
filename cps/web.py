@@ -154,13 +154,6 @@ def viewer_required(f):
 # ################################### data provider functions #########################################################
 
 
-@web.route("/ajax/emailstat")
-@login_required
-def get_email_status_json():
-    tasks = WorkerThread.get_instance().tasks
-    return jsonify(render_task_status(tasks))
-
-
 @web.route("/ajax/bookmark/<int:book_id>/<book_format>", methods=['POST'])
 @login_required
 def set_bookmark(book_id, book_format):

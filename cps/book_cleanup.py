@@ -4,6 +4,7 @@ The application database must be main. Only missing_ids needs a catalog, attache
 as catalog and containing the complete Calibre books table (no visibility filter).
 """
 
+from .task_progress import report
 
 BOOK_TABLES = (
     "book_shelf_link", "book_read_link", "bookmark", "archived_book", "downloads",
@@ -38,6 +39,8 @@ def _apply(connection, book_ids, delete):
     counts = dict.fromkeys(KOBO_CHILDREN + BOOK_TABLES, 0)
     command = "DELETE FROM " if delete else "SELECT COUNT(*) FROM "
     for start in range(0, len(ids), _BATCH_SIZE):
+        report("cleanup_links" if delete else "scan_links", start, len(ids), "books",
+               checked=sum(counts.values()))
         batch = ids[start:start + _BATCH_SIZE]
         predicate = "book_id IN ({})".format(",".join("?" for _ in batch))
         child = "kobo_reading_state_id IN (SELECT id FROM main.kobo_reading_state WHERE " + predicate + ")"

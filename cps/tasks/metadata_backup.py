@@ -26,6 +26,7 @@ from lxml import etree
 
 from cps import config, db, gdriveutils, logger
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
+from cps.task_progress import partial, report, skipped
 from flask_babel import lazy_gettext as N_
 
 OPF_NAMESPACE = "http://www.idpf.org/2007/opf"
@@ -62,11 +63,19 @@ class TaskBackupMetadata(CalibreTask):
 
     def set_all_books_dirty(self):
         try:
+            report("metadata_mark")
             books = self.calibre_db.session.query(db.Books).all()
-            for book in books:
+            for index, book in enumerate(books, 1):
+                if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                    break
                 self.calibre_db.set_metadata_dirty(book.id)
+                self.progress = index / len(books)
+                report("metadata_mark", index, len(books), "books")
             self.calibre_db.session.commit()
-            self._handleSuccess()
+            if self.stat not in (STAT_CANCELLED, STAT_ENDED):
+                if not books:
+                    skipped()
+                self._handleSuccess()
         except Exception as ex:
             self.log.debug('Error adding book for backup: ' + str(ex))
             self._handleError('Error adding book for backup: ' + str(ex))
@@ -78,6 +87,7 @@ class TaskBackupMetadata(CalibreTask):
         book_id = None
         failures = []
         try:
+            report("metadata")
             dirty = db.Metadata_Dirtied
             metadata_backup = session.query(dirty.id, dirty.book).order_by(dirty.id).all()
             custom_columns = session.query(db.CustomColumns).order_by(db.CustomColumns.label).all()
@@ -98,10 +108,17 @@ class TaskBackupMetadata(CalibreTask):
                     session.query(dirty).filter_by(id=marker, book=book_id).delete()
                     session.commit()
                 self.progress = index / len(metadata_backup)
+                report("metadata", index, len(metadata_backup), "books", failed=len(failures))
+            if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                return
             if failures:
+                if len(failures) < len(metadata_backup):
+                    partial()
                 self._handleError("Metadata backup failed for {} book(s), first ID: {}".format(
                     len(failures), failures[0]))
             else:
+                if not metadata_backup:
+                    skipped()
                 self._handleSuccess()
         except Exception as ex:
             self.log.debug("Error creating metadata backup for book %s: %s", book_id, ex)

@@ -3,6 +3,7 @@ from flask import abort
 
 from .. import config, logger
 from ..services.worker import STAT_WAITING
+from ..task_progress import skipped
 from .library_maintenance import Panel
 from .meilisearch_index import TaskReindexMeilisearch
 
@@ -26,6 +27,7 @@ class SearchMaintenance(TaskReindexMeilisearch):
             if search_panel.active not in (None, self):
                 # A scheduled job coinciding with a manual preview must not consume it.
                 search_panel.active.pending = True
+                skipped()
                 self._handleSuccess()
                 return
             search_panel.active = self

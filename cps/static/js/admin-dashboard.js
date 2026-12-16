@@ -29,16 +29,19 @@
         covers: t("封面補齊", "Covers"), pages: t("內頁補齊", "Pages"),
         series: t("系列封面", "Series"), retention: t("快照淘汰", "Retention")
     };
-    const history = JSON.parse(root.dataset.history);
-    const latest = history[history.length - 1];
+    let history = JSON.parse(root.dataset.history);
+    let latest = history[history.length - 1];
     const automatic = root.dataset.auto === "1";
     const local = root.dataset.local === "1";
-    const now = new Date(root.dataset.now);
+    const serverTime = Date.parse(root.dataset.now);
+    const initialTime = Date.now();
+    let now = new Date(serverTime);
     const pad = (n) => String(n).padStart(2, "0");
     const dateKey = (d) => [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-");
-    const days = Array.from({length: 30}, (item, i) =>
+    const calendar = () => Array.from({length: 30}, (item, i) =>
         dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29 + i)));
-    const duration = (s) => s < 1 ? "< 1 s" : Math.floor(s / 60) + ":" + pad(Math.floor(s % 60));
+    let days = calendar();
+    const duration = (s) => s < 1 ? Math.round(s * 1000) + t(" 毫秒", " ms") : Math.floor(s / 60) + ":" + pad(Math.floor(s % 60));
     const failed = (run, name) => run.errors.some((error) => error.split("/")[0] === name);
     const result = (run, name) => {
         if (failed(run, name)) return t("失敗", "Failed");
@@ -169,28 +172,40 @@
             t("最近一次維護完成，未發現異常。", "Latest maintenance completed without issues.") :
             entries.filter(([s]) => s === level).map((entry) => entry[1]).join(" / ");
     }
-    const due = new Date(now);
-    due.setHours(Number(root.dataset.start), 0, 0, 0);
-    const limit = Math.min(1440, Number(root.dataset.duration)) * 60000;
-    while (now - due < limit) due.setDate(due.getDate() - 1);
-    const overdue = automatic && latest && !latest.running && latest.time.slice(0, 10) < dateKey(due);
-    const autoState = !automatic ? "idle" : overdue ? "warn" : runState(latest);
-    check("auto", autoState, !automatic ? off : overdue ? t("紀錄逾期", "Overdue") :
-        autoState === "ok" ? enabled : labels[autoState]);
-    check("db", get(".ad-ring") ? "ok" : "error", get(".ad-ring") ? t("可讀取", "Readable") : unavailable);
-    for (const key of ["cache", "search"]) {
-        const present = get("[data-kind=\"" + key + "\"]");
-        if (!present || !present.querySelector("[data-job]")) {
-            nameOf(key).textContent = off;
-            continue;
-        }
-        const done = latest && latest.steps.some((step) => step.name === key) && !latest.running;
-        const fault = latest && failed(latest, key);
-        check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown);
+    const manual = new Map();
+    const taskStates = new Map();
+    function checkManual(key, state) {
+        const text = {
+            queued: t("排隊中", "Queued"), running: labels.busy, stopping: t("正在取消", "Stopping")
+        };
+        check(key, "busy", text[taskStates.get(state.taskId)] || t("已受理", "Accepted"));
     }
+    function checkSchedule() {
+        const due = new Date(now);
+        due.setHours(Number(root.dataset.start), 0, 0, 0);
+        const limit = Math.min(1440, Number(root.dataset.duration)) * 60000;
+        while (now - due < limit) due.setDate(due.getDate() - 1);
+        const overdue = automatic && latest && !latest.running && latest.time.slice(0, 10) < dateKey(due);
+        const autoState = !automatic ? "idle" : overdue ? "warn" : runState(latest);
+        check("auto", autoState, !automatic ? off : overdue ? t("紀錄逾期", "Overdue") :
+            autoState === "ok" ? enabled : labels[autoState]);
+        for (const key of ["cache", "search"]) {
+            const present = get("[data-kind=\"" + key + "\"]");
+            if (!present || !present.querySelector("[data-job]")) {
+                nameOf(key).textContent = off;
+                continue;
+            }
+            const done = latest && latest.steps.some((step) => step.name === key) && !latest.running;
+            const fault = latest && failed(latest, key);
+            check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown);
+            if (manual.has(key)) libraryStatus(key, manual.get(key));
+        }
+    }
+    checkSchedule();
+    check("db", get(".ad-ring") ? "ok" : "error", get(".ad-ring") ? t("可讀取", "Readable") : unavailable);
     const meters = get(".ad-meters");
-    const lastStart = latest ? Date.parse(latest.time.replace(" ", "T") + root.dataset.offset) : 0;
     function superseded(key, last) {
+        const lastStart = latest ? Date.parse(latest.time.replace(" ", "T") + root.dataset.offset) : 0;
         return latest && last && Date.parse(last.time) < lastStart &&
             latest.steps.some((step) => step.name === key);
     }
@@ -205,7 +220,7 @@
     }
     function libraryStatus(key, state) {
         if (!state) return check(key, "warn", unavailable);
-        if (state.running) return check(key, "busy", labels.busy);
+        if (state.running) return checkManual(key, state);
         const last = state.last;
         if (!last) return;
         // Daily cache maintenance only inventories orphans. Only an explicit
@@ -275,12 +290,13 @@
     root.addEventListener("library-status", (event) => {
         const key = event.target.dataset.kind;
         const state = event.detail;
+        manual.set(key || "db", state);
         if (key) {
             libraryStatus(key, state);
         } else {
             shortcut.disabled = !state || !!state.running || !local;
             if (!state) check("db", "warn", unavailable);
-            else if (state.running) check("db", "busy", labels.busy);
+            else if (state.running) checkManual("db", state);
             else if (state.last && state.last.error && !superseded("database", state.last)) check("db", "error", failedState);
             else if (get(".ad-ring")) check("db", "ok", t("可讀取", "Readable"));
             if (local && state) {
@@ -297,6 +313,42 @@
         nameOf("snap").textContent = off;
         snapshots.textContent = off;
     }
+    let workerOffline = false;
+    root.addEventListener("monitor-update", (event) => {
+        taskStates.clear();
+        for (const task of event.detail.tasks) taskStates.set(task.id, task.state);
+        for (const [key, state] of manual) {
+            if (state && state.running) checkManual(key, state);
+        }
+        const previousMinute = now.getMinutes();
+        const changed = workerOffline !== (event.detail.worker_alive === false);
+        workerOffline = event.detail.worker_alive === false;
+        if (workerOffline) messages.set("worker", ["error", t("背景服務未運行", "Task worker offline")]);
+        else messages.delete("worker");
+        const daily = event.detail.daily;
+        if (!Array.isArray(daily)) return;
+        now = new Date(serverTime + (Date.now() - initialTime));
+        if (dateKey(now) === days[29] && JSON.stringify(history) === JSON.stringify(daily)) {
+            if (changed || previousMinute !== now.getMinutes()) checkSchedule();
+            return;
+        }
+        days = calendar();
+        const wasRunning = latest && latest.running;
+        history = daily;
+        latest = history[history.length - 1];
+        get("#ad-gantt").replaceChildren();
+        timeline();
+        function redrawHistory() {
+            for (const selector of [".ad-days", "#ad-log", "#ad-trend"]) get(selector).replaceChildren();
+            showHistory();
+        }
+        // Avoid closing expanded runs or moving keyboard focus during live polling.
+        const dialog = get("#ad-runs");
+        if (dialog.open) dialog.onclose = redrawHistory;
+        else redrawHistory();
+        checkSchedule();
+        if (local && latest && !latest.running && (wasRunning || latest.backup)) loadSnapshots();
+    });
     shortcut.onclick = () => {
         location.hash = "backups";
         backup.click();

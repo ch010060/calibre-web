@@ -58,10 +58,15 @@ class SearchJobs(TestCase):
             self.assertTrue(jobs.request_sync())
         self.assertEqual(len(self.queue), 1)
         job = self.queue.pop()
-        job.stat = library_maintenance.STAT_FINISH_SUCCESS
-        jobs.request_sync()
-        jobs.request_sync()
-        job.start(None)
+        request = meilisearch_index.reconcile
+
+        def edit_during_sync(*args):
+            jobs.request_sync()
+            jobs.request_sync()
+            return request(*args)
+
+        with patch.object(meilisearch_index, "reconcile", side_effect=edit_during_sync):
+            job.start(None)
         self.assertEqual(len(self.queue), 1)
         self.queue.pop().start(None)
         self.assertFalse(self.queue)
@@ -90,9 +95,12 @@ class SearchJobs(TestCase):
         self.assertEqual(client.post("/sync", json={"action":"sync"}).status_code, 409)
         self.assertEqual(client.get("/sync", headers={"Account":"3"}).status_code, 403)
         for action in ("sync", "rebuild"):
-            self.assertEqual(client.post("/sync", json={"action":"scan"}).status_code, 202)
+            response = client.post("/sync", json={"action":"scan"})
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(response.json["task_id"], str(self.queue[-1].id))
             self.queue.pop().start(None)
             data = client.get("/sync")
+            self.assertIsNone(data.json["task_id"])
             self.assertNotIn("server-side-plan", data.get_data(as_text=True))
             body = dict(action=action, confirm=True, token=data.json["token"])
             self.assertEqual(client.post("/sync", json=body, headers={"Account":"2"}).status_code, 409)

@@ -34,7 +34,7 @@
     let expiry;
     function showReport(state) {
         root.dispatchEvent(new CustomEvent("library-status", {
-            bubbles: true, detail: {running: state.running, last: state.last, latest: state.latest}
+            bubbles: true, detail: {taskId: state.task_id, running: state.running, last: state.last, latest: state.latest}
         }));
         const scan = state.scan;
         get("[data-latest]").textContent = state.latest ?
@@ -73,7 +73,12 @@
             }, state.expires * 1000);
         }
         if (state.running) {
-            status.textContent = titles[state.running] + text(" · 等待或執行中…", " · Queued or running…");
+            status.textContent = titles[state.running] + " · ";
+            const phase = document.createElement("span");
+            phase.dataset.taskId = state.task_id || "";
+            phase.textContent = text("確認狀態中…", "Checking status…");
+            status.append(phase);
+            phase.dispatchEvent(new CustomEvent("monitor-status", {bubbles: true}));
             timer = setTimeout(() => requestMaintenance(), 1200);
         } else {
             const last = state.last;
