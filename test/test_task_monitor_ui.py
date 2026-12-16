@@ -118,6 +118,18 @@ class TaskMonitorUI(unittest.TestCase):
         self.assertEqual(page.locator("#tm-list details").count(), 4)
         self.assertIn("Next event", page.locator("#tm-activity").text_content())
 
+    def test_retained_percent_for_failed_and_stopped_conversions(self):
+        page = self.render(820)
+        for index, state in enumerate(("failed", "stopped")):
+            self.payload["history"][index].update(kind="TaskConvert", state=state, progress=37 + index,
+                                                   unit="percent")
+        page.locator('[aria-controls="tm-history"]').click()
+        for index in range(2):
+            row = page.locator(f'#tm-list details[data-id="{index}"]')
+            row.locator("summary").click()
+            row.get_by_text(f"最後進度 {37 + index}%").wait_for()
+            self.assertIn(f"最後進度 {37 + index}%", page.locator("#tm-recent").text_content())
+
     def test_indeterminate_connection_loss_and_recovery(self):
         page = self.render(820)
         self.payload["tasks"][1].update(progress=None, total=None, label="inventory")

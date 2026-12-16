@@ -22,6 +22,12 @@ class Panel:
         self.lock = RLock()
         self.active = self.last = self.approval = None
 
+    def discard(self, task):
+        with self.lock:
+            task.approved = None
+            if self.active is task:
+                self.active = self.last = self.approval = None
+
     def finish(self, task, result, plan):
         with self.lock:
             self.last = dict(result, action=task.action, time=datetime.now(timezone.utc).isoformat())
@@ -45,6 +51,7 @@ class Panel:
                     abort(409)
                 plan = pending["plan"]
             task = self.factory(action, owner, plan)
+            task.on_scope_change = self.discard
             self.approval = None
             self.active = task
             try:

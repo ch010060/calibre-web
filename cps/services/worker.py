@@ -185,6 +185,7 @@ class CalibreTask:
         self.tracker = Progress()
         self.queued_tick = self.start_tick = self.end_tick = None
         self.scope = self.account = None
+        self.on_scope_change = None
         self.system = False
         self._progress = 0
         self.stat = STAT_WAITING
@@ -220,6 +221,13 @@ class CalibreTask:
             self.stat = STAT_STARTED
         token = self.tracker.enter()
         try:
+            # An operator can change the active library while this job is queued.
+            # Reject stale work, including approvals, before consulting live settings.
+            if self.scope is not None and self.scope != task_monitor.scope():
+                self._handleError("Library changed while queued")
+                if self.on_scope_change is not None:
+                    self.on_scope_change(self)
+                return
             if queued_item is not None:
                 task_monitor.record(queued_item, starting=True)
             self.run(*args)

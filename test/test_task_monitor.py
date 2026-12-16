@@ -14,6 +14,7 @@ import cps
 with NamedTemporaryFile() as gd, patch.object(cps.cli_param, "gd_path", gd.name, create=True):
     from cps import task_monitor as journal, task_progress as progress, tasks_status as status
     from cps.services import worker
+    from cps.tasks import maintenance, library_maintenance
     from cps.tasks.read import TaskRead
 
 
@@ -158,6 +159,28 @@ class TaskMonitorTest(TestCase):
             for _ in range(3):
                 journal.record(self.item(), starting=True)
             self.assertEqual(2, len(journal.history(self.admin)))
+
+    def test_library_switch_rejects_waiting_jobs_and_releases_panels(self):
+        db_item = self.item(maintenance.TaskDatabaseMaintenance("cleanup", 2, dict(plan="old")))
+        panel = library_maintenance.Panel(library_maintenance.CacheMaintenance, ())
+        with patch.object(worker.WorkerThread, "add", side_effect=lambda user, task: journal.bind(task, user)):
+            self.assertTrue(panel.enqueue("scan"))
+        cache_item = self.item(panel.active)
+        with patch.object(maintenance, "_running", db_item.task), patch.object(maintenance, "_last"), \
+                patch.object(maintenance, "_scan"), patch.object(maintenance, "_approval"), \
+                patch.object(journal, "scope", return_value=(str(self.db), "new")):
+            for item in (db_item, cache_item):
+                with patch.object(item.task, "run") as run:
+                    item.task.start(None, queued_item=item)
+                    run.assert_not_called()
+                self.assertEqual("failed", item.task.state)
+                journal.record(item)
+            self.assertFalse(journal.history(self.admin))
+            self.assertIsNone(maintenance._running)
+            self.assertIsNone(maintenance._approval)
+            self.assertIsNone(db_item.task.approval)
+            self.assertIsNone(panel.active)
+        self.assertEqual(["failed", "failed"], [r["state"] for r in journal.history(self.admin)])
 
     def test_history_failure_is_nonfatal(self):
         item = self.item()

@@ -199,7 +199,9 @@
             t("開始執行 ", "Started ") + stamp(task.started_at), t("結束時間 ", "Ended ") + stamp(task.ended_at)];
         details.append(element("small", when.join(" · ")), steps(task));
         const summaryText = task.kind === "DailyMaintenance" ? "" : task.message;
-        const note = [summaryText, amount(task), report(task), task.error].filter(Boolean).join(" · ");
+        const last = task.state !== "done" && Number.isFinite(task.progress) ?
+            t("最後進度 ", "Last progress ") + task.progress + "%" : "";
+        const note = [summaryText, last, amount(task), report(task), task.error].filter(Boolean).join(" · ");
         if (note) details.append(element("p", note, "tm-note"));
         return details;
     }
