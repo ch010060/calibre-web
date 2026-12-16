@@ -73,8 +73,9 @@ def monitor():
     data = dict(tasks=rows, history=history, activities=activities, worker_alive=worker.is_alive(),
                 daily=maintenance_history.history(*task_monitor.scope()) if admin else [])
     if admin and live:
-        from . import search_cache
+        from . import config, search_breaker, search_cache
         data["search_cache"] = search_cache.stats()
+        data["search_breakers"] = search_breaker.snapshot(config)
     response = jsonify(data)
     response.headers["Cache-Control"] = "private, no-store"
     return response

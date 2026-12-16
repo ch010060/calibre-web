@@ -1,4 +1,5 @@
 import logging
+import math
 import time
 from ipaddress import ip_address
 from urllib.parse import urlparse, urlunparse
@@ -9,7 +10,7 @@ try:
 except Exception:  # pragma: no cover
     requests = None  # type: ignore
 
-from . import config as app_config, search_cache
+from . import config as app_config, search_breaker, search_cache
 
 
 log = logging.getLogger(__name__)
@@ -35,16 +36,8 @@ def _headers(api_key: Optional[str]) -> Dict[str, str]:
     return headers
 
 
-def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
-    """Query Meilisearch and return raw JSON result based on Calibre-Web settings.
-
-    Expects documents indexed with an `id` field equal to Calibre book id.
-    Uses the following settings (in app DB):
-      - config_meilisearch_enabled
-      - config_meilisearch_host
-      - config_meilisearch_api_key (optional)
-      - config_meilisearch_index (default: books)
-    """
+def _keyword_request(query, offset, limit, timeout):
+    """No breaker recursion: used for both real queries and lightweight probes."""
     host = getattr(app_config, 'config_meilisearch_host', '')
     if not host or requests is None:
         return None
@@ -52,23 +45,45 @@ def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
     api_key = getattr(app_config, 'config_meilisearch_api_key', '') or None
     index = getattr(app_config, 'config_meilisearch_index', 'books') or 'books'
     url = f"{host.rstrip('/')}/indexes/{index}/search"
+    resp = requests.post(url, headers=_headers(api_key), json={
+        'q': query, 'offset': int(offset or 0), 'limit': int(limit or 60),
+        'attributesToRetrieve': ['id'], 'showRankingScore': True,
+    }, timeout=timeout, allow_redirects=False)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _probe_index():
+    # No user text, model call or permission-dependent data in this check.
+    result = _keyword_request("", 0, 1, 0.7)
+    return isinstance(result, dict) and isinstance(result.get("hits"), list)
+
+
+def _index_failure(circuit, token, error):
+    # An unavailable revision endpoint alone does not imply search is down.
+    if isinstance(error, requests.ConnectionError) and not isinstance(error, requests.Timeout):
+        circuit.fail(token)
+    elif (isinstance(error, requests.Timeout)
+          or getattr(getattr(error, 'response', None), 'status_code', 0) >= 500):
+        try:
+            if _probe_index():
+                return
+        except (requests.RequestException, ValueError):
+            pass
+        circuit.fail(token)
+
+
+def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
+    """Keyword search, including typeahead and manual hybrid fallback."""
+    circuit = search_breaker.meili(app_config)
+    token = circuit.admit(_probe_index)
+    if token is None:
+        return None
     try:
-        resp = requests.post(
-            url,
-            headers=_headers(api_key),
-            json={
-                'q': query,
-                'offset': int(offset or 0),
-                'limit': int(limit or 60),
-                'attributesToRetrieve': ['id'],
-                'showRankingScore': True,
-            },
-            timeout=5,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        return _keyword_request(query, offset, limit, 5)
     except Exception as ex:  # pragma: no cover
-        log.warning("Meilisearch query failed: %s", ex)
+        _index_failure(circuit, token, ex)
+        log.warning("Meilisearch query failed: %s", type(ex).__name__)
         return None
 
 
@@ -129,7 +144,7 @@ def _normalize_meili_embedder_url(url: str) -> str:
     return url
 
 
-def _embed(text: str, *, allow_model_load: bool = False) -> Optional[List[float]]:
+def _embed(text: str, *, allow_model_load: bool = False, ticket=None) -> Optional[List[float]]:
     """Call local embeddings endpoint (Ollama/TEI) and return a vector.
     Uses app_config.ai_embeddings_url / ai_embeddings_model / ai_timeout_ms.
     Accepts common response shapes.
@@ -158,14 +173,28 @@ def _embed(text: str, *, allow_model_load: bool = False) -> Optional[List[float]
         data = resp.json()
         # Ollama: { "embedding": [...] }
         if isinstance(data, dict) and 'embedding' in data:
-            return list(map(float, data['embedding']))
-        # TEI: { "embeddings": [[...]] } or { "data": [{"embedding": [...]}] }
-        if isinstance(data, dict) and 'embeddings' in data and data['embeddings']:
-            return list(map(float, data['embeddings'][0]))
-        if isinstance(data, dict) and 'data' in data and data['data']:
-            return list(map(float, data['data'][0].get('embedding', [])))
-    except Exception as ex:  # pragma: no cover
-        log.warning('Embeddings call failed: %s', ex)
+            vector = data['embedding']
+        elif isinstance(data, dict) and data.get('embeddings'):
+            vector = data['embeddings'][0]
+        elif isinstance(data, dict) and data.get('data'):
+            vector = data['data'][0].get('embedding', [])
+        else:
+            return None
+        values = list(map(float, vector))
+        if values and all(math.isfinite(v) for v in values):
+            if ticket is not None:
+                search_breaker.ai(app_config).success(ticket)
+            return values
+    except Exception as ex:
+        # Timeouts and temporary model loading (503) are not evidence of an
+        # outage. Maintenance preflights never receive a search ticket.
+        log.warning('Embeddings call failed: %s', type(ex).__name__)
+        if ticket is not None and not isinstance(ex, requests.Timeout) and (
+                isinstance(ex, requests.ConnectionError) or
+                getattr(getattr(ex, 'response', None), 'status_code', None) in (500, 502)):
+            if search_breaker.ai(app_config).fail(ticket):
+                from . import search_warmup
+                search_warmup.warm_async()
     return None
 
 
@@ -213,18 +242,25 @@ def _same_ollama_embedder(name: str) -> bool:
 
 def _index_revision():
     """Check external replacements and settings changes, even when this process was idle."""
+    circuit = search_breaker.meili(app_config)
+    token = circuit.admit(_probe_index)
+    if token is None:
+        return None
     host = getattr(app_config, 'config_meilisearch_host', '')
     index = getattr(app_config, 'config_meilisearch_index', '') or 'books'
     try:
         response = requests.get(
             f"{host.rstrip('/')}/indexes/{index}", timeout=1, allow_redirects=False,
             headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None))
+        response.raise_for_status()
         if response.status_code == 200:
             info = response.json()
             if (info.get("uid") == index and info.get("primaryKey") == "id"
                     and all(isinstance(info.get(k), str) and info[k] for k in ("createdAt", "updatedAt"))):
                 return info["createdAt"], info["updatedAt"]
-    except (requests.RequestException, ValueError, AttributeError):
+    except requests.RequestException as ex:
+        _index_failure(circuit, token, ex)
+    except (ValueError, AttributeError):
         pass
     return None
 
@@ -248,20 +284,28 @@ def ai_hybrid_search(query: str, status=None) -> Tuple[List[int], int]:
     if query and ratio > 0 and getattr(app_config, 'config_meilisearch_enabled', False) and is_enabled():
         started = time.perf_counter()
         revision = _index_revision()
+        if search_breaker.meili(app_config).snapshot()['state'] != 'closed':
+            status['degraded'] = True
+            return [], 0
         if revision:
             lookup = search_cache.Lookup(app_config, query, revision, embedder, ratio, candidate_limit, started)
     try:
+        circuit = search_breaker.ai(app_config)
+        ticket = circuit.admit(lambda: _embed("Calibre-Web", allow_model_load=True))
+        if ticket is None:
+            status.update(degraded=True, keyword_only=True)
+            return [], 0
         if lookup:
             cached = lookup.candidates()
             if cached:
                 return cached
-        return _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status)
+        return _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status, ticket)
     finally:
         if lookup:
             lookup.finish()
 
 
-def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
+def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status, ticket):
     global _last_semantic_at
     kw_weight = 1.0 - ratio
     attempted_embedding = False
@@ -276,7 +320,10 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
         supplied = None
         if query and ratio > 0 and (idle or lookup) and _same_ollama_embedder(embedder):
             attempted_embedding = True
-            emb = (lookup.vector() if lookup else None) or _embed(query, allow_model_load=True)
+            emb = (lookup.vector() if lookup else None) or _embed(query, allow_model_load=True, ticket=ticket)
+            if not emb and search_breaker.ai(app_config).snapshot()['state'] != 'closed':
+                status.update(degraded=True, keyword_only=True)
+                return [], 0
             if emb:
                 hs = hybrid_search(query, vector=emb, **options)
                 if hs:
@@ -289,7 +336,7 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
         if (not attempted_embedding and not idle and query and ratio > 0 and hs and hs.get('semanticHitCount') == 0
                 and (hs.get('processingTimeMs') or 0) >= 1000 and _same_ollama_embedder(embedder)):
             attempted_embedding = True
-            emb = _embed(query, allow_model_load=True)
+            emb = _embed(query, allow_model_load=True, ticket=ticket)
             if emb:
                 recovered = hybrid_search(query, vector=emb, **options)
                 if recovered and recovered.get('hits') and (recovered.get('semanticHitCount') or 0) > 0:
@@ -298,6 +345,8 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
         if hs and hs.get('hits'):
             if (hs.get('semanticHitCount') or 0) > 0:
                 _last_semantic_at = time.monotonic()
+                if supplied is None:
+                    search_breaker.ai(app_config).success(ticket)
             ids = extract_ids(hs)
             total = int(hs.get('estimatedTotalHits') or hs.get('nbHits') or len(ids))
             if ids:
@@ -314,6 +363,9 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
     # Use _rankingScore from Meilisearch when available (showRankingScore=True is set
     # in search()); fall back to a positional proxy for older Meilisearch versions.
     kw = search(query, 0, candidate_limit) or {}
+    if not kw and search_breaker.meili(app_config).snapshot()['state'] != 'closed':
+        status['degraded'] = True
+        return [], 0
     kw_hits = kw.get('hits', []) or []
     kw_scores: Dict[int, float] = {}
     ids_kw: List[int] = []
@@ -329,7 +381,7 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
     vec_scores: Dict[int, float] = {}
     if not attempted_embedding:
         try:
-            emb = _embed(query)
+            emb = _embed(query, ticket=ticket)
         except Exception:
             emb = None
     vs = None

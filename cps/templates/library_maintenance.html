@@ -67,6 +67,7 @@
     {% if config.config_meilisearch_enabled %}
     <article data-kind="search" data-url="{{ url_for('admin.search_maintenance') }}">
       <h3>{{ tr('搜尋索引', 'Search index') }} · Meilisearch</h3>
+      <p data-check="search-service" data-label="{{ tr('搜尋備援', 'Search fallback') }}" role="status" hidden></p>
       <p>
       {% if not config.schedule_daily_paused and config.schedule_meilisearch_sync and feature_support and feature_support.scheduler and config.config_meilisearch_host and not config.config_use_google_drive %}
         {{ tr('每日同步書目與跨語別名', 'Daily metadata and multilingual alias sync') }}{% if config.ai_search_enabled %}{{ tr('並補齊缺少的 AI 向量', ' and repair of missing AI vectors') }}{% endif %} · {{ schedule_time }}

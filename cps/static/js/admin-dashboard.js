@@ -455,8 +455,27 @@
         }
     }
     warm.onclick = clear.onclick = cacheAction;
+    // Query availability is independent of the latest index scan and warmup result.
+    function updateSearchService(data) {
+        const notice = nameOf("search-service");
+        if (!notice || !data) return;
+        const builtIn = data.meili.state !== "closed";
+        const state = builtIn ? data.meili.state : (root.dataset.ai === "1" ? data.ai.state : "closed");
+        const fallback = builtIn ? t("暫用內建搜尋", "Using built-in search") :
+            t("暫用關鍵字搜尋", "Using keyword search");
+        const retry = {
+            open: t("等待自動重試", "Waiting to retry"),
+            ready: t("下次搜尋時重試", "Retry on next search"),
+            "half_open": t("正在確認服務狀態", "Checking availability")
+        }[state];
+        const label = retry ? fallback + " · " + retry : "";
+        if (notice.textContent === label) return;
+        notice.hidden = !label;
+        check("search-service", label ? "warn" : "off", label);
+    }
     let workerOffline = false;
     root.addEventListener("monitor-update", (event) => {
+        updateSearchService(event.detail.search_breakers);
         updateCache(event.detail.search_cache);
         taskStates.clear();
         for (const task of event.detail.tasks) taskStates.set(task.id, task.state);
