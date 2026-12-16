@@ -209,6 +209,31 @@ class MeiliSyncTest(TestCase):
             sync.reconcile("sync")
         self.assertIn(11, self.service.docs)
 
+    def test_repeated_edit_during_upload_can_resume(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE books SET title='intermediate' WHERE id=1")
+        self.service.on_write = lambda: self.sql("UPDATE books SET title='final' WHERE id=1")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertEqual(self.service.docs[1]["title"], "intermediate")
+        self.service.on_write = None
+        self.assertEqual(sync.reconcile()[0]["changed"], 1)
+        self.assertEqual(sync.reconcile("sync")[0]["uploaded"], 1)
+        self.assertEqual(self.service.docs[1]["title"], "final")
+        self.assertEqual(sync.reconcile("sync")[0]["uploaded"], 0)
+
+    def test_interrupted_batch_never_authorizes_auto_deletion(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE books SET title='intermediate' WHERE id=11")
+        self.service.on_write = lambda: self.sql("DELETE FROM books WHERE id=11")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.service.on_write = None
+        for _ in range(2):
+            self.assertTrue(sync.reconcile("sync")[0]["needs_confirmation"])
+            self.assertIn(11, self.service.docs)
+        self.assertEqual(sync.reconcile("sync", sync.reconcile()[1])[0]["removed"], 1)
+
     def test_chunked_upload_and_scan(self):
         with patch.object(sync, "_CHUNK", 4):
             self.assertEqual(sync.reconcile("sync")[0]["indexed"], 11)

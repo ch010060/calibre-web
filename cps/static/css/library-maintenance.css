@@ -4,6 +4,18 @@
     border-top: 1px solid var(--lm-line);
 }
 #library-maintenance [hidden] { display: none; }
+#library-maintenance h2 { color: inherit; }
+.blur #library-maintenance { color: #f4f5f7; }
+.blur #library-maintenance article { background: rgba(25, 28, 35, .56); }
+.blur #library-maintenance .btn-default:not(.lm-primary) {
+    color: #f4f5f7;
+    background: rgba(24, 26, 31, .58);
+    border-color: rgba(230, 232, 240, .34);
+}
+.blur #library-maintenance .btn-default:not(.lm-primary):enabled:hover {
+    border-color: #ffd16c;
+    color: #ffd16c;
+}
 #library-maintenance .lm-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
@@ -28,8 +40,8 @@
 #library-maintenance :focus-visible { outline: 3px solid #ba8b29; outline-offset: 3px; }
 #library-maintenance dl {
     display: grid;
-    gap: 0 24px;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+    gap: 0 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
     margin: 0 0 16px;
 }
 #library-maintenance dl div { display: flex; gap: 6px; justify-content: space-between; border-top: 1px solid var(--lm-line); padding: 8px 0; }

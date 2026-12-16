@@ -137,13 +137,20 @@ def _ownership(app, library, identity, current, remote):
         return set(), False
     with library_history.history(app) as db:
         captured = {}
+        submitted = {}
+        if db and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='submitted'").fetchone():
+            for owner, key, digest in db.execute("SELECT library, book, digest FROM submitted WHERE target=?",
+                                                (identity[0],)):
+                if library != owner:
+                    raise MaintenanceError("ownership")
+                submitted[key] = digest
         if db and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='indexed'").fetchone():
             for owner, key, digest in db.execute("SELECT library, book, digest FROM indexed WHERE target=?",
                                                 (identity[0],)):
                 if library != owner:
                     raise MaintenanceError("ownership")
                 captured[key] = digest
-    known = {key for key in remote if remote[key] in (current.get(key), captured.get(key))}
+    known = {key for key in remote if remote[key] in (current.get(key), captured.get(key), submitted.get(key))}
     pending = remote.keys() - known
     if pending:
         for backup in library_history.snapshots(app, library):
@@ -163,6 +170,17 @@ def _ownership(app, library, identity, current, remote):
     return stale, all(captured.get(key) == remote[key] for key in stale)
 
 
+def _save_batch(app, library, target, batch, current):
+    # The next guard can abort even after Meilisearch has committed this batch.
+    # Retain the last verified version separately until the remote check succeeds.
+    with library_history.history(app, write=True) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS submitted "
+                   "(target TEXT, library TEXT, book INTEGER, digest TEXT, PRIMARY KEY(target, book))")
+        db.executemany("INSERT INTO submitted VALUES (?, ?, ?, ?) ON CONFLICT(target, book) "
+                       "DO UPDATE SET digest=excluded.digest WHERE submitted.library=excluded.library",
+                       ((target, library, key, current[key]) for key in batch))
+
+
 def _remember(app, library, target, current, removed):
     with library_history.history(app, write=True) as db:
         db.execute("CREATE TABLE IF NOT EXISTS indexed "
@@ -174,6 +192,10 @@ def _remember(app, library, target, current, removed):
                        "DO UPDATE SET digest=excluded.digest WHERE indexed.library=excluded.library "
                        "AND indexed.digest!=excluded.digest",
                        ((target, library, key, value) for key, value in current.items()))
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='submitted'").fetchone():
+            # Keep intermediate versions of stale documents awaiting explicit review.
+            db.executemany("DELETE FROM submitted WHERE target=? AND library=? AND book=?",
+                           ((target, library, key) for key in current.keys() | set(removed)))
     library_history.remember_ids(app, library, current)
 
 
@@ -230,7 +252,9 @@ def reconcile(action="scan", approved=None):
             latest = client.identity()
             if latest is None or latest[0] != identity[0]:
                 raise MaintenanceError("changed")
-        client.write("POST", client.prefix + "/documents", [docs[k] for k in upload[start:start + _CHUNK]])
+        batch = upload[start:start + _CHUNK]
+        client.write("POST", client.prefix + "/documents", [docs[k] for k in batch])
+        _save_batch(app, library, identity[0], batch, current)
 
     def verify(expected):
         snapshot, actual, coverage = client.snapshot()
