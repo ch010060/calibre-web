@@ -9,7 +9,7 @@ from flask import abort, jsonify, request
 from flask_babel import lazy_gettext as N_
 from flask_login import current_user
 
-from .. import config, logger, ub
+from .. import config, logger, snapshots, ub
 from ..database_maintenance import MaintenanceError, maintain
 from ..services.worker import CalibreTask, WorkerThread
 
@@ -96,7 +96,8 @@ def status():
         folders = [p.name for p in root.iterdir() if not p.is_symlink() and p.is_dir()
                    and not p.name.endswith(".incomplete") and (p / "metadata.db").is_file()
                    and (p / "app.db").is_file()]
-        values["latest"] = max(folders, default=None)
+        latest = snapshots.latest_folder(ub.app_DB_path)
+        values["latest"] = latest.name if latest else None
         values["backups"] = len(folders)
     response = jsonify(values)
     response.headers["Cache-Control"] = "private, no-store"

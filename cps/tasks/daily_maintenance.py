@@ -2,16 +2,21 @@
 from datetime import datetime
 from pathlib import Path
 
-from .. import constants, database_maintenance as dbm, meili_sync, ub
+from .. import constants, database_maintenance as dbm, meili_sync, snapshots, ub
 from ..cache_maintenance import maintain_cache
-from ..services.worker import CalibreTask
+from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
+from .database import TaskReconnectDatabase
+from .thumbnail import TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, TaskGenerateSeriesThumbnails
 
 
 class DailyMaintenance(CalibreTask):
     latest = None
 
-    def __init__(self, settings):
+    def __init__(self, settings, reconnect=False):
+        self._child = None
         super().__init__("")
+        self.scheduled = True
+        self.reconnect = reconnect
         self.settings = settings
 
     @property
@@ -20,7 +25,14 @@ class DailyMaintenance(CalibreTask):
 
     @property
     def is_cancellable(self):
-        return False
+        return self._child is not None and self._child.is_cancellable
+
+    @CalibreTask.stat.setter
+    def stat(self, value):
+        self._stat = value
+        child = self._child
+        if child is not None and value in (STAT_ENDED, STAT_CANCELLED):
+            child.stat = value
 
     def _paths(self):
         return ub.app_DB_path, self.settings.config_calibre_dir, self.settings.config_calibre_uuid
@@ -65,6 +77,35 @@ class DailyMaintenance(CalibreTask):
                 result, _ = maintain_cache(*paths, cache, approved=plan)
             report["files"] = result.get("removed", 0)
             report["unknown"] += result["unknown"]
+            jobs = (
+                (self.reconnect, "reconnect", TaskReconnectDatabase),
+                (cfg.schedule_generate_book_covers, "covers", TaskGenerateCoverThumbnails),
+                (cfg.config_content_thumbs_enabled, "pages", TaskGenerateContentThumbnails),
+                (cfg.schedule_generate_series_covers, "series", TaskGenerateSeriesThumbnails),
+            )
+            for enabled, phase, factory in jobs:
+                if not enabled:
+                    continue
+                guard()
+                self.message = phase
+                child = factory()
+                self._child = child
+                try:
+                    child.start(worker_thread)
+                finally:
+                    self._child = None
+                if self.stat in (STAT_ENDED, STAT_CANCELLED):
+                    report["errors"].append(phase + "/stopped")
+                    DailyMaintenance.latest = report
+                    return
+                if child.stat != STAT_FINISH_SUCCESS:
+                    report["errors"].append(phase + "/failed")
+                if hasattr(child, "generated"):
+                    report[phase] = child.generated
+            if not report["errors"]:
+                phase = "retention"
+                guard()
+                report["retired"] = snapshots.prune(paths[0], paths[2])["removed"]
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             report["errors"].append(phase + "/" + reason)

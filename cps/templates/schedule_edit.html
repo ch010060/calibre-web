@@ -24,6 +24,7 @@
         {% endfor %}
       </select>
     </div>
+    {% if config.config_use_google_drive %}
     <div class="form-group">
       <input type="checkbox" id="schedule_generate_book_covers" name="schedule_generate_book_covers" {% if config.schedule_generate_book_covers %}checked{% endif %}>
       <label for="schedule_generate_book_covers">{{_('Generate Book Cover Thumbnails')}}</label>
@@ -41,16 +42,19 @@
       <label for="schedule_reconnect">{{_('Reconnect to Calibre Library')}}</label>
     </div>
 
-    <div class="form-group">
-      <input type="checkbox" id="schedule_meilisearch_sync" name="schedule_meilisearch_sync" {% if config.schedule_meilisearch_sync %}checked{% endif %}>
-      <label for="schedule_meilisearch_sync">{{ '每日同步 Meilisearch 索引（啟用搜尋服務時）' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Sync the Meilisearch index daily when enabled') }}</label>
-    </div>
+    {% else %}
     <div class="form-group">
       {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
-      <input type="checkbox" id="schedule_auto_maintenance" name="schedule_auto_maintenance" aria-describedby="daily-scope" {% if config.schedule_auto_maintenance %}checked{% endif %}>
-      <label for="schedule_auto_maintenance">{{ '每日自動維護（本機書庫）' if tw else _('Daily automatic maintenance (local library)') }}</label>
-      <p class="help-block" id="daily-scope">{{ '資料變更時先備份兩份資料庫，再清理所有帳號已確認失聯的紀錄與縮圖。若勾選索引同步，也會自動移除已確認失聯的索引，包含大量移除。來源不明的項目會保留。' if tw else _('Back up changed databases before removing verified orphan records across all accounts and clearing stale thumbnails. With index sync enabled, verified stale documents are removed even in bulk. Unverified items are kept.') }}</p>
+      <label for="schedule_auto_maintenance" style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">
+        <input type="checkbox" id="schedule_auto_maintenance" name="schedule_auto_maintenance" aria-describedby="daily-scope" {% if config.schedule_auto_maintenance %}checked{% endif %}>
+        {{ '每日自動維護' if tw else _('Daily automatic maintenance') }}
+      </label>
+      <p class="help-block" id="daily-scope">{{ '有變更時先整組備份書庫目錄與所有帳號資料，再清理確認失聯的紀錄與快取、同步已啟用的搜尋索引及補齊縮圖。全部成功後才淘汰過期快照。漫畫原檔須另行備份。' if tw else _('Back up the catalog and all accounts together when changed. Clean verified orphan records and cache, sync enabled search and generate missing thumbnails. Retire expired snapshots only after success. Back up book files separately.') }}</p>
+      {% if not config.schedule_auto_maintenance and not config.schedule_daily_paused %}
+      <p class="help-block">{{ '目前仍沿用舊排程。儲存後會改用單一排程，取消勾選並儲存可暫停。' if tw else _('Legacy jobs are still scheduled. Saving replaces them with the single schedule. Save unchecked to pause.') }}</p>
+      {% endif %}
     </div>
+    {% endif %}
     <button type="submit" name="submit" value="submit" class="btn btn-default">{{_('Save')}}</button>
     <a href="{{ url_for('admin.admin') }}" id="email_back" class="btn btn-default">{{_('Cancel')}}</a>
   </form>

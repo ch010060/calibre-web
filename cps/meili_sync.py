@@ -150,7 +150,12 @@ def _ownership(app, library, identity, current, remote):
                 if library != owner:
                     raise MaintenanceError("ownership")
                 captured[key] = digest
-    known = {key for key in remote if remote[key] in (current.get(key), captured.get(key), submitted.get(key))}
+        known = {key for key in remote if remote[key] in (current.get(key), captured.get(key), submitted.get(key))}
+        if db and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archived'").fetchone():
+            for key in remote.keys() - known:
+                if db.execute("SELECT 1 FROM archived WHERE library=? AND book=? AND digest=?",
+                              (library, key, remote[key])).fetchone():
+                    known.add(key)
     pending = remote.keys() - known
     if pending:
         for backup in library_history.snapshots(app, library):

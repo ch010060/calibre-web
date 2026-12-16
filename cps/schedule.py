@@ -32,9 +32,11 @@ from .tasks.search_maintenance import SearchMaintenance
 
 def get_scheduled_tasks(reconnect=True):
     tasks = list()
+    if not config.config_use_google_drive and getattr(config, "schedule_daily_paused", False):
+        return tasks
     automatic = not config.config_use_google_drive and getattr(config, "schedule_auto_maintenance", False)
     if automatic:
-        tasks.append([lambda: DailyMaintenance(config), 'daily library maintenance', False])
+        return [[lambda: DailyMaintenance(config, reconnect=reconnect), 'daily library maintenance', False]]
     elif not config.config_use_google_drive:
         tasks.append([lambda: TaskDatabaseMaintenance(), 'scan missing book references', False])
     # config.schedule_reconnect or
@@ -42,7 +44,7 @@ def get_scheduled_tasks(reconnect=True):
     if reconnect:
         tasks.append([lambda: TaskReconnectDatabase(), 'reconnect', False])
 
-    if (not automatic and not config.config_use_google_drive and config.config_meilisearch_enabled
+    if (not config.config_use_google_drive and config.config_meilisearch_enabled
             and config.config_meilisearch_host and config.schedule_meilisearch_sync):
         tasks.append([lambda: SearchMaintenance(), 'sync Meilisearch index', False])
 
@@ -62,7 +64,7 @@ def get_scheduled_tasks(reconnect=True):
     if config.schedule_generate_series_covers:
         tasks.append([lambda: TaskGenerateSeriesThumbnails(), 'generate book covers', False])
 
-    if not automatic and not config.config_use_google_drive and (
+    if not config.config_use_google_drive and (
             config.schedule_generate_book_covers or config.config_content_thumbs_enabled):
         tasks.append([lambda: CacheMaintenance("inventory"), 'scan thumbnail cache', False])
     return tasks

@@ -103,6 +103,8 @@ def admin_required(f):
 
 @admi.before_app_request
 def before_request():
+    if web_server.restore_ticket:
+        abort(503)
     # make remember me function work
     # Only when not fresh yet: confirm_login() writes the session on every call, which re-signed the session
     # cookie on every request and, via Vary: Cookie, invalidated every cached cover image on each navigation.
@@ -185,6 +187,14 @@ def shutdown():
 def database_maintenance():
     from .tasks import maintenance
     return maintenance.submit() if request.method == "POST" else maintenance.status()
+
+
+@admi.route("/admin/snapshots", methods=["GET", "POST"])
+@login_required
+@admin_required
+def snapshots_api():
+    from .snapshot_admin import endpoint
+    return endpoint()
 
 
 @admi.route("/admin/thumbnail-maintenance", methods=["GET", "POST"])
@@ -1489,6 +1499,7 @@ def update_mailsettings():
 @admin_required
 def edit_scheduledtasks():
     content = config.get_scheduled_task_settings()
+    content['config_use_google_drive'] = config.config_use_google_drive
     # include additional non-scheduled toggles rendered on this page
     content['config_content_thumbs_enabled'] = config.config_content_thumbs_enabled
     time_field = list()
@@ -1523,15 +1534,18 @@ def update_scheduledtasks():
     else:
         flash(_(u"Invalid duration for task specified"), category="error")
         error = True
-    _config_checkbox(to_save, "schedule_generate_book_covers")
-    _config_checkbox(to_save, "schedule_generate_series_covers")
-    _config_checkbox(to_save, "schedule_reconnect")
-    _config_checkbox(to_save, "schedule_meilisearch_sync")
-    _config_checkbox(to_save, "schedule_auto_maintenance")
-    # Save additional non-scheduled toggle
-    _config_checkbox(to_save, "config_content_thumbs_enabled")
-
     if not error:
+        if config.config_use_google_drive:
+            for key in ("schedule_generate_book_covers", "config_content_thumbs_enabled", "schedule_reconnect"):
+                _config_checkbox(to_save, key)
+        else:
+            enabled = to_save.get("schedule_auto_maintenance") == "on"
+            _config_checkbox(to_save, "schedule_auto_maintenance")
+            _config_checkbox({"schedule_daily_paused": "" if enabled else "on"}, "schedule_daily_paused")
+            # Pausing background work must not disable on-demand thumbnails.
+            if enabled:
+                for key in ("schedule_generate_book_covers", "config_content_thumbs_enabled", "schedule_meilisearch_sync"):
+                    _config_checkbox({key: "on"}, key)
         try:
             config.save()
             flash(_(u"Scheduled tasks settings updated"), category="success")

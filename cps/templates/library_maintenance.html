@@ -17,6 +17,9 @@
       · {{ tr('移除紀錄', 'Removed references') }} {{ daily_report.rows }}
       {% if daily_report.files is defined %} · {{ tr('清理快取檔', 'Removed files') }} {{ daily_report.files }}{% endif %}
       {% if daily_report.index is defined %} · {{ tr('移除索引', 'Removed documents') }} {{ daily_report.index }}{% endif %}
+      {% if daily_report.covers is defined %} · {{ tr('補齊封面', 'Generated covers') }} {{ daily_report.covers }}{% endif %}
+      {% if daily_report.pages is defined %} · {{ tr('補齊內頁', 'Generated page thumbnails') }} {{ daily_report.pages }}{% endif %}
+      {% if daily_report.retired is defined %} · {{ tr('淘汰快照', 'Retired snapshots') }} {{ daily_report.retired }}{% endif %}
       · {{ tr('未確認，保留', 'Unverified, kept') }} {{ daily_report.unknown }}
     {% endif %}
   </p>
@@ -25,7 +28,9 @@
     <article data-kind="cache" data-url="{{ url_for('admin.thumbnail_maintenance') }}">
       <h3>{{ tr('縮圖快取', 'Thumbnail cache') }}</h3>
       {% if automatic %}
-      <p>{{ tr('每日清理已確認失聯的封面及內頁快取，補圖依排程設定執行。', 'Verified orphan thumbnails are removed daily. Generation follows your schedule settings.') }}</p>
+      <p>{{ tr('每日自動清理已確認失聯的快取，並補齊封面及內頁縮圖。', 'Daily maintenance removes verified orphan thumbnails and fills missing covers and pages.') }}</p>
+      {% elif config.schedule_daily_paused %}
+      <p>{{ tr('每日自動維護已暫停，仍可手動掃描與補圖。', 'Daily maintenance is paused. Manual scans and thumbnail generation remain available.') }}</p>
       {% else %}
       <p>{{ tr('掃描封面、漫畫內頁及失聯快取。每日排程僅盤點和補圖，清理需手動確認。', 'Check covers, pages and unused cache. Scheduled tasks never purge the cache.') }}</p>
       {% endif %}
@@ -55,7 +60,7 @@
     <article data-kind="search" data-url="{{ url_for('admin.search_maintenance') }}">
       <h3>{{ tr('搜尋索引', 'Search index') }} · Meilisearch</h3>
       <p>
-      {% if config.schedule_meilisearch_sync and feature_support and feature_support.scheduler and config.config_meilisearch_host and not config.config_use_google_drive %}
+      {% if not config.schedule_daily_paused and config.schedule_meilisearch_sync and feature_support and feature_support.scheduler and config.config_meilisearch_host and not config.config_use_google_drive %}
         {{ tr('每日同步', 'Daily sync') }} · {{ schedule_time }}
       {% else %}
         {{ tr('每日同步未啟用', 'Daily sync inactive') }}

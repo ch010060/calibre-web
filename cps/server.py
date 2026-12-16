@@ -61,6 +61,7 @@ class WebServer(object):
         self.wsgiserver = None
         self.access_logger = None
         self.restart = False
+        self.restore_ticket = None
         self.app = None
         self.listen_address = None
         self.listen_port = None
@@ -238,6 +239,20 @@ class WebServer(object):
         # wait for stop signal
         self.wsgiserver.close(True)
 
+    def request_restore(self, ticket):
+        # Let the confirmation response flush before stopping the event loop.
+        self.restore_ticket = ticket
+        try:
+            if _GEVENT:
+                from gevent import spawn_later
+                spawn_later(0.5, self.stop, True)
+            else:
+                loop = self.wsgiserver
+                loop.add_callback(lambda: loop.call_later(0.5, self.stop, True))
+        except Exception:
+            self.restore_ticket = None
+            raise
+
     def start(self):
         try:
             if _GEVENT:
@@ -262,6 +277,16 @@ class WebServer(object):
 
         log.info("Performing restart of Calibre-Web")
         args = self._get_args_for_reloading()
+        if self.restore_ticket:
+            # Drop all old SQLite handles. Only this restart can arm the queued restore.
+            from .services.worker import WorkerThread
+            worker = WorkerThread._instance
+            env = os.environ.copy()
+            if not worker or not worker.queue.unfinished_tasks:
+                env["CW_RESTORE_TICKET"] = self.restore_ticket
+            else:
+                worker.queue.join()
+            os.execve(args[0], args, env)
         subprocess.call(args, close_fds=True)  # nosec
         return True
 
