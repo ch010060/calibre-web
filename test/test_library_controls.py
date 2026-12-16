@@ -457,9 +457,57 @@ class LibraryControlsTest(unittest.TestCase):
         page.locator("#search-suggest .suggest-item").click(trial=True)
         page.keyboard.press("Escape")
         self.assertFalse(page.locator("#search-suggest").is_visible())
-        page.locator("#query").press("Enter")
-        page.wait_for_url("**/search.simple_search?*")
-        self.assertEqual(parse_qs(urlsplit(page.url).query), {"query": ["sea sky"]})
+        with page.expect_request("**/search.simple_search") as submission:
+            page.locator("#query").press("Enter")
+        self.assertEqual(submission.value.method, "POST")
+        fields = parse_qs(submission.value.post_data, keep_blank_values=True)
+        self.assertEqual(fields["query"], ["sea sky"])
+        self.assertIn("csrf_token", fields)
+        self.assertNotIn("ai", fields)
+
+    def test_history_preview_and_replay_do_not_use_live_suggestions(self):
+        for touch, width in ((False, 1440), (True, 834)):
+            page = self.library(width=width, height=1000, touch=touch)
+            requests = []
+            page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+            items = [dict(id=i, query=f"Moon <{i}>", mode="ai", count=42) for i in range(1, 11)]
+            books = [dict(cover=f"/cover/{i}", title=f"Book {i}", href=f"/book/{i}") for i in range(3)]
+            page.route("**/search.recent_searches", lambda r: r.fulfill(
+                json=dict(items=items, enabled=True, previews=True)))
+            page.route("**/search.recent_searches/*/preview", lambda r: r.fulfill(json=dict(books=books)))
+            page.locator("#query").focus()
+            first = page.locator(".sh-replay").first
+            first.wait_for()
+            self.assertEqual(page.locator(".sh-replay").count(), 8)
+            self.assertIn("Moon <1>", first.inner_text())
+            if touch:
+                page.locator(".sh-toggle").first.tap()
+            else:
+                first.hover()
+            page.locator(".sh-book").first.wait_for()
+            self.assertEqual(page.locator(".sh-book").count(), 3)
+            self.assertEqual(page.locator(".sh-floating").count(), int(not touch))
+            self.assertNotIn("/ajax/suggest", requests)
+            with page.expect_request("**/search.simple_search") as submission:
+                page.locator(".sh-more").click()
+            fields = parse_qs(submission.value.post_data)
+            self.assertEqual(fields["query"], ["Moon <1>"])
+            self.assertEqual(fields["ai"], ["1"])
+
+    def test_dismiss_cancels_pending_suggestions_and_input_resets_selection(self):
+        page = self.library()
+        field = page.locator("#query")
+        field.fill("sea")
+        field.press("Escape")
+        page.wait_for_timeout(300)
+        self.assertFalse(page.locator("#search-suggest").is_visible())
+        field.fill("river")
+        page.locator(".suggest-item").wait_for()
+        field.press("ArrowDown")
+        field.fill("island")
+        with page.expect_request("**/search.simple_search") as submission:
+            field.press("Enter")
+        self.assertEqual(parse_qs(submission.value.post_data)["query"], ["island"])
 
     def test_admin_shortcuts_move_into_account_menu_on_tablet(self):
         page = self.library(width=834, height=1112, touch=True)
