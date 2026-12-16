@@ -1,0 +1,43 @@
+#library-maintenance {
+    --lm-line: rgba(128, 128, 140, .42);
+    margin-top: 22px;
+    border-top: 1px solid var(--lm-line);
+}
+#library-maintenance [hidden] { display: none; }
+#library-maintenance .lm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: 14px;
+}
+#library-maintenance article {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--lm-line);
+    background: rgba(128, 128, 140, .08);
+    border-radius: 12px;
+    padding: 18px;
+    min-width: 0;
+}
+#library-maintenance h3 { font: 650 18px/1.4 system-ui, sans-serif; color: inherit; margin: 0 0 10px; }
+#library-maintenance p { font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+#library-maintenance [data-status] { font-size: 14px; font-weight: 600; }
+#library-maintenance [data-status]:empty { margin: 0; }
+#library-maintenance .lm-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; }
+#library-maintenance .btn { min-height: 44px; padding-inline: 15px; border-radius: 8px; font-size: 15px; }
+#library-maintenance .lm-primary { background: #ffd16c; color: #241a07; border-color: #ffd16c; font-weight: 650; }
+#library-maintenance :focus-visible { outline: 3px solid #ba8b29; outline-offset: 3px; }
+#library-maintenance dl {
+    display: grid;
+    gap: 0 24px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+    margin: 0 0 16px;
+}
+#library-maintenance dl div { display: flex; gap: 6px; justify-content: space-between; border-top: 1px solid var(--lm-line); padding: 8px 0; }
+#library-maintenance dt { font-weight: 400; }
+#library-maintenance dd { font-variant-numeric: tabular-nums; margin: 0; font-weight: 650; }
+#library-maintenance summary { display: list-item; cursor: pointer; padding: 14px 0; }
+#library-maintenance dialog { width: min(92vw, 480px); background: #212329; color: white; margin: auto; border: 1px solid #54565f; border-radius: 14px; padding: 22px; overscroll-behavior: contain; }
+#library-maintenance dialog::backdrop { background: rgba(0, 0, 0, .68); }
+#library-maintenance dialog label { display: flex; gap: 10px; padding: 10px 0 20px; }
+#library-maintenance input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+#library-maintenance dialog .lm-actions { justify-content: end; }

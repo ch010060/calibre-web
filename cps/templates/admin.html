@@ -1,9 +1,11 @@
 {% extends "layout.html" %}
 {% block header %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/database-maintenance.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/library-maintenance.css') }}">
 {% endblock %}
 {% block js %}
 <script src="{{ url_for('static', filename='js/database-maintenance.js') }}"></script>
+<script src="{{ url_for('static', filename='js/library-maintenance.js') }}"></script>
 {% endblock %}
 {% macro display_bool_setting(setting_value) -%}
   {% if setting_value %}<span class="glyphicon glyphicon-ok"></span>{% else %}<span class="glyphicon glyphicon-remove"></span>{% endif %}
@@ -199,24 +201,15 @@
 
         </div>
       <a class="btn btn-default scheduledtasks" id="admin_edit_scheduled_tasks" href="{{url_for('admin.edit_scheduledtasks')}}">{{_('Edit Scheduled Tasks Settings')}}</a>
-      {% if config.schedule_generate_book_covers %}
-        <a class="btn btn-default" id="admin_refresh_cover_cache">{{_('Refresh Thumbnail Cover Cache')}}</a>
-      {%  endif %}
-      {% if config.config_content_thumbs_enabled %}
-        <a class="btn btn-default" id="admin_refresh_content_cache">{{_('Refresh Thumbnail Content Cache')}}</a>
-        <a class="btn btn-default" id="admin_migrate_content_cache">{{_('Migrate Thumbnail Content Cache')}}</a>
-      {%  endif %}
     </div>
   </div>
 {%  endif %}
+  {% include 'library_maintenance.html' %}
+  {% include 'database_maintenance.html' %}
   <div class="row form-group">
     <h2>{{_('Administration')}}</h2>
     <a class="btn btn-default" id="debug" href="{{url_for('admin.download_debug')}}">{{_('Download Debug Package')}}</a>
     <a class="btn btn-default" id="logfile" href="{{url_for('admin.view_logfile')}}">{{_('View Logs')}}</a>
-    {% if config.config_meilisearch_enabled %}
-    <div class="btn btn-default" id="admin_reindex_meilisearch" data-toggle="modal" data-target="#StatusDialog">{{_('Reindex Meilisearch')}}</div>
-    <div class="btn btn-default" id="admin_test_meili_ai" data-toggle="modal" data-target="#StatusDialog">{{_('Test Meilisearch AI')}}</div>
-    {% endif %}
   </div>
   <div class="row form-group">
     <div class="btn btn-default" id="restart_database" data-toggle="modal" data-target="#StatusDialog">{{_('Reconnect Calibre Database')}}</div>
@@ -225,8 +218,6 @@
     <div class="btn btn-default" id="admin_restart" data-toggle="modal" data-target="#RestartDialog">{{_('Restart')}}</div>
     <div class="btn btn-default" id="admin_stop" data-toggle="modal" data-target="#ShutdownDialog">{{_('Shutdown')}}</div>
   </div>
-  {% include 'database_maintenance.html' %}
-
   <div class="row">
     <div class="col">
       <h2>{{_('Version Information')}}</h2>

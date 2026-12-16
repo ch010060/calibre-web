@@ -68,8 +68,8 @@ from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
     write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, sort
-from .content_thumbs import cached_preview, magick_thumbnail, preview_key, publish_thumbnail, \
-    remember_preview, render_slots, thumbnail_lock
+from .content_thumbs import cache_file_is_current, cached_preview, magick_thumbnail, preview_key, publish_thumbnail, \
+    remember_preview, render_slots, source_revision, thumbnail_lock
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -431,7 +431,8 @@ def _resize_content(raw, width, ext):
         return magick_thumbnail(raw, width, avif=False), 'image/jpeg'
 
 
-def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, preview, ext, extract):
+def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, preview, ext, extract,
+                              revision=None):
     """Run only archive and image work here. Flask and ORM state stay on the request thread."""
     with thumbnail_lock(book_id, page, thumb_width):
         hit = cached_preview(preview)
@@ -442,7 +443,7 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
             if thumb_width == 160:
                 target = content_thumb_key(book_id, page, thumb_width, ext)
                 path = content_cache_file_path(fs, book_id, target)
-                if os.path.isfile(path):
+                if cache_file_is_current(path, archive_path):
                     with open(path, 'rb') as cached:
                         return cached.read(), 'image/webp' if ext == 'avif' else 'image/jpeg'
             key = content_original_key(book_id, page, ext)
@@ -464,6 +465,8 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
                 # A damaged cached source must not replace the actual archive page.
                 # A missing MIME type signals an original requiring viewer checks.
                 return (extract(page - 1) if from_cache else raw), None
+            if revision is not None and source_revision(archive_path) != revision:
+                raise OSError('Archive changed during thumbnail generation')
             if path:
                 try:
                     publish_thumbnail(path, data)
@@ -759,9 +762,10 @@ def page_thumb(book_id, page):
     except OSError as ex:
         log.debug('Cannot open thumbnail cache: %s', ex)
     try:
+        revision = source_revision(archive_path)
         names, extract = _open_comic_archive(book, fmt)
         ext = names[page - 1].rpartition('.')[-1].lower()
-        args = (fs, book_id, page, thumb_width, archive_path, preview, ext, extract)
+        args = (fs, book_id, page, thumb_width, archive_path, preview, ext, extract, revision)
         # subprocess.run blocks the gevent hub, including unrelated reader requests.
         if gevent and isinstance(gevent.getcurrent(), gevent.Greenlet):
             result = gevent.get_hub().threadpool.apply(_render_content_thumbnail, args)

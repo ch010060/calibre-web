@@ -1,0 +1,58 @@
+{% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
+{% macro report() %}
+  <p role="status" aria-live="polite" data-status></p>
+  <dl hidden></dl>
+{% endmacro %}
+<section id="library-maintenance" class="row form-group" aria-labelledby="lm-title"
+         data-zh="{{ 1 if tw else 0 }}" data-csrf="{{ csrf_token() }}">
+  <h2 id="lm-title">{{ tr('書庫維護', 'Library maintenance') }}</h2>
+  <div class="lm-grid">
+    <article data-kind="cache" data-url="{{ url_for('admin.thumbnail_maintenance') }}">
+      <h3>{{ tr('縮圖快取', 'Thumbnail cache') }}</h3>
+      <p>{{ tr('掃描封面、漫畫內頁及失聯快取。每日排程僅盤點和補圖，清理需手動確認。', 'Check covers, pages and unused cache. Scheduled tasks never purge the cache.') }}</p>
+      {{ report() }}
+      <div class="lm-actions">
+        {% if not config.config_use_google_drive %}
+        <button type="button" class="btn btn-default lm-primary" data-job="scan" disabled>{{ tr('掃描快取', 'Scan cache') }}</button>
+        <button type="button" class="btn btn-default" data-job="cleanup" data-confirm disabled>{{ tr('檢視並清理', 'Review cleanup') }}</button>
+        {% endif %}
+      </div>
+      {% if config.schedule_generate_book_covers or config.config_content_thumbs_enabled %}
+      <details>
+        <summary>{{ tr('補齊縮圖與舊版遷移', 'Generate missing thumbnails and migrate') }}</summary>
+        <div class="lm-actions">
+          {% if config.schedule_generate_book_covers %}
+          <button type="button" class="btn btn-default" data-job="covers" disabled>{{ tr('補齊封面', 'Refresh covers') }}</button>
+          {% endif %}
+          {% if config.config_content_thumbs_enabled %}
+          <button type="button" class="btn btn-default" data-job="pages" disabled>{{ tr('補齊內頁', 'Refresh pages') }}</button>
+          <button type="button" class="btn btn-default" data-job="migrate" disabled>{{ tr('遷移舊版快取', 'Migrate old cache') }}</button>
+          {% endif %}
+        </div>
+      </details>
+      {% endif %}
+    </article>
+    {% if config.config_meilisearch_enabled %}
+    <article>
+      <h3>Meilisearch</h3>
+      <p>{{ tr('檢查搜尋服務與 AI 向量，更新書庫索引。','Check search and AI vectors or update the library index.') }}</p>
+      <div class="lm-actions">
+        <button type="button" class="btn btn-default" id="admin_test_meili_ai" data-toggle="modal" data-target="#StatusDialog">{{ tr('測試連線與 AI', 'Test Meilisearch AI') }}</button>
+        <button type="button" class="btn btn-default" id="admin_reindex_meilisearch" data-toggle="modal" data-target="#StatusDialog">{{ tr('更新索引', 'Reindex Meilisearch') }}</button>
+      </div>
+    </article>
+    {% endif %}
+  </div>
+  <dialog aria-labelledby="lm-confirm">
+    <form method="dialog">
+      <h3 id="lm-confirm"></h3>
+      <p data-impact></p>
+      <label><input type="checkbox" required> {{ tr('已確認書庫掛載正確，且已暫停編輯', 'The correct library is mounted and edits are paused') }}</label>
+      <div class="lm-actions">
+        <button type="button" class="btn btn-default" data-cancel autofocus>{{ tr('取消', 'Cancel') }}</button>
+        <button type="submit" class="btn btn-danger">{{ tr('確認執行','Confirm') }}</button>
+      </div>
+    </form>
+  </dialog>
+</section>

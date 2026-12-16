@@ -186,6 +186,14 @@ def database_maintenance():
     return maintenance.submit() if request.method == "POST" else maintenance.status()
 
 
+@admi.route("/admin/thumbnail-maintenance", methods=["GET", "POST"])
+@login_required
+@admin_required
+def thumbnail_maintenance():
+    from .tasks.library_maintenance import cache_endpoint
+    return cache_endpoint()
+
+
 @admi.route("/metadata_backup", methods=["POST"])
 @login_required
 @admin_required
@@ -217,9 +225,6 @@ def update_thumbnails():
     if content['schedule_generate_book_covers']:
         log.info("Update of Cover cache requested")
         helper.update_thumbnail_cache()
-    if config.config_content_thumbs_enabled:
-        log.info("Update of Content thumbnail cache requested")
-        helper.update_content_thumbnail_cache()
     return ""
 
 

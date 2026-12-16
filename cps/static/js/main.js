@@ -474,17 +474,6 @@ $(function() {
             }
         });
     });
-    $("#admin_refresh_cover_cache").click(function() {
-        confirmDialog("admin_refresh_cover_cache", "GeneralChangeModal", 0, function () {
-            $.ajax({
-                method:"post",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                url: getPath() + "/ajax/updateThumbnails",
-            });
-        });
-    });
-
     $("#admin_test_meili_ai").click(function() {
         $("#DialogHeader").addClass("hidden");
         $("#DialogFinished").addClass("hidden");
@@ -531,28 +520,6 @@ $(function() {
                     'Request failed: ' + xhr.status + ' ' + esc(xhr.statusText) + '</div>');
                 $("#DialogFinished").removeClass("hidden");
             }
-        });
-    });
-
-    $("#admin_refresh_content_cache").click(function() {
-        confirmDialog("admin_refresh_content_cache", "GeneralChangeModal", 0, function () {
-            $.ajax({
-                method:"post",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                url: getPath() + "/ajax/refreshContentThumbnails",
-            });
-        });
-    });
-
-    $("#admin_migrate_content_cache").click(function() {
-        confirmDialog("admin_migrate_content_cache", "GeneralChangeModal", 0, function () {
-            $.ajax({
-                method:"post",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                url: getPath() + "/ajax/migrateContentThumbnailCache",
-            });
         });
     });
 
