@@ -21,11 +21,12 @@ import datetime
 from . import config, constants
 from .services.background_scheduler import BackgroundScheduler, use_APScheduler
 from .tasks.database import TaskReconnectDatabase
-from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThumbnails, TaskClearCoverThumbnailCache, \
+from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThumbnails, \
     TaskGenerateContentThumbnails
 from .services.worker import WorkerThread
 from .tasks.metadata_backup import TaskBackupMetadata
 from .tasks.maintenance import TaskDatabaseMaintenance
+from .tasks.library_maintenance import CacheMaintenance
 
 def get_scheduled_tasks(reconnect=True):
     tasks = list()
@@ -43,7 +44,6 @@ def get_scheduled_tasks(reconnect=True):
 
     # Generate all missing book cover thumbnails
     if config.schedule_generate_book_covers:
-        tasks.append([lambda: TaskClearCoverThumbnailCache(0), 'delete superfluous book covers', True])
         tasks.append([lambda: TaskGenerateCoverThumbnails(), 'generate book covers', False])
 
     # Generate all missing comic page preview thumbnails
@@ -54,6 +54,8 @@ def get_scheduled_tasks(reconnect=True):
     if config.schedule_generate_series_covers:
         tasks.append([lambda: TaskGenerateSeriesThumbnails(), 'generate book covers', False])
 
+    if not config.config_use_google_drive and (config.schedule_generate_book_covers or config.config_content_thumbs_enabled):
+        tasks.append([lambda: CacheMaintenance("inventory"), 'scan thumbnail cache', False])
     return tasks
 
 

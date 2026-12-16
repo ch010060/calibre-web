@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -154,11 +155,25 @@ def content_page_count_path(cache, book_id):
     return os.path.join(content_book_dir(cache, book_id), '_page_count.txt')
 
 
+def source_revision(path):
+    """Detect a replacement, including a renamed file, during expensive conversion."""
+    entry = os.stat(path)
+    return entry.st_dev, entry.st_ino, entry.st_mtime_ns, entry.st_size
+
+
+def cache_file_is_current(path, archive_path=None):
+    try:
+        entry = os.stat(path)
+        return stat.S_ISREG(entry.st_mode) and entry.st_size > 0 and (
+            not archive_path or entry.st_mtime_ns >= os.stat(archive_path).st_mtime_ns
+        )
+    except OSError:
+        return False
+
+
 def read_cached_page_count(cache, book_id, archive_path=None):
     path = content_page_count_path(cache, book_id)
-    if not os.path.isfile(path):
-        return None
-    if archive_path and os.path.isfile(archive_path) and os.path.getmtime(path) < os.path.getmtime(archive_path):
+    if not cache_file_is_current(path, archive_path if archive_path and os.path.isfile(archive_path) else None):
         return None
     try:
         with open(path, 'r', encoding='ascii') as count_file:
@@ -169,10 +184,7 @@ def read_cached_page_count(cache, book_id, archive_path=None):
 
 def write_cached_page_count(cache, book_id, count):
     path = content_page_count_path(cache, book_id)
-    tmp_path = '{}.tmp'.format(path)
-    with open(tmp_path, 'w', encoding='ascii') as count_file:
-        count_file.write(str(int(count)))
-    os.replace(tmp_path, path)
+    publish_thumbnail(path, str(int(count)).encode('ascii'))
     return path
 
 
@@ -205,16 +217,16 @@ def _legacy_order_matches(archive_path, mtime_ns, size):
 def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=None):
     directory = content_book_dir(cache, book_id, create=False)
     path = os.path.join(directory, key)
-    if os.path.isfile(path):
+    if cache_file_is_current(path, archive_path):
         return key, directory, path
     if not archive_path or not legacy_key:
         return None, None, None
     old_key = key.partition('_')[2]
     old_path = os.path.join(directory, old_key)
-    if not os.path.isfile(old_path):
+    if not cache_file_is_current(old_path, archive_path):
         old_key = legacy_key
         old_path = cache.get_cache_file_path(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS)
-        if not os.path.isfile(old_path):
+        if not cache_file_is_current(old_path, archive_path):
             return None, None, None
     try:
         stat = os.stat(archive_path)

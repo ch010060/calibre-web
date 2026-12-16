@@ -171,7 +171,7 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
 
         self.assertIn("def create_missing_book_cover_thumbnail", source)
         self.assertIn("config.schedule_generate_book_covers", source)
-        self.assertIn("TaskGenerateCoverThumbnails(book.id)", source)
+        self.assertIn("ensure_cover_thumbnail(ub.session, fs.FileSystem(), book, resolution)", source)
 
     def test_admin_can_trigger_content_thumbnail_cache_migration_task(self):
         admin = ADMIN.read_text(encoding="utf-8")
@@ -182,8 +182,10 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         self.assertIn('"/ajax/migrateContentThumbnailCache"', admin)
         self.assertIn("helper.migrate_content_thumbnail_cache()", admin)
         self.assertIn("TaskMigrateContentThumbnailCache", helper)
-        self.assertIn("admin_migrate_content_cache", admin_html)
-        self.assertIn("/ajax/migrateContentThumbnailCache", main_js)
+        self.assertIn("library_maintenance.html", admin_html)
+        panel = (ADMIN_HTML.parent / "library_maintenance.html").read_text(encoding="utf-8")
+        self.assertIn('data-job="migrate"', panel)
+        self.assertNotIn("/ajax/migrateContentThumbnailCache", main_js)
 
 
 if __name__ == "__main__":
