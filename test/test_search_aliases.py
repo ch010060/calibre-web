@@ -11,6 +11,26 @@ spec.loader.exec_module(aliases)
 
 
 class PublicationAliasesTest(unittest.TestCase):
+    def test_kana_aliases_respect_word_and_compound_boundaries(self):
+        for term in ("まんがいち", "マンガン", "マンガン電池", "ロマンガイド"):
+            with self.subTest(term=term):
+                self.assertEqual(aliases.normalize_query(term), term)
+        for term, normalized in (
+                ("まんがの本", "漫畫の本"), ("おすすめのマンガを探す", "おすすめの漫畫を探す"),
+                ("フルカラーマンガイラスト集", "全彩漫畫畫集"),
+                ("想看collectedvolume中国語", "想看單行本漢語"),
+                ("ふるからーまんが中文", "全彩漫畫漢語")):
+            with self.subTest(term=term):
+                self.assertEqual(aliases.normalize_query(term), normalized)
+
+    def test_publication_scopes_are_explicit_and_not_suffix_matches(self):
+        valid = aliases.active_synonyms(["色彩:全彩", "作品:畫集", "出版:漫畫"])
+        self.assertEqual(valid["full color"], ["全彩"])
+        self.assertEqual(valid["artbook"], ["畫集"])
+        self.assertEqual(valid["manga"], ["漫畫"])
+        self.assertEqual(aliases.active_synonyms(
+            ["翻譯者:單行本", "翻譯者:漢語", "自訂:其他:單行本", ":漢語"]), {})
+
     def test_only_known_scopes_activate_forward_rules(self):
         active = aliases.active_synonyms(iter(["分類：漫畫", "其他: 全彩", "翻譯:單行本",
                                                "自訂:分類:漫畫", "Foo", "全彩", "漫畫"]))
