@@ -1,0 +1,85 @@
+"""The local master switch registers one complete, ordered maintenance run."""
+from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from pathlib import Path
+
+import cps
+from jinja2 import Environment, FileSystemLoader
+
+with NamedTemporaryFile() as gd, patch.object(cps.cli_param, "gd_path", gd.name, create=True):
+    from cps import schedule
+    from cps.tasks import daily_maintenance as daily
+    from cps.services.worker import STAT_FINISH_SUCCESS, STAT_ENDED
+
+
+class DailySnapshotTest(TestCase):
+    def setUp(self):
+        self.config = SimpleNamespace(config_use_google_drive=False, schedule_auto_maintenance=True,
+                                      schedule_generate_book_covers=True, config_content_thumbs_enabled=True,
+                                      schedule_generate_series_covers=False, schedule_meilisearch_sync=True,
+                                      config_meilisearch_enabled=False, config_calibre_dir="library",
+                                      config_calibre_uuid="uuid", schedule_daily_paused=False)
+        self.order = []
+        for setting in (patch.object(schedule, "config", self.config), patch.object(daily.ub, "app_DB_path", "app"),
+                        patch.object(daily, "Path"), patch.object(daily.dbm, "_catalog_stamp", return_value=1),
+                        patch.object(daily.dbm, "maintain", side_effect=self.backup),
+                        patch.object(daily, "maintain_cache", side_effect=self.cache),
+                        patch.object(daily.snapshots, "prune", side_effect=self.prune),
+                        patch.object(daily, "TaskGenerateCoverThumbnails", side_effect=lambda: self.child("covers")),
+                        patch.object(daily, "TaskGenerateContentThumbnails", side_effect=lambda: self.child("pages"))):
+            setting.start()
+            self.addCleanup(setting.stop)
+        self.task = schedule.get_scheduled_tasks(False)[0][0]()
+
+    def backup(self, *args):
+        self.order.append("backup")
+        return {"rows": 0}, None
+
+    def cache(self, *args, **kwargs):
+        self.order.append("cache")
+        return {"unknown": 0}, None
+
+    def prune(self, *args):
+        self.order.append("prune")
+        return {"removed": 2, "bytes": 123}
+
+    def child(self, name):
+        def run(worker):
+            self.order.append(name)
+            if worker == "stop":
+                self.assertTrue(self.task.is_cancellable)
+                self.task.stat = STAT_ENDED
+                self.assertEqual(child.stat, STAT_ENDED)
+        child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
+        return child
+
+    def test_single_switch(self):
+        self.assertEqual(len(schedule.get_scheduled_tasks(False)), 1)
+        self.task.start(None)
+        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "prune"])
+        self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
+        self.assertEqual(self.task.latest["retired"], 2)
+        self.config.schedule_auto_maintenance = False
+        self.config.schedule_daily_paused = True
+        self.assertFalse(schedule.get_scheduled_tasks(False))
+
+    def test_cancel_and_failure_preserve_history(self):
+        self.task.start("stop")
+        self.assertEqual(self.order, ["backup", "cache", "covers"])
+        self.assertEqual(self.task.stat, STAT_ENDED)
+        with patch.object(daily, "TaskGenerateCoverThumbnails", return_value=Mock(stat=0)):
+            self.task = schedule.get_scheduled_tasks(False)[0][0]()
+            self.task.start(None)
+            self.assertTrue(self.task.latest["errors"])
+            self.assertNotIn("prune", self.order)
+
+    def test_one_checkbox(self):
+        env = Environment(loader=FileSystemLoader(Path(__file__).resolve().parents[1] / "cps/templates"))
+        form = env.from_string(env.loader.get_source(env, "schedule_edit.html")[0].split("{% block body %}")[1]
+                               .split("{% endblock %}")[0])
+        html = form.render(config=self.config, g={"user": {"locale": "zh_Hant_TW"}}, title="test",
+                           csrf_token=str, url_for=str, _=str)
+        self.assertEqual(html.count('type="checkbox"'), 1)
+        self.assertIn("整組", html)

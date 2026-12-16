@@ -120,6 +120,9 @@ def create_app():
 
     cli_param.init()
 
+    # Recover a paired write before either ORM opens its database.
+    from .snapshot_restore import recover
+    recover(cli_param.settings_path, os.environ.pop("CW_RESTORE_TICKET", None))
     ub.init_db(cli_param.settings_path, cli_param.user_credentials)
 
     # pylint: disable=no-member

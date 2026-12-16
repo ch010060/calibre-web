@@ -62,12 +62,21 @@ def _copy(source, target):
     with closing(_connect(source)) as src, closing(sqlite3.connect(str(target))) as dest:
         src.backup(dest, pages=256, progress=progress)
         _verify(dest)
-    with closing(_connect(target)) as restored:
+    with closing(sqlite3.connect(target.as_uri() + "?mode=ro&immutable=1", uri=True)) as restored:
         _verify(restored)
 
 
-def backup_pair(app, catalog, expected):
+def backup_pair(app, catalog, expected, kind="manual"):
     """Only publish a complete pair after opening and checking both copies."""
+    from . import snapshots
+
+    with snapshots.lock:
+        return _publish_pair(app, catalog, expected, kind)
+
+
+def _publish_pair(app, catalog, expected, kind):
+    from . import snapshots
+
     root = app.parent / ".calibre-web-backups"
     if root.is_symlink():
         raise MaintenanceError("backup")
@@ -81,9 +90,11 @@ def backup_pair(app, catalog, expected):
         target = staging / name
         os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         _copy(source, target)
-    with closing(_connect(staging / "app.db")) as restored:
-        restored.execute("ATTACH DATABASE ? AS catalog", ((staging / "metadata.db").as_uri() + "?mode=ro",))
-        _identity(restored, catalog, expected)
+    with closing(sqlite3.connect((staging / "app.db").as_uri() + "?mode=ro&immutable=1", uri=True)) as restored:
+        restored.execute("ATTACH DATABASE ? AS catalog",
+                         ((staging / "metadata.db").as_uri() + "?mode=ro&immutable=1",))
+        books = _identity(restored, catalog, expected)
+    snapshots.write_manifest(staging, label, expected, books, kind)
     staging.rename(root / label)
     return label
 
@@ -106,12 +117,15 @@ def _contents(db, schema):
 
 
 def _already_saved(connection, app):
-    root = app.parent / ".calibre-web-backups"
-    if not root.is_dir() or root.is_symlink():
-        return False
-    latest = max((p for p in root.iterdir() if not p.is_symlink() and p.is_dir()
-                  and not p.name.endswith(".incomplete")), key=lambda p: p.stat().st_mtime_ns, default=None)
+    from . import snapshots
+
+    latest = snapshots.latest_folder(app)
     if latest is None:
+        return False
+    expected = connection.execute("SELECT config_calibre_uuid FROM main.settings").fetchone()[0]
+    try:
+        snapshots.verify_pair(app, expected, latest.name)
+    except MaintenanceError:
         return False
     for schema, name in (("main", "app.db"), ("catalog", "metadata.db")):
         path = latest / name
@@ -119,7 +133,6 @@ def _already_saved(connection, app):
             return False
         try:
             with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as saved:
-                _verify(saved)
                 if any(a != b for a, b in zip_longest(_contents(connection, schema), _contents(saved, "main"))):
                     return False
         except (sqlite3.Error, MaintenanceError):
@@ -165,7 +178,8 @@ def maintain(app_path, library_path, expected, action, approved=None):
             if action == "cleanup" and (not ids or approved != plan):
                 raise MaintenanceError("changed")
         if action in ("backup", "cleanup") or (daily and (ids or not _already_saved(connection, app))):
-            result["backup"] = backup_pair(app, catalog, expected)
+            kind = "cleanup" if writing and ids else "daily" if daily else "manual"
+            result["backup"] = backup_pair(app, catalog, expected, kind)
         if writing and ids:
             removed = book_cleanup.cleanup_books(connection, ids)
             if removed != counts or len(book_cleanup.missing_ids(connection)) != result.get("unknown", 0):

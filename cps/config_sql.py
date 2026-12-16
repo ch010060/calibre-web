@@ -151,6 +151,8 @@ class _Settings(_Base):
     schedule_reconnect = Column(Boolean, default=False)
     schedule_meilisearch_sync = Column(Boolean, default=True)
     schedule_auto_maintenance = Column(Boolean, default=False)
+    # Distinguish an explicit opt-out from older installations with individual jobs.
+    schedule_daily_paused = Column(Boolean, default=False)
 
     # Meilisearch integration (optional)
     config_meilisearch_enabled = Column(Boolean, default=False)

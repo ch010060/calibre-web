@@ -30,15 +30,26 @@ def history(app, write=False):
 
 def snapshots(app, expected):
     """Yield only completed, matching backup catalogs, newest first."""
+    from .snapshots import supports_history
+
     root = Path(app).resolve(strict=True).parent / ".calibre-web-backups"
     if not expected or not root.is_dir() or root.is_symlink():
         return
     for folder in sorted(root.iterdir(), reverse=True):
         if (folder.is_symlink() or folder.name.endswith(".incomplete")
-                or any(p.is_symlink() or not p.is_file() for p in (folder / "app.db", folder / "metadata.db"))):
+                or any(p.is_symlink() or not p.is_file() for p in (folder / "app.db", folder / "metadata.db"))
+                or not supports_history(folder, expected)):
             continue
-        with closing(sqlite3.connect((folder / "metadata.db").as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-            if db.execute("SELECT uuid FROM library_id").fetchall() == [(expected,)]:
+        try:
+            db = sqlite3.connect((folder / "metadata.db").as_uri() + "?mode=ro&immutable=1", uri=True)
+        except sqlite3.Error:
+            continue
+        with closing(db):
+            try:
+                library = db.execute("SELECT uuid FROM library_id").fetchall()
+            except sqlite3.Error:
+                continue
+            if library == [(expected,)]:
                 yield db
 
 
@@ -57,3 +68,18 @@ def remember_ids(app, expected, ids):
         raise ValueError("library")
     with history(app, write=True) as db:
         db.executemany("INSERT OR IGNORE INTO seen VALUES (?, ?)", ((expected, key) for key in ids))
+
+
+def remember_catalog(app, expected, catalog):
+    """Preserve only IDs and exact document fingerprints before a snapshot expires."""
+    from .meili_sync import _document_digest, _documents
+
+    if not expected or catalog.execute("SELECT uuid FROM library_id").fetchall() != [(expected,)]:
+        raise ValueError("library")
+    docs = _documents(catalog, "main")
+    with history(app, write=True) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS archived (library TEXT, book INTEGER, digest TEXT, "
+                   "PRIMARY KEY(library, book, digest))")
+        db.executemany("INSERT OR IGNORE INTO seen VALUES (?, ?)", ((expected, key) for key in docs))
+        db.executemany("INSERT OR IGNORE INTO archived VALUES (?, ?, ?)",
+                       ((expected, key, _document_digest(doc)) for key, doc in docs.items()))
