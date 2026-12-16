@@ -8,6 +8,7 @@ import re
 import stat
 
 from . import constants
+from .cover_cache import current_cover_file
 from .content_thumbs import content_thumb_key, existing_content_cache, legacy_content_thumb_key
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from .library_history import known_ids, remember_ids
@@ -54,7 +55,7 @@ def _entries(folder):
     return files, digest
 
 
-def _inventory(connection, root, live, known):
+def _inventory(connection, root, live, known, *, unknown_ids=None):
     content = root / constants.CACHE_TYPE_CONTENT_THUMBS / "books"
     covers = root / constants.CACHE_TYPE_THUMBNAILS
     for folder in (covers, content):
@@ -100,6 +101,8 @@ def _inventory(connection, root, live, known):
                 directories[folder] = digest
                 sizes["content_files"] += len(files)
                 sizes["bytes"] += sum(item[2] for item in files.values())
+    if unknown_ids is not None:
+        unknown_ids.update(unknown)
     sizes.update(unknown=len(unknown), cover_rows=len(records), content_books=len(directories))
     return dict(sizes), (directories, records)
 
@@ -113,18 +116,24 @@ def _coverage(connection, cache, library):
             (constants.THUMBNAIL_TYPE_COVER,)):
         if _COVER.fullmatch(name or ""):
             path = Path(cache.get_cache_file_path(name, constants.CACHE_TYPE_THUMBNAILS))
-            if path.is_file() and path.stat().st_size:
-                existing.setdefault(bid, set()).add(resolution)
+            try:
+                existing.setdefault(bid, {})[resolution] = path.stat()
+            except FileNotFoundError:
+                continue
     for bid, folder in connection.execute("SELECT id, path FROM catalog.books WHERE has_cover=1"):
         try:
-            with Image.open(library / folder / "cover.jpg") as img:
+            source = library / folder / "cover.jpg"
+            stamp = source.stat()
+            with Image.open(source) as img:
                 height = img.height
         except (OSError, ValueError, Image.DecompressionBombError):
             result["bad_sources"] += 1
             continue
         required = {size for size in (1, 2, 3) if height > get_resize_height(size)}
         result["covers"] += len(required)
-        result["missing_covers"] += len(required - existing.get(bid, set()))
+        available = existing.get(bid, {})
+        result["missing_covers"] += sum(
+            size not in available or not current_cover_file(stamp, available[size]) for size in required)
     task = TaskGenerateContentThumbnails()
     rows = connection.execute(
         "SELECT b.id, b.path, d.name, d.format FROM catalog.books b JOIN catalog.data d ON b.id=d.book "

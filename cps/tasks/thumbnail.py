@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from urllib.request import urlopen
 
 from .. import constants
+from ..cover_cache import current_cover_file
 from cps import config, db, fs, gdriveutils, logger, ub
 from cps.config_sql import resolve_unrar_binary
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
@@ -34,7 +35,7 @@ from flask_babel import lazy_gettext as N_
 from ..content_thumbs import content_book_dir, content_cache_file_path, content_thumb_key, existing_content_cache, \
     migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count, comic_page_names
 from ..content_thumbs import cache_file_is_current, magick_thumbnail, publish_thumbnail, read_cached_page_count, \
-    render_slots, source_revision, thumbnail_lock
+    isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
 
 try:
     from wand.image import Image
@@ -94,7 +95,7 @@ def cover_is_current(cache, book, thumbnail):
         if config.config_use_google_drive:
             return True
         source = os.stat(os.path.join(config.config_calibre_dir, book.path, 'cover.jpg'))
-        return source.st_size > 0 and source.st_mtime_ns <= cached.st_mtime_ns
+        return current_cover_file(source, cached)
     except OSError:
         return False
 
@@ -165,7 +166,7 @@ def ensure_cover_thumbnail(session, cache, book, resolution):
         session.flush()
         filename = thumbnail.filename
         path = cache.get_cache_file_path(filename, constants.CACHE_TYPE_THUMBNAILS)
-        publish_thumbnail(path, data)
+        publish_thumbnail(path, data, source=source, revision=revision)
         try:
             session.commit()
         except Exception:
@@ -559,7 +560,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
             generated = skipped = failed = 0
             try:
                 if read_cached_page_count(self.cache, book.id, archive_path) != len(image_names):
-                    write_cached_page_count(self.cache, book.id, len(image_names))
+                    write_cached_page_count(self.cache, book.id, len(image_names), *self._source)
             except Exception as ex:
                 failed += 1
                 self.log.debug('Error writing content page count cache for book %s: %s', book.id, ex)
@@ -594,6 +595,14 @@ class TaskGenerateContentThumbnails(CalibreTask):
                         page_index,
                         ex
                     )
+            if not failed and generated + skipped == len(image_names) and self.stat not in (STAT_CANCELLED, STAT_ENDED):
+                try:
+                    if source_revision(archive_path) != self._source[1]:
+                        return generated, skipped, 1
+                    isolate_surplus_pages(self.cache, book.id, len(image_names), archive_path, self._source[1])
+                except OSError as ex:
+                    self.log.warning('Could not isolate surplus pages for book %s: %s', book.id, ex)
+                    failed += 1
             return generated, skipped, failed
         finally:
             close_archive()
@@ -649,7 +658,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
         archive_path, revision = self._source
         if source_revision(archive_path) != revision:
             raise OSError('Archive changed during thumbnail generation')
-        publish_thumbnail(target_path, data)
+        publish_thumbnail(target_path, data, archive_path, revision)
         return True
 
     def _write_avif_thumbnail(self, raw, target_path):

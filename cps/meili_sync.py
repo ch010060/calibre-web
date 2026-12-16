@@ -131,7 +131,7 @@ class _Index:
         self.write("PATCH", self.prefix + "/settings", _SETTINGS)
 
 
-def _ownership(app, library, identity, current, remote):
+def _ownership(app, library, identity, current, remote, *, individual_review=False):
     """Legacy documents require exact matches, never just overlapping numeric IDs."""
     if not identity:
         return set(), False
@@ -167,7 +167,9 @@ def _ownership(app, library, identity, current, remote):
             pending = remote.keys() - known
             if not pending:
                 break
-    if pending.intersection(current) or (remote and not known and not captured):
+    # Only manual, per-document review can inspect a wholly unverified index.
+    # Cross-library history and collisions with live IDs still stop all callers.
+    if pending.intersection(current) or (not individual_review and remote and not known and not captured):
         raise MaintenanceError("ownership")
     stale = known - current.keys()
     # Historical snapshots prove origin for a manual cleanup. Only documents

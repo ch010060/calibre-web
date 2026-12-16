@@ -10,6 +10,7 @@
 <script src="{{ url_for('static', filename='js/database-maintenance.js') }}"></script>
 <script src="{{ url_for('static', filename='js/snapshots.js') }}"></script>
 <script src="{{ url_for('static', filename='js/library-maintenance.js') }}"></script>
+<script src="{{ url_for('static', filename='js/orphan-review.js') }}"></script>
 {% endblock %}
 {% macro display_bool_setting(setting_value) -%}
   {% if setting_value %}<span class="glyphicon glyphicon-ok"></span>{% else %}<span class="glyphicon glyphicon-remove"></span>{% endif %}
@@ -35,6 +36,27 @@
       <small>{{ tr('依最近一次掃描中可讀取的來源計算。書庫變更後，請重新掃描以確認完整度。','Based on readable sources at the last scan. Scan again after library changes.') }}</small>
     </div>
     {% include 'library_maintenance.html' %}
+    {% if not config.config_use_google_drive %}
+    <section id="orphan-review" class="ad-card" data-url="{{ url_for('admin.orphan_review') }}">
+      <h2>{{ tr('未確認項目', 'Unverified items') }}</h2>
+      <p>{{ tr('只檢視缺少歷史證明的項目。每次隔離一個編號，來源不明的封面僅供檢視。','Review items without ownership history. Quarantine one ID at a time. Unverified covers are read-only.') }}</p>
+      <div><button class="ad-button" type="button" data-list>{{ tr('檢視未確認項目', 'Review unverified items') }}</button></div>
+      <p role="status"></p>
+      <ul></ul>
+      <dialog aria-labelledby="orphan-title">
+        <h1 id="orphan-title">{{ tr('確認隔離範圍','Confirm quarantine') }}</h1>
+        <p data-summary></p>
+        <p>{{ tr('資料會封存於快取的 recovered-legacy 目錄。若有索引文件，會從搜尋服務移除。書庫與閱讀紀錄不變。','Files are archived under recovered-legacy in the cache. Any selected document will be removed from search. Books and reading history are unchanged.') }}</p>
+        <form method="dialog">
+          <label><input type="checkbox" required> {{ tr('已確認編號、書庫掛載，並暫停所有編輯及索引寫入', 'I checked the ID and mounted library and paused edits and index writes') }}</label>
+          <div class="lm-actions">
+            <button type="button" data-dismiss class="ad-button" autofocus>{{ tr('取消', 'Cancel') }}</button>
+            <button type="submit" class="ad-button ad-primary">{{ tr('確認隔離', 'Quarantine') }}</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+    {% endif %}
   </section>
   <section data-panel="backups">
     {% include 'database_maintenance.html' %}

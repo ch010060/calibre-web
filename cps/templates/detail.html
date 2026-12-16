@@ -363,7 +363,7 @@
             nextBtn.disabled = (end >= length);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
             var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
-            var revision = 'c={{ entry|last_modified }}-{{ page_order_version }}';
+            var revision = 'c={{ comic_revision or entry|last_modified }}-{{ page_order_version }}';
           for (var i = start; i <= end; i++){
             var p = favorites && favorites.filtered ? favorites.pages[i - 1].page : i;
             var col = document.createElement('div');
