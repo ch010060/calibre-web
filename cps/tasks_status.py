@@ -70,8 +70,12 @@ def monitor():
             else:
                 by_id[row["id"]] = row
         history = sorted(by_id.values(), key=lambda r: r.get("ended_at") or r.get("added_at") or "", reverse=True)
-    response = jsonify(tasks=rows, history=history, activities=activities, worker_alive=worker.is_alive(),
-                       daily=maintenance_history.history(*task_monitor.scope()) if admin else [])
+    data = dict(tasks=rows, history=history, activities=activities, worker_alive=worker.is_alive(),
+                daily=maintenance_history.history(*task_monitor.scope()) if admin else [])
+    if admin and live:
+        from . import search_cache
+        data["search_cache"] = search_cache.stats()
+    response = jsonify(data)
     response.headers["Cache-Control"] = "private, no-store"
     return response
 

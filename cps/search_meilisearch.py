@@ -9,12 +9,12 @@ try:
 except Exception:  # pragma: no cover
     requests = None  # type: ignore
 
-from . import config as app_config
+from . import config as app_config, search_cache
 
 
 log = logging.getLogger(__name__)
 
-# Process-local hint only. No queries, user data or embeddings are cached.
+# Only successful semantic requests advance the cold-start hint.
 _last_semantic_at = None
 _IDLE_SECONDS = 240
 
@@ -211,41 +211,79 @@ def _same_ollama_embedder(name: str) -> bool:
         return False
 
 
+def _index_revision():
+    """Check external replacements and settings changes, even when this process was idle."""
+    host = getattr(app_config, 'config_meilisearch_host', '')
+    index = getattr(app_config, 'config_meilisearch_index', '') or 'books'
+    try:
+        response = requests.get(
+            f"{host.rstrip('/')}/indexes/{index}", timeout=1, allow_redirects=False,
+            headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None))
+        if response.status_code == 200:
+            info = response.json()
+            if (info.get("uid") == index and info.get("primaryKey") == "id"
+                    and all(isinstance(info.get(k), str) and info[k] for k in ("createdAt", "updatedAt"))):
+                return info["createdAt"], info["updatedAt"]
+    except (requests.RequestException, ValueError, AttributeError):
+        pass
+    return None
+
+
 def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     """Return ordered ids and total.
     Prefer Meilisearch-native hybrid (embedder configured).
     Fallback to manual keyword+vector blend if hybrid is not available.
     """
-    global _last_semantic_at
     query = _normalize_ai_query(query)
     ratio_percent = getattr(app_config, 'ai_semantic_ratio', 50) or 50
     ratio = max(0.0, min(1.0, float(ratio_percent) / 100.0))
-    kw_weight = 1.0 - ratio
-
     # One ID-only candidate window per source. Fetch enough to refill the
     # reranking window after account restrictions and deleted IDs are removed.
     candidate_limit = 1000
+    embedder = getattr(app_config, 'ai_embedder_name', None) or 'ollama'
+    lookup = None
+    if query and ratio > 0 and getattr(app_config, 'config_meilisearch_enabled', False) and is_enabled():
+        started = time.perf_counter()
+        revision = _index_revision()
+        if revision:
+            lookup = search_cache.Lookup(app_config, query, revision, embedder, ratio, candidate_limit, started)
+    try:
+        if lookup:
+            cached = lookup.candidates()
+            if cached:
+                return cached
+        return _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup)
+    finally:
+        if lookup:
+            lookup.finish()
+
+
+def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup):
+    global _last_semantic_at
+    kw_weight = 1.0 - ratio
     attempted_embedding = False
     emb = None
     try:
-        embedder = getattr(app_config, 'ai_embedder_name', None) or 'ollama'
         # A cancelled request can also abort Ollama's model load. After idle
         # time use the configured direct timeout before starting hybrid search.
         options = dict(embedder_name=embedder, semantic_ratio=ratio, limit=candidate_limit)
         last = _last_semantic_at
         idle = last is None or time.monotonic() - last >= _IDLE_SECONDS
         hs = None
-        if query and ratio > 0 and idle and _same_ollama_embedder(embedder):
+        supplied = None
+        if query and ratio > 0 and (idle or lookup) and _same_ollama_embedder(embedder):
             attempted_embedding = True
-            emb = _embed(query, allow_model_load=True)
+            emb = (lookup.vector() if lookup else None) or _embed(query, allow_model_load=True)
             if emb:
                 hs = hybrid_search(query, vector=emb, **options)
+                if hs:
+                    supplied = emb
         if not hs:
             hs = hybrid_search(query, **options)
         # A cold Ollama model can exceed Meilisearch's internal deadline. The
         # response is still HTTP 200 with keyword hits. Retry once with the
         # query vector, keeping the original response if recovery fails.
-        if (not idle and query and ratio > 0 and hs and hs.get('semanticHitCount') == 0
+        if (not attempted_embedding and not idle and query and ratio > 0 and hs and hs.get('semanticHitCount') == 0
                 and (hs.get('processingTimeMs') or 0) >= 1000 and _same_ollama_embedder(embedder)):
             attempted_embedding = True
             emb = _embed(query, allow_model_load=True)
@@ -253,12 +291,16 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
                 recovered = hybrid_search(query, vector=emb, **options)
                 if recovered and recovered.get('hits') and (recovered.get('semanticHitCount') or 0) > 0:
                     hs = recovered
+                    supplied = emb
         if hs and hs.get('hits'):
             if (hs.get('semanticHitCount') or 0) > 0:
                 _last_semantic_at = time.monotonic()
             ids = extract_ids(hs)
             total = int(hs.get('estimatedTotalHits') or hs.get('nbHits') or len(ids))
             if ids:
+                if (lookup and (hs.get('semanticHitCount') or 0) > 0
+                        and _index_revision() == lookup.revision):
+                    lookup.publish(ids, total, supplied)
                 return ids, total
     except Exception as ex:  # pragma: no cover
         log.warning('Hybrid search failed, will fallback: %s', ex)

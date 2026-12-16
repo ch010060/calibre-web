@@ -89,14 +89,22 @@ class AdminDashboardTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def dashboard(self, width, responses=None, **kwargs):
+    def dashboard(self, width, responses=None, cache_requests=None, **kwargs):
         html = dashboard_page(**kwargs)
         page = self.browser.new_page(viewport=dict(width=width, height=1080), has_touch=width < 1100)
         self.addCleanup(page.close)
         page.set_default_timeout(4000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("request", lambda req: errors.append(req.url) if req.method != "GET" else None)
+        def check_requests(req):
+            if req.method == "GET":
+                return
+            if cache_requests is not None and req.method == "POST" and urlsplit(req.url).path == "/admin.search_cache_action":
+                cache_requests.append((req.headers.get("x-csrftoken"), req.post_data_json))
+            else:
+                errors.append(req.url)
+
+        page.on("request", check_requests)
         self.addCleanup(self.assertEqual, errors, [])
         page.route("**/*", lambda route: serve_dashboard(route, html, responses))
         page.goto(SITE)
@@ -105,6 +113,39 @@ class AdminDashboardTest(unittest.TestCase):
     def check_width(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assertTrue(page.locator("#admin-dashboard").evaluate("node => node.scrollWidth <= node.clientWidth"))
+
+    def test_cache_stats_actions_and_warmup_failure(self):
+        info = dict(enabled=True, warm_status="never", warm_at=None, avg_ms=12.5, hits=2, misses=6,
+                    size=6, capacity=256, vector_hits=3, vector_misses=2, vector_size=2, vector_capacity=256)
+        monitor = dict(tasks=[], activities=[], history=[], worker_alive=True, search_cache=info)
+        requests = []
+        responses = {"/tasks.monitor": monitor, "/admin.search_cache_action": dict(info, warm_status="running")}
+        page = self.dashboard(820, responses=responses, cache_requests=requests)
+        card = page.locator("#ad-search-cache")
+        card.get_by_text("12.5 ms").wait_for()
+        self.assertIn("25.0%", card.locator('[data-usage="candidate"]').inner_text())
+        self.assertIn("60.0%", card.locator('[data-usage="vector"]').inner_text())
+        self.assertEqual(card.locator("meter").first.evaluate("el => [el.value, el.max]"), [6, 256])
+        self.check_width(page)
+        warm = card.locator('[data-action="warm"]')
+        warm.click()
+        card.get_by_text("預熱中").wait_for()
+        self.assertTrue(warm.is_disabled())
+        monitor["search_cache"] = dict(info, warm_status="failed", warm_at=1700000000)
+        page.evaluate("""data => document.querySelector("#admin-dashboard").dispatchEvent(
+            new CustomEvent("monitor-update", {detail: data}))""", monitor)
+        self.assertIn("預熱失敗", card.inner_text())
+        self.assertTrue(warm.is_enabled())
+        page.set_viewport_size(dict(width=390, height=844))
+        self.check_width(page)
+        responses["/admin.search_cache_action"] = dict(info, hits=0, misses=0, size=0, vector_hits=0,
+                                                       vector_misses=0, vector_size=0, avg_ms=None)
+        clear = card.locator('[data-action="clear"]')
+        clear.click()
+        card.get_by_text("已清除快取與統計").wait_for()
+        self.assertTrue(clear.is_disabled())
+        self.assertEqual(card.get_by_text("尚無查詢").count(), 2)
+        self.assertEqual(requests, [("csrf", {"action": "warm"}), ("csrf", {"action": "clear"})])
 
     def test_responsive_overview_and_navigation(self):
         for width, locale in ((1536, "zh_Hant_TW"), (1024, "zh_Hant_TW"), (820, "zh_Hant_TW"), (390, "en")):

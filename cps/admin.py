@@ -212,6 +212,24 @@ def search_maintenance():
     return search_endpoint()
 
 
+@admi.route("/admin/search-cache", methods=["POST"])
+@login_required
+@admin_required
+def search_cache_action():
+    from . import search_cache
+    data = request.get_json(silent=True)
+    action = data.get("action") if isinstance(data, dict) else None
+    if action == "warm":
+        if search_cache.stats()["warm_status"] == "disabled":
+            abort(409)
+        search_cache.warm_async()
+    elif action == "clear":
+        search_cache.clear()
+    else:
+        abort(400)
+    return jsonify(search_cache.stats())
+
+
 @admi.route("/admin/orphan-review", methods=["GET", "POST"])
 @login_required
 @admin_required

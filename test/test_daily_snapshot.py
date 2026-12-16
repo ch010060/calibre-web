@@ -90,6 +90,17 @@ class DailySnapshotTest(TestCase):
                     self.assertEqual(task.state, "done")
                     self.assertIn("prune", self.order)
 
+    def test_daily_warms_search_after_maintenance_even_without_index_changes(self):
+        self.config.config_meilisearch_enabled = True
+        self.config.config_meilisearch_host = "http://example.invalid"
+        self.config.ai_search_enabled = True
+        result = dict(removed=0, unknown=0, uploaded=0, aliases_updated=0, repaired=0, vector_status="ok")
+        with patch.object(daily.meili_sync, "reconcile", side_effect=[({}, "plan"), (result, None)]), \
+                patch.object(daily.search_warmup, "warm_async", side_effect=lambda: self.order.append("warm")):
+            self.task.start(None)
+        self.assertEqual(self.task.state, "done")
+        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "prune", "warm"])
+
     def test_alias_errors_do_not_stop_other_maintenance(self):
         self.config.config_meilisearch_enabled = True
         self.config.config_meilisearch_host = "http://example.invalid"

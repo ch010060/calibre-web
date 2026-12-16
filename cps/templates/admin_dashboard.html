@@ -143,6 +143,30 @@
         <button class="ad-button" data-open-backups>{{ icon('history') }}{{ tr('快照歷史與還原','History and restore') }}</button>
       </div>
     </section>
+    <section class="ad-card" id="ad-search-cache" data-url="{{ url_for('admin.search_cache_action') }}" data-csrf="{{ csrf_token() }}">
+      <h2>{{ icon('search') }}{{ tr('AI 搜尋加速','AI search acceleration') }}
+        <small data-check="warmup" data-label="{{ tr('搜尋預熱','Search warmup') }}" role="status">{{ tr('讀取中','Loading') }}</small>
+      </h2>
+      <div class="ad-cache-grid">
+        <div class="ad-cache-time">
+          <small>{{ tr('平均候選查詢時間','Mean candidate lookup') }}</small>
+          <strong data-latency>—</strong>
+          <small>{{ tr('本次服務啟動或清除後的統計','Since startup or last clear') }}</small>
+        </div>
+        {% for kind, label in [('candidate', tr('候選書目','Candidates')), ('vector', tr('查詢向量','Query vectors'))] %}
+        <div class="ad-cache-usage" data-usage="{{ kind }}">
+          <b>{{ label }}</b><span>—</span>
+          <meter aria-label="{{ label }} · {{ tr('快取用量','Cache usage') }}" min="0" max="1" value="0"></meter>
+          <small>—</small>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="ad-cache-controls">
+        <small role="status"></small>
+        <button type="button" class="ad-button" data-action="warm" disabled>{{ tr('立即預熱','Warm up now') }}</button>
+        <button type="button" class="ad-button" data-action="clear" disabled>{{ tr('清除搜尋快取','Clear search cache') }}</button>
+      </div>
+    </section>
   </div>
   <dialog id="ad-runs" aria-labelledby="ad-runs-title">
     <form method="dialog"><h2 id="ad-runs-title">{{ tr('維護執行明細','Maintenance history') }}</h2><button class="ad-button">{{ tr('關閉','Close') }}</button></form>

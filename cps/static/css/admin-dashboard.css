@@ -215,6 +215,26 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
 .ad-total strong { font-size: 30px; }
 .ad-actions { flex-wrap: wrap; }
 .ad-actions button { flex: auto; }
+#ad-search-cache { grid-column: 1 / -1; }
+#admin-dashboard #ad-search-cache h2 small { color: var(--state, var(--muted)); text-align: right; }
+.ad-cache-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px; }
+.ad-cache-time strong { display: block; font-size: 24px; line-height: 1.4; }
+.ad-cache-usage {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px 10px;
+    padding-left: 24px;
+    border-left: 1px solid var(--edge);
+}
+.ad-cache-usage :is(meter,small) { grid-column: 1 / -1; }
+.ad-cache-usage meter { width: 100%; height: 14px; accent-color: var(--bar); }
+.ad-cache-usage[data-usage=candidate] { --bar: var(--gold); }
+.ad-cache-usage[data-usage=vector] { --bar: var(--blue); }
+.ad-cache-usage meter::-webkit-meter-bar { background: var(--edge); border: none; }
+.ad-cache-usage meter::-webkit-meter-optimum-value { background: var(--bar); }
+.ad-cache-usage meter::-moz-meter-bar { background: var(--bar); }
+.ad-cache-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ad-cache-controls small { margin-right: auto; }
 .ad-bars { display: flex; gap: 6px; align-items: end; height: 94px; border-bottom: 1px solid var(--edge); }
 .ad-bars i { flex: 1; border-radius: 4px 4px 0 0; background: var(--state); }
 .ad-bars i[data-state=snap] { background: var(--gold); }
@@ -312,6 +332,13 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
     .ad-step { min-height: 30px; }
 }
 @container dashboard (max-width: 674px) {
+    #admin-dashboard #ad-search-cache h2 { flex-wrap: wrap; gap: 6px; }
+    #admin-dashboard #ad-search-cache h2 small { flex-basis: 100%; text-align: left; }
+    .ad-cache-grid { grid-template-columns: 1fr; gap: 14px; }
+    .ad-cache-usage { border-left: none; padding-left: 0; }
+    .ad-cache-controls small:not(:empty) { flex-basis: 100%; }
+    .ad-cache-controls small:empty { display: none; }
+    .ad-cache-controls button { flex: 1; }
     #admin-dashboard nav.ad-nav { display: grid; grid-template-columns: repeat(3,1fr); gap: 4px; }
     #admin-dashboard .ad-nav a { justify-content: center; font-size: 15px; min-height: 44px; }
     .ad-grid { grid-template-columns: 1fr; gap: 13px; }
