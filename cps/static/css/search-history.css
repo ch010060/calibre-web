@@ -26,8 +26,8 @@
   border-color: #ffcf64;
   color: #ffcf64;
   opacity: 1;
-  cursor: default;
 }
+.discover .search-modes button:disabled { cursor: default; }
 @container library (min-width: 1171px) and (max-width: 1380px) {
   .library-order .search-modes + .library-relevance {
     border: none;

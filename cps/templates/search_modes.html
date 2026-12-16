@@ -8,7 +8,7 @@
                            (0, '關鍵字搜尋' if zh_modes else _('Keyword search'))] %}
       <button type="submit" name="ai" value="{{ mode }}"
               aria-pressed="{{ 'true' if active_ai == mode else 'false' }}"
-              {% if active_ai == mode %}disabled{% endif %}>{{ label }}</button>
+              {% if active_ai == mode and not search_degraded %}disabled{% endif %}>{{ label }}</button>
     {% endfor %}
   </form>
 {% endif %}

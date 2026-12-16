@@ -92,6 +92,27 @@ class HistoryTest(TestCase):
             self.assertFalse(self.state()['items'])
         search._ai_rerank_ids.assert_called_once()
 
+    def test_index_unavailable_uses_sql_once_and_recovers_without_polluting_history(self):
+        def unavailable(term, status):
+            status['degraded'] = True
+            return [], 0
+
+        self.user.locale = 'zh_Hant_TW'
+        self.ai.side_effect = unavailable
+        with patch.object(self.library, 'get_search_results', wraps=self.library.get_search_results) as sql:
+            result = self.submit('海', ai=True)
+            self.assertFalse(result['active_ai'])
+            self.assertIn('內建搜尋', result['warnings'][0])
+            self.assertEqual(result['count'], 7)
+            sql.assert_called_once()
+            self.kw.assert_not_called()
+        self.kw.return_value = None
+        self.assertIn('內建搜尋', self.submit('海')['warnings'][0])
+        self.assertFalse(self.state()['items'])
+        self.ai.side_effect = None
+        self.assertTrue(self.submit('海', ai=True)['active_ai'])
+        self.assertEqual([r['mode'] for r in self.state()['items']], ['ai'])
+
     def test_modes_recent_first_and_no_resurrection(self):
         self.submit('  sea 空  ')
         self.submit('sea 空', ai=True)

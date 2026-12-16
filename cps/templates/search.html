@@ -4,6 +4,7 @@
 {% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined) %}
 {% block body %}
 <div class="discover{% if library_controls %} library-results{% endif %}">
+    {% if search_notice %}<div class="alert alert-warning" role="status">{{ search_notice }}</div>{% endif %}
     {% if library_controls %}
       {% include 'library_controls.html' %}
     {% else %}

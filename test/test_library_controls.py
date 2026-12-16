@@ -23,7 +23,7 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True):
+                 ai_enabled=True, degraded=False):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -79,8 +79,8 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     query = (params or {}).get("query", "sea & sky")
     search_context = {}
     if section == "search":
-        search_context = dict(searchterm=query, ai_available=ai_enabled,
-                              active_ai=ai_enabled and (params or {}).get("ai") == "1")
+        search_context = dict(searchterm=query, ai_available=ai_enabled, search_degraded=degraded,
+                              active_ai=ai_enabled and not degraded and (params or {}).get("ai") == "1")
     elif section == "advsearch":
         search_context = dict(advanced_values={"book_title": "sea"})
     directory = {"authorlist": "author", "catlist": "category"}.get(section)
@@ -534,6 +534,13 @@ class LibraryControlsTest(unittest.TestCase):
                 self.assertEqual(fields["query"], [query])
                 self.assertEqual(fields["ai"], [other])
                 self.assertIn("csrf_token", fields)
+
+    def test_fallback_allows_explicit_keyword_search_even_with_ai_in_url(self):
+        page = self.library(section="search", params={"ai": "1"}, degraded=True, width=834, touch=True)
+        self.assertEqual(page.locator(".search-modes button:enabled").count(), 2)
+        with page.expect_request("**/search.simple_search") as submission:
+            page.locator('.search-modes button[value="0"]').tap()
+        self.assertEqual(parse_qs(submission.value.post_data), {"query": ["sea & sky"], "ai": ["0"]})
 
     def test_no_switch_on_advanced_or_keyword_only_installation(self):
         self.assertFalse(self.library(section="advsearch").locator(".search-modes").count())

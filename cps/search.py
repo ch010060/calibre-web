@@ -780,13 +780,23 @@ def render_search_results(term, offset=None, order=None, limit=None):
     status = {'degraded': use_ai and not ai_mode}
 
     def finish(entries, result_count, pagination, **options):
-        if submitted and use_ai and status['degraded']:
+        notice = None
+        if status['degraded']:
             tw = getattr(current_user, 'locale', '') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW')
-            flash('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
-                  _('Full AI results unavailable. Showing available results without updating search history.'),
-                  'warning')
+            if not options.get('relevance_order'):
+                notice = ('搜尋服務暫時無法提供完整結果，已改用內建搜尋，搜尋歷史未更新。' if tw else
+                          _('Showing built-in search results without updating search history.'))
+            elif not ai_mode:
+                notice = ('智慧搜尋暫時無法使用，已改用關鍵字搜尋，搜尋歷史未更新。' if tw else
+                          _('Smart search unavailable. Showing keyword results without updating search history.'))
+            else:
+                notice = ('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
+                          _('Full AI results unavailable. Showing available results without updating search history.'))
+            if submitted:
+                flash(notice, 'warning')
         rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
                                          ai_available=ai_available, active_ai=ai_mode,
+                                         search_degraded=status['degraded'], search_notice=None if submitted else notice,
                                          pagination=pagination, entries=entries, result_count=result_count,
                                          title=_(u"Search"), page="search", **options)
         if submitted and not status['degraded']:
@@ -797,16 +807,16 @@ def render_search_results(term, offset=None, order=None, limit=None):
     if meili.is_enabled():
         try:
             if ai_mode:
-                candidates = []
                 try:
                     candidates, _estimate = meili.ai_hybrid_search(term, status=status)
                 except Exception:
                     log.warning("Hybrid search unavailable, using keyword search")
                     status['degraded'] = True
-                # Partial hybrid responses already contain usable ranked hits.
-                if status['degraded'] and not candidates:
                     ai_mode = False
-            if ai_mode:
+            # An empty degraded response has already tried the keyword endpoint.
+            if ai_mode and status['degraded'] and not candidates:
+                ids = []
+            elif ai_mode:
                 ids = _visible_ranked_ids(candidates)
                 try:
                     top = _ai_candidate_window(term, ids)
