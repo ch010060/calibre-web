@@ -370,13 +370,14 @@ def render_prepare_search_form(cc):
 _QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|「[^」]+」|『[^』]+』|《[^》]+》')
 _TITLE_QUERY = re.compile(r"^(?:書名|title)\s*:\s*(.+)$")
 _QUERY_FILLERS = frozenset("a an and at by for from in of on or the to with looking find show me please".split())
+_EXCLUSION = re.compile(
+    r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|以外|除く|なし|\b(?:not|without|exclude)\b")
 
 
 def _query_tag_groups(query, vocabulary):
     """Match distinct query concepts against visible tags, including unspaced CJK."""
     # Positive coverage alone would reward exclusions. Preserve hybrid ranking.
-    if len(query) > 256 or re.search(
-            r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|以外|除く|なし|\b(?:not|without|exclude)\b", query):
+    if len(query) > 256 or _EXCLUSION.search(query):
         return set(), []
     groups = set()
     compact = re.sub(r"\s*:\s*", ":", query)
@@ -433,6 +434,23 @@ def _query_tag_groups(query, vocabulary):
                 continue
         remainder.append(token)
     return groups, [part for part in remainder if part]
+
+
+def _title_fragments(unquoted, groups, remainder):
+    # A title fragment needs independent tag support. Ignore the text
+    # already matched as tags, numeric-only fragments and punctuation.
+    fragments = {part[i:i + 4] for part in remainder for i in range(len(part) - 3)
+                 if any(c.isalpha() for c in part[i:i + 4])} if groups else set()
+    # A raw four-character title fragment can straddle an alias. Keep it
+    # only when at least two adjoining characters came from outside tags.
+    if len(groups) > 1 and remainder:
+        pairs = {part[i:i + 2] for part in remainder for i in range(len(part) - 1)
+                 if part[i:i + 2].isalpha()}
+        for token in unquoted.split():
+            for i in range(len(token) - 3):
+                if any(token[j:j + 2] in pairs for j in range(i, i + 3)):
+                    fragments.add(token[i:i + 4])
+    return fragments
 
 
 def _ai_rerank_ids(term, ids):
@@ -497,19 +515,7 @@ def _ai_rerank_ids(term, ids):
              if literal == search_aliases.normalize(name or "") for bid in bids.split(",")}
     tokens = query.split()
 
-    # A title fragment needs independent tag support. Ignore the text
-    # already matched as tags, numeric-only fragments and punctuation.
-    fragments = {part[i:i + 4] for part in remainder for i in range(len(part) - 3)
-                 if any(c.isalpha() for c in part[i:i + 4])} if groups else set()
-    # A raw four-character title fragment can straddle an alias. Keep it
-    # only when at least two adjoining characters came from outside tags.
-    if len(groups) > 1 and remainder:
-        pairs = {part[i:i + 2] for part in remainder for i in range(len(part) - 1)
-                 if part[i:i + 2].isalpha()}
-        for token in unquoted.split():
-            for i in range(len(token) - 3):
-                if any(token[j:j + 2] in pairs for j in range(i, i + 3)):
-                    fragments.add(token[i:i + 4])
+    fragments = _title_fragments(unquoted, groups, remainder)
     rank_tags = len(groups) > 1 or not remainder
     tags_only = len(groups) > 1 and not remainder and not quoted
 
@@ -587,22 +593,119 @@ def _apply_external_rerank(term, ids):
     return reranked_ids + remainder
 
 
-def _visible_ranked_ids(ids):
-    """Keep engine order, enforcing the same restrictions as the SQL list before paging."""
-    ids = list(dict.fromkeys(ids))
-    if not ids:
-        return []
+def _visible_search_query():
     if has_list_filters():
         query = calibre_db.generate_linked_query(config.config_read_column, db.Books.id)
         query = apply_filters(query, config.config_read_column).with_entities(db.Books.id)
     else:
         query = calibre_db.session.query(db.Books.id)
-    query = query.filter(calibre_db.common_filters(True))
+    return query.filter(calibre_db.common_filters(True))
+
+
+def _visible_ranked_ids(ids):
+    """Keep engine order, enforcing the same restrictions as the SQL list before paging."""
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return []
+    query = _visible_search_query()
     visible = set()
     for start in range(0, len(ids), 800):
         batch = ids[start:start + 800]
         visible.update(key for key, in query.filter(db.Books.id.in_(batch)))
     return [key for key in ids if key in visible]
+
+
+def _recall_catalog():
+    """Cache only book metadata on the SQLite connection, never account visibility."""
+    conn = calibre_db.session.connection()
+    # data_version is connection-local and changes on external commits.
+    # total_changes also detects writes through this connection.
+    stamp = (conn.execute(text("PRAGMA calibre.data_version")).scalar(),
+             conn.execute(text("SELECT total_changes()")).scalar())
+    cached = conn.info.get("search_recall")
+    if not conn.connection.in_transaction and cached and cached[0] == stamp:
+        return cached[1:]
+    books = calibre_db.session.query(db.Books.id, db.Books.title).order_by(db.Books.id)
+    titles = {bid: search_aliases.normalize(title or "") for bid, title in conn.execute(books.statement)}
+    link = db.books_tags_link.c
+    query = (calibre_db.session.query(db.Tags.name, func.group_concat(link.book))
+             .join(db.books_tags_link, link.tag == db.Tags.id).group_by(db.Tags.id))
+    labels = {}
+    for name, bids in conn.execute(query.statement):
+        full = re.sub(r"\s*:\s*", ":", search_aliases.normalize(name or ""))
+        concept = search_aliases.ranking_label(full)
+        books_with_tag = set(map(int, bids.split(",")))
+        if concept:
+            labels.setdefault(concept, set()).update(books_with_tag)
+        if ":" in full:
+            labels.setdefault(full, set()).update(books_with_tag)
+    if not conn.connection.in_transaction:
+        conn.info["search_recall"] = stamp, titles, labels
+    return titles, labels
+
+
+def _ai_candidate_window(term, ids):
+    """Supplement the visible hybrid prefix without changing the shared engine cache."""
+    top = ids[:300]
+    query = search_aliases.normalize(term or "")
+    if not query or len(query) > 256:
+        return top
+    title_query = _TITLE_QUERY.match(query)
+    if title_query:
+        query = title_query.group(1)
+    quoted = [part[1:-1].strip() for part in _QUOTED_TEXT.findall(query) if part[1:-1].strip()]
+    unquoted = _QUOTED_TEXT.sub(" ", query).strip()
+    if title_query and not quoted:
+        quoted, unquoted = [query], ""
+
+    titles, labels = _recall_catalog()
+    # Permissions and active list filters are evaluated afresh, including on cache hits.
+    visible = {bid for bid, in calibre_db.session.connection().execute(_visible_search_query().statement)}
+    literal = quoted[0] if len(quoted) == 1 and not unquoted else query
+    exact, phrases = [], []
+    match_phrases = any(len(p) >= 4 for p in quoted)
+    for bid, title in titles.items():
+        if bid not in visible:
+            continue
+        if title in (literal, query):
+            exact.append(bid)
+            if len(exact) == 20:
+                break
+        elif match_phrases and all(p in title for p in quoted):
+            phrases.append(bid)
+    if exact:
+        return list(dict.fromkeys(top + exact))
+    if not title_query and _EXCLUSION.search(unquoted):
+        return top
+    if title_query or not unquoted:
+        return list(dict.fromkeys(top + phrases[:20]))
+
+    vocabulary = {tag for tag, books in labels.items()
+                  if (":" in unquoted or ":" not in tag) and not books.isdisjoint(visible)}
+    groups, remainder = _query_tag_groups(unquoted, vocabulary)
+
+    def covers_tags(bid):
+        return all(any(bid in labels[tag] for tag in group) for group in groups)
+
+    if quoted:
+        # Disambiguate common series names before applying the supplement cap.
+        matching = [bid for bid in phrases if covers_tags(bid)]
+        return list(dict.fromkeys(top + (matching or phrases)[:20]))
+    if len(groups) > 1 and not remainder:
+        return ids[:500]
+    if not (groups and remainder):
+        return top
+
+    words = {word for word in _title_fragments(unquoted, groups, remainder) if word.isalpha()}
+    if not words:
+        return top
+    extra = []
+    for bid, title in titles.items():
+        if bid in visible and any(word in title for word in words) and covers_tags(bid):
+            extra.append(bid)
+            if len(extra) == 20:
+                break
+    return list(dict.fromkeys(top + extra))
 
 
 def _keyword_ids(term, suggestion_limit=None, status=None):
@@ -663,6 +766,12 @@ def render_search_results(term, offset=None, order=None, limit=None):
             if ai_mode:
                 candidates, _estimate = meili.ai_hybrid_search(term, status=status)
                 ids = _visible_ranked_ids(candidates)
+                try:
+                    top = _ai_candidate_window(term, ids)
+                except Exception:
+                    log.warning("Could not supplement AI candidates, using hybrid order")
+                    top = ids[:300]
+                ids = list(dict.fromkeys(top + ids))
             else:
                 ids = _keyword_ids(term, status=status)
             if ids:
@@ -672,8 +781,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 if ai_mode:
                     # Rank a stable, visible window before paging. Leave the
                     # optional external model's existing workload unchanged.
-                    window = 300
-                    top = ids[:window]
+                    window = len(top)
                     try:
                         top = _ai_rerank_ids(term, top)
                     except Exception:
