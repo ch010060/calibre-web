@@ -282,9 +282,21 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
     .ad-checks > div + div { border-left: 1px solid var(--edge); }
     .ad-checks span { margin: 0; }
     #admin-dashboard .ad-services > a { position: absolute; top: 21px; right: 21px; border: none !important; }
-    #admin-dashboard .ad-backup { display: grid; grid-template-columns: 1fr 1fr; }
-    #admin-dashboard .ad-backup h2 { grid-column: 1 / -1; }
     #admin-dashboard .ad-actions { align-content: center; }
+}
+@container dashboard (min-width: 675px) and (max-width: 1140px) {
+    .ad-grid { gap: 13px; }
+    #admin-dashboard .ad-card { padding: 16px; gap: 12px; }
+    #admin-dashboard .ad-backup { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; }
+    #ad-snapshots { display: contents; }
+    #ad-snapshots .ad-bars { grid-column: 2; grid-row: 1 / 4; align-self: center; }
+    #ad-snapshots .ad-axis { grid-column: 2; grid-row: 4; align-self: center; }
+    .ad-total, #ad-snapshots > small, .ad-actions { grid-column: 1; }
+    #admin-dashboard .ad-actions button { padding-inline: 7px; }
+    .ad-checks > div { display: grid; grid-template-columns: auto auto; justify-content: center; }
+    .ad-checks span { grid-column: span 2; }
+    .ad-step { min-height: 29px; }
+    #admin-dashboard .ad-ranking details:not([open]) { margin-top: -12px; }
 }
 @container dashboard (min-width: 675px) and (max-width: 854px) {
     #admin-dashboard .ad-card { padding: 17px; }

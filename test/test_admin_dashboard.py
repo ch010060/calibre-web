@@ -153,6 +153,21 @@ class AdminDashboardTest(unittest.TestCase):
         page.locator('#ad-health[data-state="ok"]').wait_for()
         self.assertEqual(page.locator('[data-check="search"]').inner_text(), "已完成")
 
+    def test_cache_inventory_does_not_clear_coverage_findings(self):
+        previous = (datetime.now().astimezone() - timedelta(days=2)).isoformat()
+        for broken, status in ((0, "warn"), (1, "error")):
+            scan = dict(time=previous, action="scan", pages=100, missing_pages=5,
+                        covers=30, missing_covers=0, bad_sources=broken)
+            page = self.dashboard(1024, responses={"/admin.thumbnail_maintenance": dict(last=scan)})
+            page.locator(f'#ad-health[data-state="{status}"]').wait_for()
+            self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "95%")
+
+    def test_unverified_snapshot_does_not_confirm_health(self):
+        row = dict(created=datetime.now().astimezone().isoformat(), valid=None, bytes=100)
+        page = self.dashboard(1024, responses={"/admin.snapshots_api": dict(snapshots=[row])})
+        page.locator('#ad-health[data-state="warn"]').wait_for()
+        self.assertIn("未驗證", page.locator('[data-check="snap"]').inner_text())
+
     def test_new_install_shows_plan_not_completed_jobs(self):
         page = self.dashboard(820, history=[], responses={
             "/admin.snapshots_api": dict(snapshots=[], last=None),

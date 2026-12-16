@@ -208,7 +208,10 @@
         if (state.running) return check(key, "busy", labels.busy);
         const last = state.last;
         if (!last) return;
-        if (superseded(key, last)) return;
+        // Daily cache maintenance only inventories orphans. Only an explicit
+        // scan checks missing thumbnails, source files and readable archives.
+        const older = superseded(key, last);
+        if (older && key !== "cache") return;
         if (last.error) return check(key, "error", failedState);
         if (key === "search") {
             const pending = last.missing + last.changed + last.stale;
@@ -220,8 +223,10 @@
             if (last.bad_sources || last.bad_archives) return check(key, "error", t("來源異常", "Source error"));
             const missing = last.missing_pages + last.missing_covers;
             if (missing) return check(key, "warn", t("缺少 ", "Missing ") + missing);
+            if (older) return;
             if (last.cover_files || last.content_files || last.cover_rows) return check(key, "warn", t("待清理", "Cleanup"));
         }
+        if (older) return;
         check(key, last.unknown ? "warn" : "ok", last.unknown ? labels.warn : complete);
     }
 
@@ -249,9 +254,16 @@
             })), t(" 組", " copies"));
             snapshots.append(element("small", rows.length ?
                 t("最近備份　", "Latest  ") + new Date(rows[0].created).toLocaleString() : t("尚無備份", "No backups")));
-            const bad = rows.some((row) => row.valid === false);
-            check("snap", bad ? "error" : rows.length ? "ok" : "warn", bad ? failedState :
-                rows.length ? rows.length + t(" 組", " snapshots") : t("尚無備份", "No backups"));
+            if (rows.some((row) => row.valid === false)) {
+                check("snap", "error", failedState);
+            } else if (!rows.length) {
+                check("snap", "warn", t("尚無備份", "No backups"));
+            } else if (rows[0].valid !== true) {
+                check("snap", "warn", t("最新快照未驗證", "Latest unverified"));
+            } else {
+                const verified = rows.filter((row) => row.valid === true).length;
+                check("snap", "ok", verified + " / " + rows.length + t(" 組已驗證", " verified"));
+            }
         } catch {
             if (current !== requestNumber) return;
             snapshots.textContent = unavailable;
