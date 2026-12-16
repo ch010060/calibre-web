@@ -45,7 +45,7 @@
      'save': '儲存' if zh else _('Save'),
      'rename': rename, 'duplicate': duplicate, 'delete': delete
   } %}
-  <main id="shelf-center" data-csrf="{{ csrf_token() }}">
+  <main id="shelf-center" data-owner="{{ g.user.id }}" data-csrf="{{ csrf_token() }}">
     <div class="sc-wrap">
       <div class="sc-heading">
         <h1>{{ '我的書架' if zh else _('My Shelves') }}</h1>

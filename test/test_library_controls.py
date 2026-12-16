@@ -22,7 +22,7 @@ SITE = "http://library.test"
 
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
-                 params=None, metadata=False, user_settings=None, account=1):
+                 params=None, metadata=False, user_settings=None, account=1, endpoint="web.index"):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -76,7 +76,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     return env.get_template(template).render(
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
         query="sea & sky", adv_searchterm="sea & sky", author=None, relevance_order=relevance,
-        request=dict(args=params or {}), library_progress=progress,
+        request=dict(args=params or {}, endpoint=endpoint), library_progress=progress,
         g=dict(user=user, current_theme=theme, meilisearch_enabled=True, config_authors_max=0,
                constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[dict(id=1, name="Shelf")] if metadata else []),
         page=section, id=7, shelf=dict(id=7, is_public=True), order=order, pagination=Pagination(current, 60, total),
