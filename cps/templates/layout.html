@@ -55,6 +55,33 @@
        <link href="{{ url_for('static', filename='css/caliBlur.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/caliBlur_override.css') }}" rel="stylesheet" media="screen">
        <link href="{{ url_for('static', filename='css/library-nav.css') }}" rel="stylesheet" media="screen">
+       {% if personal_nav and (library_controls or page in ('personal_home', 'book', 'shelf', 'shelf_center', 'reading_history', 'page_favorites')) %}
+       {# Only full navigations between opted-in library views. Don't delay a
+          partial update, a reader's first frame or a reduced-motion visit. #}
+       <style id="library-transitions">
+         @media (prefers-reduced-motion: no-preference) {
+           @view-transition { navigation: auto; }
+           ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) {
+             animation-duration: 90ms;
+             animation-timing-function: ease-out;
+           }
+         }
+       </style>
+       <script>
+         // Avoid taking an outgoing snapshot when the destination opts out
+         // (especially the reader). Restore the rule on a back/forward visit.
+         window.navigation?.addEventListener("navigate", function (event) {
+           if (event.destination.sameDocument) return;
+           const path = new URL(event.destination.url).pathname;
+           const library = /\/(book|newest|all|category|author|publisher|series|shelf|smart|personal-favorite|personal-later|personal-reading|read|unread)\//;
+           document.getElementById("library-transitions").disabled =
+             !library.test(path) || /\/read\/\d+\//.test(path);
+         });
+         window.addEventListener("pageshow", function () {
+           document.getElementById("library-transitions").disabled = false;
+         });
+       </script>
+       {% endif %}
        {% if cover_enabled %}
          <link href="{{ url_for('static', filename='css/cover-density.css') }}" rel="stylesheet">
          {% if page in ('shelf', 'discover') %}

@@ -37,6 +37,9 @@
   <script src="{{ url_for('static', filename='js/libs/screenfull.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/compress/uncompress.js') }}"></script>
   <script src="{{ url_for('static', filename='js/compress/zipstream.js') }}"></script>
+  {% if reader_preferences and comic_revision and extension|lower == 'cbz' %}
+  <script defer fetchpriority="low" src="{{ url_for('static', filename='js/comic-prefetch.js') }}"></script>
+  {% endif %}
   <script src="{{ url_for('static', filename='js/kthoom-halftone.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-layout.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom-renderer.js') }}"></script>
@@ -424,6 +427,9 @@
       readerThumbsUrl: {{ (url_for('web.reader_thumbnails', book_id=comicfile, book_format=extension.lower()) if reader_thumbs else none) | tojson }},
       spreadConfig: {{ spread_config|default(none)|tojson }},
       readerPreferences: {{ reader_preferences|default(none)|tojson }},
+      {% if reader_preferences and comic_revision and extension|lower == 'cbz' %}
+      archiveRevision: {{ comic_revision|tojson }},
+      {% endif %}
       readerVisit: {{ reader_visit|default(0)|tojson }},
       pageFavorites: {{ page_favorites_config|default(none)|tojson }},
       filePath: "{{ url_for('static', filename='js/libs/') }}",

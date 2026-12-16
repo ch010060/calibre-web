@@ -133,7 +133,7 @@
       }
 
       entries.push({
-        name,
+        name, crc32,
         compMethod,
         compSize,
         uncompSize,

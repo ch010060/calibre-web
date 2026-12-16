@@ -271,6 +271,11 @@
       <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
       <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
       {% endif %}
+      {% if not is_xhr and g.current_theme == 1 and gallery_prefetch and gallery_prefetch.count and comic_revision %}
+      <script defer fetchpriority="low" src="{{ url_for('static', filename='js/comic-prefetch.js') }}"
+              data-gallery="{{ gallery_prefetch|tojson|forceescape }}" data-revision="{{ comic_revision }}"
+              data-original="{{ url_for('web.page_original', book_id=entry.id, page=1) }}"></script>
+      {% endif %}
       <div class="page-thumbnails">
         {% if page_stars %}
         <div id="favorite-pages" hidden data-url="{{ page_favorites_url }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if chinese else 0 }}">

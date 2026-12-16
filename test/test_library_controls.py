@@ -382,9 +382,15 @@ class LibraryControlsTest(unittest.TestCase):
         for section in ("newest", "author", "search"):
             with self.subTest(section=section):
                 page = self.library(width=834, height=1112, touch=True, section=section)
+                # The real gallery uses the shared layout's cross-document opt-in.
+                # A bare destination cancels Chrome's pending transition.
+                page.route("**/book/2", lambda route: route.fulfill(
+                    content_type="text/html",
+                    body="<!doctype html><style>@view-transition { navigation: auto; }</style><p>Gallery</p>"))
                 page.locator("#list-button").tap()
                 page.locator("#row-list .title").nth(1).tap()
                 page.wait_for_url(SITE + "/book/2")
+                self.assertEqual(page.locator("p").inner_text(), "Gallery")
                 self.assertEqual(page.context.pages, [page])
 
     def test_both_pagers_and_touch_jump_keep_context(self):
