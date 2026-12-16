@@ -189,7 +189,18 @@
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden) refresh();
     });
-    window.PersonalShelves = {get: () => state, button, customSelect, mount, set, refresh};
+    // Call only after validating the refreshed document belongs to this account.
+    function refreshTokens(fragment) {
+        const token = fragment.querySelector("meta[name=personal-shelves-url]")?.dataset.csrf;
+        if (!token) return;
+        api.dataset.csrf = token;
+        const editor = document.getElementById("cover-editor");
+        if (editor) editor.dataset.token = token;
+        document.querySelectorAll("input[type=hidden][name=csrf_token]").forEach((input) => {
+            input.value = token;
+        });
+    }
+    window.PersonalShelves = {get: () => state, button, customSelect, mount, set, refresh, refreshTokens};
     mount(document);
     refresh();
 }());

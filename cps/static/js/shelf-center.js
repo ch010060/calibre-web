@@ -263,6 +263,7 @@
             if (!fresh || !fresh.dataset.owner || fresh.dataset.owner !== root.dataset.owner) throw new Error();
             const next = JSON.parse(fresh.querySelector("#sc-state").textContent);
             root.dataset.csrf = fresh.dataset.csrf;
+            window.PersonalShelves?.refreshTokens?.(fragment.content);
             // Manual moves reorder the cards without changing their payload indices.
             const items = Array.from(grid.children, (card) => payload.items[card.dataset.index]);
             if (JSON.stringify(next.payload.items) !== JSON.stringify(items) ||

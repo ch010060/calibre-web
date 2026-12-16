@@ -266,6 +266,7 @@
             if (!fresh || !fresh.dataset.owner || fresh.dataset.owner !== root.dataset.owner) throw new Error();
             const next = JSON.parse(fragment.content.querySelector("#fg-state").textContent);
             root.dataset.csrf = fresh.dataset.csrf;
+            window.PersonalShelves?.refreshTokens?.(fragment.content);
             if (JSON.stringify(next.payload) !== JSON.stringify(payload) ||
                 JSON.stringify(next.words) !== JSON.stringify(words)) {
                 remember();

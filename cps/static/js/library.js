@@ -228,6 +228,7 @@
             if (grid.dataset.pageOrder) await prepareCovers(nextGrid, top, request.signal);
             if (pending !== request || request.signal.aborted) return;
             feedback.lastElementChild.hidden = true;
+            if (account) window.PersonalShelves?.refreshTokens?.(next);
             if (destination) {
                 for (const key of ["quick", "read_state", "stars"]) {
                     fields[key].value = nextFilter.elements[key].value;

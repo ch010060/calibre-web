@@ -46,6 +46,10 @@ class ReturnStateTest(unittest.TestCase):
                 return route.fulfill(body=html, content_type="text/html")
             if path == "/preview":
                 return route.fulfill(json=dict(count=self.count, covers=["/cover/1"] if self.count else []))
+            if path == "/web.smart_options":
+                return route.fulfill(body=center_page([], editor=True), content_type="text/html")
+            if path == "/web.shelf_preview":
+                return route.fulfill(json=dict(count=1, summary="River", covers=[]))
             if path == "/web.personal_shelves_api":
                 return route.fulfill(json=dict(favorite=[], later=[], reading=[], custom=[]))
             return serve_library(route, "")
@@ -64,6 +68,7 @@ class ReturnStateTest(unittest.TestCase):
         self.page.evaluate("window.original = document.querySelector('.fg-picture img')")
         self.restore()
         self.page.wait_for_selector('#favorite-gallery[data-csrf="refreshed"]')
+        self.assertEqual(self.page.locator('meta[name=personal-shelves-url]').get_attribute('data-csrf'), 'refreshed')
         self.assertTrue(self.page.evaluate("window.original === document.querySelector('.fg-picture img')"))
         self.title = "Harbor"
         self.restore()
@@ -73,6 +78,16 @@ class ReturnStateTest(unittest.TestCase):
         self.restore()
         self.page.wait_for_selector('#favorite-gallery[data-owner="2"] .fg-picture')
         self.assertEqual(self.page.input_value("#fg-search"), "")
+
+    def test_restored_smart_shelf_uses_refreshed_token(self):
+        self.open_page()
+        self.restore()
+        self.page.wait_for_selector('#shelf-center[data-csrf="refreshed"]')
+        self.page.click("#sc-create")
+        self.page.click("#sc-new-smart")
+        with self.page.expect_request("**/web.shelf_preview") as preview:
+            self.page.fill("#smart-editor [name=quick]", "River")
+        self.assertEqual(preview.value.headers["x-csrftoken"], "refreshed")
 
     def test_shelf_updates_counts_and_loses_no_draft(self):
         self.open_page()
