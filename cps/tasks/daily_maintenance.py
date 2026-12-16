@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from .. import constants, database_maintenance as dbm, meili_sync, snapshots, ub
+from .. import constants, database_maintenance as dbm, meili_sync, snapshots, task_progress, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
 from . import maintenance_history
@@ -48,6 +48,7 @@ class DailyMaintenance(CalibreTask):
         report = dict(time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), errors=[])
         timing = maintenance_history.Run(paths[0], paths[2], report)
         phase = "database"
+        task_progress.phase(phase)
         try:
             if not cfg.schedule_auto_maintenance or cfg.config_use_google_drive:
                 raise dbm.MaintenanceError("disabled")
@@ -59,11 +60,21 @@ class DailyMaintenance(CalibreTask):
                         or paths != self._paths() or stamp != dbm._catalog_stamp(catalog)):
                     raise dbm.MaintenanceError("changed")
 
+            search = cfg.schedule_meilisearch_sync and cfg.config_meilisearch_enabled and cfg.config_meilisearch_host
+            jobs = (
+                (self.reconnect, "reconnect", TaskReconnectDatabase),
+                (cfg.schedule_generate_book_covers, "covers", TaskGenerateCoverThumbnails),
+                (cfg.config_content_thumbs_enabled, "pages", TaskGenerateContentThumbnails),
+                (cfg.schedule_generate_series_covers, "series", TaskGenerateSeriesThumbnails),
+            )
+            self.planned = (["database"] + (["search"] if search else []) + ["cache"]
+                            + [name for enabled, name, _ in jobs if enabled] + ["retention"])
             data, _ = dbm.maintain(*paths, "daily")
             report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
-            if cfg.schedule_meilisearch_sync and cfg.config_meilisearch_enabled and cfg.config_meilisearch_host:
+            if search:
                 phase = "search"
                 timing.begin(phase)
+                task_progress.phase(phase)
                 guard()
                 try:
                     _, plan = meili_sync.reconcile("scan")
@@ -75,8 +86,10 @@ class DailyMaintenance(CalibreTask):
                     # A search outage must not block independent cache maintenance.
                     reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else "offline"
                     report["errors"].append("search/" + reason)
+                    task_progress.phase(phase, state="failed")
             phase = "cache"
             timing.begin(phase)
+            task_progress.phase(phase)
             guard()
             cache = constants.CACHE_DIR
             result, plan = maintain_cache(*paths, cache, scheduled=True)
@@ -85,16 +98,11 @@ class DailyMaintenance(CalibreTask):
                 result, _ = maintain_cache(*paths, cache, approved=plan)
             report["files"] = result.get("removed", 0)
             report["unknown"] += result["unknown"]
-            jobs = (
-                (self.reconnect, "reconnect", TaskReconnectDatabase),
-                (cfg.schedule_generate_book_covers, "covers", TaskGenerateCoverThumbnails),
-                (cfg.config_content_thumbs_enabled, "pages", TaskGenerateContentThumbnails),
-                (cfg.schedule_generate_series_covers, "series", TaskGenerateSeriesThumbnails),
-            )
             for enabled, phase, factory in jobs:
                 if not enabled:
                     continue
                 timing.begin(phase)
+                task_progress.phase(phase)
                 guard()
                 self.message = phase
                 child = factory()
@@ -105,25 +113,37 @@ class DailyMaintenance(CalibreTask):
                     self._child = None
                 if self.stat in (STAT_ENDED, STAT_CANCELLED):
                     report["errors"].append(phase + "/stopped")
+                    task_progress.phase(phase, state="stopped")
                     DailyMaintenance.latest = report
                     timing.finish()
                     return
                 if child.stat != STAT_FINISH_SUCCESS:
                     report["errors"].append(phase + "/failed")
+                    processed = getattr(child, "generated", 0) or getattr(child, "skipped", 0)
+                    task_progress.phase(phase, state="partial" if processed else "failed")
                 if hasattr(child, "generated"):
                     report[phase] = child.generated
             if not report["errors"]:
                 phase = "retention"
                 timing.begin(phase)
+                task_progress.phase(phase)
                 guard()
-                report["retired"] = snapshots.prune(paths[0], paths[2])["removed"]
+                retention = snapshots.prune(paths[0], paths[2])
+                report["retired"] = retention["removed"]
+                if retention.get("skipped"):
+                    task_progress.phase(phase, state="skipped")
+            else:
+                task_progress.phase("retention", state="skipped")
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             report["errors"].append(phase + "/" + reason)
+            task_progress.phase(phase, state="failed")
         DailyMaintenance.latest = report
         timing.finish()
         self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key != "errors")
         if report["errors"]:
+            if "rows" in report:  # The database pass completed before a later failure.
+                task_progress.partial()
             self._handleError(", ".join(report["errors"]))
         else:
             self._handleSuccess()

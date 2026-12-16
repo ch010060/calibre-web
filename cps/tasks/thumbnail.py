@@ -28,6 +28,7 @@ from ..cover_cache import current_cover_file
 from cps import config, db, fs, gdriveutils, logger, ub
 from cps.config_sql import resolve_unrar_binary
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
+from cps.task_progress import partial, report, skipped as mark_skipped
 from datetime import datetime
 from sqlalchemy import func, text, or_
 from flask_babel import lazy_gettext as N_
@@ -199,7 +200,9 @@ class TaskGenerateCoverThumbnails(CalibreTask):
                 self._handleError('Cover thumbnails require Pillow or Wand')
                 return
             self.message = 'Scanning Books'
+            report("covers")
             books = self.get_books_with_covers(self.book_id)
+            report("covers", 0, len(books), "books")
             for index, book in enumerate(books):
                 for resolution in self.resolutions:
                     if self.stat in (STAT_CANCELLED, STAT_ENDED):
@@ -215,12 +218,16 @@ class TaskGenerateCoverThumbnails(CalibreTask):
                         self.failed += 1
                         self.log.debug('Cover thumbnail failed for book %s: %s', book.id, type(ex).__name__)
                 self.progress = (index + 1) / len(books)
+                report("covers", index + 1, len(books), "books",
+                       generated=self.generated, skipped=self.skipped, failed=self.failed)
                 self.message = N_(
                     u'Generated %(generated)s cover thumbnails, skipped %(skipped)s, failed %(failed)s',
                     generated=self.generated, skipped=self.skipped, failed=self.failed
                 )
             if self.stat not in (STAT_CANCELLED, STAT_ENDED):
                 if self.failed:
+                    if self.generated or self.skipped:
+                        partial()
                     self._handleError(self.message)
                 else:
                     self._handleSuccess()
@@ -264,14 +271,21 @@ class TaskGenerateSeriesThumbnails(CalibreTask):
         ]
 
     def run(self, worker_thread):
-        if self.calibre_db.session and use_IM and self.stat != STAT_CANCELLED and self.stat != STAT_ENDED:
+        try:
+            if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                return
+            if not self.calibre_db.session or not use_IM:
+                self._handleError('Series thumbnails require a database and Wand')
+                return
             self.message = 'Scanning Series'
+            report("series")
             all_series = self.get_series_with_four_plus_books()
             count = len(all_series)
-
-            total_generated = 0
+            report("series", 0, count, "series")
+            self.generated = self.skipped = self.failed = 0
             for i, series in enumerate(all_series):
-                generated = 0
+                if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                    return
                 series_thumbnails = self.get_series_thumbnails(series.id)
                 series_books = self.get_series_books(series.id)
 
@@ -279,40 +293,44 @@ class TaskGenerateSeriesThumbnails(CalibreTask):
                 resolutions = list(map(lambda t: t.resolution, series_thumbnails))
                 missing_resolutions = list(set(self.resolutions).difference(resolutions))
                 for resolution in missing_resolutions:
-                    generated += 1
-                    self.create_series_thumbnail(series, series_books, resolution)
+                    if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                        return
+                    if self.create_series_thumbnail(series, series_books, resolution):
+                        self.generated += 1
+                    else:
+                        self.failed += 1
 
                 # Replace outdated or missing thumbnails
                 for thumbnail in series_thumbnails:
-                    if any(book.last_modified > thumbnail.generated_at for book in series_books):
-                        generated += 1
-                        self.update_series_thumbnail(series_books, thumbnail)
+                    if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                        return
+                    if (any(book.last_modified > thumbnail.generated_at for book in series_books)
+                            or not self.cache.get_cache_file_exists(thumbnail.filename, constants.CACHE_TYPE_THUMBNAILS)):
+                        if self.update_series_thumbnail(series_books, thumbnail):
+                            self.generated += 1
+                        else:
+                            self.failed += 1
+                    else:
+                        self.skipped += 1
+                self.progress = (i + 1) / count
+                report("series", i + 1, count, "series",
+                       generated=self.generated, skipped=self.skipped, failed=self.failed)
+                self.message = N_('Generated {0} series thumbnails').format(self.generated)
 
-                    elif not self.cache.get_cache_file_exists(thumbnail.filename, constants.CACHE_TYPE_THUMBNAILS):
-                        generated += 1
-                        self.update_series_thumbnail(series_books, thumbnail)
-
-                # Increment the progress
-                self.progress = (1.0 / count) * i
-
-                if generated > 0:
-                    total_generated += generated
-                    self.message = N_('Generated {0} series thumbnails').format(total_generated)
-
-                # Check if job has been cancelled or ended
-                if self.stat == STAT_CANCELLED:
-                    self.log.info(f'GenerateSeriesThumbnails task has been cancelled.')
-                    return
-
-                if self.stat == STAT_ENDED:
-                    self.log.info(f'GenerateSeriesThumbnails task has been ended.')
-                    return
-
-            if total_generated == 0:
+            if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                return
+            if self.failed:
+                if self.generated or self.skipped:
+                    partial()
+                self._handleError('Series thumbnails failed: {}'.format(self.failed))
+                return
+            if not self.generated:
                 self.self_cleanup = True
-
-        self._handleSuccess()
-        self.app_db_session.remove()
+            self._handleSuccess()
+        finally:
+            self.app_db_session.remove()
+            if self.calibre_db.session is not None:
+                self.calibre_db.session.close()
 
     def get_series_with_four_plus_books(self):
         return self.calibre_db.session \
@@ -352,10 +370,11 @@ class TaskGenerateSeriesThumbnails(CalibreTask):
         try:
             self.app_db_session.commit()
             self.generate_series_thumbnail(series_books, thumbnail)
+            return True
         except Exception as ex:
             self.log.debug('Error creating book thumbnail: ' + str(ex))
-            self._handleError('Error creating book thumbnail: ' + str(ex))
             self.app_db_session.rollback()
+            return False
 
     def update_series_thumbnail(self, series_books, thumbnail):
         thumbnail.generated_at = datetime.utcnow()
@@ -364,10 +383,11 @@ class TaskGenerateSeriesThumbnails(CalibreTask):
             self.app_db_session.commit()
             self.cache.delete_cache_file(thumbnail.filename, constants.CACHE_TYPE_THUMBNAILS)
             self.generate_series_thumbnail(series_books, thumbnail)
+            return True
         except Exception as ex:
             self.log.debug('Error updating book thumbnail: ' + str(ex))
-            self._handleError('Error updating book thumbnail: ' + str(ex))
             self.app_db_session.rollback()
+            return False
 
     def generate_series_thumbnail(self, series_books, thumbnail):
         # Get the last four books in the series based on series_index
@@ -470,6 +490,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
         self.generated = 0
         self.skipped = 0
         self.failed = 0
+        self._completed_books = self._book_count = 0
 
     def run(self, worker_thread):
         if self.stat in (STAT_CANCELLED, STAT_ENDED):
@@ -480,8 +501,10 @@ class TaskGenerateContentThumbnails(CalibreTask):
             return
 
         self.message = 'Scanning Books'
+        report("pages")
         books = self.get_books_with_comic_archives(self.book_id)
-        count = len(books)
+        self._book_count = count = len(books)
+        report("pages", 0, count, "books")
         if not count:
             self.self_cleanup = True
             self._handleSuccess()
@@ -504,7 +527,12 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 self.failed += 1
                 self.log.debug('Error generating content thumbnails for book %s: %s', book.id, ex)
 
-            self.progress = (1.0 / count) * (index + 1)
+            if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                return
+            self._completed_books = index + 1
+            self.progress = self._completed_books / count
+            report("pages", self._completed_books, count, "books",
+                   generated=self.generated, skipped=self.skipped, failed=self.failed)
             self.message = N_(
                 u'Generated %(generated)s content thumbnails, skipped %(skipped)s, failed %(failed)s',
                 generated=self.generated,
@@ -515,6 +543,8 @@ class TaskGenerateContentThumbnails(CalibreTask):
         if self.stat in (STAT_CANCELLED, STAT_ENDED):
             return
         if self.failed:
+            if self.generated or self.skipped:
+                partial()
             self._handleError(self.message)
         else:
             self._handleSuccess()
@@ -567,6 +597,9 @@ class TaskGenerateContentThumbnails(CalibreTask):
             for page_index, filename in enumerate(image_names, start=1):
                 if self.stat in (STAT_CANCELLED, STAT_ENDED):
                     break
+                report("pages", self._completed_books, self._book_count, "books",
+                       page=page_index - 1, pages=len(image_names),
+                       generated=self.generated + generated, skipped=self.skipped + skipped, failed=self.failed + failed)
                 ext = filename.rpartition('.')[-1].lower()
                 target_key = self._target_key(book.id, page_index, ext)
                 legacy_key = legacy_content_thumb_key(book.id, page_index, CONTENT_THUMB_WIDTH, ext)
@@ -713,7 +746,10 @@ class TaskMigrateContentThumbnailCache(CalibreTask):
             return
         base_dir = self.cache.get_cache_dir(constants.CACHE_TYPE_CONTENT_THUMBS)
         candidates = []
+        report("migrate")
         for root, dirs, files in os.walk(base_dir):
+            if self.stat in (STAT_CANCELLED, STAT_ENDED):
+                return
             if 'books' in dirs:
                 dirs.remove('books')
             for filename in files:
@@ -721,8 +757,10 @@ class TaskMigrateContentThumbnailCache(CalibreTask):
                     candidates.append(os.path.join(root, filename))
 
         count = len(candidates)
+        report("migrate", 0, count, "files")
         if not count:
             self.self_cleanup = True
+            mark_skipped()
             self._handleSuccess()
             return
 
@@ -743,7 +781,9 @@ class TaskMigrateContentThumbnailCache(CalibreTask):
                 self.failed += 1
                 self.log.debug('Error migrating content thumbnail cache file %s: %s', source_path, ex)
 
-            self.progress = (1.0 / count) * index
+            self.progress = index / count
+            report("migrate", index, count, "files",
+                   migrated=self.migrated, skipped=self.skipped, failed=self.failed)
             self.message = N_(
                 u'Migrated %(migrated)s content thumbnails, skipped %(skipped)s, failed %(failed)s',
                 migrated=self.migrated,
@@ -754,6 +794,8 @@ class TaskMigrateContentThumbnailCache(CalibreTask):
         if self.stat in (STAT_CANCELLED, STAT_ENDED):
             return
         if self.failed:
+            if self.migrated or self.skipped:
+                partial()
             self._handleError(self.message)
         else:
             self._handleSuccess()
@@ -794,6 +836,7 @@ class TaskClearCoverThumbnailCache(CalibreTask):
         self.cache = fs.FileSystem()
 
     def run(self, worker_thread):
+        report("clear_covers")
         if self.app_db_session:
             if self.book_id == 0:  # delete superfluous thumbnails
                 calibre_db = db.CalibreDB(expire_on_commit=False, init=True)
@@ -808,8 +851,17 @@ class TaskClearCoverThumbnailCache(CalibreTask):
             if self.book_id < 0:
                 self.delete_all_thumbnails()
             else:
-                for thumbnail in thumbnails:
-                    self.delete_thumbnail(thumbnail)
+                failed = 0
+                report("clear_covers", 0, len(thumbnails), "files")
+                for index, thumbnail in enumerate(thumbnails, 1):
+                    if not self.delete_thumbnail(thumbnail):
+                        failed += 1
+                    self.progress = index / len(thumbnails)
+                    report("clear_covers", index, len(thumbnails), "files", removed=index - failed, failed=failed)
+                if failed:
+                    if failed < len(thumbnails):
+                        partial()
+                    self._handleError('Cover thumbnail deletions failed: {}'.format(failed))
         if not self.error:
             self._handleSuccess()
         self.app_db_session.remove()
@@ -830,10 +882,11 @@ class TaskClearCoverThumbnailCache(CalibreTask):
                 .filter(ub.Thumbnail.id == thumbnail.id) \
                 .delete()
             self.app_db_session.commit()
+            return True
         except Exception as ex:
             self.app_db_session.rollback()
             self.log.debug('Error deleting book thumbnail: ' + str(ex))
-            self._handleError('Error deleting book thumbnail: ' + str(ex))
+            return False
 
     def delete_all_thumbnails(self):
         try:

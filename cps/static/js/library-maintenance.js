@@ -45,7 +45,7 @@
 
         function draw(state) {
             card.dispatchEvent(new CustomEvent("library-status", {
-                bubbles: true, detail: {running: state.running, last: state.last}
+                bubbles: true, detail: {taskId: state.task_id, running: state.running, last: state.last}
             }));
             token = state.token;
             last = state.last;
@@ -54,7 +54,12 @@
             list.hidden = true;
             status.textContent = "";
             if (state.running) {
-                status.textContent = title(state.running) + t(" · 等待或執行中…", " · Queued or running…");
+                status.textContent = title(state.running) + " · ";
+                const phase = document.createElement("span");
+                phase.dataset.taskId = state.task_id || "";
+                phase.textContent = t("確認狀態中…", "Checking status…");
+                status.append(phase);
+                phase.dispatchEvent(new CustomEvent("monitor-status", {bubbles: true}));
                 timer = setTimeout(() => update(), 1500);
                 return;
             }

@@ -18,7 +18,6 @@
 
 import os
 import smtplib
-import threading
 import socket
 import mimetypes
 
@@ -30,6 +29,7 @@ from flask_babel import lazy_gettext as N_
 from email.utils import formatdate
 
 from cps.services.worker import CalibreTask
+from cps.task_progress import report
 from cps.services import gmail
 from cps import logger, config
 
@@ -46,33 +46,32 @@ class EmailBase:
 
     transferSize = 0
     progress = 0
+    _sending_body = False
 
     def data(self, msg):
-        self.transferSize = len(msg)
-        (code, resp) = smtplib.SMTP.data(self, msg)
-        self.progress = 0
-        return (code, resp)
+        self.progress = self.transferSize = 0
+        self._sending_body = True
+        try:
+            return super().data(msg)
+        finally:
+            self._sending_body = False
 
     def send(self, strg):
         """Send `strg' to the server."""
-        log.debug_no_auth('send: {}'.format(strg[:300]))
         if hasattr(self, 'sock') and self.sock:
             try:
-                if self.transferSize:
-                    lock=threading.Lock()
-                    lock.acquire()
+                # smtplib sends commands as text and the dot-stuffed DATA body as bytes.
+                if self._sending_body and isinstance(strg, bytes):
                     self.transferSize = len(strg)
-                    lock.release()
+                    report("mail_send", 0, self.transferSize, "bytes")
                     for i in range(0, self.transferSize, CHUNKSIZE):
-                        if isinstance(strg, bytes):
-                            self.sock.send((strg[i:i + CHUNKSIZE]))
-                        else:
-                            self.sock.send((strg[i:i + CHUNKSIZE]).encode('utf-8'))
-                        lock.acquire()
-                        self.progress = i
-                        lock.release()
+                        chunk = strg[i:i + CHUNKSIZE]
+                        self.sock.sendall(chunk)
+                        self.progress = i + len(chunk)
+                        report("mail_send", self.progress, self.transferSize, "bytes")
+                    report("mail_wait")
                 else:
-                    self.sock.sendall(strg.encode('utf-8'))
+                    self.sock.sendall(strg.encode('utf-8') if isinstance(strg, str) else strg)
             except socket.error:
                 self.close()
                 raise smtplib.SMTPServerDisconnected('Server not connected')
@@ -84,14 +83,7 @@ class EmailBase:
         log.debug(args)
 
     def getTransferStatus(self):
-        if self.transferSize:
-            lock2 = threading.Lock()
-            lock2.acquire()
-            value = int((float(self.progress) / float(self.transferSize))*100)
-            lock2.release()
-            return value / 100
-        else:
-            return 1
+        return self.progress / self.transferSize if self.transferSize else 0
 
 
 # Class for sending email with ability to get current progress, derived from emailbase class
@@ -159,7 +151,11 @@ class TaskEmail(CalibreTask):
     def run(self, worker_thread):
         try:
             # create MIME message
+            report("mail_prepare")
             msg = self.prepare_message()
+            if msg is None:
+                return
+            report("mail_send")
             if self.settings['mail_server_type'] == 0:
                 self.send_standard_email(msg)
             else:

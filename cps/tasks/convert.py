@@ -34,6 +34,7 @@ from cps.kobo_sync_status import remove_synced_book
 from cps.ub import init_db_thread
 
 from cps.tasks.mail import TaskEmail
+from cps.task_progress import report
 from cps import gdriveutils
 
 
@@ -54,6 +55,7 @@ class TaskConvert(CalibreTask):
 
     def run(self, worker_thread):
         self.worker_thread = worker_thread
+        report("convert")
         if config.config_use_google_drive:
             worker_db = db.CalibreDB(expire_on_commit=False, init=True)
             cur_book = worker_db.get_book(self.book_id)
@@ -74,7 +76,7 @@ class TaskConvert(CalibreTask):
                                   format=self.settings['old_book_format'],
                                   fn=data.name + "." + self.settings['old_book_format'].lower())
                 worker_db.session.close()
-                return error_message
+                return self._handleError(error_message)
 
         filename = self._convert_ebook_format()
         if config.config_use_google_drive:
@@ -83,24 +85,20 @@ class TaskConvert(CalibreTask):
         if filename:
             if config.config_use_google_drive:
                 # Upload files to gdrive
+                report("convert")
                 gdriveutils.updateGdriveCalibreFromLocal()
-                self._handleSuccess()
             if self.ereader_mail:
-                # if we're sending to E-Reader after converting, create a one-off task and run it immediately
-                # todo: figure out how to incorporate this into the progress
+                # Delivery is queued separately and has its own progress.
                 try:
                     EmailText = N_(u"%(book)s send to E-Reader", book=escape(self.title))
-                    worker_thread.add(self.user, TaskEmail(self.settings['subject'],
-                                                           self.results["path"],
-                                                           filename,
-                                                           self.settings,
-                                                           self.ereader_mail,
-                                                           EmailText,
-                                                           self.settings['body'],
-                                                           internal=True)
-                                      )
+                    delivery = TaskEmail(self.settings['subject'], self.results["path"], filename,
+                                         self.settings, self.ereader_mail, EmailText,
+                                         self.settings['body'], internal=True)
+                    delivery.account = self.account
+                    worker_thread.add(self.user, delivery)
                 except Exception as ex:
                     return self._handleError(str(ex))
+            self._handleSuccess()
 
     def _convert_ebook_format(self):
         error_message = None
@@ -135,7 +133,6 @@ class TaskConvert(CalibreTask):
                     local_db.session.close()
                     self._handleError(N_("Database error: %(error)s.", error=e))
                     return
-                self._handleSuccess()
                 local_db.session.close()
                 return os.path.basename(file_path + format_new_ext)
         else:
@@ -179,8 +176,6 @@ class TaskConvert(CalibreTask):
                 self.results['path'] = cur_book.path
                 self.title = cur_book.title
                 self.results['title'] = self.title
-                if not config.config_use_google_drive:
-                    self._handleSuccess()
                 return os.path.basename(file_path + format_new_ext)
             else:
                 error_message = N_('%(format)s format not found on disk', format=format_new_ext.upper())
@@ -200,7 +195,6 @@ class TaskConvert(CalibreTask):
             p = process_open(command, quotes)
         except OSError as e:
             return 1, N_(u"Kepubify-converter failed: %(error)s", error=e)
-        self.progress = 0.01
         while True:
             nextline = p.stdout.readlines()
             nextline = [x.strip('\n') for x in nextline if x != '\n']
@@ -253,11 +247,11 @@ class TaskConvert(CalibreTask):
             if nextline:
                 log.debug(nextline)
             # parse progress string from calibre-converter
-            progress = re.search(r"(\d+)%\s.*", nextline)
-            if progress:
-                self.progress = int(progress.group(1)) / 100
-                if config.config_use_google_drive:
-                    self.progress *= 0.9
+            progress = re.search(r"^\s*(\d{1,3})(?:\.\d+)?%(?:\s|$)", nextline)
+            if progress and int(progress.group(1)) <= 100:
+                percent = int(progress.group(1))
+                self.progress = percent / 100
+                report("convert", percent, 100, "percent")
 
         # process returncode
         check = p.returncode

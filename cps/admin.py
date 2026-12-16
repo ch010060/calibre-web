@@ -36,7 +36,7 @@ from flask import Blueprint, flash, redirect, url_for, abort, request, make_resp
 from flask_login import login_required, current_user, logout_user, confirm_login, login_fresh
 from flask_babel import gettext as _
 from flask_babel import get_locale, format_time, format_datetime, format_timedelta
-from flask import session as flask_session
+from flask import jsonify, session as flask_session
 from sqlalchemy import and_
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError, OperationalError, InvalidRequestError
@@ -1844,8 +1844,9 @@ def import_ldap_users():
 def cancel_task():
     task_id = request.get_json().get('task_id', None)
     worker = WorkerThread.get_instance()
-    worker.end_task(task_id)
-    return ""
+    if not worker.end_task(task_id):
+        abort(409)
+    return jsonify(cancel_requested=True)
 
 
 def _db_simulate_change():

@@ -32,6 +32,10 @@
     <a href="#{{ key }}">{{ icon(glyph) }}{{ title }}</a>
   {% endfor %}
 </nav>
+<div id="tm-preview" data-url="{{ url_for('tasks.monitor', live=1) }}" data-zh="{{ 1 if tw else 0 }}">
+  <p class="tm-alert" role="status"></p>
+  <div id="tm-active"></div>
+</div>
 <section data-panel="overview">
   <div id="ad-health" data-state="idle">
     <div class="ad-badge">{{ icon('shield') }}{{ icon('warn') }}</div>

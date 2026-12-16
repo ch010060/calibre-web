@@ -1,58 +1,47 @@
 {% extends "layout.html" %}
 {% block header %}
-<link href="{{ url_for('static', filename='css/libs/bootstrap-table.min.css') }}" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/task-monitor.css') }}" rel="stylesheet">
 {% endblock %}
 {% block body %}
-<div class="discover">
-    <h2>{{_('Tasks')}}</h2>
-    <table class="table table-no-bordered" id="tasktable" data-url="{{  url_for('tasks.get_email_status_json') }}"  data-sort-name="starttime" data-sort-order="asc" data-locale="{{ g.user.locale }}">
-      <thead>
-        <tr>
-            {% if g.user.role_admin() %}
-            <th data-halign="right" data-align="right" data-field="user" data-sortable="true">{{_('User')}}</th>
-            {% endif %}
-            <th data-halign="right" data-align="right" data-field="taskMessage" data-sortable="true">{{_('Task')}}</th>
-            <th data-halign="right" data-align="right" data-field="status" data-sortable="true">{{_('Status')}}</th>
-            <th data-halign="right" data-align="right" data-field="progress" data-sortable="true" data-sorter="elementSorter">{{_('Progress')}}</th>
-            <th data-halign="right" data-align="right" data-field="runtime" data-sortable="true" data-sort-name="rt">{{_('Run Time')}}</th>
-            <th data-halign="right" data-align="right" data-field="starttime" data-sortable="true" data-sort-name="id">{{_('Start Time')}}</th>
-            {% if g.user.role_admin() %}
-            <th data-halign="right" data-align="right" data-formatter="TaskActions" data-switchable="false">{{_('Actions')}}</th>
-            {% endif %}
-            <th data-field="id" data-visible="false"></th>
-            <th data-field="rt" data-visible="false"></th>
-        </tr>
-      </thead>
-    </table>
-</div>
-{% endblock %}
-{% block modal %}
-{{ delete_book() }}
-{% if g.user.role_admin() %}
-<div class="modal fade" id="cancelTaskModal" role="dialog" aria-labelledby="metaCancelTaskLabel">
-  <div class="modal-dialog">
-    <div class="modal-content">
-      <div class="modal-header bg-danger text-center">
-          <span>{{_('Are you really sure?')}}</span>
-      </div>
-        <div class="modal-body text-center">
-          <p>
-            <span>{{_('This task will be cancelled. Any progress made by this task will be saved.')}}</span>
-            <span>{{_('If this is a scheduled task, it will be re-ran during the next scheduled time.')}}</span>
-          </p>
-        </div>
-      <div class="modal-footer">
-        <input type="button" class="btn btn-danger" value="{{_('Ok')}}" name="cancel_task_confirm" id="cancel_task_confirm" data-dismiss="modal">
-        <button type="button" class="btn btn-default" data-dismiss="modal">{{_('Cancel')}}</button>
-      </div>
-    </div>
+{% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% macro tr(zh,en) %}{{ zh if tw else _(en) }}{% endmacro %}
+<main id="task-monitor" data-zh="{{ 1 if tw else 0 }}" data-url="{{ url_for('tasks.monitor') }}"
+      {% if g.user.role_admin() %}data-cancel="{{ url_for('admin.cancel_task') }}" data-csrf="{{ csrf_token() }}"{% endif %}>
+  <div class="tm-flex tm-head">
+    <h1>{{ tr('任務監測','Tasks') }}</h1>
+    <nav aria-label="{{ tr('檢視','View') }}">
+      <button aria-pressed="true" aria-controls="tm-current">{{ tr('執行狀態','Status') }}</button>
+      <button aria-pressed="false" aria-controls="tm-history">{{ tr('執行歷史','History') }}</button>
+      <button aria-pressed="false" aria-controls="tm-activity">{{ tr('使用者活動','Activity') }}</button>
+    </nav>
   </div>
-</div>
-{% endif %}
+  <p class="tm-alert" role="status"></p>
+  <p id="tm-feedback" role="status"></p>
+  <section id="tm-current">
+    <div id="tm-active">{{ tr('讀取中…','Loading…') }}</div>
+    <div class="tm-split">
+      <section id="tm-queue" class="tm-panel"></section>
+      <section id="tm-recent" class="tm-panel"></section>
+    </div>
+  </section>
+  <section id="tm-history" hidden>
+    <div id="tm-trend" class="tm-panel"></div>
+    <div id="tm-list" class="tm-panel"></div>
+  </section>
+  <section id="tm-activity" class="tm-panel" hidden></section>
+  {% if g.user.role_admin() %}
+  <dialog aria-labelledby="tm-confirm">
+    <h2 id="tm-confirm">{{ tr('確定要取消任務嗎？','Cancel this task?') }}</h2>
+    <p></p>
+    <small>{{ tr('已完成的部分會保留。取消本次任務不會停用排程。','Completed work is kept. Cancelling this run does not disable the schedule.') }}</small>
+    <form method="dialog">
+      <button value="keep" autofocus>{{ tr('保留任務','Keep task') }}</button>
+      <button value="cancel" class="tm-cancel">{{ tr('取消任務','Cancel task') }}</button>
+    </form>
+  </dialog>
+  {% endif %}
+</main>
 {% endblock %}
 {% block js %}
-<script src="{{ url_for('static', filename='js/libs/bootstrap-table/bootstrap-table.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/libs/bootstrap-table/bootstrap-table-locale-all.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/table.js') }}"></script>
-
+<script src="{{ url_for('static', filename='js/task-monitor.js') }}"></script>
 {% endblock %}

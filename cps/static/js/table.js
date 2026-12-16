@@ -15,51 +15,13 @@
  *  along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-/* exported TableActions, RestrictionActions, EbookActions, TaskActions, responseHandler */
+/* exported TableActions, RestrictionActions, EbookActions, responseHandler */
 /* global getPath, confirmDialog */
 
 var selections = [];
 var reload = false;
 
 $(function() {
-    $('#tasktable').bootstrapTable({
-        formatNoMatches: function () {
-            return '';
-        },
-        striped: true
-    });
-    if ($('#tasktable').length) {
-        setInterval(function () {
-            $.ajax({
-                method: "get",
-                url: getPath() + "/ajax/emailstat",
-                async: true,
-                timeout: 900,
-                success: function (data) {
-                    $('#tasktable').bootstrapTable("load", data);
-                }
-            });
-        }, 1000);
-    }
-
-    $("#cancel_task_confirm").click(function() {
-        //get data-id attribute of the clicked element
-        var taskId = $(this).data("task-id");
-        $.ajax({
-            method: "post",
-            contentType: "application/json; charset=utf-8",
-            dataType: "json",
-            url: window.location.pathname + "/../ajax/canceltask",
-            data: JSON.stringify({"task_id": taskId}),
-        });
-    });
-    //triggered when modal is about to be shown
-    $("#cancelTaskModal").on("show.bs.modal", function(e) {
-        //get data-id attribute of the clicked element and store in button
-        var taskId = $(e.relatedTarget).data("task-id");
-        $(e.currentTarget).find("#cancel_task_confirm").data("task-id", taskId);
-    });
-
     $("#books-table").on("check.bs.table check-all.bs.table uncheck.bs.table uncheck-all.bs.table",
         function (e, rowsAfter, rowsBefore) {
             var rows = rowsAfter;
@@ -630,19 +592,6 @@ function UserActions (value, row) {
         "<i class=\"glyphicon glyphicon-trash\"></i>",
         "</div>"
     ].join("");
-}
-
-/* Function for cancelling tasks */
-function TaskActions (value, row) {
-    var cancellableStats = [0, 1, 2];
-    if (row.task_id && row.is_cancellable && cancellableStats.includes(row.stat)) {
-        return [
-            "<div class=\"danger task-cancel\" data-toggle=\"modal\" data-target=\"#cancelTaskModal\" data-task-id=\"" + row.task_id + "\" title=\"Cancel\">",
-            "<i class=\"glyphicon glyphicon-ban-circle\"></i>",
-            "</div>"
-        ].join("");
-    }
-    return '';
 }
 
 /* Function for keeping checked rows */

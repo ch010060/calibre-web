@@ -87,6 +87,7 @@ def status():
     with _lock:
         now = time.monotonic()
         values = dict(running=_running.action if _running else None, last=_last, scan=_scan)
+        values["task_id"] = str(_running.id) if _running else None
         if (_approval and not _running and _approval["user"] == current_user.id
                 and now < _approval["until"]):
             values["token"] = _approval["token"]

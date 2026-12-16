@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import RLock
 
 from . import database_maintenance as dbm, library_history
+from .task_progress import report
 
 lock = RLock()
 _LABEL = re.compile(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{10}")
@@ -82,11 +83,13 @@ def latest_folder(app):
     return next(iter(_folders(app)), None)
 
 
-def _sha(path):
+def _sha(path, *, total_bytes=None):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
+            if total_bytes:
+                report("hash_file", stream.tell(), total_bytes, "bytes")
     return digest.hexdigest()
 
 
@@ -104,7 +107,7 @@ def write_manifest(folder, label, expected, books, kind):
         raise dbm.MaintenanceError("invalid")
     files = {name: _regular(folder / name) for name in _PAIR}
     _store(folder, dict(version=1, id=label, library=expected, kind=kind, books=books, pinned=False,
-                        files=files, hashes={name: _sha(folder / name) for name in _PAIR}))
+                        files=files, hashes={name: _sha(folder / name, total_bytes=files[name][2]) for name in _PAIR}))
 
 
 def _manifest(folder, expected):
@@ -293,12 +296,17 @@ def prune(app, expected):
         result = dict(removed=0, bytes=0)
         job = snapshot_restore.last_result(app)
         if job and job["status"] == "pending":
+            result["skipped"] = True
             return result
         rows = []
-        for folder in _folders(app):
+        folders = _folders(app)
+        invalid = 0
+        for index, folder in enumerate(folders):
+            report("snapshots", index, len(folders), "snapshots", failed=invalid)
             try:
                 row = _inspect(folder, expected, True)
             except dbm.MaintenanceError:
+                invalid += 1
                 continue
             if row["protected"]:
                 continue
@@ -306,9 +314,13 @@ def prune(app, expected):
                 _store(folder, dict(version=1, library=expected, id=folder.name, kind="legacy", books=row["books"],
                                     pinned=False, files=row["files"], hashes=row["hashes"]))
             rows.append(row)
-        for row in _retention(rows, datetime.now(timezone.utc)):
+        candidates = _retention(rows, datetime.now(timezone.utc))
+        expired = sum(row["expires"] for row in candidates)
+        for row in candidates:
             if row["expires"]:
+                report("expire", result["removed"], expired, "snapshots", checked=len(folders), failed=invalid)
                 _retire(app, expected, row)
                 result["removed"] += 1
                 result["bytes"] += row["bytes"]
+        report("snapshots", checked=len(folders), removed=result["removed"], failed=invalid)
         return result
