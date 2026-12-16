@@ -25,7 +25,7 @@
 {% macro links(items, kind) -%}
   {%- for item in items -%}
     {%- if not loop.first %}{{ '、' if zh else ', ' }}{% endif -%}
-    <a href="{{ url_for('web.books_list', data=kind, book_id=item.id, sort_param='stored') }}">{{ item.name.replace('|', ',') }}</a>
+    <a data-library-link href="{{ url_for('web.books_list', data=kind, book_id=item.id, sort_param='stored') }}">{{ item.name.replace('|', ',') }}</a>
   {%- else -%}
     <span class="library-none">—</span>
   {%- endfor -%}
@@ -67,11 +67,13 @@
   {% endif %}
 {%- endmacro %}
 
-{# Only the explicit book list uses in-place paging. The root URL can be the
-   personal home, and a shuffled result has no stable page order. #}
+{# Opt in only to compatible book lists with a deterministic order. #}
 <div id="row-grid"{% if cover_enabled %} data-cover-pending{% endif %}
-     {% if cover_enabled and page in ('newest', 'all') and request.endpoint == 'web.books_list'
-           and order and order != 'random' and not g.user.show_detail_random() %}
+     {% if cover_enabled and request is defined and request.endpoint == 'web.books_list'
+           and page in ('newest','all','author','category','publisher','series','personal-favorite',
+                        'personal-later','personal-reading','smart','read','unread')
+           and order and order != 'random' and not g.user.show_detail_random()
+           and not author and not other_books and not (smart_item is defined and smart_item.invalid) %}
        data-page-order="{{ order }}"
      {% endif %}>
 {% for entry in entries %}
@@ -173,6 +175,16 @@
 {# Apply the saved layout as soon as the results are parsed, before deferred
    scripts or the theme can paint a default grid. Also used for filtered rows. #}
 <script>
+    function preferredLibraryView(collection) {
+        let choice;
+        try {
+            choice = localStorage.getItem("library.view." + collection);
+        } catch {
+            // The default view is also available when storage is disabled.
+        }
+        if (choice === "grid" || choice === "list") return choice;
+        return ["author", "personal-later", "personal-reading"].includes(collection) ? "list" : "grid";
+    }
     function showLibraryView(requested) {
         const toolbar = document.querySelector(".library-toolbar");
         const collection = toolbar.dataset.collection;
@@ -186,9 +198,7 @@
                 return null;
             }
         }
-        const choice = requested || saved("view." + collection);
-        const tabular = choice === "list" || (choice !== "grid" &&
-            ["author", "personal-later", "personal-reading"].includes(collection));
+        const tabular = (requested || preferredLibraryView(collection)) === "list";
         const view = tabular ? "list" : "grid";
         const size = tabular || !document.getElementById("cover-editor") ? saved("density." + view) : null;
         density.querySelector("[value=wide]").hidden = tabular;

@@ -1,4 +1,4 @@
-/* global showLibraryView */
+/* global showLibraryView, preferredLibraryView */
 (function () {
     "use strict";
     const toolbar = document.querySelector(".library-toolbar");
@@ -36,8 +36,8 @@
     const filter = root.querySelector("#library-filter");
     const buttons = toolbar.querySelectorAll(".library-view button");
     const density = root.querySelector("#library-density");
-    const collection = toolbar.dataset.collection;
-    const viewKey = "library.view." + collection;
+    let collection = toolbar.dataset.collection;
+    let membership = shelfMembership(window.PersonalShelves?.get());
     let grid = root.querySelector("#row-grid");
     let list = root.querySelector("#row-list");
     if (!grid || !list) return;
@@ -54,7 +54,7 @@
     let view = list.hidden ? "grid" : "list";
     buttons.forEach((button) => button.addEventListener("click", () => {
         view = button.id === "list-button" ? "list" : "grid";
-        remember(viewKey, view);
+        remember("library.view." + collection, view);
         showLibraryView(view);
         if (filter.hasAttribute("data-local")) filterPage();
     }));
@@ -111,19 +111,68 @@
     const pane = root.closest(".col-sm-10");
     const account = document.getElementById("cover-editor")?.dataset.account;
     const preview = root.querySelector("#library-preview");
+    let directory = pane.querySelector(".filterheader[data-library-directory]");
+    const sidebar = document.querySelector("#scnd-nav.library-sidebar");
+    const backLink = document.querySelector("#library-nav .plexBack a");
+    const originalBack = backLink?.getAttribute("href");
+    const entryPoint = history.state?.libraryPage?.entry || 0;
     const positions = new Map();
-    let currentEntry = history.state?.libraryPage?.entry || 0;
+    let currentEntry = entryPoint;
     let lastEntry = currentEntry;
     let pending;
     let timer;
+    if (directory) root.remove();
+
+    function syncNavigation(next, section) {
+        // A partial navigation leaves the tablet's modal sidebar mounted.
+        document.querySelector("#gallery-navigation[open]")?.close();
+        if (sidebar?.closest(".navbar-collapse.in")) document.querySelector("#library-nav .navbar-toggle")?.click();
+        const title = next.querySelector("title");
+        if (title) document.title = title.textContent;
+        document.body.classList.replace(collection, section);
+        toolbar.dataset.collection = collection = section;
+        const fresh = next.getElementById("scnd-nav");
+        if (sidebar && fresh) {
+            const selected = fresh.querySelector(".ls-custom")?.dataset.selected || "";
+            const custom = sidebar.querySelector(".ls-custom");
+            if (custom) custom.dataset.selected = selected;
+            const active = selected ? "nav_" + selected : fresh.querySelector("li > a[aria-current]")?.parentElement.id;
+            sidebar.querySelectorAll("a[aria-current]").forEach((link) => link.removeAttribute("aria-current"));
+            if (active) document.getElementById(active)?.querySelector("a")?.setAttribute("aria-current", "page");
+        }
+        if (backLink) {
+            const href = currentEntry === entryPoint ? originalBack : history.state.libraryPage.previous;
+            backLink.parentElement.classList.toggle("noBack", !href);
+            if (href) {
+                backLink.href = href;
+                backLink.removeAttribute("aria-disabled");
+            } else {
+                backLink.removeAttribute("href");
+                backLink.setAttribute("aria-disabled", "true");
+            }
+        }
+    }
+
+    function recordPage(url, section, order, saved) {
+        if (saved) {
+            currentEntry = saved.entry;
+            return;
+        }
+        const current = {...history.state?.libraryPage, collection, entry: currentEntry,
+            order: directory ? null : grid.dataset.pageOrder};
+        history.replaceState({...history.state, libraryPage: current}, "");
+        const page = {collection: section, order, entry: ++lastEntry, previous: location.href};
+        history.pushState({libraryPage: page}, "", url);
+        currentEntry = lastEntry;
+    }
 
     // Decode the actual nodes we are about to insert. A template's inert
     // document cannot load images. Never expose the staging grid to layout.
     async function prepareCovers(nextGrid, top, signal) {
-        if (view !== "grid" || !grid.offsetWidth) return;
         const images = nextGrid.querySelectorAll(".library-cover img[data-src]");
         if (!images.length) return;
-        const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+        const columns = grid.offsetWidth ? getComputedStyle(grid).gridTemplateColumns.split(" ").length :
+            Math.max(1, Math.ceil(pane.clientWidth / 140));
         const cards = grid.children;
         const first = cards[0]?.getBoundingClientRect();
         const stride = first && cards[columns] ? cards[columns].getBoundingClientRect().top - first.top : 0;
@@ -156,44 +205,61 @@
         signal.removeEventListener("abort", cancel);
     }
 
-    function navigate(url, restoreEntry = null) {
+    function navigate(url, saved = null, paging = true) {
         // The same URL can occur twice in history with different scroll offsets.
         positions.delete(currentEntry);
-        positions.set(currentEntry, pane.scrollTop);
+        positions.set(currentEntry, {
+            top: pane.scrollTop,
+            initial: directory?.querySelector(".char.active")?.textContent,
+            sortedName: directory?.querySelector("#sort_name")?.classList.contains("active"),
+            ascending: directory?.querySelector("#asc")?.classList.contains("active")
+        });
         if (positions.size > 32) positions.delete(positions.keys().next().value);
         clearTimeout(timer);
         if (pending) pending.abort();
-        refresh(false, url, restoreEntry);
+        refresh(false, url, saved, paging);
     }
 
     function canPage(url) {
-        return grid.dataset.pageOrder && url.origin === location.origin && !url.hash &&
+        return (directory || grid.dataset.pageOrder) && url.origin === location.origin && !url.hash &&
             !new URL(location.href).searchParams.has("no_partial");
     }
 
-    // Plain hrefs remain the fallback for direct links, new tabs and other collections.
-    pane.addEventListener("click", (event) => {
-        const link = event.target.closest(".library-pager a[href]");
+    // Only intercept links generated for compatible book lists. Manual shelf
+    // sorting can persist a new shelf order and must use native navigation.
+    document.addEventListener("click", (event) => {
+        const link = event.target.closest("a[href]");
         if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
             event.shiftKey || event.altKey || link.target || link.hasAttribute("download")) return;
+        if (link === backLink && currentEntry !== entryPoint) {
+            event.preventDefault();
+            history.back();
+            return;
+        }
+        const paging = !!link.closest(".library-pager");
+        if (!paging && !link.matches(".library-options a, #books-table thead a, a[data-library-link], " +
+            "[data-library-directory] .row a, #nav_new > a, #nav_recent > a, #nav_read > a, #nav_unread > a, " +
+            "#nav_later > a, #nav_reading > a, #nav_favorite > a, #nav_author > a, #nav_category > a, " +
+            "#nav_publisher > a, .ls-custom .ls-smart > a")) return;
         const url = new URL(link.href);
         if (!canPage(url)) return;
         event.preventDefault();
-        navigate(url);
+        if (sort) sort.open = false;
+        navigate(url, null, paging);
     });
     window.addEventListener("popstate", (event) => {
         const saved = event.state?.libraryPage;
-        if (saved?.collection !== collection) return;
+        if (!saved) return;
         if (saved.entry === currentEntry && !pending) return;
-        navigate(new URL(location.href), saved.entry);
+        navigate(new URL(location.href), saved, false);
     });
     window.addEventListener("pagehide", () => {
         clearTimeout(timer);
         if (pending) pending.abort();
     });
 
-    async function refresh(keepPage = false, destination = null, restoreEntry = null) {
-        const back = restoreEntry !== null;
+    async function refresh(keepPage = false, destination = null, saved = null, paging = false) {
+        const back = !!saved;
         const url = destination || new URL(keepPage ? window.location.href : filter.action);
         if (!destination) {
             for (const [key, value] of new FormData(filter)) {
@@ -205,7 +271,9 @@
         pending = request;
         root.setAttribute("aria-busy", "true");
         try {
-            const response = await fetch(url, {signal: request.signal});
+            const order = paging ? grid.dataset.pageOrder : saved?.order;
+            const headers = order ? {"X-Library-Restore-Order": order} : {};
+            const response = await fetch(url, {signal: request.signal, headers, cache: "no-store"});
             if (!response.ok || (destination && response.redirected)) throw new Error("Library query failed");
             const result = document.createElement("template");
             result.innerHTML = await response.text();
@@ -216,34 +284,55 @@
             const nextFilter = next.querySelector("#library-filter");
             const nextToolbar = next.querySelector(".library-toolbar");
             const nextEnd = next.getElementById("library-end");
+            const nextDirectory = next.querySelector(".filterheader[data-library-directory]");
+            const section = nextToolbar?.dataset.collection;
             if (!nextGrid || !nextList || !nextEnd || !nextFilter || nextFilter.hasAttribute("data-local") ||
-                nextToolbar?.dataset.collection !== collection || !nextToolbar.querySelector(".library-title") ||
+                !section || !nextToolbar.querySelector(".library-title") ||
+                ((!destination || paging) && section !== collection) ||
+                (back && section !== saved.collection) ||
                 account !== next.getElementById("cover-editor")?.dataset.account ||
-                (destination && nextGrid.dataset.pageOrder !== grid.dataset.pageOrder)) {
+                (destination && !nextDirectory && (!nextGrid.dataset.pageOrder ||
+                    (order && nextGrid.dataset.pageOrder !== order)))) {
                 if (back) location.reload();
                 else window.location.assign(url.href);
                 return;
             }
-            const top = back ? positions.get(restoreEntry) || 0 : 0;
-            if (grid.dataset.pageOrder) await prepareCovers(nextGrid, top, request.signal);
+            const position = back ? positions.get(saved.entry) : null;
+            const top = position?.top || 0;
+            const nextView = section === collection ? view : preferredLibraryView(section);
+            if (nextGrid.dataset.pageOrder && nextView === "grid") await prepareCovers(nextGrid, top, request.signal);
             if (pending !== request || request.signal.aborted) return;
             feedback.lastElementChild.hidden = true;
             if (account) window.PersonalShelves?.refreshTokens?.(next);
             if (destination) {
-                for (const key of ["quick", "read_state", "stars"]) {
-                    fields[key].value = nextFilter.elements[key].value;
-                }
-                if (back) {
-                    currentEntry = restoreEntry;
-                } else {
-                    history.replaceState({...history.state, libraryPage: {collection, entry: currentEntry}}, "");
-                    history.pushState({libraryPage: {collection, entry: ++lastEntry}}, "", url);
-                    currentEntry = lastEntry;
-                }
                 if (preview.open) preview.close();
                 hideCover();
-                const title = next.querySelector("title");
-                if (title) document.title = title.textContent;
+                recordPage(url, section, nextGrid.dataset.pageOrder, saved);
+                syncNavigation(next, section);
+                pane.querySelectorAll("[data-library-directory]").forEach((part) => part.remove());
+                directory = nextDirectory;
+                if (directory) {
+                    root.remove();
+                    end.replaceChildren();
+                    end.before(...next.querySelectorAll("[data-library-directory]"));
+                    document.dispatchEvent(new CustomEvent("library-directory", {detail: position}));
+                    pane.scrollTop = top;
+                    return;
+                }
+                if (!root.isConnected) end.before(root);
+                root.hidden = false;
+                view = nextView;
+                filter.action = nextFilter.getAttribute("action");
+                for (const key of ["quick", "read_state", "stars"]) fields[key].value = nextFilter.elements[key].value;
+                // Keep the sort menu's listeners but refresh all labels, selected
+                // items, random action and smart-shelf criteria as one unit.
+                const nextSort = nextToolbar.querySelector(".library-sort");
+                for (const selector of ["summary", ".library-options"]) {
+                    sort.querySelector(selector).replaceChildren(...nextSort.querySelector(selector).childNodes);
+                }
+                nextSort.replaceWith(sort);
+                toolbar.querySelector(".library-order").replaceWith(nextToolbar.querySelector(".library-order"));
+                membership = shelfMembership(window.PersonalShelves?.get());
             } else {
                 history.replaceState(history.state, "", response.redirected ? response.url : url);
             }
@@ -288,20 +377,18 @@
             }
         }
     }
-    if (["personal-favorite", "personal-later", "personal-reading"].includes(collection)) {
-        const kind = collection.slice("personal-".length);
-        let membership = window.PersonalShelves?.get()?.[kind].join(",") ?? null;
-        document.addEventListener("personal-shelves", ({detail}) => {
-            const next = detail[kind].join(",");
-            if (membership !== null && membership !== next) {
-                // Membership changes can affect paging as well as the count.
-                clearTimeout(timer);
-                if (pending) pending.abort();
-                refresh(true);
-            }
-            membership = next;
-        });
+    function shelfMembership(state) {
+        return collection.startsWith("personal-") ? state?.[collection.slice("personal-".length)]?.join(",") ?? null : null;
     }
+    document.addEventListener("personal-shelves", ({detail}) => {
+        const next = shelfMembership(detail);
+        if (membership !== null && membership !== next) {
+            clearTimeout(timer);
+            if (pending) pending.abort();
+            refresh(true);
+        }
+        membership = next;
+    });
     function schedule(delay) {
         clearTimeout(timer);
         if (pending) pending.abort();

@@ -88,6 +88,19 @@ class LibraryQueryTest(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_replaying_history_keeps_the_latest_saved_order(self):
+        with patch.object(web.current_user, "get_view_property", return_value="old"), \
+                patch.object(web.current_user, "set_view_property") as save:
+            for url_order in ("stored", "abc"):
+                with self.app.test_request_context("/", headers={"X-Library-Restore-Order": "new"}):
+                    self.assertEqual(web.get_sort_function(url_order, "author")[1], "new")
+            with self.app.test_request_context("/", headers={"X-Library-Restore-Order": "random"}):
+                self.assertEqual(web.get_sort_function("stored", "author")[1], "old")
+            save.assert_not_called()
+            with self.app.test_request_context("/"):
+                self.assertEqual(web.get_sort_function("abc", "author")[1], "abc")
+            save.assert_called_once_with("author", "stored", "abc")
+
     def results(self, section="newest", sort="abc", page=1, **params):
         with self.app.test_request_context("/", query_string=params):
             ctx = web.render_books_list(section, sort, "1", page)

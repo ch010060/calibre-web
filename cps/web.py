@@ -797,7 +797,14 @@ def query_char_list(data_colum, db_link):
 def get_sort_function(sort_param, data):
     order = [db.Books.timestamp.desc()]
     stored = current_user.get_view_property(data, 'stored')
-    if sort_param == 'stored':
+    # Replaying a history entry must neither reinterpret "stored" after a
+    # sort change nor save the previous order over the user's latest choice.
+    replay = request.headers.get("X-Library-Restore-Order") if request.endpoint == "web.books_list" else None
+    if replay in ("new", "old", "pubnew", "pubold", "abc", "zyx", "authaz", "authza",
+                  "circleasc", "circledesc", "seriesasc", "seriesdesc", "ratingasc",
+                  "ratingdesc", "readasc", "readdesc"):
+        sort_param = replay
+    elif sort_param == 'stored':
         sort_param = stored or ('abc' if data == 'author' else 'new')
     elif sort_param != stored:
         current_user.set_view_property(data, 'stored', sort_param)

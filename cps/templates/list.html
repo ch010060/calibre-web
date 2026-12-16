@@ -1,8 +1,10 @@
 {% extends "layout.html" %}
+{% set library_controls = g is defined and g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous
+    and data in ('author','category','publisher') and not g.user.show_detail_random() %}
 {% block body %}
-<h1 class="{{page}}">{{_(title)}}</h1>
+<h1 class="{{page}}"{% if library_controls %} data-library-directory{% endif %}>{{_(title)}}</h1>
 
-    <div class="filterheader hidden-xs">
+    <div class="filterheader hidden-xs"{% if library_controls %} data-library-directory{% endif %}>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if entries.__len__() and data == 'author' %}
         <div id="sort_name" class="btn btn-primary"><b>B,A <-> A B</b></div>
@@ -22,7 +24,7 @@
       <button class="update-view btn btn-primary" data-target="series_view" id="grid-button" data-view="grid">{{_('Grid')}}</button>
       {% endif %}
     </div>
-  <div class="container">
+  <div class="container"{% if library_controls %} data-library-directory{% endif %}>
     <div id="list" class="col-xs-12 col-sm-6">
     {% for entry in entries %}
       {% if loop.index0 == (loop.length/2+loop.length%2)|int and loop.length > 20 %}
@@ -52,7 +54,19 @@
     {% endfor %}
     </div>
   </div>
+{% if library_controls %}
+{# A direct directory visit needs the same controls as a book-list entry.
+   Keep them out of the visible tree until a result is selected. #}
+<div class="discover library-results" hidden>
+  {% with entries=[], order='', directory=true %}
+    {% include 'library_controls.html' %}
+    {% include 'library_books.html' %}
+  {% endwith %}
+</div>
+{% endif %}
 {% endblock %}
 {% block js %}
+{% if not library_controls %}
 <script src="{{ url_for('static', filename='js/filter_list.js') }}"></script>
+{% endif %}
 {% endblock %}
