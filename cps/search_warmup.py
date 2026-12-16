@@ -4,7 +4,7 @@ import math
 import threading
 import time
 
-from . import search_meilisearch as meili
+from . import search_breaker, search_meilisearch as meili
 
 
 _RETRY_SECONDS = 5
@@ -41,7 +41,12 @@ def _probe(target):
     response.raise_for_status()
     data = response.json()
     vector = data["embedding"] if legacy else data["embeddings"][0]
-    return bool(isinstance(vector, list) and vector and all(math.isfinite(v) for v in vector))
+    if not (isinstance(vector, list) and vector and all(math.isfinite(v) for v in vector)):
+        return False
+    if target != _target():
+        return False
+    search_breaker.ai(meili.app_config).warmed()
+    return True
 
 
 def _finish(status):

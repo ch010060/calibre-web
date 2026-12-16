@@ -31,7 +31,7 @@ from sqlalchemy.sql.functions import coalesce
 from . import logger, db, calibre_db, config, ub
 from . import advanced_preferences, search_aliases, search_history, smart_filters
 from .cover_cache import cover_version
-from . import search_meilisearch as meili
+from . import search_breaker, search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
 from .pagination import Pagination
@@ -792,6 +792,8 @@ def render_search_results(term, offset=None, order=None, limit=None):
             else:
                 notice = ('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
                           _('Full AI results unavailable. Showing available results without updating search history.'))
+            if status.get('keyword_only') or search_breaker.meili(config).snapshot()['state'] != 'closed':
+                notice += ' 系統會自動重試。' if tw else ' ' + _('The system will retry automatically.')
             if submitted:
                 flash(notice, 'warning')
         rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
@@ -809,6 +811,8 @@ def render_search_results(term, offset=None, order=None, limit=None):
             if ai_mode:
                 try:
                     candidates, _estimate = meili.ai_hybrid_search(term, status=status)
+                    if status.get('keyword_only'):
+                        ai_mode = False
                 except Exception:
                     log.warning("Hybrid search unavailable, using keyword search")
                     status['degraded'] = True

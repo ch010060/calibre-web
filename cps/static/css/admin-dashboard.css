@@ -291,6 +291,12 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
 #admin-dashboard #table_user :is(th, td) { display: table-cell !important; white-space: nowrap; }
 #admin-dashboard :is(#admin_stop, #admin_restart) { color: var(--red); border-color: #845457; }
 #admin-dashboard :is(#db-maintenance, #library-maintenance) p { margin-bottom: 9px; }
+#admin-dashboard #library-maintenance [data-check="search-service"] {
+    padding: 8px 12px;
+    border-inline-start: 3px solid var(--gold);
+    background: #ffd07212;
+    color: var(--gold);
+}
 #admin-dashboard :is(#db-maintenance, #library-maintenance) h3 { margin-bottom: 12px; font-size: 18px; }
 #admin-dashboard :is(#db-maintenance, #library-maintenance) summary { display: list-item; }
 
