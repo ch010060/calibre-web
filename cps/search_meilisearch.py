@@ -129,7 +129,7 @@ def _normalize_meili_embedder_url(url: str) -> str:
     return url
 
 
-def _embed(text: str) -> Optional[List[float]]:
+def _embed(text: str, *, allow_model_load: bool = False) -> Optional[List[float]]:
     """Call local embeddings endpoint (Ollama/TEI) and return a vector.
     Uses app_config.ai_embeddings_url / ai_embeddings_model / ai_timeout_ms.
     Accepts common response shapes.
@@ -152,7 +152,8 @@ def _embed(text: str) -> Optional[List[float]]:
         # TEI style
         payload = {'inputs': [text], 'model': model}
     try:
-        resp = requests.post(url, json=payload, timeout=max(1, int(timeout_ms)/1000.0))
+        timeout = max(5 if allow_model_load else 1, int(timeout_ms) / 1000.0)
+        resp = requests.post(url, json=payload, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
         # Ollama: { "embedding": [...] }
@@ -236,7 +237,7 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
         hs = None
         if query and ratio > 0 and idle and _same_ollama_embedder(embedder):
             attempted_embedding = True
-            emb = _embed(query)
+            emb = _embed(query, allow_model_load=True)
             if emb:
                 hs = hybrid_search(query, vector=emb, **options)
         if not hs:
@@ -247,7 +248,7 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
         if (not idle and query and ratio > 0 and hs and hs.get('semanticHitCount') == 0
                 and (hs.get('processingTimeMs') or 0) >= 1000 and _same_ollama_embedder(embedder)):
             attempted_embedding = True
-            emb = _embed(query)
+            emb = _embed(query, allow_model_load=True)
             if emb:
                 recovered = hybrid_search(query, vector=emb, **options)
                 if recovered and recovered.get('hits') and (recovered.get('semanticHitCount') or 0) > 0:

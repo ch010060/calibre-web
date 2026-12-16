@@ -77,6 +77,22 @@ class VisibleSearchTest(unittest.TestCase):
             for operation in (keyword, embed, vector):
                 operation.assert_called_once()
 
+    def test_cold_model_load_gets_time_with_default_and_longer_configured_timeouts(self):
+        config = SimpleNamespace(ai_embeddings_model="example", ai_embeddings_url="http://localhost:11434/api/embed")
+        with patch.object(self.engine, "app_config", config), \
+                patch.object(self.engine, "_same_ollama_embedder", return_value=True), \
+                patch.object(self.engine.requests, "post") as post, \
+                patch.object(self.engine, "hybrid_search", return_value=dict(response([1]), semanticHitCount=1)):
+            post.return_value.json.return_value = {"embeddings": [[0.4]]}
+            for configured, expected in [(700, 5), (9000, 9)]:
+                self.engine._last_semantic_at = None
+                config.ai_timeout_ms = configured
+                self.assertEqual(self.page(ai="1"), ([1], 1))
+                self.assertEqual(post.call_args.kwargs["timeout"], expected)
+            config.ai_timeout_ms = 700
+            self.assertEqual(self.engine._embed("海"), [0.4])
+            self.assertEqual(post.call_args.kwargs["timeout"], 1)
+
     def test_cold_loopback_embedder_uses_normalized_endpoint_then_returns_to_native(self):
         config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
                                  ai_embeddings_model="example", ai_embeddings_url="http://localhost:11434/api/embed")
