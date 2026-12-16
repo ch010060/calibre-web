@@ -124,6 +124,9 @@
     if (directory) root.remove();
 
     function syncNavigation(next, section) {
+        // A partial navigation leaves the tablet's modal sidebar mounted.
+        document.querySelector("#gallery-navigation[open]")?.close();
+        if (sidebar?.closest(".navbar-collapse.in")) document.querySelector("#library-nav .navbar-toggle")?.click();
         const title = next.querySelector("title");
         if (title) document.title = title.textContent;
         document.body.classList.replace(collection, section);

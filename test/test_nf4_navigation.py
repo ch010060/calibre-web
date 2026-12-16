@@ -138,6 +138,17 @@ class CollectionNavigationTest(unittest.TestCase):
         page.go_back()
         self.check("author", 1, view="list")
 
+    def test_touch_sidebar_closes_when_switching_shelves(self):
+        page = self.open(touch=True)
+        page.locator("#gallery-navigation-toggle").tap()
+        shelf = page.locator("#nav_later > a")
+        if not shelf.is_visible():
+            page.locator("[data-group=personal] > summary").tap()
+        shelf.tap()
+        self.check("personal-later", 1, view="list")
+        self.assertFalse(page.locator("#gallery-navigation").is_visible())
+        self.assertEqual(page.locator("#nav_later [aria-current=page]").count(), 1)
+
     def test_touch_category_paging_then_sort(self):
         page = self.open("/category/new/9", touch=True)
         page.locator(".library-toolbar a[rel=next]").tap()
