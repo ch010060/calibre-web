@@ -507,6 +507,30 @@ class LibraryControlsTest(unittest.TestCase):
             self.assertEqual(fields["query"], ["Moon <1>"])
             self.assertEqual(fields["ai"], ["1"])
 
+    def test_advanced_history_replays_id_from_row_and_preview(self):
+        for touch, width in ((False, 1440), (True, 834)):
+            page = self.library(width=width, height=1000, touch=touch)
+            items = [dict(id=i, query="標籤 Blue · " + "風景、" * 25 + "排除書架 <Draft>", mode=mode, count=2)
+                     for i, mode in enumerate(("advanced", "keyword", "ai"), 1)]
+            page.route("**/search.recent_searches", lambda r: r.fulfill(
+                json=dict(items=items, enabled=True, previews=True)))
+            page.route("**/search.recent_searches/1/preview", lambda r: r.fulfill(json=dict(books=[])))
+            page.locator("#query").focus()
+            first = page.locator(".sh-replay").first
+            first.wait_for()
+            self.assertEqual(page.locator(".sh-mode").all_text_contents(), ["進階", "關鍵字", "AI"])
+            if touch:
+                page.locator(".sh-toggle").first.tap()
+                self.assertEqual(page.locator(".sh-criteria").text_content(), items[0]["query"])
+            with page.expect_request("**/search.advanced_search") as submission:
+                if touch:
+                    page.locator(".sh-more").tap()
+                else:
+                    first.click()
+            self.assertEqual(submission.value.method, "POST")
+            fields = parse_qs(submission.value.post_data, keep_blank_values=True)
+            self.assertEqual(fields, {"history_id": ["1"], "csrf_token": [""]})
+
     def test_dismiss_cancels_pending_suggestions_and_input_resets_selection(self):
         page = self.library()
         field = page.locator("#query")

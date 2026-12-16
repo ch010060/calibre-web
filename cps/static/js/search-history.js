@@ -76,7 +76,8 @@
         if (panel.hidden) return;
         const rect = input.getBoundingClientRect();
         const viewport = window.visualViewport;
-        const width = Math.min(Math.max(330, rect.width), document.documentElement.clientWidth - 16);
+        const minimum = panel.querySelector(".sh-advanced") ? 440 : 330;
+        const width = Math.min(Math.max(minimum, rect.width), document.documentElement.clientWidth - 16);
         const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - width - 8));
         const bottom = viewport ? viewport.height + viewport.offsetTop : window.innerHeight;
         panel.style.setProperty("--sh-width", width + "px");
@@ -109,6 +110,26 @@
         if (mode === "ai") form.append(flag);
         form.submit();
         flag.remove();
+    }
+
+    function replaySearch(item) {
+        if (item.mode !== "advanced") {
+            submit(item.query, item.mode);
+            return;
+        }
+        // Only send the account-local ID. The summary is never a keyword query.
+        dismiss();
+        const replay = document.createElement("form");
+        replay.method = "post";
+        replay.action = form.dataset.advanced;
+        const id = document.createElement("input");
+        id.type = "hidden";
+        id.name = "history_id";
+        id.value = item.id;
+        replay.append(form.elements.csrf_token.cloneNode(true), id);
+        document.body.append(replay);
+        replay.submit();
+        replay.remove();
     }
 
     function bookLink(book, cls) {
@@ -147,20 +168,28 @@
         toggle.setAttribute("aria-expanded", "true");
         const count = tr("上次搜尋結果 · " + item.count + " 本", "Last search · " + item.count + " books");
         const grid = element("div", "sh-books", tr("載入中", "Loading"));
+        const summary = row.querySelector(".sh-summary");
+        if (summary && summary.scrollHeight > summary.clientHeight + 1) {
+            card.append(element("div", "sh-criteria", item.query));
+        }
         card.append(element("strong", "sh-count", count), grid,
-            button("sh-more", tr("查看全部搜尋結果 →", "View all results →"), () => submit(item.query, item.mode)));
+            button("sh-more", tr("查看全部搜尋結果 →", "View all results →"), () => replaySearch(item)));
         const bounds = panel.getBoundingClientRect();
         const room = document.documentElement.clientWidth - bounds.right;
         const floating = (hover || window.matchMedia("(hover: hover)").matches) && room >= 350 &&
-            window.innerHeight - bounds.top > 350;
+            window.innerHeight - bounds.top > (card.querySelector(".sh-criteria") ? 450 : 350);
         if (floating) {
             card.classList.add("sh-floating");
             card.style.width = Math.min(420, room - 20) + "px";
-            card.style.top = Math.max(0, Math.min(row.getBoundingClientRect().top, window.innerHeight - 350) - bounds.top) + "px";
         }
         row.append(card);
         const reveal = () => {
-            if (!floating) card.scrollIntoView({ block: "nearest" });
+            if (floating) {
+                card.style.top = Math.max(0, Math.min(row.getBoundingClientRect().top,
+                    window.innerHeight - card.offsetHeight - 8) - bounds.top) + "px";
+            } else {
+                card.scrollIntoView({ block: "nearest" });
+            }
         };
         reveal();
         try {
@@ -177,12 +206,18 @@
 
     function historyRow(item, previews) {
         const row = element("div", "sh-row");
-        const replay = button("sh-replay", "", () => submit(item.query, item.mode));
+        const replay = button("sh-replay", "", () => replaySearch(item));
         const clock = element("span", "glyphicon glyphicon-time");
         clock.setAttribute("aria-hidden", "true");
         const semantic = item.mode === "ai";
-        replay.append(clock, element("span", "sh-term", item.query),
-            element("span", semantic ? "sh-mode sh-semantic" : "sh-mode", semantic ? "AI" : tr("關鍵字", "Keyword")));
+        const advanced = item.mode === "advanced";
+        const badge = element("span", "sh-mode", advanced ? tr("進階", "Advanced") :
+            semantic ? "AI" : tr("關鍵字", "Keyword"));
+        if (semantic) badge.classList.add("sh-semantic");
+        if (advanced) badge.classList.add("sh-advanced");
+        const term = element("span", advanced ? "sh-term sh-summary" : "sh-term", item.query);
+        if (advanced && !previews) term.classList.add("sh-full");
+        replay.append(clock, term, badge);
         row.append(replay);
         if (previews) {
             const toggle = iconButton("sh-toggle", "chevron-down", tr("預覽", "Preview") + " " + item.query, () => {

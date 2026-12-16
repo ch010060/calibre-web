@@ -98,6 +98,24 @@
   border-radius: 6px;
 }
 #search-suggest :is(.sh-semantic, .sh-ai) { color: var(--accent); background: #ffcb501a; font-weight: 600; }
+#search-suggest .sh-advanced { color: #a7d7ff; background: #66baff20; font-weight: 600; }
+#search-suggest .sh-term.sh-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  margin-block: 6px;
+}
+#search-suggest .sh-criteria {
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow: auto;
+  margin-bottom: 6px;
+}
+#search-suggest .sh-summary.sh-full { display: block; }
 #search-suggest :is(.sh-confirm, .sh-remove:hover) { color: #ffaba6; background: #ffaba619; }
 #search-suggest .sh-toggle[aria-expanded=true] .glyphicon { color: var(--accent); transform: rotate(180deg); }
 #search-suggest :is(.sh-more, .sh-all) { width: 100%; color: var(--accent); font-size: 14px; font-weight: 600; }

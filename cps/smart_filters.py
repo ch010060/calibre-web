@@ -300,6 +300,16 @@ def summary(rules):
     return _summary(*_resolve(rules))
 
 
+def advanced_history_summary(term, selected, labels):
+    """Reuse resolved names in a stable order even when replaying serialized filters."""
+    def priority(key):
+        return (1 if key.startswith("include_") else 2 if key.startswith("exclude_") else 0, key)
+
+    ordered = {key: term[key] for key in sorted(term, key=priority)}
+    choices = {key: sorted(rows, key=lambda row: row["name"]) for key, rows in selected.items()}
+    return _summary({"advanced": ordered}, choices, labels)
+
+
 def _summary(rules, selected, labels):
     parts = [labels["source"]] if "source" in labels else []
     if "quick" in rules:
