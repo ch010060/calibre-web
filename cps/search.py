@@ -23,6 +23,7 @@ from flask import session as flask_session
 from flask_login import current_user
 from flask_babel import format_date
 from flask_babel import gettext as _
+from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
@@ -496,35 +497,88 @@ def _apply_external_rerank(term, ids):
     return reranked_ids + remainder
 
 
+def _visible_ranked_ids(ids):
+    """Keep engine order, enforcing the same restrictions as the SQL list before paging."""
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return []
+    if has_list_filters():
+        query = calibre_db.generate_linked_query(config.config_read_column, db.Books.id)
+        query = apply_filters(query, config.config_read_column).with_entities(db.Books.id)
+    else:
+        query = calibre_db.session.query(db.Books.id)
+    query = query.filter(calibre_db.common_filters(True))
+    visible = set()
+    for start in range(0, len(ids), 800):
+        batch = ids[start:start + 800]
+        visible.update(key for key, in query.filter(db.Books.id.in_(batch)))
+    return [key for key in ids if key in visible]
+
+
+def _keyword_ids(term, suggestion_limit=None):
+    # Meilisearch's estimated total includes deleted and inaccessible documents.
+    # Collect only IDs, keeping the common typeahead request small.
+    offset = 0
+    # Request slightly more than the default 1,000-hit window to avoid an
+    # empty follow-up request at that boundary. Larger indexes still page.
+    batch_size = 64 if suggestion_limit else 1024
+    seen = set()
+    visible = []
+    while True:
+        response = meili.search(term, offset, batch_size)
+        if response is None:
+            return []  # SQL fallback rather than reporting a partial total.
+        hits = response.get('hits') or []
+        if not hits:
+            break
+        ids = [key for key in meili.extract_ids(response) if key not in seen]
+        if not ids:
+            break  # Guard against an engine ignoring the offset.
+        seen.update(ids)
+        visible.extend(_visible_ranked_ids(ids))
+        if suggestion_limit and len(visible) >= suggestion_limit:
+            return visible[:suggestion_limit]
+        if len(hits) < batch_size:
+            break
+        offset += len(hits)
+        batch_size = 1024
+    return visible
+
+
 def render_search_results(term, offset=None, order=None, limit=None):
     # Prefer Meilisearch if configured, fall back to SQL LIKE search
     if meili.is_enabled():
         try:
             use_ai = bool(request.args.get('ai')) or bool(request.args.get('ai') == '1')
             ai_mode = use_ai and getattr(config, 'ai_search_enabled', False)
-            ids = []
-            total = 0
             if ai_mode:
-                ids, total = meili.ai_hybrid_search(term)
+                candidates, _estimate = meili.ai_hybrid_search(term)
+                ids = _visible_ranked_ids(candidates)
             else:
-                ms = meili.search(term, offset or 0, limit or config.config_books_per_page)
-                if ms and ms.get('hits'):
-                    ids = meili.extract_ids(ms)
-                    total = int(ms.get('estimatedTotalHits') or ms.get('nbHits') or len(ids))
+                ids = _keyword_ids(term)
             if ids:
                 # When AI search is enabled, improve stability for tag-set matches
                 # by re-ranking results so books matching *all* query tag tokens
                 # appear before partial matches.
-                ordered_ids = ids
                 if ai_mode:
+                    # Keep tag and external reranking bounded to the first 100
+                    # visible candidates, independently of the requested page.
+                    top = ids[:100]
                     try:
-                        ordered_ids = _ai_rerank_ids(term, ids)
-                    except Exception:
-                        ordered_ids = ids
-                    try:
-                        ordered_ids = _apply_external_rerank(term, ordered_ids)
+                        top = _ai_rerank_ids(term, top)
                     except Exception:
                         pass
+                    try:
+                        top = _apply_external_rerank(term, top)
+                    except Exception:
+                        pass
+                    ids = list(dict.fromkeys(top + ids[100:]))
+
+                off = max(0, int(offset or 0))
+                lim = max(1, int(limit or config.config_books_per_page))
+                total = len(ids)
+                pagination = Pagination(off // lim + 1, lim, total)
+                ordered_ids = ids[off:off + lim]
 
                 # Fetch matching books preserving relevance order.
                 #
@@ -533,8 +587,6 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 #   (Books, is_archived, read_status)
                 # so that templates can use `entry.Books` and `entry[2]`.
                 q = calibre_db.generate_linked_query(config.config_read_column, db.Books) \
-                    .outerjoin(db.books_series_link, db.Books.id == db.books_series_link.c.book) \
-                    .outerjoin(db.Series) \
                     .filter(calibre_db.common_filters(True)) \
                     .filter(db.Books.id.in_(ordered_ids)) \
                     .all()
@@ -542,10 +594,6 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 # Order results according to Meilisearch/AI list
                 by_id = {t[0].id: t for t in q}
                 ordered = [by_id[i] for i in ordered_ids if i in by_id]
-
-                off = int(offset or 0)
-                lim = int(limit or config.config_books_per_page)
-                pagination = Pagination((off / lim + 1), lim, total)
 
                 # Store combined ids for UI paging/history (expects element[0].id).
                 if not has_list_filters():
@@ -609,49 +657,28 @@ def suggest():
     suggestions = []
 
     try:
+        query = calibre_db.session.query(db.Books).options(selectinload(db.Books.authors)) \
+            .filter(calibre_db.common_filters(True))
         # Prefer Meilisearch if enabled
         if meili.is_enabled():
-            ms = meili.search(q, 0, limit)
-            if ms and ms.get('hits'):
-                ids = meili.extract_ids(ms)
-                if ids:
-                    books = calibre_db.session.query(db.Books) \
-                        .outerjoin(db.books_series_link, db.Books.id == db.books_series_link.c.book) \
-                        .outerjoin(db.Series) \
-                        .filter(calibre_db.common_filters(True)) \
-                        .filter(db.Books.id.in_(ids)) \
-                        .all()
-                    by_id = {b.id: b for b in books}
-                    ordered = [by_id[i] for i in ids if i in by_id]
-                    for b in ordered:
-                        suggestions.append({
-                            'id': b.id,
-                            'title': b.title,
-                            'authors': [a.name for a in b.authors],
-                            'href': url_for('web.show_book', book_id=b.id),
-                            'cover': url_for('web.get_cover', book_id=b.id, resolution='sm', c=int(b.last_modified.timestamp()))
-                        })
+            ids = _keyword_ids(q, suggestion_limit=limit)
+            if ids:
+                books = query.filter(db.Books.id.in_(ids)).all()
+                by_id = {b.id: b for b in books}
+                suggestions = [by_id[i] for i in ids if i in by_id]
         # Fallback to SQL (or when Meili returns no hits)
         if not suggestions:
-            qry = calibre_db.session.query(db.Books) 
             if q:
                 term = f"%{q.lower()}%"
-                qry = qry.filter(calibre_db.common_filters(True)) \
-                         .filter(func.lower(db.Books.title).ilike(term)) \
-                         .order_by(db.Books.timestamp.desc()) \
-                         .limit(limit)
-            else:
-                qry = qry.filter(calibre_db.common_filters(True)) \
-                         .order_by(db.Books.timestamp.desc()) \
-                         .limit(limit)
-            for b in qry.all():
-                suggestions.append({
-                    'id': b.id,
-                    'title': b.title,
-                    'authors': [a.name for a in b.authors],
-                    'href': url_for('web.show_book', book_id=b.id),
-                    'cover': url_for('web.get_cover', book_id=b.id, resolution='sm', c=int(b.last_modified.timestamp()))
-                })
+                query = query.filter(func.lower(db.Books.title).ilike(term))
+            suggestions = query.order_by(db.Books.timestamp.desc()).limit(limit).all()
+        suggestions = [{
+            'id': b.id,
+            'title': b.title,
+            'authors': [a.name for a in b.authors],
+            'href': url_for('web.show_book', book_id=b.id),
+            'cover': url_for('web.get_cover', book_id=b.id, resolution='sm', c=int(b.last_modified.timestamp()))
+        } for b in suggestions]
     except Exception as ex:
         log.error_or_exception(ex)
         # Do not fail the UI; just return empty suggestions

@@ -198,6 +198,12 @@
             <div class="col-xs-6 col-sm-3">{{_('Reconnect to Calibre Library')}}</div>
             <div class="col-xs-6 col-sm-3">{{ display_bool_setting(config.schedule_reconnect) }}</div>
           </div>
+          {% if config.config_meilisearch_enabled %}
+          <div class="row">
+            <div class="col-xs-6 col-sm-3">{{ '每日同步 Meilisearch' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Daily Meilisearch sync') }}</div>
+            <div class="col-xs-6 col-sm-3">{{ display_bool_setting(config.schedule_meilisearch_sync and config.config_meilisearch_host and not config.config_use_google_drive) }}</div>
+          </div>
+          {% endif %}
 
         </div>
       <a class="btn btn-default scheduledtasks" id="admin_edit_scheduled_tasks" href="{{url_for('admin.edit_scheduledtasks')}}">{{_('Edit Scheduled Tasks Settings')}}</a>

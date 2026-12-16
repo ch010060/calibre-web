@@ -8,10 +8,13 @@
     const stale = t("資料或確認期限已變動，請重新掃描。", "Preview changed or expired. Scan again.");
     const labels = {
         books: t("在庫書籍", "Books"), pages: t("漫畫頁數", "Pages"),
-        missing_covers: t("缺少封面縮圖", "Missing covers"), missing_pages: t("缺少內頁縮圖", "Missing pages"),
-        bad_sources: t("原始封面異常", "Invalid sources"), bad_archives: t("漫畫檔案異常", "Invalid archives"),
-        cover_rows: t("失聯封面紀錄", "Stale cover rows"), cover_files: t("失聯封面檔", "Stale cover files"),
-        content_books: t("失聯漫畫", "Stale books"), content_files: t("失聯內頁檔", "Stale page files"),
+        "missing_covers": t("缺少封面縮圖", "Missing covers"), "missing_pages": t("缺少內頁縮圖", "Missing pages"),
+        "bad_sources": t("原始封面異常", "Invalid sources"), "bad_archives": t("漫畫檔案異常", "Invalid archives"),
+        "cover_rows": t("失聯封面紀錄", "Stale cover rows"), "cover_files": t("失聯封面檔", "Stale cover files"),
+        "content_books": t("失聯漫畫", "Stale books"), "content_files": t("失聯內頁檔", "Stale page files"),
+        library: t("在庫書籍", "Books"), indexed: t("索引文件", "Indexed"),
+        embedded: t("有 AI 向量的文件", "With vectors"), missing: t("待新增", "Missing"),
+        changed: t("待更新", "Changed"), stale: t("待移除", "Stale"), uploaded: t("已送出", "Uploaded"),
         bytes: t("檔案大小", "File size"), unknown: t("未確認，保留", "Unverified, kept"),
         generated: t("已處理", "Processed"), skipped: t("略過", "Skipped"), failed: t("失敗", "Failed"),
         removed: t("已移除", "Removed")
@@ -19,6 +22,9 @@
     const errors = {
         changed: stale, empty: t("書庫為空，已停止。", "Empty library. Stopped."),
         library: t("請確認書庫位置和識別碼。", "Check library location and identity."),
+        ownership: t("無法確認索引歸屬，請檢查書庫與索引設定。", "Check library and index ownership."),
+        busy: t("索引仍在執行，請稍後再掃描。", "Index busy. Scan again later."),
+        service: t("搜尋服務無法使用。", "Search service unavailable."),
         partial: t("部分項目失敗，請檢查來源和影像套件。", "Check source files and encoders.")
     };
     const size = (n) => (n / 1048576).toLocaleString([], {maximumFractionDigits: 2}) + " MiB";
@@ -50,8 +56,13 @@
                 return;
             }
             if (!last) return;
-            const message = last.error ? errors[last.error] || t("執行失敗，請檢查任務並重新掃描。", "Failed. Check tasks and rescan.") :
-                t("完成", "Finished");
+            let message = t("完成", "Finished");
+            if (last.error) {
+                message = errors[last.error] || t("執行失敗，請檢查任務並重新掃描。", "Failed. Check tasks and rescan.");
+            } else if (last.needs_confirmation) {
+                message = token ? t("待確認移除範圍", "Review pending removals") :
+                    t("有待確認的移除項目，請先掃描差異。", "Pending removals. Scan to review.");
+            }
             status.textContent = new Date(last.time).toLocaleString() + " · " + title(last.action) + " · " + message;
             for (const [key, label] of Object.entries(labels)) {
                 if (typeof last[key] !== "number") continue;
@@ -101,12 +112,21 @@
             }
             form.reset();
             dialog.querySelector("h3").textContent = title(action);
-            dialog.querySelector("[data-impact]").textContent = action === "migrate" ?
-                t("將舊版快取搬移到依書籍編號分組的目錄。", "Move legacy files into per-book directories.") :
-                t("移除失聯快取檔案 ", "Remove stale cache files · ") +
+            const impact = dialog.querySelector("[data-impact]");
+            if (card.dataset.kind === "search") {
+                const count = action === "rebuild" ? last.library : last.missing + last.changed;
+                impact.textContent = (action === "rebuild" ? t("重新送出全部書籍 ", "Resubmit all books · ") :
+                    t("新增及更新 ", "Add and update · ")) + count.toLocaleString() +
+                    t(" 份，移除 ", ", remove · ") + last.stale.toLocaleString() +
+                    t(" 份。保留未確認文件 ", ". Keep unverified · ") + last.unknown.toLocaleString() + t(" 份。", ".");
+            } else {
+                impact.textContent = action === "migrate" ?
+                    t("將舊版快取搬移到依書籍編號分組的目錄。", "Move legacy files into per-book directories.") :
+                    t("移除失聯快取檔案 ", "Remove stale cache files · ") +
                 (last.cover_files + last.content_files).toLocaleString() + " · " + size(last.bytes) +
                 t("。另清除封面紀錄 ", ". Cover rows to remove · ") + last.cover_rows +
                 t(" 筆。保留原書、來源不明檔案及個人紀錄。", ". Books, unverified files and user data are kept.");
+            }
             form.onsubmit = (event) => {
                 event.preventDefault();
                 dialog.close();

@@ -56,7 +56,6 @@ def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
                 'offset': int(offset or 0),
                 'limit': int(limit or 60),
                 'attributesToRetrieve': ['id'],
-                'showMatchesPosition': True,
                 'showRankingScore': True,
             },
             timeout=5,
@@ -196,10 +195,12 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     ratio = max(0.0, min(1.0, float(ratio_percent) / 100.0))
     kw_weight = 1.0 - ratio
 
-    # Try Meilisearch-native hybrid first
+    # One ID-only candidate window per source. Fetch enough to refill the
+    # reranking window after account restrictions and deleted IDs are removed.
+    candidate_limit = 1000
     try:
         embedder = getattr(app_config, 'ai_embedder_name', None) or 'ollama'
-        hs = hybrid_search(query, embedder_name=embedder, semantic_ratio=ratio, limit=100)
+        hs = hybrid_search(query, embedder_name=embedder, semantic_ratio=ratio, limit=candidate_limit)
         if hs and hs.get('hits'):
             ids = extract_ids(hs)
             total = int(hs.get('estimatedTotalHits') or hs.get('nbHits') or len(ids))
@@ -211,7 +212,7 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     # Fallback: manual keyword + vector blend.
     # Use _rankingScore from Meilisearch when available (showRankingScore=True is set
     # in search()); fall back to a positional proxy for older Meilisearch versions.
-    kw = search(query, 0, 100) or {}
+    kw = search(query, 0, candidate_limit) or {}
     kw_hits = kw.get('hits', []) or []
     kw_scores: Dict[int, float] = {}
     ids_kw: List[int] = []
@@ -230,7 +231,7 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     except Exception:
         emb = None
     if emb:
-        vs = vector_search(emb, limit=100) or {}
+        vs = vector_search(emb, limit=candidate_limit) or {}
         vhits = vs.get('hits', []) or []
         ids_vec: List[int] = []
         for h in vhits:
@@ -280,8 +281,6 @@ def hybrid_search(query: str, embedder_name: str = 'ollama', semantic_ratio: flo
                 'semanticRatio': float(semantic_ratio),
                 'embedder': embedder_name or 'ollama',
             },
-            'showMatchesPosition': True,
-            'showRankingScore': True,
         }
         log.info("[AI-HYBRID] host=%s index=%s embedder=%s ratio=%.2f", host, index, embedder_name, float(semantic_ratio))
         resp = requests.post(url, headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None), json=payload, timeout=timeout_s)

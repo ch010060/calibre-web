@@ -1,0 +1,102 @@
+"""Admin confirmation and queue tests use an in-memory service and synthetic users."""
+from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from flask import Flask
+from flask_login import LoginManager
+
+import cps
+
+with NamedTemporaryFile() as gd, patch.object(cps.cli_param, "gd_path", gd.name, create=True):
+    from cps import admin, schedule
+    from cps.tasks import library_maintenance, meilisearch_index, search_maintenance as jobs
+
+
+class SearchJobs(TestCase):
+    def setUp(self):
+        self.conf = SimpleNamespace(config_meilisearch_enabled=True, config_meilisearch_host="http://example.invalid",
+                                    config_use_google_drive=False, schedule_meilisearch_sync=True,
+                                    schedule_generate_book_covers=False, schedule_generate_series_covers=False,
+                                    config_content_thumbs_enabled=False)
+        self.queue = []
+        self.result = dict(library=9, indexed=12, embedded=12, missing=0, changed=0, uploaded=0, removed=0,
+                           stale=2, unknown=1, needs_confirmation=True)
+        self.calls = []
+
+        def service(action, plan):
+            self.calls.append((action, plan))
+            return self.result.copy(), "server-side-plan" if action == "scan" else None
+
+        for ctx in (
+            patch.object(schedule, "config", self.conf),
+            patch.object(jobs, "config", self.conf),
+            patch.object(jobs, "search_panel", library_maintenance.Panel(jobs.SearchMaintenance, ("sync", "rebuild"))),
+            patch.object(meilisearch_index, "reconcile", side_effect=service),
+            patch.object(library_maintenance.WorkerThread, "add", side_effect=lambda user, task: self.queue.append(task))
+        ):
+            ctx.start()
+            self.addCleanup(ctx.stop)
+
+    def test_daily_toggle(self):
+        def daily():
+            return [factory() for factory, name, _ in schedule.get_scheduled_tasks(False) if "Meilisearch" in name]
+
+        self.assertEqual(len(daily()), 1)
+        daily()[0].start(None)
+        self.assertEqual(self.calls, [("sync", None)])
+        self.assertTrue(jobs.search_panel.last["needs_confirmation"])
+        self.assertIsNone(jobs.search_panel.approval)
+        for field, value in (("schedule_meilisearch_sync", False), ("config_meilisearch_enabled", False),
+                             ("config_use_google_drive", True), ("config_meilisearch_host", "")):
+            with patch.object(self.conf, field, value):
+                self.assertEqual(daily(), [])
+
+    def test_queued_edits_and_change_during_upload(self):
+        for _ in range(5):
+            self.assertTrue(jobs.request_sync())
+        self.assertEqual(len(self.queue), 1)
+        job = self.queue.pop()
+        job.stat = library_maintenance.STAT_FINISH_SUCCESS
+        jobs.request_sync()
+        jobs.request_sync()
+        job.start(None)
+        self.assertEqual(len(self.queue), 1)
+        self.queue.pop().start(None)
+        self.assertFalse(self.queue)
+        self.assertEqual(self.calls, [("sync", None), ("sync", None)])
+
+    def test_offline_followed_by_daily_retry(self):
+        jobs.request_sync()
+        with patch.object(meilisearch_index, "reconcile", side_effect=OSError()):
+            self.queue.pop().start(None)
+        self.assertEqual(jobs.search_panel.last["error"], "unavailable")
+        jobs.SearchMaintenance().start(None)
+        self.assertNotIn("error", jobs.search_panel.last)
+
+    def test_confirm_is_scoped_and_single_use(self):
+        app = Flask(__name__)
+        app.secret_key = "test"
+        login = LoginManager(app)
+
+        @login.request_loader
+        def account(req):
+            uid = int(req.headers.get("Account", 1))
+            return SimpleNamespace(id=uid, name=str(uid), is_authenticated=True, role_admin=lambda: uid != 3)
+
+        app.add_url_rule("/sync", "admin.search_maintenance", admin.search_maintenance, methods=["GET", "POST"])
+        client = app.test_client()
+        self.assertEqual(client.post("/sync", json={"action":"sync"}).status_code, 409)
+        self.assertEqual(client.get("/sync", headers={"Account":"3"}).status_code, 403)
+        for action in ("sync", "rebuild"):
+            self.assertEqual(client.post("/sync", json={"action":"scan"}).status_code, 202)
+            self.queue.pop().start(None)
+            data = client.get("/sync")
+            self.assertNotIn("server-side-plan", data.get_data(as_text=True))
+            body = dict(action=action, confirm=True, token=data.json["token"])
+            self.assertEqual(client.post("/sync", json=body, headers={"Account":"2"}).status_code, 409)
+            self.assertEqual(client.post("/sync", json=body).status_code, 202)
+            self.queue.pop().start(None)
+            self.assertEqual(self.calls[-1], (action, "server-side-plan"))
+            self.assertEqual(client.post("/sync", json=body).status_code, 409)
