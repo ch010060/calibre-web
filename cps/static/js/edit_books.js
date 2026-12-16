@@ -220,29 +220,6 @@ $(".form-group #publisher").typeahead(
     }
 );
 
-$("#search").on("change input.typeahead:selected", function(event) {
-    if (event.target.type === "search" && event.target.tagName === "INPUT") {
-        return;
-    }
-    var form = $("form").serialize();
-    $.getJSON( getPath() + "/get_matching_tags", form, function( data ) {
-        $(".tags_click").each(function() {
-            if ($.inArray(parseInt($(this).val(), 10), data.tags) === -1) {
-                if (!$(this).prop("selected")) {
-                    $(this).prop("disabled", true);
-                }
-            } else {
-                $(this).prop("disabled", false);
-            }
-        });
-        $("#include_tag option:selected").each(function () {
-            $("#exclude_tag").find("[value=" + $(this).val() + "]").prop("disabled", true);
-        });
-        $("#include_tag").selectpicker("refresh");
-        $("#exclude_tag").selectpicker("refresh");
-    });
-});
-
 $("#btn-upload-format").on("change", function () {
     var filename = $(this).val();
     if (filename.substring(3, 11) === "fakepath") {

@@ -718,8 +718,6 @@ def edit_list_user(param):
                         user.default_language = vals['value']
                     else:
                         raise Exception(_("No Valid Book Language Given"))
-                elif param == 'preferred_tags':
-                    user.preferred_tags = vals['value']
                 else:
                     return _("Parameter not found"), 400
         except Exception as ex:
@@ -1927,7 +1925,8 @@ def _db_configuration_update_helper():
             ub.session.query(ub.ComicHistory).delete()
             ub.session.query(ub.HomeSignal).delete()
             ub.session.query(ub.PersonalShelf).delete()
-            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SmartShelf, ub.ShelfPreference):
+            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.AdvancedPreferences,
+                          ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).delete()
             ub.session.query(ub.PageFavorite).delete()
             ub.session.query(ub.KoboReadingState).delete()
@@ -2135,8 +2134,6 @@ def _handle_new_user(to_save, content, languages, translations, kobo_support):
         if config.config_public_reg and not check_valid_domain(content.email):
             log.info("E-mail: {} for new user is not from valid domain".format(content.email))
             raise Exception(_(u"E-mail is not from valid domain"))
-        if to_save.get("preferred_tags"):
-            content.preferred_tags = to_save["preferred_tags"]
     except Exception as ex:
         flash(str(ex), category="error")
         return render_title_template("user_edit.html", new_user=1, content=content,
@@ -2182,7 +2179,7 @@ def _delete_user(content):
             ub.session.query(ub.ComicHistory).filter_by(user_id=content.id).delete()
             ub.session.query(ub.HomeSignal).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PersonalShelf).filter_by(user_id=content.id).delete()
-            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference,
+            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference, ub.AdvancedPreferences,
                           ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PageFavorite).filter_by(user_id=content.id).delete()
@@ -2254,8 +2251,6 @@ def _handle_edit_user(to_save, content, languages, translations, kobo_support):
             content.default_language = to_save["default_language"]
         if to_save.get("locale"):
             content.locale = to_save["locale"]
-        if to_save.get("preferred_tags"):
-            content.preferred_tags = to_save["preferred_tags"]
         try:
             new_email = valid_email(to_save.get("email", content.email))
             if not new_email:

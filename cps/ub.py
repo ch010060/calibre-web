@@ -338,6 +338,14 @@ class SearchPreference(Base):
     previews = Column(Boolean, nullable=False, default=True)
 
 
+class AdvancedPreferences(Base):
+    """One versioned document per account, independent of search result snapshots."""
+    __tablename__ = 'advanced_preferences'
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    revision = Column(String, nullable=False)
+    settings = Column(JSON, nullable=False)
+
+
 class SearchSnapshot(Base):
     """Bounded per-user snapshot for sorting and paging an advanced search."""
     __tablename__ = 'search_snapshot'
