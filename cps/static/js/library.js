@@ -62,9 +62,19 @@
         remember("library.density." + view, density.value);
         (view === "list" ? list : grid).dataset.density = density.value;
     });
+    // Updating the ancestor during resize delivery can invalidate an earlier
+    // grid measurement in WebKit. Coalesce writes at the next frame boundary.
+    let toolbarFrame = null;
     new ResizeObserver(() => {
-        const height = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
-        root.style.setProperty("--library-tools-height", height + "px");
+        if (toolbarFrame !== null) return;
+        toolbarFrame = requestAnimationFrame(() => {
+            toolbarFrame = null;
+            const height = getComputedStyle(toolbar).position === "sticky" ? toolbar.offsetHeight : 0;
+            const value = height + "px";
+            if (root.style.getPropertyValue("--library-tools-height") !== value) {
+                root.style.setProperty("--library-tools-height", value);
+            }
+        });
     }).observe(toolbar);
 
     // Relevance-ranked searches only have the current page available locally.

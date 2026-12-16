@@ -318,6 +318,26 @@ class Anonymous(AnonymousUserMixin, UserBase):
             flask_session['view'][page] = dict()
         flask_session['view'][page][prop] = value
 
+class SearchHistory(Base):
+    """Explicit searches only. Preview references are checked against the live library."""
+    __tablename__ = 'search_history'
+    __table_args__ = (UniqueConstraint('user_id', 'mode', 'query'), {'sqlite_autoincrement': True})
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    mode = Column(String, nullable=False)
+    query = Column(String, nullable=False)
+    last_used_at = Column(DateTime, nullable=False)
+    result_count = Column(Integer, nullable=False)
+    preview = Column(JSON, nullable=False)
+
+
+class SearchPreference(Base):
+    __tablename__ = 'search_preference'
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    previews = Column(Boolean, nullable=False, default=True)
+
+
 class SearchSnapshot(Base):
     """Bounded per-user snapshot for sorting and paging an advanced search."""
     __tablename__ = 'search_snapshot'

@@ -29,7 +29,7 @@ from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
-from . import search_aliases, smart_filters
+from . import search_aliases, search_history, smart_filters
 from .cover_cache import cover_version
 from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
@@ -42,21 +42,57 @@ search = Blueprint('search', __name__)
 log = logger.create()
 
 
-@search.route("/search", methods=["GET"])
+@search.route("/search", methods=["GET", "POST"])
 @login_required_if_no_ano
 def simple_search():
-    term = request.args.get("query")
-    ai = request.args.get("ai")
+    values = request.form if request.method == 'POST' else request.args
+    term = (values.get('query') or '').strip()
+    ai = values.get('ai') == '1'
     if term:
-        if ai:
-            return redirect(url_for('web.books_list', data="search", sort_param='stored', query=term.strip(), ai=1))
-        return redirect(url_for('web.books_list', data="search", sort_param='stored', query=term.strip()))
+        if request.method == 'POST':
+            search_history.submit(term, 'ai' if ai else 'keyword')
+        return redirect(url_for('web.books_list', data="search", sort_param='stored',
+                                query=term, ai=1 if ai else None), 303 if request.method == 'POST' else 302)
     else:
         return render_title_template('search.html',
                                      searchterm="",
                                      result_count=0,
                                      title=_(u"Search"),
                                      page="search")
+
+
+def _private_json(**values):
+    response = jsonify(values)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@search.route('/ajax/search-history', methods=['GET', 'POST', 'DELETE'])
+@search.route('/ajax/search-history/<int:item_id>', methods=['DELETE'])
+def recent_searches(item_id=None):
+    if not current_user.is_authenticated or current_user.is_anonymous:
+        abort(403)
+    return _private_json(**search_history.manage(item_id))
+
+
+def _suggestion(book):
+    return dict(id=book.id, title=book.title, authors=[a.name for a in book.authors],
+                href=url_for('web.show_book', book_id=book.id),
+                cover=url_for('web.get_cover', book_id=book.id, resolution='sm',
+                              c=cover_version(config, book.path, book.last_modified)))
+
+
+@search.route('/ajax/search-history/<int:item_id>/preview')
+def history_preview(item_id):
+    if not current_user.is_authenticated or current_user.is_anonymous:
+        abort(403)
+    refs = search_history.preview_refs(item_id)
+    if not refs:
+        return _private_json(books=[])
+    books = (calibre_db.session.query(db.Books).options(selectinload(db.Books.authors))
+             .filter(calibre_db.common_filters(True), db.Books.id.in_([key for key, _ in refs])))
+    visible = {(book.id, book.uuid): book for book in books}
+    return _private_json(books=[_suggestion(visible[tuple(ref)]) for ref in refs if tuple(ref) in visible])
 
 
 @search.route("/advsearch", methods=['POST'])
@@ -569,7 +605,7 @@ def _visible_ranked_ids(ids):
     return [key for key in ids if key in visible]
 
 
-def _keyword_ids(term, suggestion_limit=None):
+def _keyword_ids(term, suggestion_limit=None, status=None):
     # Meilisearch's estimated total includes deleted and inaccessible documents.
     # Collect only IDs, keeping the common typeahead request small.
     offset = 0
@@ -581,6 +617,8 @@ def _keyword_ids(term, suggestion_limit=None):
     while True:
         response = meili.search(term, offset, batch_size)
         if response is None:
+            if status is not None:
+                status['degraded'] = True
             return []  # SQL fallback rather than reporting a partial total.
         hits = response.get('hits') or []
         if not hits:
@@ -600,16 +638,33 @@ def _keyword_ids(term, suggestion_limit=None):
 
 
 def render_search_results(term, offset=None, order=None, limit=None):
+    use_ai = request.args.get('ai') == '1'
+    mode = 'ai' if use_ai else 'keyword'
+    submitted = search_history.consume(term, mode, offset) and not has_list_filters()
+    ai_mode = use_ai and getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
+    status = {'degraded': use_ai and not ai_mode}
+
+    def finish(entries, result_count, pagination, **options):
+        if submitted and use_ai and status['degraded']:
+            tw = getattr(current_user, 'locale', '') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW')
+            flash('本次未取得完整的 AI 語意結果，已顯示可用結果，搜尋歷史未更新。' if tw else
+                  _('Full AI results unavailable. Showing available results without updating search history.'),
+                  'warning')
+        rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
+                                         pagination=pagination, entries=entries, result_count=result_count,
+                                         title=_(u"Search"), page="search", **options)
+        if submitted and not status['degraded']:
+            search_history.record(term, mode, result_count, entries)
+        return rendered
+
     # Prefer Meilisearch if configured, fall back to SQL LIKE search
     if meili.is_enabled():
         try:
-            use_ai = bool(request.args.get('ai')) or bool(request.args.get('ai') == '1')
-            ai_mode = use_ai and getattr(config, 'ai_search_enabled', False)
             if ai_mode:
-                candidates, _estimate = meili.ai_hybrid_search(term)
+                candidates, _estimate = meili.ai_hybrid_search(term, status=status)
                 ids = _visible_ranked_ids(candidates)
             else:
-                ids = _keyword_ids(term)
+                ids = _keyword_ids(term, status=status)
             if ids:
                 # When AI search is enabled, improve stability for tag-set matches
                 # by re-ranking results so books matching *all* query tag tokens
@@ -660,18 +715,9 @@ def render_search_results(term, offset=None, order=None, limit=None):
                     order_name = order[1]
                 except Exception:
                     order_name = 'new'
-                return render_title_template('search.html',
-                                             searchterm=term,
-                                             pagination=pagination,
-                                             query=term,
-                                             adv_searchterm=term,
-                                             entries=entries,
-                                             result_count=total,
-                                             relevance_order=True,
-                                             title=_(u"Search"),
-                                             page="search",
-                                             order=order_name)
+                return finish(entries, total, pagination, relevance_order=True, order=order_name)
         except Exception as ex:
+            status['degraded'] = True
             log.error_or_exception(ex)
 
     # Fallback to original SQL search
@@ -687,22 +733,15 @@ def render_search_results(term, offset=None, order=None, limit=None):
         order_name = order[1]
     except Exception:
         order_name = 'new'
-    return render_title_template('search.html',
-                                 searchterm=term,
-                                 pagination=pagination,
-                                 query=term,
-                                 adv_searchterm=term,
-                                 entries=entries,
-                                 result_count=result_count,
-                                 title=_(u"Search"),
-                                 page="search",
-                                 order=order_name)
+    return finish(entries, result_count, pagination, order=order_name)
 
 
 @search.route("/ajax/suggest", methods=["GET"])
 @login_required_if_no_ano
 def suggest():
     q = (request.args.get('q') or '').strip()
+    if not q:
+        return jsonify(suggestions=[])
     try:
         limit = int(request.args.get('limit') or 8)
     except ValueError:
@@ -727,14 +766,7 @@ def suggest():
                 term = f"%{q.lower()}%"
                 query = query.filter(func.lower(db.Books.title).ilike(term))
             suggestions = query.order_by(db.Books.timestamp.desc()).limit(limit).all()
-        suggestions = [{
-            'id': b.id,
-            'title': b.title,
-            'authors': [a.name for a in b.authors],
-            'href': url_for('web.show_book', book_id=b.id),
-            'cover': url_for('web.get_cover', book_id=b.id, resolution='sm',
-                             c=cover_version(config, b.path, b.last_modified))
-        } for b in suggestions]
+        suggestions = [_suggestion(b) for b in suggestions]
     except Exception as ex:
         log.error_or_exception(ex)
         # Do not fail the UI; just return empty suggestions

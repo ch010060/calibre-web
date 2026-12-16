@@ -26,6 +26,7 @@
     {% set personal_nav = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
     {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
     {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+    {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
     {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
     {% if cover_enabled %}
       <script defer src="{{ url_for('static', filename='js/cover-density.js') }}"></script>
@@ -68,6 +69,9 @@
          <link href="{{ url_for('static', filename='css/library-sidebar.css') }}" rel="stylesheet" media="screen">
        {% endif %}
     {% endif %}
+    {% if g.user.is_authenticated or g.allow_anonymous %}
+      <link href="{{ url_for('static', filename='css/search-history.css') }}" rel="stylesheet">
+    {% endif %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->
     <!-- WARNING: Respond.js doesn't work if you view the page via file:// -->
     <!--[if lt IE 9]>
@@ -90,14 +94,18 @@
           <a class="navbar-brand" href="{{url_for('web.index')}}">{{instance}}</a>
         </div>
         {% if g.user.is_authenticated or g.allow_anonymous %}
-          <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}" method="GET" autocomplete="off">
+          <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}"
+                method="{{ 'POST' if search_account else 'GET' }}" autocomplete="off"
+                {% if search_account %}data-history="{{ url_for('search.recent_searches') }}"{% endif %}>
+            {% if search_account %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
             <div class="form-group input-group input-group-sm has-suggestions">
               <label for="query" class="sr-only">{{_('Search')}}</label>
-              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜尋書名、作者、標籤' if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox">
+              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜尋書名、作者、標籤' if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-controls="search-suggest" aria-describedby="search-status">
               <span class="input-group-btn">
                 <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
               </span>
-              <div id="search-suggest" class="dropdown-menu" style="display:none;"></div>
+              <span id="search-status" class="sr-only" role="status"></span>
+              <div id="search-suggest" class="sh-panel" hidden></div>
             </div>
           </form>
         {% endif %}
@@ -274,29 +282,10 @@
     <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/jquery.form.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/uploadprogress.js') }}"> </script>
-    <script>
-      (function(){
-        var btn = document.getElementById('ai_lucky_btn');
-        if (!btn) return;
-        btn.addEventListener('click', function(ev){
-          ev.preventDefault();
-          try {
-            var q = document.getElementById('query');
-            var val = (q && q.value) ? q.value.trim() : '';
-            var base = "{{ url_for('search.simple_search') }}";
-            if (val) {
-              // redirect with ai=1 to trigger hybrid path
-              var u = base + '?query=' + encodeURIComponent(val) + '&ai=1';
-              window.location.href = u;
-            } else {
-              // no query: focus input
-              if (q) q.focus();
-            }
-          } catch (e) {}
-        });
-      })();
-    </script>
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    {% if g.user.is_authenticated or g.allow_anonymous %}
+      <script src="{{ url_for('static', filename='js/search-history.js') }}"></script>
+    {% endif %}
     {% if g.current_theme == 1 %}
       <script src="{{ url_for('static', filename='js/libs/jquery.visible.min.js') }}"></script>
       <script src="{{ url_for('static', filename='js/libs/compromise.min.js') }}"></script>

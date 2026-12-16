@@ -1,0 +1,161 @@
+/* Keep the scrollport inside the panel so the desktop preview can extend
+   past it. Its containing block is the panel, not a scrolling list item. */
+#search-suggest.sh-panel {
+  --accent: #ffcf64;
+  --muted: #c0c3ce;
+  --divider: #ffffff1f;
+  --sh-height: min(70vh, 550px);
+  left: var(--sh-left, 0);
+  right: auto;
+  top: calc(100% + 6px);
+  width: var(--sh-width, 100%);
+  max-height: none;
+  overflow: visible;
+  font: 400 15px/1.45 system-ui, sans-serif;
+  text-align: left;
+  color: #f6f7fc;
+  white-space: normal;
+}
+#search-suggest.sh-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--sh-height);
+}
+#search-suggest.sh-panel,
+#search-suggest .sh-preview {
+  border: 1px solid #ffffff29;
+  border-radius: 13px;
+  box-shadow: 0 16px 48px #0007, 0 3px 12px #0003;
+  background: #202126;
+}
+#library-nav #search-suggest.sh-panel { width: var(--sh-width, 100%); }
+#search-suggest .sh-scroll {
+  padding: 5px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #ffffff42 transparent;
+  scrollbar-width: thin;
+}
+#search-suggest :is(a, button) {
+  min-height: 44px;
+  min-width: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  padding: 0 9px;
+  border-radius: 8px;
+}
+#search-suggest button:disabled { opacity: .6; cursor: progress; }
+#search-suggest :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#search-suggest :is(a, button):hover,
+#search-suggest .active { background: #ffffff12; color: var(--accent); }
+#search-suggest .sh-header,
+#search-suggest .sh-footer,
+#search-suggest .sh-replay,
+#search-suggest .sh-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#search-suggest .sh-header,
+#search-suggest .sh-footer {
+  flex: none;
+  padding: 4px 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+#search-suggest .sh-header { border-bottom: 1px solid var(--divider); }
+#search-suggest .sh-label { margin: 0 auto 0 10px; font-size: 15px; color: #fff; }
+#search-suggest .sh-footer { border-top: 1px solid var(--divider); }
+#search-suggest .sh-footer .sh-keyword { flex: 1; text-align: left; }
+#search-suggest :is(.sh-term, .sh-keyword, .title, .author) {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#search-suggest .sh-term { flex: 1; min-width: 0; }
+#search-suggest .sh-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  border-radius: 8px;
+}
+#search-suggest .sh-row:hover { background: #ffffff08; }
+#search-suggest .sh-replay { min-width: 0; flex: 1; text-align: left; gap: 10px; }
+#search-suggest .glyphicon { color: var(--muted); font-size: 14px; }
+#search-suggest button:hover .glyphicon { color: inherit; }
+#search-suggest .sh-mode {
+  flex: none;
+  color: #d8dbe6;
+  background: #ffffff12;
+  font-size: 12px;
+  line-height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+#search-suggest :is(.sh-semantic, .sh-ai) { color: var(--accent); background: #ffcb501a; font-weight: 600; }
+#search-suggest :is(.sh-confirm, .sh-remove:hover) { color: #ffaba6; background: #ffaba619; }
+#search-suggest .sh-toggle[aria-expanded=true] .glyphicon { color: var(--accent); transform: rotate(180deg); }
+#search-suggest :is(.sh-more, .sh-all) { width: 100%; color: var(--accent); font-size: 14px; font-weight: 600; }
+#search-suggest .sh-note { padding: 16px 8px; margin: 0; text-align: center; color: var(--muted); }
+#search-suggest .sh-option {
+  min-height: 48px;
+  padding: 0 14px;
+  justify-content: space-between;
+  margin: 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+#search-suggest .sh-option input {
+  margin: 0;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+#search-suggest .sh-preview { flex: 0 0 100%; min-width: 0; padding: 13px 12px 4px; }
+#search-suggest .sh-preview:not(.sh-floating) {
+  background: #15161a;
+  box-shadow: none;
+  border-color: var(--divider);
+}
+#search-suggest .sh-floating {
+  position: absolute;
+  z-index: 1;
+  left: calc(100% + 8px);
+}
+#search-suggest .sh-count { display: block; margin: 0 4px 6px; font-size: 14px; }
+#search-suggest .sh-books { display: flex; gap: 6px; color: var(--muted); }
+#search-suggest .sh-book {
+  flex: 1;
+  max-width: calc((100% - 12px) / 3);
+  padding: 4px;
+  min-width: 0;
+  display: block;
+  font-size: 13px;
+}
+#search-suggest .sh-book img {
+  display: block;
+  border-radius: 5px;
+  width: 100%;
+  aspect-ratio: 7 / 10;
+  object-fit: contain;
+  background: #101114;
+  margin-bottom: 6px;
+}
+#search-suggest .suggest-item { gap: 10px; padding: 6px 10px; }
+#search-suggest .meta { min-width: 0; display: block; }
+#search-suggest .title { color: #fff; font-weight: 600; }
+#search-suggest .author { font-size: 12px; color: var(--muted); }
+#search-suggest .suggest-item img { border-radius: 3px; border: 0; }
+@media (max-width: 767px) {
+  #library-nav #search-suggest.sh-panel {
+    position: fixed;
+    top: 52px;
+    left: 8px;
+    width: calc(100vw - 16px);
+  }
+}

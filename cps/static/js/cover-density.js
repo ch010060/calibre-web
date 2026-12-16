@@ -286,10 +286,17 @@
     if (library || manual) {
         mountGrid();
         let last;
+        let gridFrame = null;
         new ResizeObserver(([entry]) => {
             if (entry.contentRect.width === last) return;
             last = entry.contentRect.width;
-            mountGrid();
+            // Reflowing covers can resize the observed container itself.
+            // Measure the latest width outside the observer's delivery loop.
+            if (gridFrame !== null) return;
+            gridFrame = requestAnimationFrame(() => {
+                gridFrame = null;
+                mountGrid();
+            });
         }).observe(library || grid);
     }
 })();
