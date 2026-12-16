@@ -225,6 +225,95 @@
             !new URL(location.href).searchParams.has("no_partial");
     }
 
+    // Speculate only on versioned covers. The click always requests fresh
+    // results, permissions and controls; no prefetched HTML enters history.
+    let warm;
+    let hover;
+    let nextWarm = 0;
+    function stopWarming() {
+        clearTimeout(hover);
+        if (!warm) return;
+        clearTimeout(warm.expiry);
+        warm.controller.abort();
+        for (const image of warm.images) {
+            if (!image.complete) image.removeAttribute("src");
+        }
+        warm = null;
+    }
+
+    function pagerKey(path) {
+        // Flask omits the default book ID and page number on the first page.
+        const parts = path.replace(/\/$/, "").split("/" + collection + "/");
+        if (parts.length !== 2) return null;
+        const [sortKey, id = "1", page = "1", extra] = parts[1].split("/");
+        if (![grid.dataset.pageOrder, "stored"].includes(sortKey) || typeof extra !== "undefined" ||
+            !/^\d+$/.test(id) || !/^\d+$/.test(page)) return null;
+        return parts[0] + "/" + id;
+    }
+
+    async function warmPage(link) {
+        const connection = navigator.connection;
+        const order = grid.dataset.pageOrder;
+        if (!link.isConnected || pending || directory || !account || !order || view !== "grid" ||
+            document.hidden || document.readyState !== "complete" || !navigator.onLine ||
+            connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType) ||
+            performance.now() < nextWarm || warm?.href === link.href) return;
+        const url = new URL(link.href);
+        const key = pagerKey(url.pathname);
+        if (!canPage(url) || !key || key !== pagerKey(location.pathname) || url.href === location.href) return;
+        stopWarming();
+        nextWarm = performance.now() + 750;
+        const controller = new AbortController();
+        const images = [];
+        warm = {href: url.href, controller, images, expiry: setTimeout(stopWarming, 6000)};
+        try {
+            const response = await fetch(url, {
+                signal: controller.signal, priority: "low", redirect: "error", cache: "no-store",
+                headers: {"X-Library-Prefetch": "covers", "X-Library-Restore-Order": order}
+            });
+            if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/json")) return;
+            const data = await response.json();
+            if (controller.signal.aborted || String(data.account) !== account || data.order !== order ||
+                data.collection !== collection || !Array.isArray(data.covers)) return;
+            const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+            for (const src of data.covers.slice(0, Math.min(6, columns))) {
+                if (controller.signal.aborted) return;
+                const address = new URL(src, location.href);
+                if (address.origin !== location.origin || !/\/cover\/\d+\/sm$/.test(address.pathname) ||
+                    !address.searchParams.get("c")) continue;
+                const image = new Image();
+                images.push(image);
+                image.setAttribute("fetchpriority", "low");
+                image.src = address.href;
+                await image.decode();
+            }
+        } catch {
+            // Canceled or unavailable hints never block ordinary navigation.
+        }
+    }
+    const pagerSelector = ".library-pager a[href]:not([target]):not([download])";
+    pane.addEventListener("pointerover", (event) => {
+        if (event.pointerType !== "mouse" || event.buttons) return;
+        const link = event.target.closest(pagerSelector);
+        if (!link || link.contains(event.relatedTarget)) return;
+        clearTimeout(hover);
+        hover = setTimeout(() => warmPage(link), 180);
+    });
+    pane.addEventListener("pointerout", (event) => {
+        const link = event.target.closest(pagerSelector);
+        if (event.pointerType !== "mouse" || !link || link.contains(event.relatedTarget)) return;
+        clearTimeout(hover);
+        if (!pending && warm?.href === link.href) stopWarming();
+    });
+    pane.addEventListener("pointerdown", (event) => {
+        const link = event.target.closest(pagerSelector);
+        if (link && event.isPrimary && event.pointerType === "touch") warmPage(link);
+    });
+    pane.addEventListener("pointercancel", stopWarming);
+    buttons.forEach((button) => button.addEventListener("click", stopWarming));
+    document.addEventListener("visibilitychange", stopWarming);
+    window.addEventListener("pagehide", stopWarming);
+
     // Only intercept links generated for compatible book lists. Manual shelf
     // sorting can persist a new shelf order and must use native navigation.
     document.addEventListener("click", (event) => {
@@ -259,6 +348,8 @@
     });
 
     async function refresh(keepPage = false, destination = null, saved = null, paging = false) {
+        clearTimeout(hover);
+        if (!paging || warm?.href !== destination?.href) stopWarming();
         const back = !!saved;
         const url = destination || new URL(keepPage ? window.location.href : filter.action);
         if (!destination) {
@@ -300,8 +391,10 @@
             const position = back ? positions.get(saved.entry) : null;
             const top = position?.top || 0;
             const nextView = section === collection ? view : preferredLibraryView(section);
+            if (warm) warm.controller.abort();
             if (nextGrid.dataset.pageOrder && nextView === "grid") await prepareCovers(nextGrid, top, request.signal);
             if (pending !== request || request.signal.aborted) return;
+            stopWarming();
             feedback.lastElementChild.hidden = true;
             if (account) window.PersonalShelves?.refreshTokens?.(next);
             if (destination) {
@@ -390,6 +483,7 @@
         membership = next;
     });
     function schedule(delay) {
+        stopWarming();
         clearTimeout(timer);
         if (pending) pending.abort();
         feedback.lastElementChild.hidden = true;

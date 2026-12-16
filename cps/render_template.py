@@ -16,7 +16,7 @@
 #  You should have received a copy of the GNU General Public License
 #  along with this program. If not, see <http://www.gnu.org/licenses/>.
 
-from flask import render_template, g, abort, request
+from flask import render_template, g, abort, request, jsonify, url_for
 from flask_babel import gettext as _
 from werkzeug.local import LocalProxy
 from flask_login import current_user
@@ -104,6 +104,16 @@ def get_sidebar_config(kwargs=None):
 
 # Returns the template for rendering and includes the instance name
 def render_title_template(*args, **kwargs):
+    if request and getattr(g, "prefetch_covers", False):
+        from .jinjia import book_last_modified
+        if not args or args[0] not in ("index.html", "author.html"):
+            abort(404)
+        covers = [url_for("web.get_cover", book_id=row.Books.id, resolution="sm",
+                          c=book_last_modified(row.Books)) for row in (kwargs.get("entries") or [])[:6]]
+        response = jsonify(account=current_user.id, collection=kwargs["page"], order=kwargs["order"],
+                           covers=covers)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     sidebar, simple = get_sidebar_config(kwargs)
     if (args and args[0] in ('index.html', 'author.html', 'search.html')
             and kwargs.get('entries') and kwargs.get('page') != 'discover'

@@ -71,6 +71,7 @@ from .content_thumbs import content_cache_file_path, content_original_key, conte
 from .content_thumbs import cache_file_is_current, cached_preview, magick_thumbnail, preview_key, publish_thumbnail, \
     remember_preview, render_slots, source_revision, thumbnail_lock
 import zipfile
+import zlib
 from io import BytesIO
 from PIL import Image
 import hashlib
@@ -700,6 +701,32 @@ def page_count(book_id):
     return jsonify({"count": count})
 
 
+def _warm_original(book, fmt, page):
+    """Bound speculative work before reading or inflating the original image."""
+    path = _comic_archive_path(book, fmt)
+    revision = request.args.get("warm")
+    if (fmt != "cbz" or not revision or current_user.is_anonymous
+            or request.args.get("account") != str(current_user.id)
+            or revision != archive_version(path)):
+        abort(404)
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = comic_page_names(archive.namelist())
+            info = archive.getinfo(names[page - 1])
+            if max(info.compress_size, info.file_size) > 8 * 1024 * 1024:
+                return "", 204, {"Cache-Control": "no-store"}
+            raw = archive.read(info)
+    except (OSError, IndexError, KeyError, RuntimeError, EOFError, zlib.error, zipfile.BadZipFile):
+        abort(404)
+    if revision != archive_version(path):
+        abort(404)
+    response = make_response(raw)
+    response.mimetype = PAGE_MIMETYPES[info.filename.rpartition('.')[-1].lower()]
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Comic-CRC32"] = str(info.CRC)
+    return response
+
+
 @web.route("/ajax/page_original/<int:book_id>/<int:page>")
 @login_required_if_no_ano
 @viewer_required
@@ -711,6 +738,8 @@ def page_original(book_id, page, original=None):
     fmt = _first_reader_format(book) if book else None
     if not fmt:
         abort(404)
+    if original is None and "warm" in request.args:
+        return _warm_original(book, fmt, page)
     if original is not None:
         archive_path, filename, raw = original
         if archive_path != _comic_archive_path(book, fmt):
@@ -794,15 +823,18 @@ def query_char_list(data_colum, db_link):
     return results
 
 
+_REPLAY_ORDERS = frozenset(("new", "old", "pubnew", "pubold", "abc", "zyx", "authaz", "authza",
+                            "circleasc", "circledesc", "seriesasc", "seriesdesc", "ratingasc",
+                            "ratingdesc", "readasc", "readdesc"))
+
+
 def get_sort_function(sort_param, data):
     order = [db.Books.timestamp.desc()]
     stored = current_user.get_view_property(data, 'stored')
     # Replaying a history entry must neither reinterpret "stored" after a
     # sort change nor save the previous order over the user's latest choice.
     replay = request.headers.get("X-Library-Restore-Order") if request.endpoint == "web.books_list" else None
-    if replay in ("new", "old", "pubnew", "pubold", "abc", "zyx", "authaz", "authza",
-                  "circleasc", "circledesc", "seriesasc", "seriesdesc", "ratingasc",
-                  "ratingdesc", "readasc", "readdesc"):
+    if replay in _REPLAY_ORDERS:
         sort_param = replay
     elif sort_param == 'stored':
         sort_param = stored or ('abc' if data == 'author' else 'new')
@@ -996,6 +1028,9 @@ def render_author_books(page, author_id, order):
                                                         db.Books.authors.any(db.Authors.id == author_id),
                                                         order[0],
                                                         True, config.config_read_column)
+    # A speculative page only needs covers. Don't flash, redirect or call Goodreads.
+    if request and request.headers.get("X-Library-Prefetch") == "covers" and request.endpoint == "web.books_list":
+        return render_title_template("author.html", entries=entries, page="author", order=order[1])
     if not entries and not (calibre_db.session.query(db.Books.id)
                             .filter(calibre_db.common_filters(), db.Books.authors.any(db.Authors.id == author_id))
                             .first()):
@@ -1322,6 +1357,19 @@ def home_action():
 @web.route('/<data>/<sort_param>/<book_id>/<int:page>')
 @login_required_if_no_ano
 def books_list(data, sort_param, book_id, page):
+    if request.headers.get("X-Library-Prefetch") == "covers":
+        # Reject unsupported requests before sorting, searching or rendering
+        # the layout. Even a GET can persist an order or consume flash messages.
+        if (not current_user.is_authenticated or current_user.is_anonymous
+                or request.headers.get("X-Library-Restore-Order") not in _REPLAY_ORDERS
+                or (data in ("read", "unread") and config.config_read_column
+                    and not hasattr(db.cc_classes.get(config.config_read_column), "value"))
+                or data not in ("newest", "all", "category", "author", "publisher", "series",
+                                "personal-favorite", "personal-later", "personal-reading", "smart",
+                                "read", "unread")):
+            return "", 204, {"Cache-Control": "private, no-store"}
+        from flask import g
+        g.prefetch_covers = True
     return render_books_list(data, sort_param, book_id, page)
 
 
@@ -2214,7 +2262,15 @@ def show_book(book_id):
         if (fmt in ('cbz', 'cbr', 'cbt') and fmt in entry.reader_list and not archived_book
                 and current_user.is_authenticated and not current_user.is_anonymous and current_user.role_viewer()):
             favorites_url = url_for('web.page_favorites_api', book_id=book_id, book_format=fmt)
+        warm = None
+        if (fmt == "cbz" and favorites_url and config.config_content_thumbs_enabled
+                and not config.config_use_google_drive):
+            from . import reader_preferences
+            settings = reader_preferences.bootstrap()["settings"]
+            warm = dict(account=current_user.id, count=settings.get("prefetch", 5),
+                        memory=settings.get("cacheMiB", 0))
         return render_title_template('detail.html',
+                                     gallery_prefetch=warm,
                                      page_favorites_url=favorites_url,
                                      entry=entry,
                                      page_order_version=PAGE_ORDER_VERSION,

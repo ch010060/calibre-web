@@ -1,0 +1,146 @@
+"""Use real HTTP, since Playwright route interception disables the browser cache."""
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from urllib.parse import urlsplit
+import json
+import mimetypes
+import re
+import unittest
+
+if __package__:
+    from .test_library_controls import ROOT, library_page, sync_playwright
+else:
+    from test_library_controls import ROOT, library_page, sync_playwright
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class LibraryPrefetchTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def open(self, touch=False, view="grid", order="new", script=""):
+        self.requests = Counter()
+        self.headers = []
+        self.account = 1
+        self.version = 1
+        current = self
+        static = ROOT / "static"
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                current.requests[self.path] += 1
+                if path.startswith("/static/"):
+                    asset = (static / path[8:]).resolve()
+                    if static in asset.parents and asset.is_file():
+                        return self.send(asset.read_bytes(), mimetypes.guess_type(path)[0])
+                if path.startswith("/cover/"):
+                    return self.send(b'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"/>',
+                                     "image/svg+xml", "private, max-age=2592000, immutable")
+                if path.startswith("/newest/"):
+                    number = int(path.rsplit("/", 1)[1])
+                    if self.headers.get("X-Library-Prefetch"):
+                        current.headers.append((self.headers["X-Library-Prefetch"],
+                                                self.headers["X-Library-Restore-Order"]))
+                        payload = dict(account=current.account, collection="newest", order=order,
+                                       covers=[f"/cover/{number * 100 + i}/sm?c=1" for i in range(1, 7)])
+                        return self.send(json.dumps(payload).encode(), "application/json")
+                    books = [(f"Page {number} v{current.version}", "Writer")] * 16
+                    html = library_page(order=order, current=number, endpoint="web.books_list", books=books)
+                    html = re.sub(r'/cover/(\d+)"', lambda m: f'/cover/{number * 100 + int(m[1])}/sm?c=1"', html)
+                    return self.send(html.encode(), "text/html; charset=utf-8")
+                self.send_response(204)
+                self.end_headers()
+
+            def send(self, body, content_type, cache="no-store"):
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", cache)
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        Thread(target=server.serve_forever, daemon=True).start()
+        page = self.browser.new_page(viewport={"width": 834 if touch else 1440, "height": 900}, has_touch=touch)
+        self.addCleanup(page.close)
+        page.set_default_timeout(4500)
+        page.add_init_script(f"localStorage.setItem('library.view.newest', '{view}');" + script)
+        page.goto(f"http://127.0.0.1:{server.server_port}/newest/{order}/7/1")
+        self.next_link = page.locator(".library-toolbar a[rel=next]")
+        return page
+
+    def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
+        page = self.open()
+        with page.expect_response("**/cover/201/sm?c=1"):
+            self.next_link.hover()
+        self.assertEqual(self.headers, [("covers", "new")])
+        self.assertEqual(page.locator(".library-counter b").first.inner_text(), "1")
+        self.assertLessEqual(sum(self.requests[f"/cover/{i}/sm?c=1"] for i in range(201, 217)), 6)
+        self.version = 2
+        self.next_link.click()
+        page.wait_for_selector("#row-grid .library-title-link:text('Page 2 v2')")
+        page.locator("#row-grid img").first.evaluate("img => img.decode()")
+        self.assertEqual(self.requests["/cover/201/sm?c=1"], 1)
+
+    def test_touch_account_mismatch_never_warms_images(self):
+        page = self.open(touch=True)
+        self.account = 2
+        with page.expect_response(lambda r: "application/json" in r.headers.get("content-type", "")):
+            self.next_link.dispatch_event("pointerdown", {"pointerType": "touch", "isPrimary": True})
+        page.wait_for_timeout(250)
+        self.assertEqual(len(self.headers), 1)
+        self.assertFalse(any(path.startswith("/cover/2") for path in self.requests))
+
+    def test_touch_cancel_and_cross_collection_do_not_warm(self):
+        page = self.open(touch=True)
+        self.next_link.evaluate("""link => {
+            const touch = () => link.dispatchEvent(new PointerEvent('pointerdown',
+                {bubbles:true, pointerType:'touch', isPrimary:true}));
+            const url = link.href;
+            link.href = url.replace('/7/2', '/8/2');
+            touch();
+            link.href = url;
+        }""")
+        page.wait_for_timeout(200)
+        self.assertFalse(self.headers)
+        self.next_link.evaluate("""link => {
+            link.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerType:'touch', isPrimary:true}));
+            link.dispatchEvent(new PointerEvent('pointercancel', {bubbles:true, pointerType:'touch', isPrimary:true}));
+        }""")
+        page.wait_for_timeout(200)
+        self.assertFalse(any(path.startswith("/cover/2") for path in self.requests))
+        self.next_link.tap()
+        page.wait_for_selector("#row-grid .library-title-link:text('Page 2 v1')")
+        self.assertEqual(page.locator(".library-counter b").first.inner_text(), "2")
+
+    def test_no_speculation_for_ineligible_actions(self):
+        page = self.open()
+        for selector in (".library-toolbar a[rel=next]", "#random", "#nav_author a"):
+            page.locator(selector).first.dispatch_event("pointerover", {"pointerType": "mouse"})
+            page.locator(selector).first.dispatch_event("pointerout", {"pointerType": "mouse"})
+        page.locator("#random").hover()
+        page.wait_for_timeout(400)
+        page.locator("#list-button").click()
+        self.next_link.hover()
+        page.wait_for_timeout(400)
+        self.assertFalse(self.headers)
+
+    def test_data_saver_and_shuffle_never_speculate(self):
+        for options in ({"script": "Object.defineProperty(navigator,'connection',{value:{saveData:true}})"},
+                        {"order": "random"}):
+            page = self.open(**options)
+            self.next_link.hover()
+            page.wait_for_timeout(400)
+            self.assertFalse(self.headers)
+            page.close()
