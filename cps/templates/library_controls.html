@@ -55,7 +55,7 @@
           {{ icon('down') }}
         </summary>
         <div class="library-options">
-          {% for key, name, label in options %}
+          {% for key, name, label in options if not directory|default(false) %}
             <a id="{{ name }}" href="{{ sort_url(key) }}"
                {% if key == order %}aria-current="true"{% endif %}>
               {{ label }}{% if key == order %}{{ icon('check') }}{% endif %}

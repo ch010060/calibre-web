@@ -16,10 +16,13 @@
  */
 
 /* global getPath */
-(function () {
+(function mountDirectory(event) {
     "use strict";
 
+    document.addEventListener("library-directory", mountDirectory);
     var first = document.getElementById("list");
+    if (!first || first.dataset.mounted) return;
+    first.dataset.mounted = "1";
     var second = document.getElementById("second");
     var rows = $("#list > .row, #second > .row").get();
     var ascending = $("#asc").data("order") === 1;
@@ -76,4 +79,22 @@
         initial = this.id === "all" ? "" : this.textContent;
         layoutRows();
     });
+
+    // Recreate the previous view without posting a new sort preference.
+    var saved = event && event.detail;
+    if (saved) {
+        if (saved.sortedName) $("#sort_name").click();
+        if (typeof saved.ascending === "boolean" && saved.ascending !== ascending) {
+            ascending = saved.ascending;
+            $("#asc").toggleClass("active", ascending);
+            $("#desc").toggleClass("active", !ascending);
+            rows.reverse();
+            layoutRows();
+        }
+        if (saved.initial) {
+            $(".char").filter(function () {
+                return this.textContent === saved.initial;
+            }).first().click();
+        }
+    }
 })();

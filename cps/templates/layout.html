@@ -47,6 +47,9 @@
     {% if library_controls %}
       <link href="{{ url_for('static', filename='css/library.css') }}" rel="stylesheet" media="screen">
       <script defer src="{{ url_for('static', filename='js/library.js') }}"></script>
+      {% if personal_nav %}
+        <script defer src="{{ url_for('static', filename='js/filter_list.js') }}"></script>
+      {% endif %}
     {% endif %}
     {% if g.current_theme == 1 %}
        <link href="{{ url_for('static', filename='css/caliBlur.css') }}" rel="stylesheet" media="screen">

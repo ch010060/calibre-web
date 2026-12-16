@@ -22,7 +22,7 @@ SITE = "http://library.test"
 
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
-                 params=None, metadata=False, user_settings=None, account=1, endpoint="web.index"):
+                 params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -44,7 +44,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     env.filters.update(shortentitle=lambda text, length=20: text[:length], last_modified=lambda book: 1,
                        get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
                        formatseriesindex=str,
-                       url_for_other_page=lambda n: f"/{section}/{order}/7/{n}?query=sea%20sky&ai=1")
+                       url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1")
     labels = {"Home": "首頁", "Back": "返回", "Browse": "瀏覽", "Shelves": "書架",
               "Advanced Search": "進階搜尋", "AI Lucky": "AI 好手氣", "Account": "帳號",
               "Toggle Navigation": "切換側欄", "Create a Shelf": "建立書架", "About": "關於"}
@@ -73,13 +73,20 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
             if i % 3 == 1:
                 progress[i] = dict(page=12, total=30, percent=40)
     template = {"author": "author.html", "search": "search.html", "shelf": "shelf.html"}.get(section, "index.html")
+    directory = {"authorlist": "author", "catlist": "category"}.get(section)
+    if directory:
+        template = "list.html"
+        entries = [(dict(id=i, name=f"Name {i}", sort=f"{letter}{i}"), i)
+                   for i, letter in enumerate("AABB", 1)]
     return env.get_template(template).render(
+        data=directory, charlist=["A", "B"] if directory else [],
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
         query="sea & sky", adv_searchterm="sea & sky", author=None, relevance_order=relevance,
         request=dict(args=params or {}, endpoint=endpoint), library_progress=progress,
         g=dict(user=user, current_theme=theme, meilisearch_enabled=True, config_authors_max=0,
                constants=dict(EXTENSIONS_AUDIO=[]), shelves_access=[dict(id=1, name="Shelf")] if metadata else []),
-        page=section, id=7, shelf=dict(id=7, is_public=True), order=order, pagination=Pagination(current, 60, total),
+        page=section, id=collection_id, shelf=dict(id=7, is_public=True), order=order,
+        pagination=None if directory else Pagination(current, 60, total),
     )
 
 

@@ -1,4 +1,9 @@
 /* caliBlur book results. Size controls against the space left by the sidebar. */
+/* Match the theme's initial filter header on in-place directory visits. */
+body.blur .filterheader[data-library-directory] {
+  margin: 40px 0 !important;
+  padding: 0 10px 0 40px !important;
+}
 body.blur > .container-fluid > .row-fluid > .col-sm-10:has(.library-results) {
   --library-gold: #ffcb50;
   --library-line: rgba(255,255,255,.16);
