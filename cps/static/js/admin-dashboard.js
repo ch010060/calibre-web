@@ -51,9 +51,15 @@
         if (run.vector_missing) parts.push(t("缺少向量 ", "Missing vectors ") + run.vector_missing);
         return parts.join(" · ");
     };
+    const pendingAliases = (data) => data.aliases_changed > 0 ?
+        t("待同步別名 ", "Pending aliases ") + data.aliases_changed.toLocaleString() : "";
+    const aliasResult = (run) => [
+        Number.isFinite(run.aliases_updated) ? t("已更新別名 ", "Updated aliases ") + run.aliases_updated.toLocaleString() : "",
+        pendingAliases(run)
+    ].filter(Boolean).join(" · ");
     const result = (run, name) => {
         if (name === "search" && run.errors.includes("search/vectors")) {
-            return vectorResult(run) || t("AI 向量需檢查", "Check AI vectors");
+            return [vectorResult(run) || t("AI 向量需檢查", "Check AI vectors"), aliasResult(run)].filter(Boolean).join(" · ");
         }
         if (failed(run, name)) return t("失敗", "Failed");
         if (run.running && run.steps[run.steps.length - 1].name === name) return t("執行中", "Running");
@@ -61,7 +67,7 @@
             database: (run.backup ? t("已備份", "Saved") : t("無變更", "Unchanged")) +
                 t(" · 移除紀錄 ", " · Removed ") + run.rows,
             search: [t("更新 ", "Updated ") + run.uploaded + t(" · 移除 ", " · Removed ") + run.index,
-                vectorResult(run)].filter(Boolean).join(" · "),
+                aliasResult(run), vectorResult(run)].filter(Boolean).join(" · "),
             cache: t("移除檔案 ", "Removed ") + run.files,
             retention: t("淘汰快照 ", "Retired ") + run.retired
         };
@@ -72,7 +78,7 @@
         if (!run) return "idle";
         if (run.errors.length) return "error";
         if (run.running) return "busy";
-        return run.unknown || ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
+        return run.unknown || run.aliases_changed > 0 || ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
     }
     const labels = {
         idle: t("尚無紀錄", "No record"), ok: t("已完成", "Completed"), error: t("失敗", "Failed"),
@@ -218,6 +224,7 @@
             check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown);
             if (key === "search") {
                 if (done && !fault) {
+                    if (latest.aliases_changed > 0) check("search", "warn", pendingAliases(latest));
                     const stamp = latest.time.replace(" ", "T") + root.dataset.offset;
                     meter("search", latest.library, 0, stamp);
                     vectorStatus(latest, stamp);
@@ -298,7 +305,10 @@
             vectorStatus(last, last.time);
             const pending = last.missing + last.changed + last.stale;
             meter("search", last.library, last.missing + last.changed, last.time);
-            if (pending) return check(key, "warn", t("待同步 ", "Pending ") + pending);
+            if (pending || last.aliases_changed > 0) {
+                return check(key, "warn", [pending ? t("待同步 ", "Pending ") + pending : "",
+                    pendingAliases(last)].filter(Boolean).join(" · "));
+            }
         } else if (last.action === "scan") {
             meter("covers", last.covers, last.missing_covers, last.time);
             meter("pages", last.pages, last.missing_pages, last.time);

@@ -17,7 +17,6 @@
 import json
 import re
 import secrets
-import unicodedata
 from datetime import datetime, timedelta
 
 from flask import Blueprint, request, redirect, url_for, abort, jsonify, flash
@@ -30,7 +29,7 @@ from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
-from . import smart_filters
+from . import search_aliases, smart_filters
 from .cover_cache import cover_version
 from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
@@ -332,39 +331,35 @@ def render_prepare_search_form(cc):
                                  series=series,shelves=shelves, title=_(u"Advanced Search"), cc=cc, page="advsearch",preferred_tags=current_user.preferred_tags)
 
 
-# Generic publication terms, local to AI reranking. Variants count only once.
-_TAG_TERMS = (("中文", "漢語"), ("同人本", "同人誌", "同人志"), ("畫集", "畫冊", "插畫集"))
-_TAG_CANONICAL = {word: group[0] for group in _TAG_TERMS for word in group}
-
-
-def _search_text(value):
-    return unicodedata.normalize("NFKC", value or "").strip().casefold()
+_QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|「[^」]+」|『[^』]+』|《[^》]+》')
+_QUERY_FILLERS = frozenset("a an and at by for from in of on or the to with looking find show me please".split())
 
 
 def _query_tag_groups(query, vocabulary):
     """Match distinct query concepts against visible tags, including unspaced CJK."""
     # Positive coverage alone would reward exclusions. Preserve hybrid ranking.
     if len(query) > 256 or re.search(
-            r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|\b(?:not|without|exclude)\b", query):
+            r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|以外|除く|なし|\b(?:not|without|exclude)\b", query):
         return set(), []
     groups = set()
-    words = vocabulary | {word for word, key in _TAG_CANONICAL.items() if key in vocabulary}
+    query = search_aliases.normalize_query(query)
     # Match complete CJK labels longest first. An isolated substring is
     # insufficient evidence, but two labels can occur in separate phrases.
-    pieces = sorted((word for word in words if len(word) >= 2 and word in query
+    pieces = sorted((word for word in vocabulary if len(word) >= 2 and word in query
                      and any("\u3400" <= c <= "\u9fff" for c in word)), key=len, reverse=True)
     pattern = re.compile("|".join(re.escape(word) for word in pieces)) if pieces else None
     remainder = []
     for token in dict.fromkeys(query.split()):
-        concept = _TAG_CANONICAL.get(token, token)
-        if concept in vocabulary:
-            groups.add(frozenset([concept]))
+        token = token.strip(".,!?;、。")
+        if not token or token in _QUERY_FILLERS:
+            continue
+        if token in vocabulary:
+            groups.add(frozenset([token]))
             continue
         offset = 0
         if pattern:
             for match in pattern.finditer(token):
-                part = match.group()
-                groups.add(frozenset([_TAG_CANONICAL.get(part, part)]))
+                groups.add(frozenset([match.group()]))
                 remainder.append(token[offset:match.start()])
                 offset = match.end()
         if offset:
@@ -381,13 +376,13 @@ def _query_tag_groups(query, vocabulary):
 
 def _ai_rerank_ids(term, ids):
     """Rank visible candidates by exact metadata and tag coverage, preserving hybrid ties."""
-    query = _search_text(term)
+    query = search_aliases.normalize(term or "")
     if not query or not ids:
         return ids
     session = calibre_db.session
     title_rows = (session.query(db.Books.id, db.Books.title)
                   .filter(db.Books.id.in_(ids), calibre_db.common_filters(True)).all())
-    titles = {bid: _search_text(title) for bid, title in title_rows}
+    titles = {bid: search_aliases.normalize(title or "") for bid, title in title_rows}
     if not titles:
         return []
 
@@ -400,16 +395,27 @@ def _ai_rerank_ids(term, ids):
             .filter(link.book.in_(visible)).group_by(db.Tags.id))
     labels = {}
     for tag, bids in rows:
-        full = _search_text(tag)
+        full = search_aliases.normalize(tag or "")
         leaf = full.rsplit(":", 1)[-1].strip()
         if leaf:
-            labels.setdefault(_TAG_CANONICAL.get(leaf, leaf), []).append(bids)
+            labels.setdefault(search_aliases.canonical_label(leaf), []).append(bids)
         if full != leaf and ":" in query:
             labels.setdefault(full, []).append(bids)
+    # Keep titles and quoted phrases literal even when they contain an alias.
+    quoted, unquoted = [], query
+    if len(query) <= 256:
+        quoted = [part[1:-1].strip() for part in _QUOTED_TEXT.findall(query) if part[1:-1].strip()]
+        unquoted = _QUOTED_TEXT.sub(" ", query).strip()
+    literal = quoted[0] if len(quoted) == 1 and not unquoted else query
+    groups, remainder = _query_tag_groups(unquoted, set(labels))
     matches = dict.fromkeys(visible, 0)
-    groups, remainder = _query_tag_groups(query, set(labels))
+    generic = set()
     for group in groups:
         books = {int(i) for tag in group for bids in labels[tag] for i in bids.split(",")}
+        # "Manga" is often the medium in a request, not its subject.
+        if len(groups) > 1 and group == {"漫畫"}:
+            generic = books
+            continue
         for bid in books:
             matches[bid] += 1
 
@@ -421,27 +427,37 @@ def _ai_rerank_ids(term, ids):
     names = values(db.books_authors_link, db.books_authors_link.c.author, db.Authors).union_all(
         values(db.books_publishers_link, db.books_publishers_link.c.publisher, db.Publishers),
         values(db.books_series_link, db.books_series_link.c.series, db.Series))
-    exact = {int(bid) for bids, name in names if query == _search_text(name) for bid in bids.split(",")}
+    exact = {int(bid) for bids, name in names
+             if literal == search_aliases.normalize(name or "") for bid in bids.split(",")}
     tokens = query.split()
 
     # A title fragment needs independent tag support. Ignore the text
     # already matched as tags, numeric-only fragments and punctuation.
     fragments = {part[i:i + 4] for part in remainder for i in range(len(part) - 3)
                  if any(c.isalpha() for c in part[i:i + 4])} if groups else set()
+    # A raw four-character title fragment can straddle an alias. Keep it
+    # only when at least two adjoining characters came from outside tags.
+    if len(groups) > 1 and remainder:
+        pairs = {part[i:i + 2] for part in remainder for i in range(len(part) - 1)
+                 if part[i:i + 2].isalpha()}
+        for token in unquoted.split():
+            for i in range(len(token) - 3):
+                if any(token[j:j + 2] in pairs for j in range(i, i + 3)):
+                    fragments.add(token[i:i + 4])
     rank_tags = len(groups) > 1 or not remainder
 
     def score(bid):
         title = titles[bid]
-        if query == title:
+        if query == title or literal == title:
             tier = 4
         elif bid in exact:
             tier = 3
-        elif query in title:
+        elif query in title or (quoted and all(part in title for part in quoted)):
             tier = 2
         else:
             tier = int(all(token in title for token in tokens))
         fragment = matches[bid] > 0 and any(word in title for word in fragments)
-        return tier, fragment, matches[bid] if rank_tags or fragment else 0
+        return tier, fragment, matches[bid] if rank_tags or fragment else 0, bid in generic
 
     return sorted((bid for bid in dict.fromkeys(ids) if bid in titles), key=score, reverse=True)
 

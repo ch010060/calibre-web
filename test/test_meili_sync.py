@@ -17,6 +17,7 @@ class Service:
 
     def __init__(self):
         self.docs = {}
+        self.synonyms = {}
         self.exists = False
         self.writes = []
         self.status = "succeeded"
@@ -44,6 +45,8 @@ class Service:
                     self.exists = True
                 elif path.endswith("/documents"):
                     self.docs.update({doc["id"]: doc for doc in body})
+                elif path.endswith("/settings/synonyms"):
+                    self.synonyms = body
                 elif path.endswith("/delete-batch"):
                     for key in body:
                         del self.docs[key]
@@ -57,6 +60,8 @@ class Service:
         if route == self.prefix + "/stats":
             return response(dict(numberOfDocuments=len(self.docs), numberOfEmbeddedDocuments=len(self.docs),
                                  isIndexing=False))
+        if route == self.prefix + "/settings/synonyms":
+            return response(self.synonyms.copy())
         if route == self.prefix + "/documents":
             start = args["params"]["offset"]
             page = list(self.docs.values())[start:start + args["params"]["limit"]]
@@ -84,7 +89,7 @@ class VectorService(Service):
             return SimpleNamespace(status_code=status, json=lambda: data)
 
         route = url[len(self.host):]
-        if method == "PUT":
+        if method == "PUT" and route.endswith("/documents"):
             assert route == self.prefix + "/documents"
             for row in args["json"]:
                 assert set(row) == {"id", "_vectors"} and set(row["_vectors"]) == {"ollama"}
@@ -187,6 +192,100 @@ class MeiliSyncTest(TestCase):
         service.writes.clear()
         self.assertEqual(sync.reconcile("sync")[0]["repaired"], 0)
         self.assertFalse(service.writes)
+
+    def test_aliases_created_from_tags_then_pruned_only_when_owned(self):
+        self.sql("UPDATE tags SET name='分類:漫畫'")
+        data, plan = sync.reconcile()
+        self.assertEqual(data["aliases_changed"], 2)
+        self.assertFalse(self.service.writes)
+        self.assertEqual(len(list(self.root.iterdir())), 2)
+        result, _ = sync.reconcile("sync", plan)
+        self.assertEqual((result["aliases_changed"], result["aliases_updated"]), (0, 2))
+        self.assertEqual(self.service.synonyms, {"マンガ": ["漫畫"], "manga": ["漫畫"]})
+        self.service.synonyms["manga"].append("manual")
+        self.service.synonyms["other"] = ["second", "first"]
+        self.sql("UPDATE tags SET name='first'")
+        data, plan = sync.reconcile()
+        self.assertEqual(data["aliases_changed"], 1)
+        self.assertEqual(sync.reconcile("rebuild", plan)[0]["aliases_updated"], 1)
+        self.assertEqual(self.service.synonyms, {"manga": ["漫畫", "manual"], "other": ["second", "first"]})
+
+    def test_alias_only_sync_preserves_manual_keys_and_avoids_redundant_writes(self):
+        sync.reconcile("sync")
+        service = self.service
+        service.writes.clear()
+        service.synonyms = {"ＭＡＮＧＡ": ["custom"], "manual": ["same"], "other": ["z", "a"]}
+        with patch.object(sync.meili_alias_sync, "active_synonyms",
+                          return_value={"manga": ["漫畫"], "manual": ["same"], "new": ["target"]}):
+            data, plan = sync.reconcile()
+            self.assertEqual((data["aliases_changed"], data["changed"], data["missing"]), (1, 0, 0))
+            self.assertFalse(service.writes)
+            service.synonyms["other"].reverse()
+            result, _ = sync.reconcile("sync", plan)
+            self.assertEqual((result["aliases_updated"], result["uploaded"]), (1, 0))
+            self.assertEqual(service.writes, [("/indexes/books/settings/synonyms", {
+                "ＭＡＮＧＡ": ["custom"], "manual": ["same"], "other": ["a", "z"], "new": ["target"]})])
+            service.writes.clear()
+            self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 0)
+            self.assertFalse(service.writes)
+        self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 1)
+        self.assertEqual(service.synonyms, {"ＭＡＮＧＡ": ["custom"], "manual": ["same"], "other": ["a", "z"]})
+
+    def test_alias_manual_partial_edit_releases_ownership(self):
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"key": ["first", "second"]}):
+            sync.reconcile("sync")
+            self.service.synonyms["key"] = ["first"]
+            self.service.writes.clear()
+            self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 0)
+            self.assertFalse(self.service.writes)
+        self.service.synonyms["key"] = ["second", "first"]
+        self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 0)
+        self.assertFalse(self.service.writes)
+
+    def test_alias_ownership_does_not_transfer_to_recreated_index(self):
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"key": ["target"]}):
+            sync.reconcile("sync")
+        self.service.writes.clear()
+        client = sync._Index()
+        with self.assertRaisesRegex(sync.MaintenanceError, "ownership"):
+            sync.meili_alias_sync.preview(client, client.identity(), self.app, "another", {})
+        with patch.object(sync._Index, "identity", return_value=("recreated", 1)):
+            self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 0)
+        self.assertEqual(self.service.synonyms, {"key": ["target"]})
+        self.assertFalse(self.service.writes)
+
+    def test_alias_approval_and_concurrent_settings_change(self):
+        sync.reconcile("sync")
+        self.sql("UPDATE tags SET name='分類:漫畫'")
+        service = self.service
+        service.writes.clear()
+        _, plan = sync.reconcile()
+        service.synonyms["manual"] = ["target"]
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync", plan)
+        self.assertFalse(service.writes)
+        service.on_write = lambda: service.synonyms.update(extra=["manual"])
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertEqual([path for path, body in service.writes], ["/indexes/books/documents"])
+        self.assertEqual(service.synonyms["extra"], ["manual"])
+
+    def test_alias_verification_and_vector_repair_isolation(self):
+        service = self.vectors()
+        service.gaps = {1: True}
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"key": ["target"]}):
+            data, plan = sync.reconcile()
+            result, _ = sync.reconcile("repair", plan)
+            self.assertEqual((result["repaired"], result["aliases_changed"], result["aliases_updated"]), (1, 1, 0))
+            self.assertFalse(service.synonyms)
+            service.ignored = True
+            with self.assertRaisesRegex(sync.MaintenanceError, "verify"):
+                sync.reconcile("sync")
+            service.ignored = False
+            service.gaps = {2: True}
+            result, _ = sync.reconcile("sync")
+            self.assertEqual((result["repaired"], result["aliases_updated"]), (1, 1))
+            self.assertEqual(service.synonyms, {"key": ["target"]})
 
     def test_repair_requires_fresh_plan_and_preserves_non_targets(self):
         service = self.vectors()

@@ -122,3 +122,23 @@ class SearchJobs(TestCase):
             self.queue.pop().start(None)
             self.assertEqual(self.calls[-1], (action, "server-side-plan"))
             self.assertEqual(client.post("/sync", json=body).status_code, 409)
+
+    def test_alias_only_preview_and_sync_keep_counts_separate(self):
+        user = patch.object(library_maintenance, "current_user", SimpleNamespace(name="demo"))
+        user.start()
+        self.addCleanup(user.stop)
+        self.result.update(indexed=9, embedded=9, stale=0, unknown=0, needs_confirmation=False,
+                           aliases_changed=2, aliases_updated=0)
+        panel = jobs.search_panel
+        self.assertTrue(panel.enqueue("scan", owner=1))
+        scan = self.queue.pop()
+        scan.start(None)
+        self.assertIn("aliases pending: 2", scan.message)
+        self.assertEqual(panel.last["changed"], 0)
+        self.result.update(aliases_changed=0, aliases_updated=2)
+        self.assertTrue(panel.enqueue("sync", owner=1, payload=dict(token=panel.approval["token"], confirm=True)))
+        sync = self.queue.pop()
+        sync.start(None)
+        self.assertEqual(self.calls[-1], ("sync", "server-side-plan"))
+        self.assertIn("aliases updated: 2", sync.message)
+        self.assertEqual(panel.last["uploaded"], 0)

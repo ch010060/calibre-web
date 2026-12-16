@@ -96,3 +96,52 @@ class SearchRerankTest(TestCase):
             self.assertEqual(100, len(model.call_args.args[1]))
             late = self.search.render_search_results("廣場", 300, None, 2)
             self.assertEqual([302, 303], [row.Books.id for row in late["entries"]])
+
+
+class MultilingualRerankTest(TestCase):
+    def setUp(self):
+        fixture.LibraryQueryTest.setUp(self)
+        self.rank = fixture.search._ai_rerank_ids
+        db = fixture.db
+        with self.library.session.bind.begin() as connection:
+            connection.execute(text("PRAGMA query_only=OFF"))
+            connection.execute(db.Tags.__table__.insert(), [
+                dict(id=3, name="色彩:全彩"), dict(id=4, name="作品:畫冊"),
+                dict(id=5, name="出版:マンガ"), dict(id=6, name="地點:Forest"),
+                dict(id=7, name="季節:雨季"), dict(id=8, name="色彩:フルカラー"),
+            ])
+            connection.execute(db.books_tags_link.insert(), [
+                dict(book=bid, tag=tid) for bid, tids in (
+                    (1, [3, 4]), (2, [4, 7]), (3, [5]), (4, [6]), (5, [8]),
+                    (6, [7]), (7, [3, 5]), (8, [3, 4, 5])
+                ) for tid in tids
+            ])
+            for bid, title in ((3, "Blue Art Book"), (6, "春日畫冊旅程"), (7, "Spring Forest")):
+                connection.execute(db.Books.__table__.update().where(db.Books.id == bid).values(title=title))
+            connection.execute(text("PRAGMA query_only=ON"))
+
+    def test_multilingual_tags_share_one_vote_per_concept(self):
+        for term in ("全彩插畫集", "full color art book", "フルカラーイラスト集", "FULL-COLOR artbook"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [8, 4, 5, 2, 1]), [1, 5, 2, 4])
+        self.assertEqual(self.rank("畫冊 全彩 full color フルカラー", [2, 5, 1]), [1, 2, 5])
+
+    def test_literal_titles_survive_cross_language_aliases(self):
+        for term in ('"Blue Art Book"', '「Blue Art Book」', "《Blue Art Book》", "Blue Art Book"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [1, 3])[0], 3)
+        self.assertEqual(self.rank('找「Blue Art」全彩作品', [1, 3])[0], 3)
+        self.assertEqual(self.rank('找「畫冊」的作品', [1, 6])[0], 6)
+        self.assertEqual(self.rank('想找春日畫冊這本雨季作品', [2, 6])[0], 6)
+
+    def test_filler_words_are_not_extra_metadata(self):
+        self.assertEqual(self.rank("looking for art book with full color", [4, 5, 1])[0], 1)
+        self.assertEqual(self.rank("for artbook", [4, 2]), [2, 4])
+        self.assertEqual(self.rank("雨季 漫畫", [3, 6])[0], 6)
+        self.assertEqual(self.rank("manga", [6, 3]), [3, 6])
+
+    def test_exclusions_do_not_boost_negated_tags(self):
+        ids = [3, 2, 1]
+        for term in ("artbook without full color", "全彩以外的畫冊", "フルカラーを除くイラスト集"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, ids), ids)

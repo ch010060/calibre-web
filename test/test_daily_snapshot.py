@@ -73,13 +73,14 @@ class DailySnapshotTest(TestCase):
                 self.order.clear()
                 result = dict(removed=0, unknown=0, uploaded=0, library=11, vector_status=state,
                               embedded=11 if state == "ok" else 6, vector_missing=0 if state == "ok" else 5,
-                              repaired=5 if state == "ok" else 0)
+                              repaired=5 if state == "ok" else 0, aliases_changed=0, aliases_updated=4)
                 task = schedule.get_scheduled_tasks(False)[0][0]()
                 with patch.object(daily.meili_sync, "reconcile", side_effect=[({}, "plan"), (result, None)]) as sync:
                     task.start(None)
                 sync.assert_called_with("sync", approved="plan")
                 self.assertIn("cache", self.order)
-                for key in ("vector_status", "library", "embedded", "vector_missing", "repaired"):
+                for key in ("vector_status", "library", "embedded", "vector_missing", "repaired",
+                            "aliases_changed", "aliases_updated"):
                     self.assertEqual(task.latest[key], result[key])
                 if state in ("missing", "unavailable"):
                     self.assertEqual(task.state, "partial")
