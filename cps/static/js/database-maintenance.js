@@ -33,6 +33,9 @@
     let timer;
     let expiry;
     function showReport(state) {
+        root.dispatchEvent(new CustomEvent("library-status", {
+            bubbles: true, detail: {running: state.running, last: state.last, latest: state.latest}
+        }));
         const scan = state.scan;
         get("[data-latest]").textContent = state.latest ?
             text("最新備份 ", "Latest copy ") + state.latest + " · " + state.backups + text(" 組", " copies") :
@@ -94,6 +97,7 @@
         try {
             const reply = await fetch(root.dataset.url, options);
             if (reply.status === 409) {
+                root.dispatchEvent(new CustomEvent("library-status", {bubbles: true}));
                 status.textContent = errors.changed;
                 get("[data-report]").hidden = true;
                 for (const button of jobs) button.disabled = false;
@@ -102,6 +106,7 @@
             if (!reply.ok || reply.redirected) throw new Error();
             showReport(await reply.json());
         } catch {
+            root.dispatchEvent(new CustomEvent("library-status", {bubbles: true}));
             status.textContent = text("無法確認任務狀態，請重新整理頁面。", "Refresh the page to check job status.");
         }
     }

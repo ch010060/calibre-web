@@ -5,8 +5,13 @@ from pathlib import Path
 from .. import constants, database_maintenance as dbm, meili_sync, snapshots, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
+from . import maintenance_history
 from .database import TaskReconnectDatabase
 from .thumbnail import TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, TaskGenerateSeriesThumbnails
+
+
+def dashboard_history(settings):
+    return maintenance_history.history(ub.app_DB_path, settings.config_calibre_uuid)
 
 
 class DailyMaintenance(CalibreTask):
@@ -41,6 +46,7 @@ class DailyMaintenance(CalibreTask):
         cfg = self.settings
         paths = self._paths()
         report = dict(time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), errors=[])
+        timing = maintenance_history.Run(paths[0], paths[2], report)
         phase = "database"
         try:
             if not cfg.schedule_auto_maintenance or cfg.config_use_google_drive:
@@ -57,6 +63,7 @@ class DailyMaintenance(CalibreTask):
             report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
             if cfg.schedule_meilisearch_sync and cfg.config_meilisearch_enabled and cfg.config_meilisearch_host:
                 phase = "search"
+                timing.begin(phase)
                 guard()
                 try:
                     _, plan = meili_sync.reconcile("scan")
@@ -69,6 +76,7 @@ class DailyMaintenance(CalibreTask):
                     reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else "offline"
                     report["errors"].append("search/" + reason)
             phase = "cache"
+            timing.begin(phase)
             guard()
             cache = constants.CACHE_DIR
             result, plan = maintain_cache(*paths, cache, scheduled=True)
@@ -86,6 +94,7 @@ class DailyMaintenance(CalibreTask):
             for enabled, phase, factory in jobs:
                 if not enabled:
                     continue
+                timing.begin(phase)
                 guard()
                 self.message = phase
                 child = factory()
@@ -97,6 +106,7 @@ class DailyMaintenance(CalibreTask):
                 if self.stat in (STAT_ENDED, STAT_CANCELLED):
                     report["errors"].append(phase + "/stopped")
                     DailyMaintenance.latest = report
+                    timing.finish()
                     return
                 if child.stat != STAT_FINISH_SUCCESS:
                     report["errors"].append(phase + "/failed")
@@ -104,12 +114,14 @@ class DailyMaintenance(CalibreTask):
                     report[phase] = child.generated
             if not report["errors"]:
                 phase = "retention"
+                timing.begin(phase)
                 guard()
                 report["retired"] = snapshots.prune(paths[0], paths[2])["removed"]
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             report["errors"].append(phase + "/" + reason)
         DailyMaintenance.latest = report
+        timing.finish()
         self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key != "errors")
         if report["errors"]:
             self._handleError(", ".join(report["errors"]))

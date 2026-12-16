@@ -44,6 +44,9 @@
         }
 
         function draw(state) {
+            card.dispatchEvent(new CustomEvent("library-status", {
+                bubbles: true, detail: {running: state.running, last: state.last}
+            }));
             token = state.token;
             last = state.last;
             disable(!!state.running);
@@ -98,6 +101,7 @@
                 if (!response.ok) throw new Error(String(response.status));
                 draw(await response.json());
             } catch (error) {
+                card.dispatchEvent(new CustomEvent("library-status", {bubbles: true}));
                 token = null;
                 disable(false);
                 status.textContent = error.message === "409" ? stale : t("無法取得任務狀態，請重新整理。", "Status unavailable. Reload the page.");
