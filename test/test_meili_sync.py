@@ -18,6 +18,7 @@ class Service:
     def __init__(self):
         self.docs = {}
         self.synonyms = {}
+        self.tasks = {}
         self.exists = False
         self.writes = []
         self.status = "succeeded"
@@ -35,9 +36,15 @@ class Service:
 
         if method != "GET":
             self.writes.append((route, payload))
+            self.tasks.pop(len(self.writes), None)
             return response({"taskUid": len(self.writes)}, 202)
+        if route == "/tasks":
+            latest = [t for t in reversed(list(self.tasks.values())) if t.get("type") == "settingsUpdate"]
+            return response({"results": latest[:1]})
         if route.startswith("/tasks/"):
             uid = int(route.rsplit("/", 1)[-1])
+            if uid in self.tasks:
+                return response(self.tasks[uid])
             path, body = self.writes[uid - 1]
             if self.status == "succeeded" and not self.ignored:
                 self.revision += 1
@@ -52,7 +59,14 @@ class Service:
                         del self.docs[key]
                 if self.on_write:
                     self.on_write()
-            return response({"uid": uid, "indexUid": "books", "status": self.status})
+            record = dict(uid=uid, indexUid="books", status=self.status)
+            if path.endswith("/settings/synonyms"):
+                record.update(type="settingsUpdate", details={"synonyms": body})
+            if self.status in ("succeeded", "failed", "canceled"):
+                self.tasks[uid] = record
+            return response(record)
+        if route == self.prefix + "/settings/embedders":
+            return response({})
         if route == self.prefix:
             if not self.exists:
                 return response({"code": "index_not_found"}, 404)
@@ -157,7 +171,8 @@ class MeiliSyncTest(TestCase):
         cfg = SimpleNamespace(config_calibre_dir=str(self.root), config_calibre_uuid="demo",
                               config_meilisearch_host=self.service.host, config_meilisearch_api_key=None,
                               config_meilisearch_index="books", config_use_google_drive=False)
-        for obj, name, value in ((sync, "config", cfg), (sync.ub, "app_DB_path", str(self.app)),
+        for obj, name, value in ((sync, "config", cfg), (sync.meili_alias_sync, "config", cfg),
+                                 (sync.ub, "app_DB_path", str(self.app)),
                                  (sync.meili, "is_enabled", lambda: True), (sync.meili, "requests", self.service)):
             mock = patch.object(obj, name, value)
             mock.start()
@@ -192,6 +207,115 @@ class MeiliSyncTest(TestCase):
         service.writes.clear()
         self.assertEqual(sync.reconcile("sync")[0]["repaired"], 0)
         self.assertFalse(service.writes)
+
+    def test_ollama_preflight_only_for_changed_aliases(self):
+        service = self.vectors()
+        service.settings["ollama"].update(url="http://example.invalid/api/embeddings", model="mock")
+        sync.config.ai_embeddings_url = service.settings["ollama"]["url"]
+        sync.config.ai_embeddings_model = "mock"
+        service.synonyms = {"custom": ["manual"]}
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"new": ["one"]}), \
+                patch.object(sync.meili, "_embed", return_value=None) as probe:
+            _, plan = sync.reconcile()
+            probe.assert_not_called()
+            with self.assertRaisesRegex(sync.MaintenanceError, "alias_offline"):
+                sync.reconcile("sync", plan)
+            self.assertFalse(service.writes)
+            probe.return_value = [1.0]
+            sync.reconcile("sync")
+            probe.reset_mock()
+            probe.return_value = None
+            sync.reconcile("sync")
+            probe.assert_not_called()
+            self.assertEqual(len(service.writes), 1)
+            self.assertEqual(service.synonyms, {"custom": ["manual"], "new": ["one"]})
+
+    def test_alias_acknowledged_then_local_commit_interrupted(self):
+        sync.reconcile("sync")
+        service = self.service
+        service.synonyms = {"hand": ["manual"]}
+        service.writes.clear()
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"auto": ["one"]}):
+            with patch.object(sync.meili_alias_sync, "_finish", side_effect=sqlite3.OperationalError):
+                with self.assertRaisesRegex(sync.MaintenanceError, "alias_pending"):
+                    sync.reconcile("sync")
+            data, plan = sync.reconcile()
+            self.assertEqual((data["aliases_recoverable"], data["aliases_changed"]), (1, 0))
+            self.assertEqual(sync.reconcile("sync", plan)[0]["aliases_updated"], 0)
+            self.assertEqual(len(service.writes), 1)
+            self.assertEqual(sync.reconcile()[0]["aliases_recoverable"], 0)
+        self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 1)
+        self.assertEqual(service.synonyms, {"hand": ["manual"]})
+
+    def test_alias_lost_uid_requires_matching_task_payload(self):
+        sync.reconcile("sync")
+        service = self.service
+        service.writes.clear()
+        save = sync.meili_alias_sync._save
+
+        def interrupt(*args):
+            if args[-1] and args[-1]["uid"] is not None:
+                raise sqlite3.OperationalError
+            save(*args)
+
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"auto": ["one"]}), \
+                patch.object(sync.meili_alias_sync, "_save", side_effect=interrupt):
+            with self.assertRaisesRegex(sync.MaintenanceError, "alias_pending"):
+                sync.reconcile("sync")
+        task = sync._Index().request("GET", "/tasks/1")
+        task["details"]["synonyms"] = {"other": ["manual"]}
+        self.assertEqual(sync.reconcile()[0]["aliases_changed"], 0)
+        task["details"]["synonyms"] = service.synonyms
+        self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 1)
+        self.assertEqual(service.synonyms, {})
+
+    def test_alias_timeout_rechecks_task_and_respects_manual_changes(self):
+        sync.reconcile("sync")
+        service = self.service
+        service.writes.clear()
+        service.status = "processing"
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"auto": ["one"]}):
+            with patch.object(sync.time, "monotonic", side_effect=[0, 610]):
+                with self.assertRaisesRegex(sync.MaintenanceError, "alias_pending"):
+                    sync.reconcile("sync")
+            with self.assertRaisesRegex(sync.MaintenanceError, "alias_pending"):
+                sync.reconcile("sync")
+            service.status = "succeeded"
+            sync._Index().request("GET", "/tasks/1")
+            service.synonyms = {"auto": ["manual"]}
+            sync.reconcile("sync")
+        sync.reconcile("sync")
+        self.assertEqual(service.synonyms, {"auto": ["manual"]})
+        self.assertEqual(len(service.writes), 1)
+
+    def test_alias_failure_does_not_submit_rollback(self):
+        sync.reconcile("sync")
+        service = self.service
+        service.writes.clear()
+        service.synonyms = {"old": ["manual"]}
+        service.status = "failed"
+        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"auto": ["one"]}):
+            with self.assertRaisesRegex(sync.MaintenanceError, "task"):
+                sync.reconcile("sync")
+            self.assertEqual(len(service.writes), 1)
+            self.assertEqual(service.synonyms, {"old": ["manual"]})
+            service.status = "succeeded"
+            self.assertEqual(sync.reconcile("sync")[0]["aliases_updated"], 1)
+
+    def test_alias_update_must_preserve_vector_coverage(self):
+        service = self.vectors()
+        service.settings["ollama"].update(url="http://example.invalid/api/embeddings", model="mock")
+        sync.config.ai_embeddings_url = service.settings["ollama"]["url"]
+        sync.config.ai_embeddings_model = "mock"
+        with patch.object(sync.meili, "_embed", return_value=[1.0]), \
+                patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"auto": ["one"]}):
+            service.on_write = lambda: service.gaps.update({1: True})
+            with self.assertRaisesRegex(sync.MaintenanceError, "alias_verify"):
+                sync.reconcile("sync")
+            self.assertEqual(len(service.writes), 1)
+            service.on_write = None
+            result, _ = sync.reconcile("sync")
+            self.assertEqual((result["repaired"], result["aliases_updated"]), (1, 0))
 
     def test_aliases_created_from_tags_then_pruned_only_when_owned(self):
         self.sql("UPDATE tags SET name='分類:漫畫'")
@@ -272,8 +396,12 @@ class MeiliSyncTest(TestCase):
 
     def test_alias_verification_and_vector_repair_isolation(self):
         service = self.vectors()
+        service.settings["ollama"].update(url="http://example.invalid/api/embeddings", model="mock")
+        sync.config.ai_embeddings_url = service.settings["ollama"]["url"]
+        sync.config.ai_embeddings_model = "mock"
         service.gaps = {1: True}
-        with patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"key": ["target"]}):
+        with patch.object(sync.meili, "_embed", return_value=[1.0]), \
+                patch.object(sync.meili_alias_sync, "active_synonyms", return_value={"key": ["target"]}):
             data, plan = sync.reconcile()
             result, _ = sync.reconcile("repair", plan)
             self.assertEqual((result["repaired"], result["aliases_changed"], result["aliases_updated"]), (1, 1, 0))

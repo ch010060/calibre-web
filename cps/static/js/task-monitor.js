@@ -3,6 +3,7 @@
     const root = document.querySelector("#task-monitor, #tm-preview");
     const compact = root.id === "tm-preview";
     const dashboard = root.closest("#admin-dashboard");
+    const aliasErrors = JSON.parse(document.querySelector("[data-alias-errors]")?.dataset.aliasErrors || "{}");
     const get = (selector) => root.querySelector(selector);
     const t = (zh, en) => root.dataset.zh === "1" ? zh : en;
     const states = {
@@ -205,7 +206,8 @@
         const summaryText = task.kind === "DailyMaintenance" ? "" : task.message;
         const last = task.state !== "done" && Number.isFinite(task.progress) ?
             t("最後進度 ", "Last progress ") + task.progress + "%" : "";
-        const note = [summaryText, last, amount(task), report(task), task.error].filter(Boolean).join(" · ");
+        const error = task.error && task.error.split(", ").map((code) => aliasErrors[code] || code).join(", ");
+        const note = [summaryText, last, amount(task), report(task), error].filter(Boolean).join(" · ");
         if (note) details.append(element("p", note, "tm-note"));
         return details;
     }

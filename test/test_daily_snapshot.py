@@ -90,6 +90,21 @@ class DailySnapshotTest(TestCase):
                     self.assertEqual(task.state, "done")
                     self.assertIn("prune", self.order)
 
+    def test_alias_errors_do_not_stop_other_maintenance(self):
+        self.config.config_meilisearch_enabled = True
+        self.config.config_meilisearch_host = "http://example.invalid"
+        for reason in ("alias_offline", "alias_pending", "alias_verify"):
+            with self.subTest(reason=reason):
+                self.order.clear()
+                task = schedule.get_scheduled_tasks(False)[0][0]()
+                with patch.object(daily.meili_sync, "reconcile", side_effect=[
+                        ({"aliases_changed": 2}, "plan"), daily.dbm.MaintenanceError(reason)]):
+                    task.start(None)
+                self.assertEqual(task.state, "partial")
+                self.assertEqual(task.latest["errors"], ["search/" + reason])
+                self.assertNotIn("aliases_updated", task.latest)
+                self.assertEqual(self.order, ["backup", "cache", "covers", "pages"])
+
     def test_cancel_and_failure_preserve_history(self):
         self.task.start("stop")
         self.assertEqual(self.order, ["backup", "cache", "covers"])

@@ -51,8 +51,11 @@
         if (run.vector_missing) parts.push(t("缺少向量 ", "Missing vectors ") + run.vector_missing);
         return parts.join(" · ");
     };
-    const pendingAliases = (data) => data.aliases_changed > 0 ?
-        t("待同步別名 ", "Pending aliases ") + data.aliases_changed.toLocaleString() : "";
+    const aliasErrors = JSON.parse(get("[data-alias-errors]")?.dataset.aliasErrors || "{}");
+    const pendingAliases = (data) => [
+        data.aliases_changed > 0 ? t("待同步別名 ", "Pending aliases ") + data.aliases_changed.toLocaleString() : "",
+        data.aliases_recoverable ? t("待完成別名核對", "Alias check pending") : ""
+    ].filter(Boolean).join(" · ");
     const aliasResult = (run) => [
         Number.isFinite(run.aliases_updated) ? t("已更新別名 ", "Updated aliases ") + run.aliases_updated.toLocaleString() : "",
         pendingAliases(run)
@@ -78,7 +81,8 @@
         if (!run) return "idle";
         if (run.errors.length) return "error";
         if (run.running) return "busy";
-        return run.unknown || run.aliases_changed > 0 || ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
+        return run.unknown || run.aliases_changed > 0 || run.aliases_recoverable ||
+            ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
     }
     const labels = {
         idle: t("尚無紀錄", "No record"), ok: t("已完成", "Completed"), error: t("失敗", "Failed"),
@@ -155,7 +159,7 @@
                 log.append(row);
             }
             if (run.unknown) log.append(element("p", t("未確認，已保留 ", "Unverified, kept ") + run.unknown));
-            if (run.errors.length) log.append(element("p", run.errors.join(", ")));
+            if (run.errors.length) log.append(element("p", run.errors.map((code) => aliasErrors[code] || code).join(", ")));
             get("#ad-log").append(log);
         }
         get("[data-show-runs]").onclick = () => get("#ad-runs").showModal();
@@ -173,12 +177,12 @@
     const failedState = t("需處理", "Action required");
     const complete = t("檢查完成", "Checked");
     const enabled = t("已啟用", "Enabled");
-    function check(key, state, label) {
+    function check(key, state, label, detail) {
         const item = nameOf(key);
         item.dataset.state = state;
         item.textContent = label;
         if (state === "off") messages.delete(key);
-        else messages.set(key, [state, item.dataset.label + " · " + label]);
+        else messages.set(key, [state, item.dataset.label + " · " + (detail || label)]);
         const priority = ["error", "warn", "busy", "idle", "ok"];
         const entries = Array.from(messages.values());
         const level = priority.find((s) => entries.some(([status]) => s === status));
@@ -220,11 +224,13 @@
                 continue;
             }
             const done = latest && latest.steps.some((step) => step.name === key) && !latest.running;
-            const fault = latest && latest.errors.some((error) => error.split("/")[0] === key && error !== "search/vectors");
-            check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown);
+            const fault = latest && latest.errors.find((error) => error.split("/")[0] === key && error !== "search/vectors");
+            check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown,
+                aliasErrors[fault]);
             if (key === "search") {
                 if (done && !fault) {
-                    if (latest.aliases_changed > 0) check("search", "warn", pendingAliases(latest));
+                    const aliases = pendingAliases(latest);
+                    if (aliases) check("search", "warn", aliases);
                     const stamp = latest.time.replace(" ", "T") + root.dataset.offset;
                     meter("search", latest.library, 0, stamp);
                     vectorStatus(latest, stamp);
@@ -299,15 +305,15 @@
                 resetMeter("search", unavailable);
                 vectorStatus({"vector_status": "unavailable"});
             }
-            return check(key, "error", failedState);
+            return check(key, "error", failedState, aliasErrors[key + "/" + last.error]);
         }
         if (key === "search") {
             vectorStatus(last, last.time);
             const pending = last.missing + last.changed + last.stale;
             meter("search", last.library, last.missing + last.changed, last.time);
-            if (pending || last.aliases_changed > 0) {
-                return check(key, "warn", [pending ? t("待同步 ", "Pending ") + pending : "",
-                    pendingAliases(last)].filter(Boolean).join(" · "));
+            const aliases = pendingAliases(last);
+            if (pending || aliases) {
+                return check(key, "warn", [pending ? t("待同步 ", "Pending ") + pending : "", aliases].filter(Boolean).join(" · "));
             }
         } else if (last.action === "scan") {
             meter("covers", last.covers, last.missing_covers, last.time);

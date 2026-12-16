@@ -80,10 +80,12 @@ class _Index:
             raise MaintenanceError("service")
         return response.json()
 
-    def write(self, method, route, body, *, upload_progress=None):
+    def write(self, method, route, body, *, upload_progress=None, submitted=None):
         uid = self.request(method, route, json=body).get("taskUid")
         if type(uid) is not int:
             raise MaintenanceError("task")
+        if submitted is not None:
+            submitted(uid)
         deadline = time.monotonic() + 600
         pause = 0.2
         while time.monotonic() < deadline:
@@ -332,7 +334,8 @@ def reconcile(action="scan", approved=None):
     gaps = _coverage(client, identity, remote, current, embedded, target, result)
     report("scan_aliases")
     aliases = meili_alias_sync.preview(client, identity, app, library, docs)
-    result.update(aliases_changed=aliases.changed, aliases_updated=0)
+    result.update(aliases_changed=aliases.changed, aliases_updated=0,
+                  aliases_recoverable=int(aliases.pending is not None))
     plan = _digest([client.host, client.uid, identity, library, stamp, current, remote, sorted(stale),
                     target, result["vector_status"], gaps, aliases])
     if action == "scan":
@@ -433,7 +436,7 @@ def reconcile(action="scan", approved=None):
     if aliases.changed:
         report("sync_aliases", aliases_changed=aliases.changed)
     updated = meili_alias_sync.apply(client, identity, app, library, aliases, guard)
-    result.update(aliases_changed=0, aliases_updated=updated)
+    result.update(aliases_changed=0, aliases_updated=updated, aliases_recoverable=0)
     report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"],
            unknown=len(unknown), repaired=result["repaired"], aliases_changed=0, aliases_updated=updated)
     return result, None

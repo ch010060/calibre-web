@@ -123,6 +123,16 @@ class SearchJobs(TestCase):
             self.assertEqual(self.calls[-1], (action, "server-side-plan"))
             self.assertEqual(client.post("/sync", json=body).status_code, 409)
 
+    def test_alias_error_codes_reach_manual_preview_and_monitor(self):
+        for reason in ("alias_offline", "alias_pending", "alias_verify"):
+            with self.subTest(reason=reason), patch.object(meilisearch_index, "reconcile",
+                    side_effect=meilisearch_index.MaintenanceError(reason)):
+                task = jobs.SearchMaintenance()
+                task.start(None)
+                self.assertEqual(task.error, "search/" + reason)
+                self.assertEqual(jobs.search_panel.last["error"], reason)
+                self.assertIsNone(jobs.search_panel.approval)
+
     def test_alias_only_preview_and_sync_keep_counts_separate(self):
         user = patch.object(library_maintenance, "current_user", SimpleNamespace(name="demo"))
         user.start()
