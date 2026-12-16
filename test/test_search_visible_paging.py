@@ -1,6 +1,8 @@
 """Exercise ranked searches with isolated SQLite data and a fake Meilisearch."""
+import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from sqlalchemy import event
 
@@ -18,6 +20,9 @@ class VisibleSearchTest(unittest.TestCase):
         self.library.config.ai_search_enabled = True
         self.library.config.config_columns_to_ignore = ""
         self.engine = fixture.search.meili
+        activity = patch.object(self.engine, "_last_semantic_at", time.monotonic())
+        activity.start()
+        self.addCleanup(activity.stop)
         for target, name in [(self.engine, "is_enabled"), (fixture.ub, "store_combo_ids")]:
             mock = patch.object(target, name, return_value=True)
             mock.start()
@@ -71,6 +76,113 @@ class VisibleSearchTest(unittest.TestCase):
             self.assertNotIn(8, keys)
             for operation in (keyword, embed, vector):
                 operation.assert_called_once()
+
+    def test_cold_model_load_gets_time_with_default_and_longer_configured_timeouts(self):
+        config = SimpleNamespace(ai_embeddings_model="example", ai_embeddings_url="http://localhost:11434/api/embed")
+        with patch.object(self.engine, "app_config", config), \
+                patch.object(self.engine, "_same_ollama_embedder", return_value=True), \
+                patch.object(self.engine.requests, "post") as post, \
+                patch.object(self.engine, "hybrid_search", return_value=dict(response([1]), semanticHitCount=1)):
+            post.return_value.json.return_value = {"embeddings": [[0.4]]}
+            for configured, expected in [(700, 5), (9000, 9)]:
+                self.engine._last_semantic_at = None
+                config.ai_timeout_ms = configured
+                self.assertEqual(self.page(ai="1"), ([1], 1))
+                self.assertEqual(post.call_args.kwargs["timeout"], expected)
+            config.ai_timeout_ms = 700
+            self.assertEqual(self.engine._embed("海"), [0.4])
+            self.assertEqual(post.call_args.kwargs["timeout"], 1)
+
+    def test_cold_loopback_embedder_uses_normalized_endpoint_then_returns_to_native(self):
+        config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
+                                 ai_embeddings_model="example", ai_embeddings_url="http://localhost:11434/api/embed")
+        settings = {"ollama": dict(source="ollama", model="example", url="http://host.docker.internal:11434/api/embed")}
+        hits = dict(response([8, 4, 3]), semanticHitCount=3)
+        with patch.object(self.engine, "app_config", config), \
+                patch.object(self.engine.requests, "get") as get, \
+                patch.object(self.engine, "_embed", return_value=[0.1]) as embed, \
+                patch.object(self.engine, "hybrid_search", return_value=hits) as request:
+            get.return_value.json.return_value = settings
+            self.engine._last_semantic_at = None
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertEqual(request.call_args.kwargs["vector"], [0.1])
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertNotIn("vector", request.call_args.kwargs)
+            embed.assert_called_once()
+            get.assert_called_once()
+            self.engine._last_semantic_at -= self.engine._IDLE_SECONDS + 1
+            self.assertEqual(self.page(ai="1"), ([4, 3], 2))
+            self.assertEqual(request.call_args.kwargs["vector"], [0.1])
+            self.assertEqual(embed.call_count, 2)
+
+    def test_cold_vector_rejection_falls_back_to_native_once(self):
+        self.engine._last_semantic_at = None
+        cold = dict(response([1]), semanticHitCount=0, processingTimeMs=1500)
+        with patch.object(self.engine, "_same_ollama_embedder", return_value=True), \
+                patch.object(self.engine, "hybrid_search", side_effect=[None, cold]) as request, \
+                patch.object(self.engine, "_embed", return_value=[0.1]) as embed:
+            self.assertEqual(self.page(ai="1"), ([1], 1))
+            embed.assert_called_once()
+            self.assertEqual(request.call_count, 2)
+            self.assertNotIn("vector", request.call_args.kwargs)
+
+    def test_slow_keyword_only_response_retries_with_matching_vector_before_paging(self):
+        config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
+                                 ai_embeddings_model="example", ai_embeddings_url="http://model/api/embed")
+        settings = {"ollama": {"source": "ollama", "url": config.ai_embeddings_url, "model": "example"}}
+        answers = [dict(response([2]), processingTimeMs=1523, semanticHitCount=0),
+                   {"embeddings": [[0.2, 0.4]]}, dict(response([8, 3, 4]), semanticHitCount=2)]
+        with patch.object(self.engine, "app_config", config), \
+                patch.object(self.engine.requests, "get") as get, \
+                patch.object(self.engine.requests, "post") as post:
+            get.return_value.json.return_value = settings
+            replies = [Mock() for _ in answers]
+            for reply, answer in zip(replies, answers):
+                reply.json.return_value = answer
+            post.side_effect = replies
+            self.assertEqual(self.page(ai="1"), ([3, 4], 2))
+            get.assert_called_once()
+            self.assertEqual(post.call_count, 3)
+            payloads = [call.kwargs["json"] for call in post.call_args_list]
+            self.assertEqual(payloads[1], {"input": "海", "model": "example"})
+            self.assertNotIn("vector", payloads[0])
+            self.assertEqual(payloads[2], dict(payloads[0], vector=[0.2, 0.4]))
+
+    def test_fast_or_semantic_response_never_retries(self):
+        for elapsed, count in [(18, 0), (1700, 1), (1700, None)]:
+            result = dict(response([1]), processingTimeMs=elapsed, semanticHitCount=count)
+            with patch.object(self.engine, "hybrid_search", return_value=result) as request, \
+                    patch.object(self.engine, "_same_ollama_embedder") as check:
+                self.assertEqual(self.page(ai="1"), ([1], 1))
+                request.assert_called_once()
+                check.assert_not_called()
+
+    def test_slow_response_keeps_original_on_model_mismatch_or_service_failure(self):
+        config = SimpleNamespace(config_meilisearch_host="http://index", ai_semantic_ratio=90,
+                                 ai_embeddings_model="example", ai_embeddings_url="http://model/api/embeddings")
+        original = dict(response([2]), processingTimeMs=1450, semanticHitCount=0)
+        for model, url, vector, extra in [("other", config.ai_embeddings_url, [0.1], False),
+                                          ("example", "http://other/api/embeddings", [0.1], False),
+                                          ("example", config.ai_embeddings_url, None, True),
+                                          ("example", config.ai_embeddings_url, [0.1], True)]:
+            with patch.object(self.engine, "app_config", config), \
+                    patch.object(self.engine.requests, "get") as get, \
+                    patch.object(self.engine, "hybrid_search", side_effect=[original, None]) as request, \
+                    patch.object(self.engine, "_embed", return_value=vector) as embed:
+                get.return_value.json.return_value = {"ollama": dict(source="ollama", model=model, url=url)}
+                self.assertEqual(self.page(ai="1"), ([2], 1))
+                self.assertEqual(embed.call_count, int(extra))
+                self.assertEqual(request.call_count, 1 + int(extra and bool(vector)))
+
+    def test_empty_hybrid_results_do_not_repeat_failed_embedding(self):
+        cold = dict(response([]), processingTimeMs=1500, semanticHitCount=0)
+        with patch.object(self.engine, "_same_ollama_embedder", return_value=True), \
+                patch.object(self.engine, "hybrid_search", return_value=cold) as request, \
+                patch.object(self.engine, "_embed", return_value=None) as embed, \
+                patch.object(self.engine, "search", return_value=response([2])):
+            self.assertEqual(self.page(ai="1"), ([2], 1))
+            embed.assert_called_once()
+            request.assert_called_once()
 
     def test_suggestion_refill_stops_after_enough_visible_hits(self):
         ids = list(range(101, 201)) + [8, 4, 4, 3, 2] + list(range(300, 3000))

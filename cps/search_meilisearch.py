@@ -1,4 +1,5 @@
 import logging
+import time
 from ipaddress import ip_address
 from urllib.parse import urlparse, urlunparse
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,6 +13,10 @@ from . import config as app_config
 
 
 log = logging.getLogger(__name__)
+
+# Process-local hint only. No queries, user data or embeddings are cached.
+_last_semantic_at = None
+_IDLE_SECONDS = 240
 
 _DOC_TEMPLATE_METADATA = "{{doc.title}} {{doc.series}} {{doc.tags}} {{doc.authors}}"
 
@@ -124,7 +129,7 @@ def _normalize_meili_embedder_url(url: str) -> str:
     return url
 
 
-def _embed(text: str) -> Optional[List[float]]:
+def _embed(text: str, *, allow_model_load: bool = False) -> Optional[List[float]]:
     """Call local embeddings endpoint (Ollama/TEI) and return a vector.
     Uses app_config.ai_embeddings_url / ai_embeddings_model / ai_timeout_ms.
     Accepts common response shapes.
@@ -147,7 +152,8 @@ def _embed(text: str) -> Optional[List[float]]:
         # TEI style
         payload = {'inputs': [text], 'model': model}
     try:
-        resp = requests.post(url, json=payload, timeout=max(1, int(timeout_ms)/1000.0))
+        timeout = max(5 if allow_model_load else 1, int(timeout_ms) / 1000.0)
+        resp = requests.post(url, json=payload, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
         # Ollama: { "embedding": [...] }
@@ -185,11 +191,32 @@ def vector_search(embedding: List[float], limit: int = 100) -> Optional[Dict[str
         return None
 
 
+def _same_ollama_embedder(name: str) -> bool:
+    """Only supply a vector when both sides use the same configured model and endpoint."""
+    host = getattr(app_config, 'config_meilisearch_host', '')
+    index = getattr(app_config, 'config_meilisearch_index', 'books') or 'books'
+    url = getattr(app_config, 'ai_embeddings_url', '')
+    model = getattr(app_config, 'ai_embeddings_model', '')
+    if not (host and url and model and requests) or not url.rstrip('/').endswith(('/api/embed', '/api/embeddings')):
+        return False
+    try:
+        settings = requests.get(
+            f"{host.rstrip('/')}/indexes/{index}/settings/embedders",
+            headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None), timeout=1)
+        settings.raise_for_status()
+        remote = settings.json()[name]
+        return (remote.get('source') == 'ollama' and remote.get('model') == model
+                and remote.get('url') in (url, _normalize_meili_embedder_url(url)))
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     """Return ordered ids and total.
     Prefer Meilisearch-native hybrid (embedder configured).
     Fallback to manual keyword+vector blend if hybrid is not available.
     """
+    global _last_semantic_at
     query = _normalize_ai_query(query)
     ratio_percent = getattr(app_config, 'ai_semantic_ratio', 50) or 50
     ratio = max(0.0, min(1.0, float(ratio_percent) / 100.0))
@@ -198,10 +225,37 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     # One ID-only candidate window per source. Fetch enough to refill the
     # reranking window after account restrictions and deleted IDs are removed.
     candidate_limit = 1000
+    attempted_embedding = False
+    emb = None
     try:
         embedder = getattr(app_config, 'ai_embedder_name', None) or 'ollama'
-        hs = hybrid_search(query, embedder_name=embedder, semantic_ratio=ratio, limit=candidate_limit)
+        # A cancelled request can also abort Ollama's model load. After idle
+        # time use the configured direct timeout before starting hybrid search.
+        options = dict(embedder_name=embedder, semantic_ratio=ratio, limit=candidate_limit)
+        last = _last_semantic_at
+        idle = last is None or time.monotonic() - last >= _IDLE_SECONDS
+        hs = None
+        if query and ratio > 0 and idle and _same_ollama_embedder(embedder):
+            attempted_embedding = True
+            emb = _embed(query, allow_model_load=True)
+            if emb:
+                hs = hybrid_search(query, vector=emb, **options)
+        if not hs:
+            hs = hybrid_search(query, **options)
+        # A cold Ollama model can exceed Meilisearch's internal deadline. The
+        # response is still HTTP 200 with keyword hits. Retry once with the
+        # query vector, keeping the original response if recovery fails.
+        if (not idle and query and ratio > 0 and hs and hs.get('semanticHitCount') == 0
+                and (hs.get('processingTimeMs') or 0) >= 1000 and _same_ollama_embedder(embedder)):
+            attempted_embedding = True
+            emb = _embed(query, allow_model_load=True)
+            if emb:
+                recovered = hybrid_search(query, vector=emb, **options)
+                if recovered and recovered.get('hits') and (recovered.get('semanticHitCount') or 0) > 0:
+                    hs = recovered
         if hs and hs.get('hits'):
+            if (hs.get('semanticHitCount') or 0) > 0:
+                _last_semantic_at = time.monotonic()
             ids = extract_ids(hs)
             total = int(hs.get('estimatedTotalHits') or hs.get('nbHits') or len(ids))
             if ids:
@@ -226,10 +280,11 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
         kw_scores[i] = float(rs) if rs is not None else (1.0 - (len(ids_kw) - 1) / max(1.0, float(len(kw_hits))))
 
     vec_scores: Dict[int, float] = {}
-    try:
-        emb = _embed(query)
-    except Exception:
-        emb = None
+    if not attempted_embedding:
+        try:
+            emb = _embed(query)
+        except Exception:
+            emb = None
     if emb:
         vs = vector_search(emb, limit=candidate_limit) or {}
         vhits = vs.get('hits', []) or []
@@ -260,7 +315,8 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
     return ordered_ids, total
 
 
-def hybrid_search(query: str, embedder_name: str = 'ollama', semantic_ratio: float = 0.5, limit: int = 100) -> Optional[Dict[str, Any]]:
+def hybrid_search(query: str, embedder_name: str = 'ollama', semantic_ratio: float = 0.5,
+                  limit: int = 100, vector: Optional[List[float]] = None) -> Optional[Dict[str, Any]]:
     """Call Meilisearch /search with hybrid parameters using configured embedder.
     Requires the index to have an embedder configured under the same name.
     """
@@ -282,6 +338,8 @@ def hybrid_search(query: str, embedder_name: str = 'ollama', semantic_ratio: flo
                 'embedder': embedder_name or 'ollama',
             },
         }
+        if vector:
+            payload['vector'] = vector
         log.info("[AI-HYBRID] host=%s index=%s embedder=%s ratio=%.2f", host, index, embedder_name, float(semantic_ratio))
         resp = requests.post(url, headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None), json=payload, timeout=timeout_s)
         resp.raise_for_status()
