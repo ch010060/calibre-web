@@ -63,7 +63,7 @@
   }
   #library-nav :is(a, button):focus-visible { outline: 2px solid #ffcb50; outline-offset: -2px; }
   #library-nav .nav-caption,
-  #library-nav :is(#top_admin, #top_tasks, #advanced_search, #ai_lucky_btn) .hidden-sm {
+  #library-nav :is(#top_admin, #top_tasks, #advanced_search) .hidden-sm {
     display: inline !important;
   }
   #library-nav .plexBack.noBack a { opacity: .5; }
@@ -87,7 +87,7 @@
   }
   #library-nav .profileDropli > li > a { justify-content: start; width: 100%; }
   #library-nav .profileDropli > li { float: none !important; }
-  #library-nav .profileDrop svg, #library-nav #ai_lucky_btn svg { color: #ffcb50; }
+  #library-nav .profileDrop svg { color: #ffcb50; }
   #library-nav .navbar-left {
     flex: 1 1 540px;
     max-width: 540px;
@@ -146,7 +146,7 @@
   #library-nav .navbar-left:not(.search-focus) :is(.form-group, #query) { width: 48px !important; }
   #library-nav #main-nav > li { width: 100%; }
   #library-nav #main-nav > :is(.top_tasks, .top_admin) { height: 48px; }
-  #library-nav :is(#advanced_search, #ai_lucky_btn, #top_admin, #top_tasks) {
+  #library-nav :is(#advanced_search, #top_admin, #top_tasks) {
     display: flex;
     gap: 10px;
     align-items: center;

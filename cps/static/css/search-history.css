@@ -1,3 +1,51 @@
+.search-empty { margin: 32px auto; text-align: center; overflow-wrap: anywhere; }
+.search-modes {
+  display: inline-flex;
+  margin: 0;
+  background: #292b33;
+  border: 1px solid #ffffff38;
+  border-radius: 10px;
+  padding: 2px;
+}
+.discover .search-modes button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #d8dbe4;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.discover .search-modes button:enabled { cursor: pointer; }
+.discover .search-modes button:enabled:hover { background: #40424c; color: white; }
+.discover .search-modes button:focus-visible { outline: 2px solid #ffcf64; outline-offset: 2px; }
+.discover .search-modes button[aria-pressed="true"] {
+  background: #ffcb5024;
+  border-color: #ffcf64;
+  color: #ffcf64;
+  opacity: 1;
+  cursor: default;
+}
+@container library (min-width: 1171px) and (max-width: 1380px) {
+  .library-order .search-modes + .library-relevance {
+    border: none;
+    background: none;
+    padding: 0;
+    font-size: 14px;
+  }
+  .library-order .search-modes + .library-relevance svg { display: none; }
+}
+@container library (max-width: 1170px) {
+  .library-order .search-modes + .library-relevance { display: none; }
+  .library-order:has(.search-modes) { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .discover .search-modes { width: 100%; }
+  .discover .search-modes button { flex: 1; padding-inline: 6px; font-size: 14px; }
+}
+
 /* Keep the scrollport inside the panel so the desktop preview can extend
    past it. Its containing block is the panel, not a scrolling list item. */
 #search-suggest.sh-panel {
@@ -70,8 +118,8 @@
 #search-suggest .sh-header { border-bottom: 1px solid var(--divider); }
 #search-suggest .sh-label { margin: 0 auto 0 10px; font-size: 15px; color: #fff; }
 #search-suggest .sh-footer { border-top: 1px solid var(--divider); }
-#search-suggest .sh-footer .sh-keyword { flex: 1; text-align: left; }
-#search-suggest :is(.sh-term, .sh-keyword, .title, .author) {
+#search-suggest .sh-footer .sh-search { flex: 1; text-align: left; }
+#search-suggest :is(.sh-term, .sh-search, .title, .author) {
   display: block;
   overflow: hidden;
   white-space: nowrap;
@@ -97,7 +145,7 @@
   padding: 0 8px;
   border-radius: 6px;
 }
-#search-suggest :is(.sh-semantic, .sh-ai) { color: var(--accent); background: #ffcb501a; font-weight: 600; }
+#search-suggest .sh-search { color: var(--accent); background: #ffcb501a; font-weight: 600; }
 #search-suggest .sh-advanced { color: #a7d7ff; background: #66baff20; font-weight: 600; }
 #search-suggest .sh-term.sh-summary {
   display: -webkit-box;

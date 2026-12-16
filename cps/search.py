@@ -47,7 +47,10 @@ log = logger.create()
 def simple_search():
     values = request.form if request.method == 'POST' else request.args
     term = (values.get('query') or '').strip()
+    # Legacy GET bookmarks without a mode must keep their keyword results.
     ai = values.get('ai') == '1'
+    if request.method == 'POST' and 'ai' not in values:
+        ai = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
     if term:
         if request.method == 'POST':
             search_history.submit(term, 'ai' if ai else 'keyword')
@@ -772,7 +775,8 @@ def render_search_results(term, offset=None, order=None, limit=None):
     use_ai = request.args.get('ai') == '1'
     mode = 'ai' if use_ai else 'keyword'
     submitted = search_history.consume(term, mode, offset) and not has_list_filters()
-    ai_mode = use_ai and getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
+    ai_available = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
+    ai_mode = use_ai and ai_available
     status = {'degraded': use_ai and not ai_mode}
 
     def finish(entries, result_count, pagination, **options):
@@ -782,6 +786,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
                   _('Full AI results unavailable. Showing available results without updating search history.'),
                   'warning')
         rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
+                                         ai_available=ai_available, active_ai=ai_mode,
                                          pagination=pagination, entries=entries, result_count=result_count,
                                          title=_(u"Search"), page="search", **options)
         if submitted and not status['degraded']:
@@ -792,7 +797,16 @@ def render_search_results(term, offset=None, order=None, limit=None):
     if meili.is_enabled():
         try:
             if ai_mode:
-                candidates, _estimate = meili.ai_hybrid_search(term, status=status)
+                candidates = []
+                try:
+                    candidates, _estimate = meili.ai_hybrid_search(term, status=status)
+                except Exception:
+                    log.warning("Hybrid search unavailable, using keyword search")
+                    status['degraded'] = True
+                # Partial hybrid responses already contain usable ranked hits.
+                if status['degraded'] and not candidates:
+                    ai_mode = False
+            if ai_mode:
                 ids = _visible_ranked_ids(candidates)
                 try:
                     top = _ai_candidate_window(term, ids)
@@ -857,6 +871,8 @@ def render_search_results(term, offset=None, order=None, limit=None):
             log.error_or_exception(ex)
 
     # Fallback to original SQL search
+    if status['degraded']:
+        ai_mode = False
     join = db.books_series_link, db.Books.id == db.books_series_link.c.book, db.Series
     entries, result_count, pagination = calibre_db.get_search_results(term,
                                                                       config,

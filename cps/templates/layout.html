@@ -129,9 +129,10 @@
                 {% if search_account %}data-history="{{ url_for('search.recent_searches') }}"
                 data-advanced="{{ url_for('search.advanced_search') }}"{% endif %}>
             {% if search_account %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
+            <input type="hidden" name="ai" value="{{ 1 if g.ai_search_enabled else 0 }}">
             <div class="form-group input-group input-group-sm has-suggestions">
               <label for="query" class="sr-only">{{_('Search')}}</label>
-              <input type="text" class="form-control" id="query" name="query" placeholder="{{ '搜尋書名、作者、標籤' if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-controls="search-suggest" aria-describedby="search-status">
+              <input type="text" class="form-control" id="query" name="query" placeholder="{{ ('搜尋書名、作者、標籤或描述想看的內容' if g.ai_search_enabled else '搜尋書名、作者、標籤') if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-controls="search-suggest" aria-describedby="search-status">
               <span class="input-group-btn">
                 <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
               </span>
@@ -143,9 +144,6 @@
         <div class="navbar-collapse collapse">
           {% if g.user.is_authenticated or g.allow_anonymous %}
           <ul class="nav navbar-nav ">
-            {% if g.meilisearch_enabled %}
-            <li><a href="#" id="ai_lucky_btn" title="{{ _('AI Lucky') if library_nav else 'AI Search' }}"><span class="emoji" aria-hidden="true">💡</span><span class="hidden-sm"> {{ 'AI 好手氣' if nav_tw else _('AI Lucky') }}</span></a></li>
-            {% endif %}
             <li><a href="{{url_for('search.advanced_search')}}" id="advanced_search"><span class="glyphicon glyphicon-search"></span><span class="hidden-sm"> {{_('Advanced Search')}}</span></a></li>
           </ul>
           {% endif %}

@@ -134,6 +134,7 @@ def before_request():
         g.meilisearch_enabled = bool(config.config_meilisearch_enabled and config.config_meilisearch_host)
     except Exception:
         g.meilisearch_enabled = False
+    g.ai_search_enabled = g.meilisearch_enabled and bool(getattr(config, "ai_search_enabled", False))
     if '/static/' not in request.path and not config.db_configured and \
         request.endpoint not in ('admin.ajax_db_config',
                                  'admin.simulatedbchange',

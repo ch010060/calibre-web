@@ -5,6 +5,7 @@
   <form id="library-filter" role="search" method="get" action="{{ sort_url(order or 'stored', false) }}"
         aria-label="{{ prompt }}" {% if local %}data-local{% endif %}>
     {% if searching %}<input type="hidden" name="query" value="{{ query|default('') }}">{% endif %}
+    {% if page == 'search' and params.get('ai') == '1' %}<input type="hidden" name="ai" value="1">{% endif %}
     <input type="search" name="quick" placeholder="{{ prompt }}" aria-label="{{ prompt }}"
            value="{{ params.get('quick', '') }}" maxlength="200" autocomplete="off">
     <select name="read_state" aria-label="{{ '閱讀狀態' if zh else _('Read Status') }}">

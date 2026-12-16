@@ -45,7 +45,8 @@ class HistoryTest(TestCase):
     def results(self):
         from flask import request
         ctx = search.render_search_results(request.args["query"], 0, None, 10)
-        return dict(count=ctx["result_count"], warnings=get_flashed_messages())
+        return dict(count=ctx["result_count"], warnings=get_flashed_messages(),
+                    active_ai=ctx["active_ai"], ai_available=ctx["ai_available"])
 
     def submit(self, query, ai=False):
         data = dict(query=query, ai='1' if ai else '')
@@ -57,6 +58,39 @@ class HistoryTest(TestCase):
         r = self.client.get('/ajax/search-history')
         self.assertTrue(r.cache_control.no_store)
         return r.json
+
+    def test_default_submission_explicit_keyword_and_legacy_bookmarks(self):
+        term = 'sky & sea'
+        result = self.client.post('/search', data={'query': term}, follow_redirects=True)
+        self.assertTrue(result.json['active_ai'])
+        self.assertEqual(self.state()['items'][0]['mode'], 'ai')
+        result = self.client.post('/search', data={'query': term, 'ai': '0'}, follow_redirects=True)
+        self.assertFalse(result.json['active_ai'])
+        self.assertTrue(result.json['ai_available'])
+        self.assertEqual([r['mode'] for r in self.state()['items']], ['keyword', 'ai'])
+        result = self.client.get('/search', query_string={'query': term}, follow_redirects=True)
+        self.assertFalse(result.json['active_ai'])
+        self.ai.assert_called_once()
+        self.library.config.ai_search_enabled = False
+        result = self.client.post('/search', data={'query': term}, follow_redirects=True)
+        self.assertFalse(result.json['ai_available'])
+        self.assertFalse(result.json['warnings'])
+        self.ai.assert_called_once()
+
+    def test_partial_and_failed_hybrid_preserve_available_results_without_writing_history(self):
+        def partial(term, status):
+            status['degraded'] = True
+            return [4], 1
+
+        for failure, count, active in ((partial, 1, True), (TimeoutError(), 4, False)):
+            self.ai.side_effect = failure
+            result = self.submit('sea', ai=True)
+            self.assertEqual(result['count'], count)
+            self.assertEqual(result['active_ai'], active)
+            self.assertTrue(result['ai_available'])
+            self.assertEqual(len(result['warnings']), 1)
+            self.assertFalse(self.state()['items'])
+        search._ai_rerank_ids.assert_called_once()
 
     def test_modes_recent_first_and_no_resurrection(self):
         self.submit('  sea 空  ')
