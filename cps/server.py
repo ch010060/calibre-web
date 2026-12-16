@@ -281,11 +281,10 @@ class WebServer(object):
             # Drop all old SQLite handles. Only this restart can arm the queued restore.
             from .services.worker import WorkerThread
             worker = WorkerThread._instance
-            env = os.environ.copy()
-            if not worker or not worker.queue.unfinished_tasks:
-                env["CW_RESTORE_TICKET"] = self.restore_ticket
-            else:
+            if worker and worker.queue.unfinished_tasks:
                 worker.queue.join()
+            env = os.environ.copy()
+            env["CW_RESTORE_TICKET"] = self.restore_ticket
             os.execve(args[0], args, env)
         subprocess.call(args, close_fds=True)  # nosec
         return True

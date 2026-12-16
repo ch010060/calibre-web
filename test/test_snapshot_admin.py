@@ -90,3 +90,15 @@ class SnapshotAdminTest(TestCase):
         self.assertEqual(self.post("restore", token=token, confirm=True).status_code, 503)
         self.scheduler.scheduler.resume.assert_called_once()
         self.backend.cancel_pending.assert_called_once()
+
+    def test_restart_after_queued_work_still_arms_restore(self):
+        from cps import server
+        instance = Mock(restore_ticket="approved", restart=True)
+        instance._get_args_for_reloading.return_value = ["python", "cps.py"]
+        worker = Mock()
+        worker.queue.unfinished_tasks = 1
+        with patch.object(api.WorkerThread, "_instance", worker), \
+                patch.object(server.os, "execve", side_effect=SystemExit) as replace, self.assertRaises(SystemExit):
+            server.WebServer.start(instance)
+        worker.queue.join.assert_called_once()
+        self.assertEqual(replace.call_args.args[2]["CW_RESTORE_TICKET"], "approved")

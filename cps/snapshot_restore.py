@@ -10,6 +10,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
+from types import SimpleNamespace
 
 from . import database_maintenance as dbm, snapshots
 from .database_maintenance import MaintenanceError
@@ -185,6 +186,7 @@ def queue_restore(app, library, expected, label, fingerprint):
 
 
 def _stage(folder, paths, job, skipped, books, formats, expected_hashes):
+    from . import calibre_db, config_sql
     from .snapshot_filter import filter_deleted
 
     staged = _copy_paths(folder)
@@ -199,9 +201,14 @@ def _stage(folder, paths, job, skipped, books, formats, expected_hashes):
     with closing(dbm._connect(paths[0])) as live:
         automatic = live.execute("SELECT schedule_auto_maintenance FROM settings").fetchone()[0]
     filter_deleted(*staged, skipped, auto_maintenance=bool(automatic))
+    # A path update can fire Calibre's sort trigger before the ORM has loaded settings.
+    with closing(dbm._connect(staged[0])) as account:
+        pattern = config_sql._Settings.config_title_regex.default.arg
+        if any(col[1] == "config_title_regex" for col in account.execute("PRAGMA table_info(settings)")):
+            pattern = account.execute("SELECT config_title_regex FROM settings").fetchone()[0] or pattern
     # An external rename preserves the book UUID. Keep the current archive location.
     with closing(dbm._connect(staged[1], write=True)) as db, db:
-        db.create_function("title_sort", 1, None)
+        calibre_db.update_title_sort(SimpleNamespace(config_title_regex=pattern), conn=db)
         db.executemany("UPDATE books SET path=? WHERE id=? AND path<>?",
                        ((path, key, path) for key, (_, path) in books.items()))
         db.executemany("UPDATE data SET name=? WHERE book=? AND format=? AND name<>?",

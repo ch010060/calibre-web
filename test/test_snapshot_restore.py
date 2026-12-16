@@ -91,6 +91,23 @@ class RestoreTest(TestCase):
         self.assert_live(True)
         self.assertEqual(self.sql(self.catalog, "SELECT name FROM data"), [("renamed",)])
 
+    def test_renamed_directory_uses_saved_sort_rule(self):
+        self.sql(self.app, "ALTER TABLE settings ADD COLUMN config_title_regex TEXT DEFAULT '^(The) '")
+        self.sql(self.catalog, "ALTER TABLE books ADD COLUMN sort TEXT")
+        self.sql(self.catalog, "UPDATE books SET title='The Archive'")
+        self.sql(self.catalog, """CREATE TRIGGER path_update AFTER UPDATE OF path ON books
+                 BEGIN UPDATE books SET sort=title_sort(NEW.title) WHERE id=NEW.id; END""")
+        label = dbm.backup_pair(self.app, self.catalog, "demo")
+        self.live.parent.rename(self.library / "renamed")
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.create_function("title_sort", 1, str)
+            db.execute("UPDATE books SET path='renamed'")
+        args = (*self.args, label)
+        ticket = restore.queue_restore(*args, restore.preview(*args)["fingerprint"])
+        restore.recover(self.app, ticket)
+        self.assertEqual(restore.last_result(self.app)["status"], "success")
+        self.assertEqual(self.sql(self.catalog, "SELECT path,sort FROM books"), [("renamed", "Archive, The")])
+
     def test_unsafe_previews(self):
         self.sql(self.catalog, "INSERT INTO books VALUES(4,'added','elsewhere','other')")
         self.assertEqual(restore.preview(*self.params)["reason"], "added")
