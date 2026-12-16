@@ -65,6 +65,30 @@ class DailySnapshotTest(TestCase):
         self.config.schedule_daily_paused = True
         self.assertFalse(schedule.get_scheduled_tasks(False))
 
+    def test_daily_vector_results_survive_partial_failure(self):
+        self.config.config_meilisearch_enabled = True
+        self.config.config_meilisearch_host = "http://example.invalid"
+        for state in ("ok", "missing", "unavailable", "disabled"):
+            with self.subTest(state=state):
+                self.order.clear()
+                result = dict(removed=0, unknown=0, uploaded=0, library=11, vector_status=state,
+                              embedded=11 if state == "ok" else 6, vector_missing=0 if state == "ok" else 5,
+                              repaired=5 if state == "ok" else 0)
+                task = schedule.get_scheduled_tasks(False)[0][0]()
+                with patch.object(daily.meili_sync, "reconcile", side_effect=[({}, "plan"), (result, None)]) as sync:
+                    task.start(None)
+                sync.assert_called_with("sync", approved="plan")
+                self.assertIn("cache", self.order)
+                for key in ("vector_status", "library", "embedded", "vector_missing", "repaired"):
+                    self.assertEqual(task.latest[key], result[key])
+                if state in ("missing", "unavailable"):
+                    self.assertEqual(task.state, "partial")
+                    self.assertEqual(task.latest["errors"], ["search/vectors"])
+                    self.assertNotIn("prune", self.order)
+                else:
+                    self.assertEqual(task.state, "done")
+                    self.assertIn("prune", self.order)
+
     def test_cancel_and_failure_preserve_history(self):
         self.task.start("stop")
         self.assertEqual(self.order, ["backup", "cache", "covers"])

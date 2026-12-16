@@ -99,7 +99,8 @@
     <section class="ad-card ad-services">
       <h2>{{ icon('pulse') }}{{ tr('服務狀態','Services') }}</h2>
       <div class="ad-checks">
-        {% for key, glyph, label in [('db','db',tr('資料庫','Database')),('search','search',tr('搜尋索引','Search')),
+        {% for key, glyph, label in [('db','db',tr('資料庫','Database')),('search','search',tr('書目索引','Catalog index')),
+            ('vectors','pulse',tr('AI 向量','AI vectors')),
             ('cache','img',tr('縮圖快取','Thumbnails')),('snap','backup',tr('快照清單','Snapshots')),('auto','clock',tr('維護排程','Schedule'))] %}
         <div>{{ icon(glyph) }}{{ label }}<span data-label="{{ label }}" data-check="{{ key }}">—</span></div>
         {% endfor %}

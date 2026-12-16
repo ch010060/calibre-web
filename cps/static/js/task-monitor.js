@@ -24,7 +24,7 @@
         CacheMaintenance: {scan: "掃描縮圖快取", cleanup: "清理縮圖快取", covers: "封面補圖",
             pages: "內頁補圖", migrate: "遷移舊版快取", inventory: "快取盤點"},
         TaskDatabaseMaintenance: {backup: "整組備份", scan: "掃描失聯資料", cleanup: "清理失聯資料"},
-        SearchMaintenance: {scan: "掃描索引差異", rebuild: "重建索引", sync: "同步索引"},
+        SearchMaintenance: {scan: "掃描索引差異", rebuild: "重建索引", sync: "同步索引", repair: "補齊 AI 向量"},
         ReviewTask: {list: "列出未確認項目", scan: "檢視未確認項目", quarantine: "隔離未確認項目"}
     };
     const labels = {
@@ -35,6 +35,8 @@
         snapshots: "盤點快照", expire: "淘汰過期快照", inventory: "盤點快取", "scan_covers": "檢查封面縮圖",
         "scan_pages": "檢查內頁縮圖", "clean_cache": "清理快取", catalog: "讀取書目", index: "讀取索引",
         "compare_index": "比對索引", "upload_index": "更新索引", "remove_index": "移除失聯索引",
+        "scan_vectors": "檢查 AI 向量", "repair_vectors": "補齊 AI 向量", "verify_vectors": "驗證 AI 向量",
+        repaired: "已補齊向量", "vector_missing": "缺少向量", embedded: "已有向量",
         "wait_index": "等待搜尋服務", "verify_index": "驗證索引", archive: "封存未確認項目", fingerprint: "核對檔案",
         migrate: "遷移舊版快取", "clear_covers": "清除封面快取", convert: "轉檔", "mail_prepare": "準備郵件",
         "mail_send": "寄送郵件", "mail_wait": "等待伺服器確認", "metadata_mark": "標記書目", metadata: "匯出書目",

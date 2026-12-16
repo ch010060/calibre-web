@@ -64,6 +64,65 @@ class Service:
         raise AssertionError(route)
 
 
+class VectorService(Service):
+    """Model missing automatic vectors, including a reset interrupted before regeneration."""
+
+    def __init__(self):
+        super().__init__()
+        self.gaps = {}
+        self.settings = {"ollama": {"source": "ollama"}}
+        self.filter_supported = True
+        self.stuck = set()
+        self.vector_reads = 0
+
+    def vector_row(self, key):
+        state = dict(regenerate=self.gaps.get(key, True), embeddings=[] if key in self.gaps else [[1.0]])
+        return dict(self.docs[key], _vectors={"ollama": state})
+
+    def request(self, method, url, **args):
+        def response(data, status=200):
+            return SimpleNamespace(status_code=status, json=lambda: data)
+
+        route = url[len(self.host):]
+        if method == "PUT":
+            assert route == self.prefix + "/documents"
+            for row in args["json"]:
+                assert set(row) == {"id", "_vectors"} and set(row["_vectors"]) == {"ollama"}
+                key = row["id"]
+                assert key in self.gaps
+                value = row["_vectors"]["ollama"]
+                if value is None:
+                    self.gaps[key] = False
+                elif key not in self.stuck and not self.gaps[key] and value == {"regenerate": True}:
+                    del self.gaps[key]
+            self.revision += 1
+            if self.on_write:
+                self.on_write()
+            self.writes.append((route, args["json"]))
+            return response({"taskUid": 10001})
+        if route == "/tasks/10001":
+            return response(dict(uid=10001, indexUid="books", status="succeeded"))
+        if route == self.prefix + "/settings/embedders":
+            return response(self.settings)
+        if route == self.prefix + "/stats":
+            return response(dict(numberOfDocuments=len(self.docs), isIndexing=False,
+                                 numberOfEmbeddedDocuments=len(self.docs) - len(self.gaps)))
+        params = args.get("params", {})
+        if params.get("retrieveVectors") == "true":
+            self.vector_reads += 1
+            if route.startswith(self.prefix + "/documents/"):
+                return response(self.vector_row(int(route.rsplit("/", 1)[-1])))
+            if "filter" in params:
+                assert params["filter"] == "_vectors.ollama NOT EXISTS"
+                if not self.filter_supported:
+                    return response({}, 400)
+            keys = list(self.gaps if "filter" in params else self.docs)
+            start = params["offset"]
+            return response(dict(total=len(keys), offset=start,
+                                 results=[self.vector_row(k) for k in keys[start:start + params["limit"]]]))
+        return super().request(method, url, **args)
+
+
 class MeiliSyncTest(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -102,6 +161,92 @@ class MeiliSyncTest(TestCase):
     def sql(self, statement):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(statement)
+
+    def vectors(self):
+        sync.config.ai_search_enabled = True
+        service = VectorService()
+        sync.meili.requests = service
+        sync.reconcile("sync")
+        self.assertEqual(service.vector_reads, 0)
+        service.writes.clear()
+        return service
+
+    def test_daily_repairs_only_empty_vectors_then_skips(self):
+        service = self.vectors()
+        service.gaps = dict.fromkeys(range(1, 6), True)
+        prev = dict(service.docs)
+        with patch.object(sync, "_CHUNK", 3):
+            data, plan = sync.reconcile()
+            self.assertEqual((data["vector_status"], data["embedded"], data["vector_missing"]), ("missing", 6, 5))
+            self.assertFalse(service.writes)
+            result, _ = sync.reconcile("sync", plan)
+        self.assertEqual((result["vector_status"], result["embedded"], result["repaired"]), ("ok", 11, 5))
+        self.assertEqual((result["uploaded"], result["removed"]), (0, 0))
+        self.assertEqual(prev, service.docs)
+        self.assertEqual(2, len(service.writes))
+        service.writes.clear()
+        self.assertEqual(sync.reconcile("sync")[0]["repaired"], 0)
+        self.assertFalse(service.writes)
+
+    def test_repair_requires_fresh_plan_and_preserves_non_targets(self):
+        service = self.vectors()
+        service.docs[80] = dict(id=80, title="unrelated")
+        self.sql("DELETE FROM books WHERE id=11")
+        self.sql("UPDATE books SET title='pending' WHERE id=1")
+        service.gaps = {1: True, 2: True, 11: True, 80: True}
+        service.filter_supported = False
+        data, plan = sync.reconcile()
+        self.assertEqual((data["embedded"], data["vector_missing"], data["vector_repairable"]), (8, 2, 1))
+        with self.assertRaisesRegex(sync.MaintenanceError, "confirmation"):
+            sync.reconcile("repair")
+        service.gaps[2] = False
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("repair", plan)
+        self.assertFalse(service.writes)
+        data, _ = sync.reconcile("repair", sync.reconcile()[1])
+        self.assertEqual((data["changed"], data["stale"], data["unknown"]), (1, 1, 1))
+        self.assertEqual((data["vector_status"], data["repaired"], data["vector_missing"]), ("missing", 1, 1))
+        self.assertEqual(set(service.gaps), {1, 11, 80})
+        self.assertEqual(len(service.writes), 1)
+
+    def test_interrupted_vector_reset_and_retry(self):
+        service = self.vectors()
+        service.gaps[1] = True
+        service.on_write = lambda: self.sql("UPDATE books SET title='changed' WHERE id=2")
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertEqual(service.gaps, {1: False})
+        service.on_write = None
+        self.assertEqual(sync.reconcile("sync")[0]["repaired"], 1)
+        self.assertFalse(service.gaps)
+
+    def test_vector_changes_during_reset_stop_followup_write(self):
+        service = self.vectors()
+        service.gaps[1] = True
+        service.on_write = lambda: service.gaps.clear()
+        with self.assertRaisesRegex(sync.MaintenanceError, "changed"):
+            sync.reconcile("sync")
+        self.assertEqual(len(service.writes), 1)
+
+    def test_no_false_success_when_service_ignores_vector_update(self):
+        service = self.vectors()
+        service.gaps = {2: True, 3: True}
+        service.stuck.add(3)
+        data, _ = sync.reconcile("sync")
+        self.assertEqual((data["vector_status"], data["repaired"], data["vector_missing"]), ("missing", 1, 1))
+
+    def test_disabled_or_ambiguous_embedder_never_writes_vectors(self):
+        service = self.vectors()
+        service.gaps[1] = True
+        for settings in ({}, {"ollama": {"source": "userProvided"}},
+                         {"other": {}, "ollama": {"source": "ollama"}}):
+            service.settings = settings
+            result, _ = sync.reconcile("sync")
+            self.assertIsNone(result["vector_missing"])
+            self.assertEqual(result["vector_status"], "unavailable")
+        sync.config.ai_search_enabled = False
+        self.assertEqual(sync.reconcile("sync")[0]["vector_status"], "disabled")
+        self.assertFalse(service.writes)
 
     def test_create_scan_idempotent_update_remove(self):
         data, plan = sync.reconcile()

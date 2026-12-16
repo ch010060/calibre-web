@@ -118,6 +118,16 @@ class TaskMonitorUI(unittest.TestCase):
         self.assertEqual(page.locator("#tm-list details").count(), 4)
         self.assertIn("Next event", page.locator("#tm-activity").text_content())
 
+    def test_vector_repair_shows_progress_and_verified_count(self):
+        page = self.render(820)
+        self.payload["tasks"][1].update(kind="SearchMaintenance", action="repair", label="verify_vectors",
+                                        done=2, total=3, unit="documents", counts=dict(repaired=2),
+                                        planned=[], steps=[])
+        active = page.locator("#tm-active")
+        active.get_by_text("驗證 AI 向量", exact=True).wait_for()
+        for value in ("補齊 AI 向量", "2 / 3", "已補齊向量 2"):
+            self.assertIn(value, active.inner_text())
+
     def test_retained_percent_for_failed_and_stopped_conversions(self):
         page = self.render(820)
         for index, state in enumerate(("failed", "stopped")):

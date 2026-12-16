@@ -237,7 +237,7 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
 #ad-log summary { display: list-item; padding-block: 14px; }
 #ad-log details > div { display: grid; gap: 8px; grid-template-columns: 1fr 60px 1.5fr; padding: 7px 0; }
 #ad-log details > div span:last-child { text-align: right; }
-.ad-meters { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+.ad-meters { display: grid; gap: 16px; grid-template-columns: repeat(4,minmax(0,1fr)); }
 .ad-meters b {
     flex: none;
     display: grid;
@@ -246,7 +246,7 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
     width: 80px;
     height: 80px;
     background: radial-gradient(closest-side, var(--panel) 82%, transparent 84%),
-                conic-gradient(var(--green) var(--amount,0%), var(--edge) 0);
+                conic-gradient(var(--state,var(--green)) var(--amount,0%), var(--edge) 0);
 }
 .ad-meters small { display: block; margin-top: 5px; }
 #admin-dashboard [data-panel] > .row {
@@ -275,9 +275,10 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
 #admin-dashboard :is(#db-maintenance, #library-maintenance) summary { display: list-item; }
 
 @container dashboard (max-width: 1140px) {
+    .ad-meters { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .ad-grid { grid-template-columns: 1.08fr 1fr; }
     .ad-services, .ad-backup { grid-column: 1 / -1; }
-    .ad-checks { grid-template-columns: repeat(5,1fr); }
+    .ad-checks { grid-template-columns: repeat(6,1fr); }
     .ad-checks > div { flex-direction: column; gap: 6px; text-align: center; }
     .ad-checks > div + div { border-left: 1px solid var(--edge); }
     .ad-checks span { margin: 0; }
@@ -299,6 +300,8 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
     #admin-dashboard .ad-ranking details:not([open]) { margin-top: -12px; }
 }
 @container dashboard (min-width: 675px) and (max-width: 854px) {
+    .ad-checks { grid-template-columns: repeat(3,1fr); }
+    .ad-checks > div:nth-child(4) { border-left: none; }
     #admin-dashboard .ad-card { padding: 17px; }
     #admin-dashboard .ad-pair li small { display: none; }
     #admin-dashboard .ad-checks > div { font-size: 14px; }
@@ -329,6 +332,7 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
 .ad-planned span { border-radius: 7px; padding: 7px 10px; background: #30343e; }
 .ad-planned span + span::before { content: "› "; color: var(--gold); }
 @container dashboard (max-width: 540px) {
+    .ad-meters { grid-template-columns: 1fr; }
     #admin-dashboard .ad-heading { flex-wrap: wrap; justify-content: space-between; }
     #admin-dashboard .ad-heading small { order: 3; width: 100%; }
     #admin-dashboard .ad-nav a { flex-direction: column; gap: 3px; font-size: 14px; padding: 5px 0; text-align: center; }

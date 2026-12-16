@@ -32,7 +32,7 @@ class SearchJobs(TestCase):
         for ctx in (
             patch.object(schedule, "config", self.conf),
             patch.object(jobs, "config", self.conf),
-            patch.object(jobs, "search_panel", library_maintenance.Panel(jobs.SearchMaintenance, ("sync", "rebuild"))),
+            patch.object(jobs, "search_panel", library_maintenance.Panel(jobs.SearchMaintenance, jobs._PROTECTED)),
             patch.object(meilisearch_index, "reconcile", side_effect=service),
             patch.object(library_maintenance.WorkerThread, "add", side_effect=lambda user, task: self.queue.append(task))
         ):
@@ -80,6 +80,19 @@ class SearchJobs(TestCase):
         jobs.SearchMaintenance().start(None)
         self.assertNotIn("error", jobs.search_panel.last)
 
+    def test_read_only_findings_and_incomplete_repairs_are_distinct(self):
+        self.result.update(embedded=8, vector_missing=1, repaired=0, vector_status="missing")
+        for action, state in (("scan", "done"), ("repair", "partial"), ("sync", "partial")):
+            task = jobs.SearchMaintenance(action)
+            task.start(None)
+            self.assertEqual(task.state, state)
+            self.assertEqual(jobs.search_panel.last["vector_missing"], 1)
+        self.result.update(embedded=9, vector_missing=0, repaired=1, vector_status="ok")
+        task = jobs.SearchMaintenance("repair")
+        task.start(None)
+        self.assertEqual(task.state, "done")
+        self.assertEqual(jobs.search_panel.last["repaired"], 1)
+
     def test_confirm_is_scoped_and_single_use(self):
         app = Flask(__name__)
         app.secret_key = "test"
@@ -94,7 +107,8 @@ class SearchJobs(TestCase):
         client = app.test_client()
         self.assertEqual(client.post("/sync", json={"action":"sync"}).status_code, 409)
         self.assertEqual(client.get("/sync", headers={"Account":"3"}).status_code, 403)
-        for action in ("sync", "rebuild"):
+        self.assertEqual(client.post("/sync", json={"action": "repair"}).status_code, 409)
+        for action in ("sync", "rebuild", "repair"):
             response = client.post("/sync", json={"action":"scan"})
             self.assertEqual(response.status_code, 202)
             self.assertEqual(response.json["task_id"], str(self.queue[-1].id))

@@ -22,6 +22,7 @@
 {% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
 {% set automatic = feature_support.scheduler and config.schedule_auto_maintenance and not config.schedule_daily_paused and not config.config_use_google_drive %}
 <main id="admin-dashboard" data-zh="{{ 1 if tw else 0 }}" data-auto="{{ 1 if automatic else 0 }}"
+      data-ai="{{ 1 if config.ai_search_enabled else 0 }}"
       data-now="{{ server_time.isoformat(timespec='seconds') }}" data-offset="{{ server_time.astimezone().strftime('%z') }}"
       data-start="{{ config.schedule_start_time }}"
       data-duration="{{ config.schedule_duration }}" data-history="{{ history|tojson|forceescape }}"
@@ -31,11 +32,12 @@
     <div class="ad-card">
       <h2>{{ tr('最近掃描完整度', 'Coverage at last scan') }}</h2>
       <div class="ad-meters">
-        {% for key, label in [('search',tr('搜尋索引','Search index')), ('covers',tr('封面縮圖','Cover thumbnails')), ('pages',tr('內頁縮圖','Page thumbnails'))] %}
+        {% for key, label in [('search',tr('書目索引','Catalog index')), ('vectors',tr('AI 向量','AI vectors')),
+                              ('covers',tr('封面縮圖','Cover thumbnails')), ('pages',tr('內頁縮圖','Page thumbnails'))] %}
           <div data-meter="{{ key }}"><b>—</b><span>{{ label }}<small>{{ tr('尚無掃描資料','No scan data') }}</small></span></div>
         {% endfor %}
       </div>
-      <small>{{ tr('依最近一次掃描中可讀取的來源計算。書庫變更後，請重新掃描以確認完整度。','Based on readable sources at the last scan. Scan again after library changes.') }}</small>
+      <small>{{ tr('AI 向量完整度只計入已建立索引的在庫書籍。書庫變更後，請重新掃描。','Vector coverage counts indexed books in the current library. Scan again after library changes.') }}</small>
     </div>
     {% include 'library_maintenance.html' %}
     {% if not config.config_use_google_drive %}

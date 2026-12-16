@@ -218,9 +218,97 @@ def _remember(app, library, target, current, removed):
     library_history.remember_ids(app, library, current)
 
 
+def _vector_target():
+    if getattr(config, "ai_search_enabled", False):
+        return getattr(config, "ai_embedder_name", None) or "ollama"
+    return None
+
+
+def _vector_state(row, name):
+    vector = row["_vectors"][name]
+    if not isinstance(vector["embeddings"], list) or type(vector["regenerate"]) is not bool:
+        raise MaintenanceError("verify")
+    return bool(vector["embeddings"]), vector["regenerate"]
+
+
+def _vector_gaps(client, remote, name, count, filtered):
+    """Read missing IDs and regeneration flags, never retain embeddings."""
+    seen, gaps = set(), {}
+    total = len(remote) - count if filtered else len(remote)
+    while len(seen) < total:
+        params = dict(limit=_CHUNK, offset=len(seen), fields="id,_vectors", retrieveVectors="true")
+        if filtered:
+            params["filter"] = "_vectors.{} NOT EXISTS".format(name)
+        page = client.request("GET", client.prefix + "/documents", params=params)
+        if page["total"] != total or page["offset"] != len(seen) or not page["results"]:
+            raise MaintenanceError("verify")
+        for row in page["results"]:
+            key = row["id"]
+            if type(key) is not int or key not in remote or key in seen:
+                raise MaintenanceError("verify")
+            seen.add(key)
+            present, regenerate = _vector_state(row, name)
+            if not present:
+                gaps[key] = regenerate
+    if len(seen) != total or len(gaps) != len(remote) - count:
+        raise MaintenanceError("verify")
+    return gaps
+
+
+def _coverage(client, identity, remote, current, count, name, result, label="scan_vectors"):
+    """Global index stats are only a shortcut if the target is the sole embedder."""
+    result["vector_repairable"] = 0
+    if name is None:
+        result.update(vector_status="disabled", vector_missing=None, embedded=count)
+        return {}
+    report(label)
+    result.update(vector_status="unavailable", vector_missing=None, embedded=None)
+    if not identity or type(count) is not int or not 0 <= count <= len(remote):
+        return {}
+    try:
+        settings = client.request("GET", client.prefix + "/settings/embedders")
+        if (not isinstance(settings, dict) or set(settings) != {name}
+                or settings[name]["source"] != "ollama" or not re.fullmatch(r"[a-zA-Z0-9_-]+", name)):
+            return {}
+        try:
+            gaps = _vector_gaps(client, remote, name, count, filtered=True)
+        except MaintenanceError as error:
+            if str(error) != "service":
+                raise
+            # Older Meilisearch versions may not support the vector existence filter.
+            gaps = _vector_gaps(client, remote, name, count, filtered=False)
+    except (MaintenanceError, OSError, ValueError, TypeError, KeyError):
+        return {}
+    if client.identity() != identity:
+        raise MaintenanceError("changed")
+    local = {key: flag for key, flag in gaps.items() if key in current}
+    result.update(vector_status="missing" if local else "ok", vector_missing=len(local),
+                  vector_repairable=sum(current[key] == remote[key] for key in local),
+                  embedded=len(current.keys() & remote.keys()) - len(local))
+    return local
+
+
+def _write_vectors(client, identity, current, target, keys, value, guard):
+    # PUT is an upsert. Verify that each target still exists, has the original
+    # metadata, and has no vector, including after the first asynchronous write.
+    for key in keys:
+        row = client.request("GET", client.prefix + "/documents/" + str(key), params={"retrieveVectors": "true"})
+        present, _ = _vector_state(row, target)
+        if present or _document_digest({k: v for k, v in row.items() if k != "_vectors"}) != current[key]:
+            raise MaintenanceError("changed")
+    guard()
+    if client.identity() != identity:
+        raise MaintenanceError("changed")
+    client.write("PUT", client.prefix + "/documents", [{"id": key, "_vectors": {target: value}} for key in keys])
+    latest = client.identity()
+    if not latest or latest[0] != identity[0]:
+        raise MaintenanceError("changed")
+    return latest
+
+
 def reconcile(action="scan", approved=None):
     """Return public counts and a private preview fingerprint. Scans make no changes."""
-    if action not in ("scan", "sync", "rebuild"):
+    if action not in ("scan", "sync", "rebuild", "repair"):
         raise MaintenanceError("invalid")
     if not meili.is_enabled() or config.config_use_google_drive:
         raise MaintenanceError("disabled")
@@ -236,20 +324,23 @@ def reconcile(action="scan", approved=None):
     missing = current.keys() - remote.keys()
     changed = {key for key in current.keys() & remote.keys() if current[key] != remote[key]}
     bulk = bool(stale) and (not bound or len(stale) > 50 or len(stale) * 10 > len(remote) - len(unknown))
-    plan = _digest([client.host, client.uid, identity, library, stamp, current, remote, sorted(stale)])
     result = dict(library=len(docs), indexed=len(remote), embedded=embedded, missing=len(missing),
                   changed=len(changed), stale=len(stale), unknown=len(unknown), uploaded=0, removed=0,
-                  needs_confirmation=bulk)
+                  needs_confirmation=bulk, repaired=0)
     report("compare_index", checked=len(remote), missing=len(missing), unknown=len(unknown))
+    target = _vector_target()
+    gaps = _coverage(client, identity, remote, current, embedded, target, result)
+    plan = _digest([client.host, client.uid, identity, library, stamp, current, remote, sorted(stale),
+                    target, result["vector_status"], gaps])
     if action == "scan":
         return result, plan
     if approved is not None and approved != plan:
         raise MaintenanceError("changed")
-    if action == "rebuild" and approved is None:
+    if action in ("rebuild", "repair") and approved is None:
         raise MaintenanceError("confirmation")
 
     def guard():
-        if (library != config.config_calibre_uuid or not meili.is_enabled()
+        if (library != config.config_calibre_uuid or not meili.is_enabled() or target != _vector_target()
                 or config.config_use_google_drive
                 or path != (Path(config.config_calibre_dir) / "metadata.db").resolve(strict=True)
                 or client.host != config.config_meilisearch_host.rstrip("/")
@@ -260,6 +351,37 @@ def reconcile(action="scan", approved=None):
     guard()
     if client.identity() != identity:
         raise MaintenanceError("changed")
+    def verify(expected):
+        snapshot, actual, coverage = client.snapshot("verify_index")
+        if not snapshot or snapshot[0] != identity[0] or actual != expected:
+            raise MaintenanceError("verify")
+        guard()
+        return snapshot, coverage
+
+    def repair(expected, identity, gaps):
+        eligible = sorted(key for key in gaps if current[key] == expected[key])
+        if not eligible:
+            return
+        report("repair_vectors", 0, len(eligible), "documents")
+        # Keep batches below the older Ollama extractor's 40-request buffer.
+        for start in range(0, len(eligible), 32):
+            batch = eligible[start:start + 32]
+            # An empty automatic vector with an unchanged document template is
+            # otherwise ignored by Meilisearch. Reset only those empty entries.
+            reset = [key for key in batch if gaps[key]]
+            if reset:
+                identity = _write_vectors(client, identity, current, target, reset, None, guard)
+            identity = _write_vectors(client, identity, current, target, batch, {"regenerate": True}, guard)
+            report("repair_vectors", start + len(batch), len(eligible), "documents")
+        identity, count = verify(expected)
+        remaining = _coverage(client, identity, expected, current, count, target, result, "verify_vectors")
+        if result["vector_missing"] is not None:
+            result["repaired"] = len(set(eligible) - remaining.keys())
+        report("verify_vectors", repaired=result["repaired"])
+
+    if action == "repair":
+        repair(remote, identity, gaps)
+        return result, None
     if identity is None:
         client.create()
         identity = client.identity()
@@ -278,13 +400,6 @@ def reconcile(action="scan", approved=None):
                      upload_progress=(start, len(upload)))
         _save_batch(app, library, identity[0], batch, current)
         report("upload_index", start + len(batch), len(upload), "documents", uploaded=start + len(batch))
-
-    def verify(expected):
-        snapshot, actual, coverage = client.snapshot("verify_index")
-        if not snapshot or snapshot[0] != identity[0] or actual != expected:
-            raise MaintenanceError("verify")
-        guard()
-        return snapshot, coverage
 
     expected = dict(remote)
     expected.update(current)
@@ -305,6 +420,10 @@ def reconcile(action="scan", approved=None):
         result.update(removed=len(stale), stale=0, needs_confirmation=False)
     guard()
     _remember(app, library, identity[0], current, stale if result["removed"] else ())
-    result.update(indexed=len(expected), uploaded=len(upload), embedded=embedded, missing=0, changed=0)
-    report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"], unknown=len(unknown))
+    result.update(indexed=len(expected), uploaded=len(upload), missing=0, changed=0)
+    if upload or result["removed"]:
+        gaps = _coverage(client, identity, expected, current, embedded, target, result)
+    repair(expected, identity, gaps)
+    report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"],
+           unknown=len(unknown), repaired=result["repaired"])
     return result, None

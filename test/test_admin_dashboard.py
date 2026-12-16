@@ -26,6 +26,7 @@ def dashboard_page(locale="zh_Hant_TW", **overrides):
                 role_viewer=lambda: True, downloads=dict(count=lambda: 0), email="demo@example.org")
     config = dict(schedule_auto_maintenance=True, schedule_start_time=4, schedule_duration=30,
                   config_meilisearch_enabled=True, config_meilisearch_host="demo", schedule_meilisearch_sync=True,
+                  ai_search_enabled=True,
                   config_calibre_dir="/library", config_port=8083, config_books_per_page=60,
                   get_mail_server_configured=lambda: False, get_log_level=lambda: "INFO",
                   config_content_thumbs_enabled=True, schedule_generate_book_covers=True)
@@ -39,7 +40,8 @@ def dashboard_page(locale="zh_Hant_TW", **overrides):
         ("pages", 320, 255), ("retention", 575, 25))]
     history = [dict(time=(today - timedelta(days=i)).strftime("%Y-%m-%d 04:00:00"),
                     duration=600 + i % 4 * 55, steps=steps, errors=[], rows=0, files=1, backup="sample",
-                    unknown=0, index=0, uploaded=5, covers=1, pages=6, retired=0) for i in range(29, -1, -1)]
+                    unknown=0, index=0, uploaded=5, covers=1, pages=6, retired=0, library=2000,
+                    vector_status="ok", vector_missing=0, embedded=2000, repaired=1) for i in range(29, -1, -1)]
     context = dict(instance="Calibre-Web", title="Admin", page="admin", allUser=[user], config=config,
                    g=dict(user=user, current_theme=1, meilisearch_enabled=True, shelves_access=[]),
                    feature_support=dict(scheduler=True, updater=True), request=dict(args={}),
@@ -144,6 +146,52 @@ class AdminDashboardTest(unittest.TestCase):
         page.locator('.ad-nav [href="#maintenance"]').click()
         for key, percentage in (("search", "99.9%"), ("covers", "100%"), ("pages", "99%")):
             self.assertEqual(page.locator(f'[data-meter="{key}"] b').inner_text(), percentage)
+
+    def test_vector_gap_is_independent_of_catalog_coverage(self):
+        scan = dict(action="scan", time=datetime.now().replace(hour=11).astimezone().isoformat(),
+                    library=2000, indexed=2000, missing=0, changed=0, stale=0, unknown=0, embedded=1997,
+                    vector_status="missing", vector_missing=3, vector_repairable=3)
+        page = self.dashboard(820, responses={"/admin.search_maintenance": dict(last=scan, token="preview", expires=60)})
+        page.locator('[data-check="vectors"][data-state="warn"]').wait_for()
+        self.assertEqual(page.locator('[data-check="search"]').get_attribute("data-state"), "ok")
+        self.assertIn("AI 向量 · 缺少 3", page.locator("#ad-health").inner_text())
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        self.assertEqual(page.locator('[data-meter="search"] b').inner_text(), "100%")
+        self.assertEqual(page.locator('[data-meter="vectors"] b').inner_text(), "99.85%")
+        self.assertTrue(page.locator('[data-job="repair"]').is_enabled())
+        self.check_width(page)
+
+    def test_no_repair_for_disabled_unavailable_changed_or_unverified_vectors(self):
+        for status, missing, control in (("disabled", None, "未啟用"), ("unavailable", None, "無法讀取"),
+                                         ("missing", 1, "缺少 1"), ("ok", 0, "檢查完成")):
+            with self.subTest(status=status):
+                scan = dict(action="scan", time=datetime.now().replace(hour=11).astimezone().isoformat(),
+                            library=100, indexed=101, missing=0, changed=1, stale=0, unknown=1, embedded=100 - (missing or 0),
+                            vector_status=status, vector_missing=missing, vector_repairable=0)
+                page = self.dashboard(390, responses={"/admin.search_maintenance": dict(last=scan, token="sample", expires=60)})
+                page.locator('[data-check="search"][data-state="warn"]').wait_for()
+                self.assertEqual(page.locator('[data-check="vectors"]').inner_text(), control)
+                page.locator('.ad-nav [href="#maintenance"]').click()
+                self.assertTrue(page.locator('[data-job="repair"]').is_disabled())
+                meter = page.locator('[data-meter="vectors"]')
+                if missing is None:
+                    self.assertEqual(meter.locator("b").inner_text(), "—")
+                else:
+                    self.assertIn(" / 100 ", meter.locator("small").inner_text())
+                self.check_width(page)
+
+    def test_daily_vector_gap_supersedes_older_success(self):
+        today = datetime.now().strftime("%Y-%m-%d 04:00:00")
+        run = dict(time=today, duration=10, errors=["search/vectors"], steps=[dict(name="search", start=0, duration=10)],
+                   library=100, index=0, uploaded=1, vector_status="missing", vector_missing=1, repaired=2, embedded=99)
+        old = dict(action="scan", time=(datetime.now().astimezone() - timedelta(days=1)).isoformat(),
+                   library=100, vector_status="ok", vector_missing=0, embedded=100)
+        page = self.dashboard(1024, history=[run], responses={"/admin.search_maintenance": dict(last=old)})
+        page.locator('[data-kind="search"] [data-job="scan"]:enabled').wait_for(state="attached")
+        self.assertIn("缺少 1", page.locator('[data-check="vectors"]').inner_text())
+        self.assertEqual(page.locator('[data-check="search"]').get_attribute("data-state"), "ok")
+        self.assertEqual(page.locator('[data-meter="vectors"] b').text_content(), "99%")
+        self.assertIn("補齊向量 2", page.locator("#ad-log").text_content())
 
     def test_newer_daily_run_supersedes_previous_manual_error(self):
         last = dict(time=(datetime.now().astimezone() - timedelta(days=2)).isoformat(),

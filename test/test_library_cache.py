@@ -159,7 +159,8 @@ class PanelUI(TestCase):
                           time="2026-01-01T12:00:00Z")
             if route.request.url.endswith("search_maintenance"):
                 result = dict(action="scan", library=30, indexed=32, missing=2, changed=1, stale=3,
-                              unknown=1, needs_confirmation=True, time="2026-01-01T12:00:00Z")
+                              unknown=1, needs_confirmation=True, time="2026-01-01T12:00:00Z",
+                              vector_status="missing", vector_missing=5, vector_repairable=4, embedded=23)
             route.fulfill(json=dict(token="synthetic", expires=600, last=result))
 
         with sync_playwright() as browser_api:
@@ -183,7 +184,18 @@ class PanelUI(TestCase):
                 page.locator('[data-kind="search"] [data-job="scan"]').click()
                 page.locator('[data-job="sync"]').click()
                 self.assertIn("移除 3", page.locator("[data-impact]").inner_text())
+                self.assertIn("補齊 AI 向量 5", page.locator("[data-impact]").inner_text())
                 page.keyboard.press("Escape")
+                page.locator('[data-job="repair"]').click()
+                self.assertIn("補齊 4 筆", page.locator("[data-impact]").inner_text())
+                self.assertNotIn("移除", page.locator("[data-impact]").inner_text())
+                page.keyboard.press("Escape")
+                self.assertEqual(actions[-1], {"action": "scan"})
+                page.locator('[data-job="repair"]').click()
+                page.locator("dialog input").check()
+                with page.expect_response(SITE + "/admin.search_maintenance"):
+                    page.locator("dialog [type=submit]").click()
+                self.assertEqual(actions[-1], dict(action="repair", confirm=True, token="synthetic"))
                 page.locator('[data-kind="search"] summary').click()
                 page.locator('[data-job="rebuild"]').click()
                 self.assertIn("全部書籍 30", page.locator("[data-impact]").inner_text())
