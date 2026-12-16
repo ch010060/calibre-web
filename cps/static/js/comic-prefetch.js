@@ -86,18 +86,21 @@
         }
         window.addEventListener("pagehide", discard, {once: true});
         expire(receipt);
+        // Punctuation can sort differently in Intl.Collator and the server.
+        // A local header offset identifies the entry within the same revision.
+        const byOffset = new Map(entries.slice(0, 20).map((entry) => [entry._raw?.relOffLocalHdr, entry]));
         for (const item of receipt.pages.slice(0, 20)) {
             if (!Number.isInteger(item?.page) || !Number.isInteger(item.crc) || item.page < 1 || item.page > 20) continue;
-            const entry = entries[item.page - 1];
+            const entry = Number.isSafeInteger(item.offset) ? byOffset.get(item.offset) : entries[item.page - 1];
             if (!entry || entry._raw?.crc32 !== item.crc || entry.size_uncompressed !== item.bytes) continue;
             const original = entry.readData;
-            entry.readData = function(cb, signal) {
+            entry.readData = function(cb, signal, priority) {
                 entry.readData = original;
-                if (signal?.aborted || Date.now() >= receipt.expires) return original(cb, signal);
+                if (signal?.aborted || Date.now() >= receipt.expires) return original(cb, signal, priority);
                 take(receipt, item).then((data) => {
                     if (signal?.aborted) cb(null, signal.reason);
                     else if (data?.crc === item.crc && data.bytes?.byteLength === item.bytes) cb(data.bytes, null);
-                    else original(cb, signal);
+                    else original(cb, signal, priority);
                 });
             };
         }
@@ -108,16 +111,17 @@
     if (!script?.dataset.gallery) return;
     const grid = document.getElementById("thumbs-grid");
     if (!grid || !document.body.matches("body.book.blur") || grid.closest("#bookDetailsModal")) return;
-    const {account, count, memory} = JSON.parse(script.dataset.gallery);
+    const {account, count} = JSON.parse(script.dataset.gallery);
     const {original, revision} = script.dataset;
     const book = grid.dataset.bookId;
     const connection = navigator.connection;
-    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    const ipad = /iPad/.test(navigator.userAgent) ||
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const small = !memory && (navigator.deviceMemory || (ios ? 2 : 4)) <= 2;
     const rate = connection?.downlink || Infinity;
-    const limit = Math.min(count, small ? 2 : 20, rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
-    if (!limit || connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType)) return;
+    const limit = Math.min(count, ipad ? 20 : rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
+    if (!limit || connection?.saveData || (!ipad && /^(slow-2g|2g|3g)$/.test(connection?.effectiveType))) return;
+    // The iPad window is stored one original at a time, not as decoded canvases.
+    let remaining = (ipad ? limit * 8 : 16) * mib;
     const controller = new AbortController();
     const signal = controller.signal;
     const cancel = () => controller.abort();
@@ -139,20 +143,24 @@
         sessionStorage.setItem(key, JSON.stringify(receipt));
         await batch(token, "begin");
         expire(receipt);
-        let total = 0;
         for (let page = 1; page <= Math.min(limit, cards.length); page++) {
             if (signal.aborted || connection?.saveData || document.hidden || !navigator.onLine ||
                 !cards[page - 1].isConnected || cards[page - 1].dataset.page !== String(page) ||
-                Date.now() >= receipt.expires || total >= (small ? 8 : 16) * mib) return;
-            const response = await fetch(pageUrl(original, page, account, revision), {
+                Date.now() >= receipt.expires || !remaining) return;
+            const url = pageUrl(original, page, account, revision);
+            url.searchParams.set("remaining", remaining);
+            const response = await fetch(url, {
                 priority: "low", signal, redirect: "error", mode: "same-origin"
             });
+            if (response.status === 204 && ipad) continue;
             if (response.status !== 200 || !response.headers.has("X-Comic-CRC32")) return;
             const bytes = await response.arrayBuffer();
             const crc = Number(response.headers.get("X-Comic-CRC32"));
-            if (!bytes.byteLength || signal.aborted || !await batch(token, "save", page, {bytes, crc})) return;
-            total += bytes.byteLength;
-            receipt.pages.push({page, bytes: bytes.byteLength, crc});
+            const offset = response.headers.has("X-Comic-Offset") ? Number(response.headers.get("X-Comic-Offset")) : null;
+            if (!bytes.byteLength || bytes.byteLength > remaining || signal.aborted ||
+                !await batch(token, "save", page, {bytes, crc})) return;
+            remaining -= bytes.byteLength;
+            receipt.pages.push({page, bytes: bytes.byteLength, crc, offset});
             sessionStorage.setItem(key, JSON.stringify(receipt));
         }
     }

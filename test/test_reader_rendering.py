@@ -482,10 +482,10 @@ class ReaderRenderingTest(unittest.TestCase):
         """)
         page.reload()
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
-        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 64 << 20)
+        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 128 << 20)
         self.assertEqual(page.locator("#cacheMiB").input_value(), "0")
         page.locator("#setting").click()
-        for choice, budget in [(128, 128), (512, 512), (0, 64), (256, 256)]:
+        for choice, budget in [(128, 128), (512, 512), (0, 128), (256, 256)]:
             page.select_option("#cacheMiB", str(choice))
             self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), budget << 20)
             self.assertEqual(page.evaluate("JSON.parse(localStorage.kthoomSettings).cacheMiB"), choice)
@@ -495,6 +495,29 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 256 << 20)
         self.assertEqual(page.locator("#cacheMiB").input_value(), "256")
         self.assertEqual(page.evaluate("kthoomRenderStats.workerCount"), 2)
+        self.assertFalse(self.errors)
+
+    def test_ipad_auto_recovers_from_canvas_failure_without_changing_window(self):
+        page = self.open_reader()
+        page.add_init_script("""
+            Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+            Object.defineProperty(navigator, 'maxTouchPoints', {value: 5});
+            Object.defineProperty(navigator, 'deviceMemory', {value: undefined});
+            localStorage.kthoomSettings = JSON.stringify({cacheMiB: 0, prefetch: 5, direction: 1});
+            const get = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(...args) {
+                if (this.className === "mainImage" && !window.denied) {
+                    window.denied = true;
+                    return null;
+                }
+                return get.apply(this, args);
+            };
+        """)
+        page.reload()
+        page.wait_for_function("window.__kthoomRenderStats?.prefetchPrepared >= 5")
+        self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 64 << 20)
+        self.assertEqual(page.evaluate("kthoomRenderStats.prefetchWindow"), 5)
+        self.assertEqual(page.evaluate("JSON.parse(localStorage.kthoomSettings).cacheMiB"), 0)
         self.assertFalse(self.errors)
 
     def test_canvas_allocation_failure_limits_only_the_current_book(self):
