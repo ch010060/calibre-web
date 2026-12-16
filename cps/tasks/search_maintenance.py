@@ -40,7 +40,8 @@ class SearchMaintenance(TaskReindexMeilisearch):
                 request_sync()
 
 
-search_panel = Panel(SearchMaintenance, ("sync", "rebuild"))
+_PROTECTED = ("sync", "rebuild", "repair")
+search_panel = Panel(SearchMaintenance, _PROTECTED)
 
 
 def request_sync():
@@ -65,4 +66,4 @@ def request_sync():
 def search_endpoint():
     if not enabled():
         abort(400)
-    return search_panel.endpoint(("scan", "sync", "rebuild"))
+    return search_panel.endpoint(("scan",) + _PROTECTED)

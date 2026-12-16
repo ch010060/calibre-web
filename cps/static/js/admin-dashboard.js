@@ -43,13 +43,25 @@
     let days = calendar();
     const duration = (s) => s < 1 ? Math.round(s * 1000) + t(" 毫秒", " ms") : Math.floor(s / 60) + ":" + pad(Math.floor(s % 60));
     const failed = (run, name) => run.errors.some((error) => error.split("/")[0] === name);
+    const vectorResult = (run) => {
+        if (run.vector_status === "disabled") return t("AI 向量未啟用", "AI vectors off");
+        if (run.vector_status === "unavailable") return t("AI 向量無法讀取", "Vectors unavailable");
+        const parts = [];
+        if (Number.isFinite(run.repaired)) parts.push(t("補齊向量 ", "Repaired vectors ") + run.repaired);
+        if (run.vector_missing) parts.push(t("缺少向量 ", "Missing vectors ") + run.vector_missing);
+        return parts.join(" · ");
+    };
     const result = (run, name) => {
+        if (name === "search" && run.errors.includes("search/vectors")) {
+            return vectorResult(run) || t("AI 向量需檢查", "Check AI vectors");
+        }
         if (failed(run, name)) return t("失敗", "Failed");
         if (run.running && run.steps[run.steps.length - 1].name === name) return t("執行中", "Running");
         const values = {
             database: (run.backup ? t("已備份", "Saved") : t("無變更", "Unchanged")) +
                 t(" · 移除紀錄 ", " · Removed ") + run.rows,
-            search: t("更新 ", "Updated ") + run.uploaded + t(" · 移除 ", " · Removed ") + run.index,
+            search: [t("更新 ", "Updated ") + run.uploaded + t(" · 移除 ", " · Removed ") + run.index,
+                vectorResult(run)].filter(Boolean).join(" · "),
             cache: t("移除檔案 ", "Removed ") + run.files,
             retention: t("淘汰快照 ", "Retired ") + run.retired
         };
@@ -60,7 +72,7 @@
         if (!run) return "idle";
         if (run.errors.length) return "error";
         if (run.running) return "busy";
-        return run.unknown ? "warn" : "ok";
+        return run.unknown || ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
     }
     const labels = {
         idle: t("尚無紀錄", "No record"), ok: t("已完成", "Completed"), error: t("失敗", "Failed"),
@@ -146,6 +158,7 @@
     showHistory();
 
     const health = get("#ad-health");
+    const meters = get(".ad-meters");
     const messages = new Map();
     const nameOf = (key) => get("[data-check=\"" + key + "\"]");
     const off = t("未啟用", "Off");
@@ -158,7 +171,8 @@
         const item = nameOf(key);
         item.dataset.state = state;
         item.textContent = label;
-        messages.set(key, [state, item.dataset.label + " · " + label]);
+        if (state === "off") messages.delete(key);
+        else messages.set(key, [state, item.dataset.label + " · " + label]);
         const priority = ["error", "warn", "busy", "idle", "ok"];
         const entries = Array.from(messages.values());
         const level = priority.find((s) => entries.some(([status]) => s === status));
@@ -193,33 +207,79 @@
             const present = get("[data-kind=\"" + key + "\"]");
             if (!present || !present.querySelector("[data-job]")) {
                 nameOf(key).textContent = off;
+                if (key === "search") {
+                    resetMeter("search", off);
+                    vectorStatus({"vector_status": "disabled"});
+                }
                 continue;
             }
             const done = latest && latest.steps.some((step) => step.name === key) && !latest.running;
-            const fault = latest && failed(latest, key);
+            const fault = latest && latest.errors.some((error) => error.split("/")[0] === key && error !== "search/vectors");
             check(key, fault ? "error" : done ? "ok" : "idle", fault ? failedState : done ? labels.ok : unknown);
+            if (key === "search") {
+                if (done && !fault) {
+                    const stamp = latest.time.replace(" ", "T") + root.dataset.offset;
+                    meter("search", latest.library, 0, stamp);
+                    vectorStatus(latest, stamp);
+                } else if (fault) {
+                    resetMeter("search", unavailable);
+                    vectorStatus({"vector_status": "unavailable"});
+                } else if (!latest || !latest.running) {
+                    vectorStatus({});
+                }
+            }
             if (manual.has(key)) libraryStatus(key, manual.get(key));
         }
     }
     checkSchedule();
     check("db", get(".ad-ring") ? "ok" : "error", get(".ad-ring") ? t("可讀取", "Readable") : unavailable);
-    const meters = get(".ad-meters");
     function superseded(key, last) {
         const lastStart = latest ? Date.parse(latest.time.replace(" ", "T") + root.dataset.offset) : 0;
         return latest && last && Date.parse(last.time) < lastStart &&
             latest.steps.some((step) => step.name === key);
     }
+    function resetMeter(key, label) {
+        const item = meters.querySelector("[data-meter=\"" + key + "\"]");
+        item.style.removeProperty("--amount");
+        item.dataset.state = "idle";
+        item.querySelector("b").textContent = "—";
+        item.querySelector("small").textContent = label;
+    }
+    function vectorStatus(data, timestamp) {
+        const count = data.embedded;
+        const missing = data.vector_missing;
+        const disabled = root.dataset.ai === "0" || data.vector_status === "disabled";
+        if (!disabled && ["ok", "missing"].includes(data.vector_status) &&
+            Number.isFinite(count) && Number.isFinite(missing)) {
+            if (count + missing === 0) {
+                const empty = t("尚無已索引書籍", "No indexed books");
+                resetMeter("vectors", empty);
+                return check("vectors", "idle", empty);
+            }
+            meter("vectors", count + missing, missing, timestamp);
+            return check("vectors", missing ? "warn" : "ok", missing ?
+                t("缺少 ", "Missing ") + missing.toLocaleString() : complete);
+        }
+        const invalid = data.vector_status === "unavailable";
+        const label = disabled ? off : invalid ? unavailable : unknown;
+        resetMeter("vectors", label);
+        check("vectors", disabled ? "off" : invalid ? "warn" : "idle", label);
+    }
     function meter(key, total, missing, timestamp) {
         const item = meters.querySelector("[data-meter=\"" + key + "\"]");
-        if (!Number.isFinite(total) || !total) return;
+        if (!Number.isFinite(total) || !total || !Number.isFinite(missing)) return resetMeter(key, unknown);
         const percent = (total - missing) / total * 100;
+        item.dataset.state = missing ? "warn" : "ok";
         item.style.setProperty("--amount", percent + "%");
-        item.querySelector("b").textContent = (missing && percent > 99.9 ? ">99.9" : +percent.toFixed(1)) + "%";
+        item.querySelector("b").textContent = (missing && percent > 99.99 ? ">99.99" : +percent.toFixed(2)) + "%";
         item.querySelector("small").textContent = (total - missing).toLocaleString() + " / " + total.toLocaleString() +
             " · " + new Date(timestamp).toLocaleDateString();
     }
     function libraryStatus(key, state) {
-        if (!state) return check(key, "warn", unavailable);
+        if (!state) {
+            if (key === "search") vectorStatus({"vector_status": "unavailable"});
+            return check(key, "warn", unavailable);
+        }
         if (state.running) return checkManual(key, state);
         const last = state.last;
         if (!last) return;
@@ -227,8 +287,15 @@
         // scan checks missing thumbnails, source files and readable archives.
         const older = superseded(key, last);
         if (older && key !== "cache") return;
-        if (last.error) return check(key, "error", failedState);
+        if (last.error) {
+            if (key === "search") {
+                resetMeter("search", unavailable);
+                vectorStatus({"vector_status": "unavailable"});
+            }
+            return check(key, "error", failedState);
+        }
         if (key === "search") {
+            vectorStatus(last, last.time);
             const pending = last.missing + last.changed + last.stale;
             meter("search", last.library, last.missing + last.changed, last.time);
             if (pending) return check(key, "warn", t("待同步 ", "Pending ") + pending);

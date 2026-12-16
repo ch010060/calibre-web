@@ -81,7 +81,13 @@ class DailyMaintenance(CalibreTask):
                     guard()
                     result, _ = meili_sync.reconcile("sync", approved=plan)
                     report.update(index=result["removed"], uploaded=result["uploaded"])
+                    for field in ("library", "embedded", "vector_missing", "vector_status", "repaired"):
+                        if field in result:
+                            report[field] = result[field]
                     report["unknown"] += result["unknown"]
+                    if result.get("vector_status") in ("missing", "unavailable"):
+                        report["errors"].append("search/vectors")
+                        task_progress.phase(phase, state="partial")
                 except (dbm.MaintenanceError, OSError) as exc:
                     # A search outage must not block independent cache maintenance.
                     reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else "offline"

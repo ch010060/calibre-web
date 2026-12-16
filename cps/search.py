@@ -15,7 +15,9 @@
 #  along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import json
+import re
 import secrets
+import unicodedata
 from datetime import datetime, timedelta
 
 from flask import Blueprint, request, redirect, url_for, abort, jsonify, flash
@@ -330,118 +332,118 @@ def render_prepare_search_form(cc):
                                  series=series,shelves=shelves, title=_(u"Advanced Search"), cc=cc, page="advsearch",preferred_tags=current_user.preferred_tags)
 
 
-def _ai_rerank_ids(term, ids):
-    """Rerank AI search results: title matches rank above tag-set matches.
+# Generic publication terms, local to AI reranking. Variants count only once.
+_TAG_TERMS = (("中文", "漢語"), ("同人本", "同人誌", "同人志"), ("畫集", "畫冊", "插畫集"))
+_TAG_CANONICAL = {word: group[0] for group in _TAG_TERMS for word in group}
 
-    Scoring per book (higher = better):
-      title_full   (query is substring of title):            30
-      title_all    (all tokens appear in title):             20
-      tag_full     (ALL query tokens match tags, N groups):  N * 4
-      title_any    (any single token appears in title):       1
-      tag_partial  (k < N groups matched):                   k
 
-    Priority tiers (highest to lowest):
-      1. Exact title substring match (30)
-      2. All tokens in title (20)
-      3. All query tag groups matched (N*4, always ≥ 4)
-      4. Partial tag matches (1 per group)
-      5. Any token in title (1) — single keyword in title is a weak tiebreaker only
+def _search_text(value):
+    return unicodedata.normalize("NFKC", value or "").strip().casefold()
 
-    title_any=1 ensures any partial tag match (k≥2 groups → score≥2) beats a
-    book that merely has one query keyword somewhere in its title.
 
-    When all scores are zero the engine (Meilisearch) order is preserved unchanged,
-    so a pure-name query that produces no tag hits is not silently re-sorted.
-    """
-    if not term or not ids:
-        return ids
-    q_normalized = meili._normalize_ai_query(term)
-    tokens = [t for t in q_normalized.split() if t]
-    token_set = set(tokens)
-    if not token_set:
-        return ids
-
-    # Fetch titles for candidate books; apply common_filters so scores are only
-    # computed over books this user is permitted to see (matches the subsequent
-    # permission filter at render_search_results and prevents cross-user ranking drift).
-    title_rows = calibre_db.session.query(db.Books.id, db.Books.title)\
-        .filter(db.Books.id.in_(list(ids)))\
-        .filter(calibre_db.common_filters(True)).all()
-    book_titles = {int(bid): (title or '').lower() for bid, title in title_rows}
-
-    # Fetch tag names for candidate books.
-    tag_rows = calibre_db.session.query(
-        db.books_tags_link.c.book,
-        db.Tags.name
-    ).join(db.Tags, db.books_tags_link.c.tag == db.Tags.id)\
-        .filter(db.books_tags_link.c.book.in_(list(ids))).all()
-
-    book_tags = {i: set() for i in ids}
-    for bid, tname in tag_rows:
-        try:
-            book_tags[int(bid)].add(tname)
-        except Exception:
+def _query_tag_groups(query, vocabulary):
+    """Match distinct query concepts against visible tags, including unspaced CJK."""
+    # Positive coverage alone would reward exclusions. Preserve hybrid ranking.
+    if len(query) > 256 or re.search(
+            r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|\b(?:not|without|exclude)\b", query):
+        return set(), []
+    groups = set()
+    words = vocabulary | {word for word, key in _TAG_CANONICAL.items() if key in vocabulary}
+    # Match complete CJK labels longest first. An isolated substring is
+    # insufficient evidence, but two labels can occur in separate phrases.
+    pieces = sorted((word for word in words if len(word) >= 2 and word in query
+                     and any("\u3400" <= c <= "\u9fff" for c in word)), key=len, reverse=True)
+    pattern = re.compile("|".join(re.escape(word) for word in pieces)) if pieces else None
+    remainder = []
+    for token in dict.fromkeys(query.split()):
+        concept = _TAG_CANONICAL.get(token, token)
+        if concept in vocabulary:
+            groups.add(frozenset([concept]))
             continue
+        offset = 0
+        if pattern:
+            for match in pattern.finditer(token):
+                part = match.group()
+                groups.add(frozenset([_TAG_CANONICAL.get(part, part)]))
+                remainder.append(token[offset:match.start()])
+                offset = match.end()
+        if offset:
+            remainder.append(token[offset:])
+            continue
+        if len(token) >= 2:
+            partial = frozenset(key for key in vocabulary if token in key)
+            if partial:
+                groups.add(partial)
+                continue
+        remainder.append(token)
+    return groups, [part for part in remainder if part]
 
-    present_tags = {tname for _, tname in tag_rows if tname}
 
-    # Build tag groups with CJK synonym handling and substring containment.
-    # Substring check handles multi-char Chinese queries that whitespace-split
-    # into a single token which is a prefix/suffix/substring of a tag name.
-    seen_in_groups: set = set()
-    groups = []
-    if '中文' in token_set or '漢語' in token_set:
-        if '中文' in present_tags or '漢語' in present_tags:
-            # Exact standalone tags (rare in most libraries).
-            groups.append({'中文', '漢語'})
-            seen_in_groups.update({'中文', '漢語'})
-        else:
-            # Substring fallback: catches "語言:漢語", "翻譯者:xxx中文版" etc.
-            sub = {tag for tag in present_tags if '漢語' in tag or '中文' in tag}
-            if sub:
-                groups.append(sub)
-                seen_in_groups.update(sub)
-    for t in token_set:
-        if t in {'中文', '漢語'}:
-            continue  # already handled above
-        if t in present_tags:
-            groups.append({t})
-            seen_in_groups.add(t)
-        else:
-            # CJK substring containment: token inside tag or tag inside token.
-            sub = {tag for tag in present_tags if tag not in seen_in_groups and (t in tag or tag in t)}
-            if sub:
-                groups.append(sub)
-                seen_in_groups.update(sub)
-
-    query_lower = q_normalized.lower()
-    tokens_lower = [t.lower() for t in tokens]
-    orig_pos = {i: pos for pos, i in enumerate(ids)}
-
-    def score(i):
-        title = book_titles.get(i, '')
-        if query_lower and query_lower in title:
-            title_score = 30
-        elif tokens_lower and all(t in title for t in tokens_lower):
-            title_score = 20
-        elif any(t in title for t in tokens_lower):
-            title_score = 1
-        else:
-            title_score = 0
-        matched = sum(1 for g in groups if book_tags.get(i, set()).intersection(g))
-        # Full tag match: N*4 so that N≥2 full-tag always beats title_any(5).
-        # Partial: 1 per matched group.
-        tag_score = matched * 4 if (groups and matched == len(groups)) else matched
-        return title_score + tag_score
-
-    scores = {i: score(i) for i in ids}
-
-    # Preserve engine order when nothing matches — never make results worse.
-    if not any(scores.values()):
+def _ai_rerank_ids(term, ids):
+    """Rank visible candidates by exact metadata and tag coverage, preserving hybrid ties."""
+    query = _search_text(term)
+    if not query or not ids:
         return ids
+    session = calibre_db.session
+    title_rows = (session.query(db.Books.id, db.Books.title)
+                  .filter(db.Books.id.in_(ids), calibre_db.common_filters(True)).all())
+    titles = {bid: _search_text(title) for bid, title in title_rows}
+    if not titles:
+        return []
 
-    ordered_ids = sorted(ids, key=lambda i: (-scores.get(i, 0), orig_pos.get(i, 0)))
-    return list(dict.fromkeys(ordered_ids))
+    visible = list(titles)
+    # Group integer IDs only. This keeps each tag string in Python just once
+    # and avoids parsing IDs for metadata unrelated to this query.
+    link = db.books_tags_link.c
+    rows = (session.query(db.Tags.name, func.group_concat(link.book))
+            .join(db.books_tags_link, link.tag == db.Tags.id)
+            .filter(link.book.in_(visible)).group_by(db.Tags.id))
+    labels = {}
+    for tag, bids in rows:
+        full = _search_text(tag)
+        leaf = full.rsplit(":", 1)[-1].strip()
+        if leaf:
+            labels.setdefault(_TAG_CANONICAL.get(leaf, leaf), []).append(bids)
+        if full != leaf and ":" in query:
+            labels.setdefault(full, []).append(bids)
+    matches = dict.fromkeys(visible, 0)
+    groups, remainder = _query_tag_groups(query, set(labels))
+    for group in groups:
+        books = {int(i) for tag in group for bids in labels[tag] for i in bids.split(",")}
+        for bid in books:
+            matches[bid] += 1
+
+    # A single UNION ALL avoids loading ORM objects or issuing per-book queries.
+    def values(link, column, model):
+        return (session.query(func.group_concat(link.c.book), model.name)
+                .join(model, column == model.id).filter(link.c.book.in_(visible)).group_by(model.id))
+
+    names = values(db.books_authors_link, db.books_authors_link.c.author, db.Authors).union_all(
+        values(db.books_publishers_link, db.books_publishers_link.c.publisher, db.Publishers),
+        values(db.books_series_link, db.books_series_link.c.series, db.Series))
+    exact = {int(bid) for bids, name in names if query == _search_text(name) for bid in bids.split(",")}
+    tokens = query.split()
+
+    # A title fragment needs independent tag support. Ignore the text
+    # already matched as tags, numeric-only fragments and punctuation.
+    fragments = {part[i:i + 4] for part in remainder for i in range(len(part) - 3)
+                 if any(c.isalpha() for c in part[i:i + 4])} if groups else set()
+    rank_tags = len(groups) > 1 or not remainder
+
+    def score(bid):
+        title = titles[bid]
+        if query == title:
+            tier = 4
+        elif bid in exact:
+            tier = 3
+        elif query in title:
+            tier = 2
+        else:
+            tier = int(all(token in title for token in tokens))
+        fragment = matches[bid] > 0 and any(word in title for word in fragments)
+        return tier, fragment, matches[bid] if rank_tags or fragment else 0
+
+    return sorted((bid for bid in dict.fromkeys(ids) if bid in titles), key=score, reverse=True)
 
 
 def _apply_external_rerank(term, ids):
@@ -562,18 +564,19 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 # by re-ranking results so books matching *all* query tag tokens
                 # appear before partial matches.
                 if ai_mode:
-                    # Keep tag and external reranking bounded to the first 100
-                    # visible candidates, independently of the requested page.
-                    top = ids[:100]
+                    # Rank a stable, visible window before paging. Leave the
+                    # optional external model's existing workload unchanged.
+                    window = 300
+                    top = ids[:window]
                     try:
                         top = _ai_rerank_ids(term, top)
                     except Exception:
                         pass
                     try:
-                        top = _apply_external_rerank(term, top)
+                        top = _apply_external_rerank(term, top[:100]) + top[100:]
                     except Exception:
                         pass
-                    ids = list(dict.fromkeys(top + ids[100:]))
+                    ids = list(dict.fromkeys(top + ids[window:]))
 
                 off = max(0, int(offset or 0))
                 lim = max(1, int(limit or config.config_books_per_page))

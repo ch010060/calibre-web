@@ -3,6 +3,7 @@ from .. import logger
 from ..database_maintenance import MaintenanceError
 from ..meili_sync import reconcile
 from ..services.worker import CalibreTask
+from ..task_progress import partial
 
 
 class TaskReindexMeilisearch(CalibreTask):
@@ -14,7 +15,8 @@ class TaskReindexMeilisearch(CalibreTask):
 
     @property
     def name(self):
-        return {"scan": "Scan Meilisearch", "rebuild": "Reindex Meilisearch"}.get(self.action, "Sync Meilisearch")
+        return {"scan": "Scan Meilisearch", "rebuild": "Reindex Meilisearch",
+                "repair": "Repair missing AI vectors"}.get(self.action, "Sync Meilisearch")
 
     @property
     def is_cancellable(self):
@@ -26,7 +28,14 @@ class TaskReindexMeilisearch(CalibreTask):
             result, plan = reconcile(self.action, self.approved)
             self.message = ("Documents: {indexed}, uploaded: {uploaded}, removed: {removed}, "
                             "pending: {stale}, unknown: {unknown}").format(**result)
-            self._handleSuccess()
+            if result.get("vector_status") in ("ok", "missing"):
+                self.message += ", vectors: {embedded}, missing: {vector_missing}, repaired: {repaired}".format(**result)
+            # A read-only inspection can succeed and still find a coverage gap.
+            if self.action != "scan" and result.get("vector_status") in ("missing", "unavailable"):
+                partial()
+                self._handleError("AI vector coverage incomplete or unavailable")
+            else:
+                self._handleSuccess()
         except MaintenanceError as exc:
             result = {"error": str(exc)}
             self._handleError("Meilisearch stopped (" + str(exc) + ")")

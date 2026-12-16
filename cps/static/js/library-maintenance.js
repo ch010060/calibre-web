@@ -13,7 +13,8 @@
         "cover_rows": t("失聯封面紀錄", "Stale cover rows"), "cover_files": t("失聯封面檔", "Stale cover files"),
         "content_books": t("失聯漫畫", "Stale books"), "content_files": t("失聯內頁檔", "Stale page files"),
         library: t("在庫書籍", "Books"), indexed: t("索引文件", "Indexed"),
-        embedded: t("有 AI 向量的文件", "With vectors"), missing: t("待新增", "Missing"),
+        embedded: t("已有 AI 向量", "With AI vectors"), "vector_missing": t("缺少 AI 向量", "Missing AI vectors"),
+        repaired: t("已補齊 AI 向量", "Repaired AI vectors"), missing: t("待新增", "Missing"),
         changed: t("待更新", "Changed"), stale: t("待移除", "Stale"), uploaded: t("已送出", "Uploaded"),
         bytes: t("檔案大小", "File size"), unknown: t("未確認，保留", "Unverified, kept"),
         generated: t("已處理", "Processed"), skipped: t("略過", "Skipped"), failed: t("失敗", "Failed"),
@@ -39,7 +40,9 @@
         let token, last, timer;
         function disable(busy) {
             for (const control of controls) {
-                control.disabled = busy || (control.hasAttribute("data-confirm") && !token);
+                const noRepair = control.dataset.job === "repair" && !(last && last.vector_status === "missing" &&
+                    last.vector_repairable > 0 && last.action === "scan" && !last.error);
+                control.disabled = busy || noRepair || (control.hasAttribute("data-confirm") && !token);
             }
         }
 
@@ -70,10 +73,21 @@
             } else if (last.needs_confirmation) {
                 message = token ? t("待確認移除範圍", "Review pending removals") :
                     t("有待確認的移除項目，請先掃描差異。", "Pending removals. Scan to review.");
+            } else if (last.action !== "scan" && ["missing", "unavailable"].includes(last.vector_status)) {
+                message = t("部分完成", "Partially completed");
+            }
+            if (last.vector_status === "disabled") message += t(" · AI 向量未啟用", " · AI vectors off");
+            if (last.vector_status === "unavailable") message += t(" · 無法讀取 AI 向量", " · AI vectors unavailable");
+            if (last.vector_status === "missing" && last.vector_missing > 0 && !last.error) {
+                message += t(" · 缺少 AI 向量 ", " · Missing AI vectors ") + last.vector_missing.toLocaleString();
+                if (last.vector_missing > last.vector_repairable) {
+                    message += t(" · 書目有變更的文件請使用「檢視並同步」", " · Use Review and sync for changed documents");
+                }
             }
             status.textContent = new Date(last.time).toLocaleString() + " · " + title(last.action) + " · " + message;
             for (const [key, label] of Object.entries(labels)) {
                 if (typeof last[key] !== "number") continue;
+                if (key === "embedded" && !["ok", "missing"].includes(last.vector_status)) continue;
                 const group = document.createElement("div");
                 const name = document.createElement("dt");
                 const value = document.createElement("dd");
@@ -122,12 +136,20 @@
             form.reset();
             dialog.querySelector("h3").textContent = title(action);
             const impact = dialog.querySelector("[data-impact]");
-            if (card.dataset.kind === "search") {
+            if (action === "repair") {
+                impact.textContent = t("只為書目一致的在庫書籍補齊 ", "Repair only indexed books with unchanged metadata · ") +
+                    last.vector_repairable.toLocaleString() +
+                    t(" 筆 AI 向量。保留書目與未確認文件。", " AI vectors. Keep catalog data and unverified documents.");
+            } else if (card.dataset.kind === "search") {
                 const count = action === "rebuild" ? last.library : last.missing + last.changed;
                 impact.textContent = (action === "rebuild" ? t("重新送出全部書籍 ", "Resubmit all books · ") :
                     t("新增及更新 ", "Add and update · ")) + count.toLocaleString() +
                     t(" 份，移除 ", ", remove · ") + last.stale.toLocaleString() +
                     t(" 份。保留未確認文件 ", ". Keep unverified · ") + last.unknown.toLocaleString() + t(" 份。", ".");
+                if (last.vector_missing > 0) {
+                    impact.textContent += t(" 一併補齊 AI 向量 ", " Also repair missing AI vectors · ") +
+                        last.vector_missing.toLocaleString() + t(" 筆。", ".");
+                }
             } else {
                 impact.textContent = action === "migrate" ?
                     t("將舊版快取搬移到依書籍編號分組的目錄。", "Move legacy files into per-book directories.") :
@@ -139,6 +161,7 @@
             form.onsubmit = (event) => {
                 event.preventDefault();
                 dialog.close();
+                if (control.disabled) return;
                 update({action, token, confirm: true});
             };
             dialog.showModal();
