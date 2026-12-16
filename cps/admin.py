@@ -287,7 +287,7 @@ def admin():
 
     return render_title_template("admin.html", allUser=all_user, email=email_settings, config=config, commit=commit,
                                  feature_support=feature_support, schedule_time=schedule_time,
-                                 schedule_duration=schedule_duration,
+                                 schedule_duration=schedule_duration, daily_report=schedule.DailyMaintenance.latest,
                                  title=_(u"Admin page"), page="admin")
 
 
@@ -1527,6 +1527,7 @@ def update_scheduledtasks():
     _config_checkbox(to_save, "schedule_generate_series_covers")
     _config_checkbox(to_save, "schedule_reconnect")
     _config_checkbox(to_save, "schedule_meilisearch_sync")
+    _config_checkbox(to_save, "schedule_auto_maintenance")
     # Save additional non-scheduled toggle
     _config_checkbox(to_save, "config_content_thumbs_enabled")
 
