@@ -56,6 +56,19 @@ class SearchCacheAdmin(TestCase):
 
 
 class SearchJobs(TestCase):
+    def test_standalone_schedule_warms_once_without_warming_manual_or_edit_sync(self):
+        scheduled = next(factory() for factory, name, _ in schedule.get_scheduled_tasks(False)
+                         if name == "sync Meilisearch index")
+        scheduled.scheduled = True  # Set by BackgroundScheduler for cron and immediate jobs.
+        with patch.object(schedule.search_warmup, "warm_async") as warm:
+            jobs.SearchMaintenance("scan").start(None)
+            jobs.SearchMaintenance("sync").start(None)
+            jobs.request_sync()
+            self.queue.pop().start(None)
+            warm.assert_not_called()
+            scheduled.start(None)
+            warm.assert_called_once_with()
+
     def setUp(self):
         self.conf = SimpleNamespace(config_meilisearch_enabled=True, config_meilisearch_host="http://example.invalid",
                                     config_use_google_drive=False, schedule_meilisearch_sync=True,
