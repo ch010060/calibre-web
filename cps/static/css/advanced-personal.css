@@ -1,0 +1,423 @@
+/* Search presets and the shared, account-scoped tag editor. */
+#as-presets,
+dialog.ap-dialog {
+    --ap-line: #40444e;
+    --ap-text: #f4f5fa;
+    --ap-muted: #b3bbc8;
+    --ap-gold: #ffd16d;
+    --ap-panel: #23262d;
+    color: var(--ap-text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-align: start;
+    min-width: 0;
+}
+#as-presets {
+    margin-bottom: 16px;
+}
+#as-presets.ap-filled {
+    padding: 14px 20px 18px;
+    border: 1px solid var(--ap-line);
+    border-radius: 15px;
+    background: var(--ap-panel);
+}
+#as-presets :is(h1,h2,p,label),
+dialog.ap-dialog :is(h1,h2,p,label) {
+    color: inherit;
+    font: inherit;
+    margin: 0;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+#as-presets :is(h1,h2),
+dialog.ap-dialog :is(h1,h2) {
+    font-size: 18px;
+    font-weight: 650;
+}
+#as-presets button,
+dialog.ap-dialog button {
+    min-height: 44px;
+    padding: 7px 13px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    text-align: center;
+    color: inherit;
+    font: inherit;
+    font-weight: 550;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    transition: none;
+    cursor: pointer;
+}
+#as-presets button:disabled,
+dialog.ap-dialog button:disabled {
+    opacity: .34;
+    cursor: default;
+}
+#as-presets button:enabled:hover,
+dialog.ap-dialog button:enabled:hover {
+    background: #ffffff10;
+    border-color: #646978;
+}
+#as-presets :is(input, button, select):focus-visible,
+dialog.ap-dialog :is(input, button, select):focus-visible {
+    outline: 2px solid var(--ap-gold);
+    outline-offset: -2px;
+}
+#as-presets :is(.ap-head, .ap-tools, .ap-options, .ap-tabs, .ap-row),
+dialog.ap-dialog :is(.ap-head, .ap-tools, .ap-options, .ap-tabs, .ap-row) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+#as-presets .ap-head > :first-child,
+dialog.ap-dialog .ap-head > :first-child {
+    margin-right: auto;
+}
+#as-presets .ap-head {
+    flex-wrap: wrap;
+    gap: 5px;
+}
+#as-presets .ap-save {
+    margin-left: auto;
+    border-color: #5d5544;
+    background: #ffd16d0c;
+    color: var(--ap-gold);
+}
+#as-presets:not(.ap-filled) .ap-save {
+    margin: 0;
+}
+#as-presets .ap-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    max-height: 102px;
+    overflow: auto;
+    margin-top: 11px;
+}
+#as-presets .ap-chip {
+    flex: none;
+    display: flex;
+    background: #30343d;
+    border: 1px solid #4a4e59;
+    border-radius: 10px;
+    max-width: min(100%, 295px);
+}
+#as-presets .ap-chip button:first-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 9px 0 0 9px;
+}
+#as-presets .ap-chip [aria-pressed="true"] {
+    background: #ffd16d1a;
+    color: var(--ap-gold);
+    border-color: #ceac67;
+}
+#as-presets .ap-chip .ap-icon {
+    border-left-color: #ffffff20;
+    border-radius: 0 9px 9px 0;
+    font-size: 12px;
+}
+dialog.ap-dialog {
+    width: min(94vw, 510px);
+    max-height: 91vh;
+    max-height: 91dvh;
+    max-width: none;
+    margin: auto;
+    border: 1px solid #515562;
+    border-radius: 16px;
+    background: #191b20;
+    padding: 0;
+    box-shadow: 0 18px 50px #0008;
+    color-scheme: dark;
+    overscroll-behavior: contain;
+}
+dialog.ap-dialog::backdrop {
+    background: #07090ebf;
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+dialog.ap-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+dialog.ap-wide {
+    width: min(96vw, 1140px);
+    height: min(91vh, 860px);
+    height: min(91dvh, 860px);
+}
+dialog.ap-dialog .ap-head {
+    padding: 16px 22px;
+    border-bottom: 1px solid var(--ap-line);
+    flex: none;
+}
+dialog.ap-dialog h1 {
+    font-size: 22px;
+    min-width: 0;
+}
+dialog.ap-dialog .ap-error:not(:empty) {
+    padding: 12px 22px;
+    background: #422c32;
+    color: #ffc5c3;
+    overflow-wrap: anywhere;
+}
+dialog.ap-dialog .ap-content {
+    padding: 18px 22px;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+dialog.ap-wide .ap-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    padding-top: 0;
+}
+dialog.ap-dialog .ap-tabs {
+    border-bottom: 1px solid var(--ap-line);
+    flex: none;
+    margin-bottom: 18px;
+    overflow-x: auto;
+}
+dialog.ap-dialog .ap-tabs button {
+    min-height: 54px;
+    border-radius: 0;
+    border-bottom-width: 2px;
+    white-space: nowrap;
+    color: var(--ap-muted);
+}
+dialog.ap-dialog [aria-pressed="true"] {
+    color: var(--ap-gold);
+}
+dialog.ap-dialog .ap-tabs [aria-pressed="true"] {
+    color: var(--ap-gold);
+    border-bottom-color: currentColor;
+}
+dialog.ap-dialog .ap-columns:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.17fr);
+    min-height: 0;
+    flex: 1;
+    gap: 16px;
+}
+dialog.ap-dialog .ap-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px;
+    background: var(--ap-panel);
+    border: 1px solid var(--ap-line);
+    border-radius: 12px;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+}
+dialog.ap-dialog :is(.ap-note,.ap-index) {
+    color: var(--ap-muted);
+    font-size: 14px;
+}
+dialog.ap-dialog .ap-scroll {
+    overflow: auto;
+    scrollbar-width: thin;
+    overscroll-behavior: contain;
+}
+dialog.ap-dialog .ap-rulelist:not(:empty) {
+    overflow: auto;
+    min-height: 60px;
+    border-block: 1px solid var(--ap-line);
+}
+dialog.ap-dialog .ap-row {
+    border-bottom: 1px solid var(--ap-line);
+    min-height: 55px;
+    gap: 8px;
+}
+dialog.ap-dialog .ap-row[draggable="true"] {
+    cursor: grab;
+}
+dialog.ap-dialog .ap-row:last-child {
+    border-bottom: 0;
+}
+dialog.ap-dialog .ap-grow {
+    flex: 1;
+    min-width: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+dialog.ap-dialog .ap-tools {
+    gap: 2px;
+}
+#as-presets .ap-icon,
+dialog.ap-dialog .ap-icon {
+    flex: 0 0 44px;
+    min-width: 44px;
+    padding-inline: 2px;
+    font-size: 21px;
+    color: var(--ap-muted);
+}
+dialog.ap-dialog .ap-icon[aria-pressed="true"] {
+    color: var(--ap-gold);
+}
+dialog.ap-dialog input:not([type="checkbox"]),
+dialog.ap-dialog select {
+    display: block;
+    margin: 0;
+    min-width: 0;
+    height: 46px;
+    flex: none;
+    background-color: #15171c;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid #464c56;
+    font: inherit;
+    font-size: 16px;
+    color: var(--ap-text);
+    width: 100%;
+}
+dialog.ap-dialog .ap-options {
+    justify-content: space-between;
+    flex: none;
+    margin: 0;
+}
+dialog.ap-dialog .ap-options :is(input, select) {
+    flex: 1;
+}
+dialog.ap-dialog label.ap-options select {
+    flex: 0 1 65%;
+}
+dialog.ap-dialog .ap-switch {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 44px;
+    margin-right: auto;
+    cursor: pointer;
+    min-width: 0;
+}
+dialog.ap-dialog .ap-switch input {
+    appearance: none;
+    width: 42px;
+    height: 25px;
+    margin: 0;
+    padding: 3px;
+    flex: none;
+    border: 0;
+    border-radius: 14px;
+    background: #656c78;
+    cursor: pointer;
+}
+dialog.ap-dialog .ap-switch input::before {
+    content: "";
+    display: block;
+    width: 19px;
+    height: 19px;
+    background: #16181c;
+    border-radius: 50%;
+}
+dialog.ap-dialog .ap-switch input:checked {
+    background: var(--ap-gold);
+}
+dialog.ap-dialog .ap-switch input:checked::before {
+    margin-left: 17px;
+}
+dialog.ap-dialog .ap-options button,
+dialog.ap-dialog .ap-menu button {
+    border-color: #484e59;
+    background-color: #2c3039;
+}
+dialog.ap-dialog :is(.ap-menu, .ap-editor) {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
+}
+dialog.ap-dialog .ap-editor label input[type="text"] {
+    margin-top: 9px;
+}
+dialog.ap-dialog .ap-primary,
+dialog.ap-dialog .ap-primary:enabled:hover {
+    color: #201a12;
+    background: var(--ap-gold);
+    font-weight: 650;
+}
+dialog.ap-dialog .ap-danger {
+    color: #ffaeaa;
+}
+dialog.ap-dialog .ap-content > .ap-danger {
+    margin-top: 14px;
+    background: #512c34;
+    width: 100%;
+}
+@media (max-width: 1050px) {
+    #as-presets .ap-chips {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        max-height: none;
+    }
+    dialog.ap-dialog .ap-content {
+        padding-inline: 12px;
+    }
+    dialog.ap-dialog .ap-columns:not([hidden]) {
+        gap: 10px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    dialog.ap-dialog .ap-panel {
+        padding: 12px;
+    }
+    dialog.ap-dialog .ap-index {
+        display: none;
+    }
+    dialog.ap-dialog .ap-row {
+        gap: 5px;
+    }
+}
+@media (max-width: 740px), (max-height: 570px) {
+    #as-presets.ap-filled {
+        padding: 10px;
+    }
+    #as-presets .ap-head button {
+        padding-inline: 6px;
+    }
+    dialog.ap-wide {
+        width: 100%;
+        height: 100vh;
+        height: 100dvh;
+        max-height: none;
+        border-radius: 0;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    dialog.ap-dialog .ap-head {
+        padding: 10px 12px;
+        gap: 4px;
+    }
+    dialog.ap-dialog .ap-head button {
+        padding-inline: 8px;
+    }
+    dialog.ap-dialog h1 {
+        font-size: 18px;
+    }
+    dialog.ap-dialog .ap-columns:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        flex: none;
+        min-height: 100%;
+    }
+    dialog.ap-dialog .ap-panel {
+        overflow: visible;
+    }
+    dialog.ap-dialog .ap-scroll,
+    dialog.ap-dialog .ap-rulelist {
+        max-height: 44vh;
+        overscroll-behavior: auto;
+    }
+    dialog.ap-dialog .ap-tabs {
+        position: sticky;
+        top: 0;
+        background: #191b20;
+        z-index: 1;
+    }
+}

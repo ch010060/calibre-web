@@ -29,7 +29,7 @@ from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
-from . import search_aliases, search_history, smart_filters
+from . import advanced_preferences, search_aliases, search_history, smart_filters
 from .cover_cache import cover_version
 from . import search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
@@ -146,6 +146,22 @@ def advanced_search_form():
     # Build custom columns names
     cc = calibre_db.get_cc_columns(config, filter_config_custom_read=True)
     return render_prepare_search_form(cc)
+
+
+@search.route("/ajax/advanced-search", methods=["POST"])
+@login_required_if_no_ano
+def advanced_options():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return _private_json(error="請確認搜尋資料格式"), 400
+    if data.get("action") != "counts" and (current_user.is_anonymous or not current_user.is_authenticated):
+        return _private_json(error="請先登入"), 403
+    try:
+        return _private_json(**advanced_preferences.dispatch(data))
+    except advanced_preferences.StaleSettings:
+        return _private_json(error="其他裝置已更新設定，請重新整理頁面後再試。"), 409
+    except (ValueError, OverflowError):
+        return _private_json(error="條件已失效或資料格式有誤，請重新確認。"), 400
 
 
 def adv_search_custom_columns(cc, term, q):
@@ -337,13 +353,8 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
 
 
 def render_prepare_search_form(cc):
-    # prepare data for search-form
-    tags = calibre_db.session.query(db.Tags)\
-        .join(db.books_tags_link)\
-        .join(db.Books)\
-        .filter(calibre_db.common_filters()) \
-        .group_by(text('books_tags_link.tag'))\
-        .order_by(db.Tags.name).all()
+    tags = advanced_preferences.catalog()
+    personal = advanced_preferences.initial(tags)
     series = calibre_db.session.query(db.Series)\
         .join(db.books_series_link)\
         .join(db.Books)\
@@ -363,8 +374,9 @@ def render_prepare_search_form(cc):
         languages = calibre_db.speaking_language()
     else:
         languages = None
-    return render_title_template('search_form.html', tags=tags, languages=languages, extensions=extensions,
-                                 series=series,shelves=shelves, title=_(u"Advanced Search"), cc=cc, page="advsearch",preferred_tags=current_user.preferred_tags)
+    return render_title_template('search_form.html', as_tags=tags, as_personal=personal,
+                                 as_url=url_for('search.advanced_options'), languages=languages, extensions=extensions,
+                                 series=series, shelves=shelves, title=_(u"Advanced Search"), cc=cc, page="advsearch")
 
 
 _QUOTED_TEXT = re.compile(r'"[^"]+"|“[^”]+”|「[^」]+」|『[^』]+』|《[^》]+》')

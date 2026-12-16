@@ -135,7 +135,8 @@ class ShelfCenterTest(unittest.TestCase):
                       g=dict(user=user, current_theme=1, shelves_access=[], constants=dict(EXTENSIONS_AUDIO=[])))
         editor = env.get_template("smart_shelves.html").render(zh=True, viewer=True, page_counts=False)
         form = env.get_template("search_form.html").render(
-            **shared, tags=[dict(id=1, name="Blue")], preferred_tags=[], languages=[], series=[], shelves=[], cc=[])
+            **shared, as_tags=[dict(id="1", name="Blue", label="Blue", group="Color", count=2)],
+            as_url="/options", as_personal=None, languages=[], series=[], shelves=[], extensions=[], cc=[])
         values = dict(book_title="Book", include_tag=["1"])
         results = env.get_template("search.html").render(
             **shared, entries=[], advanced_values=values, order="abc", adv_searchterm="Book", query="tab")
@@ -152,8 +153,8 @@ class ShelfCenterTest(unittest.TestCase):
                 return route.fulfill(status=result.status_code, body=result.data, content_type="application/json")
             if path == "/results":
                 return route.fulfill(body=results, content_type="text/html")
-            if path == "/get_matching_tags":
-                return route.fulfill(json={"tags": [1]})
+            if path == "/options":
+                return route.fulfill(json={"total": 2, "counts": {"1": 2}, "steps": [3, 2]})
             return serve_library(route, form)
 
         with sync_playwright() as pw:
@@ -163,7 +164,7 @@ class ShelfCenterTest(unittest.TestCase):
             page.route("**/*", handle)
             page.goto(SITE)
             page.locator("#book_title").fill("Book")
-            page.locator("#include_tag").select_option("1", force=True)
+            page.locator(".as-tag[data-tag='1']").click()
             page.locator("[data-smart-form]").click()
             page.wait_for_function("document.querySelector('#smart-editor output')?.textContent.includes('Blue')")
             self.assertEqual(previews[-1]["rules"], {"advanced": values})
