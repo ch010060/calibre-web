@@ -40,6 +40,7 @@
         const button = (action) => card.querySelector("[data-job=\"" + action + "\"]");
         const title = (action) => button(action) ? button(action).textContent : t("每日盤點", "Daily scan");
         let token, last, timer;
+        let loading = false, refreshPending = false;
         function disable(busy) {
             for (const control of controls) {
                 const noRepair = control.dataset.job === "repair" && !(last && last.vector_status === "missing" &&
@@ -50,7 +51,7 @@
 
         function draw(state) {
             card.dispatchEvent(new CustomEvent("library-status", {
-                bubbles: true, detail: {taskId: state.task_id, running: state.running, last: state.last}
+                bubbles: true, detail: {taskId: state.task_id, running: state.running, last: state.last, coverage: state.coverage}
             }));
             token = state.token;
             last = state.last;
@@ -111,6 +112,7 @@
         }
 
         async function update(payload) {
+            loading = true;
             clearTimeout(timer);
             disable(true);
             const options = {cache: "no-store"};
@@ -128,6 +130,12 @@
                 token = null;
                 disable(false);
                 status.textContent = error.message === "409" ? stale : t("無法取得任務狀態，請重新整理。", "Status unavailable. Reload the page.");
+            } finally {
+                loading = false;
+                if (refreshPending) {
+                    refreshPending = false;
+                    update();
+                }
             }
         }
 
@@ -169,16 +177,27 @@
                 t("。另清除封面紀錄 ", ". Cover rows to remove · ") + last.cover_rows +
                 t(" 筆。保留原書、來源不明檔案及個人紀錄。", ". Books, unverified files and user data are kept.");
             }
+            // A background refresh must never swap the scope the admin reviewed.
+            const reviewedToken = token;
             form.onsubmit = (event) => {
                 event.preventDefault();
                 dialog.close();
                 if (control.disabled) return;
+                if (control.hasAttribute("data-confirm") && token !== reviewedToken) {
+                    status.textContent = stale;
+                    return;
+                }
                 update({action, token, confirm: true});
             };
             dialog.showModal();
         }
         controls.forEach((control) => {
             control.onclick = () => review(control);
+        });
+        card.addEventListener("coverage-refresh", () => {
+            // Let an in-flight submission finish before reading the daily result.
+            if (loading) refreshPending = true;
+            else update();
         });
         update();
     });

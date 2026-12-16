@@ -43,9 +43,9 @@ class StageTest(TestCase):
         steps = case.task.tracker.snapshot(False)["steps"]
         self.assertEqual([(row["name"], row["state"]) for row in steps], [
             ("database", "done"), ("search", "failed"), ("cache", "done"),
-            ("covers", "done"), ("pages", "done"), ("retention", "skipped")])
+            ("covers", "done"), ("pages", "done"), ("coverage", "done"), ("retention", "skipped")])
         self.assertTrue(all(row["duration_ms"] >= 0 for row in steps))
-        self.assertEqual(case.order, ["backup", "cache", "covers", "pages"])
+        self.assertEqual(case.order, ["backup", "cache", "covers", "pages", "coverage"])
 
     def test_stop_is_not_a_completed_step(self):
         case = self.fixture(test_daily_snapshot.DailySnapshotTest())

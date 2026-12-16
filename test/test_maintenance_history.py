@@ -75,13 +75,15 @@ class MaintenanceHistoryTest(TestCase):
         with patch.object(daily.dbm, "_catalog_stamp", return_value=1), \
                 patch.object(daily.dbm, "maintain", return_value=({"rows": 0}, None)), \
                 patch.object(daily, "maintain_cache", return_value=({"unknown": 0}, None)), \
+                patch.object(daily.thumbnail_coverage, "scan", return_value=(
+                    dict.fromkeys(daily.thumbnail_coverage.FIELDS, 0), {}, None)), \
                 patch.object(daily.snapshots, "prune", return_value={"removed": 0}), \
                 self.assertLogs(history.__name__, level="WARNING"):
             task.start(None)
         self.assertEqual(task.stat, STAT_FINISH_SUCCESS)
         self.assertNotIn("steps", task.latest)
         row = daily.dashboard_history(self.config)[0]
-        self.assertEqual([step["name"] for step in row["steps"]], ["database", "cache", "retention"])
+        self.assertEqual([step["name"] for step in row["steps"]], ["database", "cache", "coverage", "retention"])
         self.assertEqual(row["errors"], [])
 
     def test_worker_exit_is_not_published_as_success(self):

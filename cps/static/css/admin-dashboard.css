@@ -269,6 +269,8 @@ details[open] #ad-tags-toggle::after { transform: rotate(180deg); }
                 conic-gradient(var(--state,var(--green)) var(--amount,0%), var(--edge) 0);
 }
 .ad-meters small { display: block; margin-top: 5px; }
+#admin-dashboard #ad-coverage { color: var(--state, var(--muted)); font-size: 14px; }
+#ad-coverage:empty { display: none; }
 #admin-dashboard [data-panel] > .row {
     display: flow-root;
     margin: 15px 0;

@@ -226,7 +226,7 @@ def _remove(connection, plan, check, total_files):
             report("clean_cache", removed, total_files, "files")
 
 
-def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False):
+def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False, *, coverage_only=False):
     if not all((app_path, library_path, expected, cache_dir)):
         raise MaintenanceError("library")
     app = Path(app_path).resolve(strict=True)
@@ -240,13 +240,23 @@ def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, s
         if _catalog_stamp(catalog) != stamp:
             raise MaintenanceError("changed")
 
-    known = known_ids(app, expected)
+    if coverage_only and (approved is not None or scheduled):
+        raise MaintenanceError("library")
+    known = None if coverage_only else known_ids(app, expected)
     with closing(_connect(app, write=approved is not None)) as connection, connection:
         connection.execute("ATTACH DATABASE ? AS catalog", (catalog.as_uri() + "?mode=ro",))
-        if not _identity(connection, catalog, expected):
+        count = _identity(connection, catalog, expected)
+        if not count:
             raise MaintenanceError("empty")
         report("verify_db")
         _verify(connection, "catalog")
+        if coverage_only:
+            # After generation we need a fresh, read-only verification, not a second cleanup plan.
+            result = _coverage(connection, _ReadCache(root), catalog.parent)
+            check()
+            if _identity(connection, catalog, expected) != count:
+                raise MaintenanceError("changed")
+            return result, None
         live = {row[0] for row in connection.execute("SELECT id FROM catalog.books")}
         result, candidates = _inventory(connection, root, live, known)
         result["books"] = len(live)
