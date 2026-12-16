@@ -1,4 +1,5 @@
 {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% set automatic = config is defined and config.schedule_auto_maintenance and not config.config_use_google_drive and feature_support and feature_support.scheduler %}
 {% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
 <section class="row form-group" id="db-maintenance" aria-labelledby="db-heading" data-zh="{{ 1 if tw else 0 }}"
          data-url="{{ url_for('admin.database_maintenance') }}" data-csrf="{{ csrf_token() }}">
@@ -6,6 +7,9 @@
   <div class="dm-grid">
     <div>
       <h3>{{ tr('資料庫備份','Database backup') }}</h3>
+      {% if automatic %}
+      <p>{{ tr('每日比對兩份資料庫，內容相同就略過。立即備份與清理帳號紀錄前仍會建立新備份。','Daily backups skip identical data. Manual backups and reference cleanup always create a new copy.') }}</p>
+      {% endif %}
       <p>{{ tr('備份帳號資料 app.db 和書庫目錄 metadata.db，完成後自動檢查兩份備份的完整性。漫畫原檔須另外備份。','Back up and verify app.db and metadata.db. Back up book files separately.') }}</p>
       <p class="dm-detail">{{ tr('備份保存在 app.db 旁的 .calibre-web-backups 資料夾，保留所有版本。','Copies are kept in .calibre-web-backups next to app.db. All versions are retained.') }}</p>
       <p data-latest></p>
@@ -14,7 +18,11 @@
     <div>
       <h3>{{ tr('失聯資料清理','Missing book references') }}</h3>
       <p>{{ tr('比對完整書庫，找出所有帳號中已不存在書籍的關聯。掃描不會修改資料。','Check all accounts against the full catalog. Scans are read-only.') }}</p>
+      {% if automatic %}
+      <p class="dm-detail">{{ tr('排程會先備份，再清理已確認失聯的帳號紀錄，來源不明的項目會保留。','Daily maintenance backs up before cleaning verified missing references. Unverified items are kept.') }}</p>
+      {% else %}
       <p class="dm-detail">{{ tr('排程只會掃描。清理前請先停止在 Calibre 編輯書庫，並手動掃描確認範圍。','Scheduled scans never clean up. Pause edits in Calibre and run a fresh manual scan before cleanup.') }}</p>
+      {% endif %}
       <div class="dm-actions">
         <button class="btn btn-default" type="button" data-job="scan" disabled>{{ tr('掃描失聯資料','Scan references') }}</button>
         <button class="btn btn-default" type="button" data-review disabled>{{ tr('檢視並清理','Review cleanup') }}</button>

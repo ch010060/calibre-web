@@ -51,6 +51,118 @@ class DatabaseMaintenanceTest(TestCase):
             c.execute("INSERT INTO kobo_reading_state VALUES (4,3)")
             c.execute("INSERT INTO kobo_statistics VALUES (4)")
 
+    def enable_daily(self):
+        with closing(sqlite3.connect(self.app)) as db, db:
+            db.execute("ALTER TABLE settings ADD COLUMN schedule_auto_maintenance INTEGER DEFAULT 1")
+            db.execute("CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,entity_id,filename,type,uuid,resolution)")
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("INSERT INTO books VALUES (3)")
+
+    def test_daily_backup_compares_actual_rows_including_wal(self):
+        self.enable_daily()
+        def daily():
+            return dbm.maintain(*self.args, "daily")[0]
+
+        first = daily()["backup"]
+        with patch.object(dbm, "backup_pair", side_effect=AssertionError("duplicate backup")):
+            self.assertNotIn("backup", daily())
+        with closing(sqlite3.connect(self.app)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("UPDATE bookmark SET book_id=2 WHERE id=1")
+            db.commit()
+            self.assertNotEqual(first, daily()["backup"])
+            self.assertNotIn("backup", daily())
+        with closing(sqlite3.connect(self.catalog)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("INSERT INTO books VALUES (5)")
+            db.commit()
+            self.assertIn("backup", daily())
+            self.assertNotIn("backup", daily())
+        self.assertIn("backup", dbm.maintain(*self.args, "backup")[0])
+
+    def test_daily_backup_guards_and_recovery(self):
+        self.enable_daily()
+        result, _ = dbm.maintain(*self.args, "daily")
+        saved = self.root / ".calibre-web-backups" / result["backup"]
+        (saved / "metadata.db").rename(saved / "missing")
+        self.assertIn("backup", dbm.maintain(*self.args, "daily")[0])
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("DELETE FROM books WHERE id=3")
+        with patch.object(dbm, "backup_pair", side_effect=OSError("full")), self.assertRaises(OSError):
+            dbm.maintain(*self.args, "daily")
+        self.assertEqual(dbm.maintain(*self.args, "scan")[0]["rows"], 4)
+        result, _ = dbm.maintain(*self.args, "daily")
+        self.assertEqual(result["rows"], 4)
+        with closing(sqlite3.connect(self.root / ".calibre-web-backups" / result["backup"] / "app.db")) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bookmark").fetchone()[0], 3)
+        self.assertEqual(dbm.maintain(*self.args, "scan")[0]["rows"], 0)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("DELETE FROM books")
+        with self.assertRaisesRegex(dbm.MaintenanceError, "empty"):
+            dbm.maintain(*self.args, "daily")
+
+    def test_daily_worker_reconciles_only_verified_data(self):
+        from cps import schedule, meili_sync
+        if __package__:
+            from .test_meili_sync import Service
+        else:
+            from test_meili_sync import Service
+        self.enable_daily()
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("ALTER TABLE books ADD COLUMN title DEFAULT 'sample'")
+            db.execute("CREATE TABLE comments(book, text)")
+            for table, field in (("authors", "author"), ("tags", "tag"), ("publishers", "publisher"),
+                                 ("series", "series")):
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, name)")
+                db.execute(f"CREATE TABLE books_{table}_link(book, {field})")
+        cache = self.root / "cache"
+        def page(book):
+            dest = cache / "content_thumbs/books/000" / str(book) / "v2s_p000001_w160.webp"
+            dest.parent.mkdir(parents=True)
+            dest.write_bytes(b"sample")
+            return dest
+        live, old, unknown = page(1), page(3), page(99)
+        service = Service()
+        conf = SimpleNamespace(config_use_google_drive=False, schedule_auto_maintenance=True,
+                               config_calibre_dir=str(self.library), config_calibre_uuid=self.args[2],
+                               config_meilisearch_enabled=True, schedule_meilisearch_sync=True,
+                               config_meilisearch_host=service.host, config_meilisearch_index="books",
+                               config_meilisearch_api_key=None, schedule_generate_book_covers=False,
+                               schedule_generate_series_covers=False, config_content_thumbs_enabled=False)
+        for obj, key, value in ((schedule, "config", conf), (meili_sync, "config", conf),
+                                (meili_sync.ub, "app_DB_path", str(self.app)), (schedule.constants, "CACHE_DIR", str(cache)),
+                                (meili_sync.meili, "is_enabled", lambda: True), (meili_sync.meili, "requests", service)):
+            ctx = patch.object(obj, key, value)
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        tasks = schedule.get_scheduled_tasks(False)
+        self.assertEqual(len(tasks), 1)
+        factory = tasks[0][0]
+        def run():
+            job = factory()
+            job.start(None)
+            return job.error
+        self.assertIsNone(run())
+        self.assertEqual(set(service.docs), {1, 2, 3})
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("DELETE FROM books WHERE id=3")
+        with patch.object(dbm, "backup_pair", side_effect=OSError("full")):
+            self.assertTrue(run())
+        self.assertTrue(old.exists())
+        self.assertIn(3, service.docs)
+        with patch.object(service, "request", side_effect=ConnectionError("offline")):
+            self.assertTrue(run())
+        self.assertFalse(old.exists())
+        self.assertIn(3, service.docs)
+        self.assertIsNone(run())
+        self.assertTrue(live.exists() and unknown.exists())
+        self.assertFalse(old.exists())
+        self.assertEqual(set(service.docs), {1, 2})
+        self.assertEqual(dbm.maintain(*self.args, "scan")[0]["rows"], 0)
+        conf.schedule_auto_maintenance = False
+        self.assertTrue(run())
+        self.assertIsInstance(schedule.get_scheduled_tasks(False)[0][0](), jobs.TaskDatabaseMaintenance)
+
     def test_backup(self):
         with closing(sqlite3.connect(str(self.app))) as db:
             db.execute("PRAGMA journal_mode=WAL")

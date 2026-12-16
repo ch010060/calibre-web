@@ -198,6 +198,10 @@
             <div class="col-xs-6 col-sm-3">{{_('Reconnect to Calibre Library')}}</div>
             <div class="col-xs-6 col-sm-3">{{ display_bool_setting(config.schedule_reconnect) }}</div>
           </div>
+          <div class="row">
+            <div class="col-xs-6 col-sm-3">{{ '每日自動維護' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Daily automatic maintenance') }}</div>
+            <div class="col-xs-6 col-sm-3">{{ display_bool_setting(config.schedule_auto_maintenance and not config.config_use_google_drive) }}</div>
+          </div>
           {% if config.config_meilisearch_enabled %}
           <div class="row">
             <div class="col-xs-6 col-sm-3">{{ '每日同步 Meilisearch' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Daily Meilisearch sync') }}</div>

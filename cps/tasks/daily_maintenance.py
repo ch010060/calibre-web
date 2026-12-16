@@ -1,0 +1,76 @@
+"""Run opted-in local library maintenance in order on the existing worker."""
+from datetime import datetime
+from pathlib import Path
+
+from .. import constants, database_maintenance as dbm, meili_sync, ub
+from ..cache_maintenance import maintain_cache
+from ..services.worker import CalibreTask
+
+
+class DailyMaintenance(CalibreTask):
+    latest = None
+
+    def __init__(self, settings):
+        super().__init__("")
+        self.settings = settings
+
+    @property
+    def name(self):
+        return "Daily library maintenance"
+
+    @property
+    def is_cancellable(self):
+        return False
+
+    def _paths(self):
+        return ub.app_DB_path, self.settings.config_calibre_dir, self.settings.config_calibre_uuid
+
+    def run(self, worker_thread):
+        cfg = self.settings
+        paths = self._paths()
+        report = dict(time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), errors=[])
+        phase = "database"
+        try:
+            if not cfg.schedule_auto_maintenance or cfg.config_use_google_drive:
+                raise dbm.MaintenanceError("disabled")
+            catalog = (Path(paths[1]) / "metadata.db").resolve(strict=True)
+            stamp = dbm._catalog_stamp(catalog)
+
+            def guard():
+                if (not cfg.schedule_auto_maintenance or cfg.config_use_google_drive
+                        or paths != self._paths() or stamp != dbm._catalog_stamp(catalog)):
+                    raise dbm.MaintenanceError("changed")
+
+            data, _ = dbm.maintain(*paths, "daily")
+            report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
+            if cfg.schedule_meilisearch_sync and cfg.config_meilisearch_enabled and cfg.config_meilisearch_host:
+                phase = "search"
+                guard()
+                try:
+                    _, plan = meili_sync.reconcile("scan")
+                    guard()
+                    result, _ = meili_sync.reconcile("sync", approved=plan)
+                    report.update(index=result["removed"], uploaded=result["uploaded"])
+                    report["unknown"] += result["unknown"]
+                except (dbm.MaintenanceError, OSError) as exc:
+                    # A search outage must not block independent cache maintenance.
+                    reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else "offline"
+                    report["errors"].append("search/" + reason)
+            phase = "cache"
+            guard()
+            cache = constants.CACHE_DIR
+            result, plan = maintain_cache(*paths, cache, scheduled=True)
+            if plan:
+                guard()
+                result, _ = maintain_cache(*paths, cache, approved=plan)
+            report["files"] = result.get("removed", 0)
+            report["unknown"] += result["unknown"]
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
+            report["errors"].append(phase + "/" + reason)
+        DailyMaintenance.latest = report
+        self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key != "errors")
+        if report["errors"]:
+            self._handleError(", ".join(report["errors"]))
+        else:
+            self._handleSuccess()

@@ -1,4 +1,5 @@
 {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% set automatic = config.schedule_auto_maintenance and not config.config_use_google_drive and feature_support and feature_support.scheduler %}
 {% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
 {% macro report() %}
   <p role="status" aria-live="polite" data-status></p>
@@ -7,10 +8,27 @@
 <section id="library-maintenance" class="row form-group" aria-labelledby="lm-title"
          data-zh="{{ 1 if tw else 0 }}" data-csrf="{{ csrf_token() }}">
   <h2 id="lm-title">{{ tr('書庫維護', 'Library maintenance') }}</h2>
+  {% if automatic and daily_report %}
+  <p role="status">
+    {{ daily_report.time }} · {{ tr('每日自動維護', 'Daily automatic maintenance') }}
+    {% if daily_report.errors %} · {{ tr('需檢查', 'Check') }} {{ daily_report.errors|join(', ') }}{% endif %}
+    {% if daily_report.rows is defined %}
+      · {{ tr('已備份', 'Backed up') if daily_report.backup else tr('無變更，略過備份', 'No changes, backup skipped') }}
+      · {{ tr('移除紀錄', 'Removed references') }} {{ daily_report.rows }}
+      {% if daily_report.files is defined %} · {{ tr('清理快取檔', 'Removed files') }} {{ daily_report.files }}{% endif %}
+      {% if daily_report.index is defined %} · {{ tr('移除索引', 'Removed documents') }} {{ daily_report.index }}{% endif %}
+      · {{ tr('未確認，保留', 'Unverified, kept') }} {{ daily_report.unknown }}
+    {% endif %}
+  </p>
+  {% endif %}
   <div class="lm-grid">
     <article data-kind="cache" data-url="{{ url_for('admin.thumbnail_maintenance') }}">
       <h3>{{ tr('縮圖快取', 'Thumbnail cache') }}</h3>
+      {% if automatic %}
+      <p>{{ tr('每日清理已確認失聯的封面及內頁快取，補圖依排程設定執行。', 'Verified orphan thumbnails are removed daily. Generation follows your schedule settings.') }}</p>
+      {% else %}
       <p>{{ tr('掃描封面、漫畫內頁及失聯快取。每日排程僅盤點和補圖，清理需手動確認。', 'Check covers, pages and unused cache. Scheduled tasks never purge the cache.') }}</p>
+      {% endif %}
       {{ report() }}
       <div class="lm-actions">
         {% if not config.config_use_google_drive %}
@@ -42,7 +60,11 @@
       {% else %}
         {{ tr('每日同步未啟用', 'Daily sync inactive') }}
       {% endif %}
+        {% if automatic and config.schedule_meilisearch_sync and config.config_meilisearch_host %}
+        {{ tr('。自動移除已確認失聯的文件，包含大量移除。來源不明的文件會保留。', '. Verified stale documents are removed automatically even in bulk. Unverified documents are kept.') }}
+        {% else %}
         {{ tr('。大量移除需先掃描並確認，來源不明的文件會保留。', '. Bulk removal requires a confirmed preview. Unverified documents are kept.') }}
+        {% endif %}
       </p>
       {{ report() }}
       <div class="lm-actions">

@@ -21,6 +21,7 @@ import datetime
 from . import config, constants
 from .services.background_scheduler import BackgroundScheduler, use_APScheduler
 from .tasks.database import TaskReconnectDatabase
+from .tasks.daily_maintenance import DailyMaintenance
 from .tasks.thumbnail import TaskGenerateCoverThumbnails, TaskGenerateSeriesThumbnails, \
     TaskGenerateContentThumbnails
 from .services.worker import WorkerThread
@@ -31,15 +32,17 @@ from .tasks.search_maintenance import SearchMaintenance
 
 def get_scheduled_tasks(reconnect=True):
     tasks = list()
-    # Only report missing references. Cleanup always needs an administrator's fresh preview.
-    if not config.config_use_google_drive:
+    automatic = not config.config_use_google_drive and getattr(config, "schedule_auto_maintenance", False)
+    if automatic:
+        tasks.append([lambda: DailyMaintenance(config), 'daily library maintenance', False])
+    elif not config.config_use_google_drive:
         tasks.append([lambda: TaskDatabaseMaintenance(), 'scan missing book references', False])
     # config.schedule_reconnect or
     # Reconnect Calibre database (metadata.db)
     if reconnect:
         tasks.append([lambda: TaskReconnectDatabase(), 'reconnect', False])
 
-    if (not config.config_use_google_drive and config.config_meilisearch_enabled
+    if (not automatic and not config.config_use_google_drive and config.config_meilisearch_enabled
             and config.config_meilisearch_host and config.schedule_meilisearch_sync):
         tasks.append([lambda: SearchMaintenance(), 'sync Meilisearch index', False])
 
@@ -59,7 +62,8 @@ def get_scheduled_tasks(reconnect=True):
     if config.schedule_generate_series_covers:
         tasks.append([lambda: TaskGenerateSeriesThumbnails(), 'generate book covers', False])
 
-    if not config.config_use_google_drive and (config.schedule_generate_book_covers or config.config_content_thumbs_enabled):
+    if not automatic and not config.config_use_google_drive and (
+            config.schedule_generate_book_covers or config.config_content_thumbs_enabled):
         tasks.append([lambda: CacheMaintenance("inventory"), 'scan thumbnail cache', False])
     return tasks
 

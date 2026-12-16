@@ -5,9 +5,10 @@ import time
 import uuid
 from contextlib import closing
 from datetime import datetime, timezone
+from itertools import zip_longest
 from pathlib import Path
 
-from . import book_cleanup
+from . import book_cleanup, library_history
 
 
 class MaintenanceError(Exception):
@@ -27,7 +28,12 @@ def _signature(path):
 
 def _catalog_stamp(path):
     wal = Path(str(path) + "-wal")
-    return _signature(path), _signature(wal) if wal.exists() else None
+    try:
+        signature = _signature(wal)
+    except FileNotFoundError:
+        signature = None
+    # Opening a checkpointed WAL database read-only can create an empty sidecar.
+    return _signature(path), signature if signature and signature[2] else None
 
 
 def _verify(connection, schema="main"):
@@ -82,9 +88,48 @@ def backup_pair(app, catalog, expected):
     return label
 
 
+def _contents(db, schema):
+    """Stream a logical snapshot, including committed WAL data, independent of page layout."""
+    for key in ("user_version", "application_id"):
+        yield db.execute(f"PRAGMA {schema}.{key}").fetchone()
+    objects = db.execute(f"SELECT type, name, sql FROM {schema}.sqlite_master ORDER BY type, name").fetchall()
+    yield objects
+    for kind, name, sql in objects:
+        if kind != "table" or sql.upper().startswith("CREATE VIRTUAL TABLE"):
+            # SQLite stores the actual FTS data in ordinary shadow tables.
+            continue
+        quoted = '"' + name.replace('"', '""') + '"'
+        fields = "*" if "WITHOUT ROWID" in sql.upper() else "_rowid_, *"
+        yield name
+        for row in db.execute(f"SELECT {fields} FROM {schema}.{quoted} NOT INDEXED"):
+            yield repr(row)
+
+
+def _already_saved(connection, app):
+    root = app.parent / ".calibre-web-backups"
+    if not root.is_dir() or root.is_symlink():
+        return False
+    latest = max((p for p in root.iterdir() if not p.is_symlink() and p.is_dir()
+                  and not p.name.endswith(".incomplete")), key=lambda p: p.stat().st_mtime_ns, default=None)
+    if latest is None:
+        return False
+    for schema, name in (("main", "app.db"), ("catalog", "metadata.db")):
+        path = latest / name
+        if path.is_symlink() or not path.is_file():
+            return False
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as saved:
+                _verify(saved)
+                if any(a != b for a, b in zip_longest(_contents(connection, schema), _contents(saved, "main"))):
+                    return False
+        except (sqlite3.Error, MaintenanceError):
+            return False
+    return True
+
+
 def maintain(app_path, library_path, expected, action, approved=None):
     """A preview is an in-memory plan. Execution recomputes it under a write reservation."""
-    if action not in ("scan", "cleanup", "backup"):
+    if action not in ("scan", "cleanup", "backup", "daily"):
         raise MaintenanceError("invalid")
     if not app_path or not library_path:
         raise MaintenanceError("library")
@@ -93,29 +138,37 @@ def maintain(app_path, library_path, expected, action, approved=None):
     if app.samefile(catalog):
         raise MaintenanceError("library")
     stamp = _catalog_stamp(catalog)
-    writing = action == "cleanup"
+    daily = action == "daily"
+    writing = action == "cleanup" or daily
     with closing(_connect(app, write=writing)) as connection, connection:
         connection.execute("ATTACH DATABASE ? AS catalog", (catalog.as_uri() + "?mode=ro",))
         connection.execute("BEGIN IMMEDIATE" if writing else "BEGIN")
         total = _identity(connection, catalog, expected)
+        if daily and connection.execute("SELECT schedule_auto_maintenance FROM settings").fetchone() != (1,):
+            raise MaintenanceError("disabled")
         _verify(connection)
         _verify(connection, "catalog")
         result = {"books": total}
+        ids = set()
         plan = None
         if action != "backup":
             if not total:
                 raise MaintenanceError("empty")
             ids = book_cleanup.missing_ids(connection)
+            if daily and ids:
+                known = library_history.known_ids(app, expected)
+                result["unknown"] = len(ids - known)
+                ids &= known
             counts = book_cleanup.count_books(connection, ids)
             result.update(missing=len(ids), counts=counts, rows=sum(counts.values()))
             plan = (expected, stamp, total, frozenset(ids), counts)
-            if writing and (not ids or approved != plan):
+            if action == "cleanup" and (not ids or approved != plan):
                 raise MaintenanceError("changed")
-        if action in ("backup", "cleanup"):
+        if action in ("backup", "cleanup") or (daily and (ids or not _already_saved(connection, app))):
             result["backup"] = backup_pair(app, catalog, expected)
-        if writing:
+        if writing and ids:
             removed = book_cleanup.cleanup_books(connection, ids)
-            if removed != counts or book_cleanup.missing_ids(connection):
+            if removed != counts or len(book_cleanup.missing_ids(connection)) != result.get("unknown", 0):
                 raise MaintenanceError("changed")
             _verify(connection)
         if _catalog_stamp(catalog) != stamp or _identity(connection, catalog, expected) != total:
