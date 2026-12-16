@@ -135,6 +135,14 @@ class MultilingualRerankTest(TestCase):
         self.assertEqual(groups, {frozenset([key]) for key in ("出版:畫冊", "分類:art book", "全彩")})
         self.assertEqual(rest, [])
 
+    def test_exact_composite_label_precedes_aliases_inside_it(self):
+        vocabulary = {"全彩畫冊", "全彩", "畫集", "漫畫", "blue art book"}
+        for term in ("全彩畫冊", "blue art book"):
+            with self.subTest(term=term):
+                groups, rest = fixture.search._query_tag_groups(term + " manga", vocabulary)
+                self.assertEqual(groups, {frozenset([term]), frozenset(["漫畫"])})
+                self.assertEqual(rest, [])
+
     def test_literal_titles_survive_cross_language_aliases(self):
         for term in ('"Blue Art Book"', '「Blue Art Book」', "《Blue Art Book》", "Blue Art Book"):
             with self.subTest(term=term):

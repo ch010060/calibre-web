@@ -342,17 +342,17 @@ def _query_tag_groups(query, vocabulary):
             r"不要|不含|不想|(?<!有)沒有|排除|避開|不喜歡|除了|以外|除く|なし|\b(?:not|without|exclude)\b", query):
         return set(), []
     groups = set()
-    # Preserve explicit namespace:label terms before rewriting unqualified
-    # aliases. A label may contain spaces or also occur in another namespace.
-    if ":" in query:
-        qualified = sorted((key for key in vocabulary if ":" in key and key in query),
-                           key=len, reverse=True)
-        if qualified:
-            boundary = r"[^\s,、。!?;]"
-            pattern = r"(?<!" + boundary + ")(" + "|".join(map(re.escape, qualified)) + ")(?!" + boundary + ")"
-            parts = re.split(pattern, query)
-            groups.update(frozenset([key]) for key in parts[1::2])
-            query = " ".join(parts[::2])
+    # Match literal qualified or composite labels before an alias inside
+    # them can change their spelling. Leave standalone aliases to the ranker.
+    literals = sorted((key for key in vocabulary if key and key in query
+                       and (":" in key or search_aliases.normalize_query(key) != key)),
+                      key=len, reverse=True)
+    if literals:
+        boundary = r"[^\s,、。!?;]"
+        pattern = r"(?<!" + boundary + ")(" + "|".join(map(re.escape, literals)) + ")(?!" + boundary + ")"
+        parts = re.split(pattern, query)
+        groups.update(frozenset([key]) for key in parts[1::2])
+        query = " ".join(parts[::2])
     query = search_aliases.normalize_query(query)
     # Match complete CJK labels longest first. An isolated substring is
     # insufficient evidence, but two labels can occur in separate phrases.
