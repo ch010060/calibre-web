@@ -128,6 +128,26 @@ class TaskMonitorUI(unittest.TestCase):
         for value in ("補齊 AI 向量", "2 / 3", "已補齊向量 2"):
             self.assertIn(value, active.inner_text())
 
+    def test_alias_sync_progress_and_counts(self):
+        page = self.render(820)
+        self.payload["tasks"][1].update(kind="SearchMaintenance", action="sync", label="sync_aliases",
+                                        done=None, total=None, unit=None, planned=[], steps=[],
+                                        counts=dict(aliases_changed=0, aliases_updated=4))
+        active = page.locator("#tm-active")
+        active.get_by_text("同步跨語別名", exact=True).wait_for()
+        for value in ("待同步別名 0", "已更新別名 4"):
+            self.assertIn(value, active.inner_text())
+
+    def test_task_history_translates_alias_errors_and_preserves_unrelated_codes(self):
+        page = self.render(820)
+        self.payload["history"][2].update(state="failed", error="search/alias_pending")
+        self.payload["history"][3].update(kind="DailyMaintenance", error="search/alias_offline, pages/failed")
+        page.locator('[aria-controls="tm-history"]').click()
+        listing = page.locator("#tm-list")
+        listing.get_by_text("尚待確認", exact=False).first.wait_for(state="attached")
+        for value in ("下次同步再試", "pages/failed"):
+            self.assertIn(value, listing.text_content())
+
     def test_retained_percent_for_failed_and_stopped_conversions(self):
         page = self.render(820)
         for index, state in enumerate(("failed", "stopped")):

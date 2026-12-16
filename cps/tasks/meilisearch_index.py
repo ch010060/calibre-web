@@ -28,6 +28,10 @@ class TaskReindexMeilisearch(CalibreTask):
             result, plan = reconcile(self.action, self.approved)
             self.message = ("Documents: {indexed}, uploaded: {uploaded}, removed: {removed}, "
                             "pending: {stale}, unknown: {unknown}").format(**result)
+            if "aliases_changed" in result and "aliases_updated" in result:
+                self.message += ", aliases pending: {aliases_changed}, aliases updated: {aliases_updated}".format(**result)
+            if result.get("aliases_recoverable"):
+                self.message += ", alias check pending"
             if result.get("vector_status") in ("ok", "missing"):
                 self.message += ", vectors: {embedded}, missing: {vector_missing}, repaired: {repaired}".format(**result)
             # A read-only inspection can succeed and still find a coverage gap.
@@ -37,8 +41,12 @@ class TaskReindexMeilisearch(CalibreTask):
             else:
                 self._handleSuccess()
         except MaintenanceError as exc:
-            result = {"error": str(exc)}
-            self._handleError("Meilisearch stopped (" + str(exc) + ")")
+            reason = str(exc)
+            result = {"error": reason}
+            if reason in ("alias_offline", "alias_pending", "alias_verify"):
+                self._handleError("search/" + reason)
+            else:
+                self._handleError("Meilisearch stopped (" + reason + ")")
         except Exception as exc:
             logger.create().error("Meilisearch maintenance stopped (%s)", type(exc).__name__)
             result = {"error": "unavailable"}

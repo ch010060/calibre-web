@@ -5,7 +5,9 @@
 {% block body %}
 {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
 {% macro tr(zh,en) %}{{ zh if tw else _(en) }}{% endmacro %}
+{% import 'alias_messages.html' as aliases with context %}
 <main id="task-monitor" data-zh="{{ 1 if tw else 0 }}" data-url="{{ url_for('tasks.monitor') }}"
+      data-alias-errors="{{ aliases.errors|tojson|forceescape }}"
       {% if g.user.role_admin() %}data-cancel="{{ url_for('admin.cancel_task') }}" data-csrf="{{ csrf_token() }}"{% endif %}>
   <div class="tm-flex tm-head">
     <h1>{{ tr('任務監測','Tasks') }}</h1>

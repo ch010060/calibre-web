@@ -1,22 +1,29 @@
 {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
 {% set automatic = config.schedule_auto_maintenance and not config.config_use_google_drive and feature_support and feature_support.scheduler %}
 {% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
+{% import 'alias_messages.html' as aliases with context %}
 {% macro report() %}
   <p role="status" aria-live="polite" data-status></p>
   <dl hidden></dl>
 {% endmacro %}
 <section id="library-maintenance" class="row form-group" aria-labelledby="lm-title"
+         data-alias-errors="{{ aliases.errors|tojson|forceescape }}"
          data-zh="{{ 1 if tw else 0 }}" data-csrf="{{ csrf_token() }}">
   <h2 id="lm-title">{{ tr('書庫維護', 'Library maintenance') }}</h2>
   {% if automatic and daily_report %}
   <p role="status">
     {{ daily_report.time }} · {{ tr('每日自動維護', 'Daily automatic maintenance') }}
-    {% if daily_report.errors %} · {{ tr('需檢查', 'Check') }} {{ daily_report.errors|join(', ') }}{% endif %}
+    {% if daily_report.errors %} · {{ tr('需檢查', 'Check') }}
+      {% for error in daily_report.errors %}{{ aliases.errors.get(error, error) }}{% if not loop.last %}, {% endif %}{% endfor %}
+    {% endif %}
     {% if daily_report.rows is defined %}
       · {{ tr('已備份', 'Backed up') if daily_report.backup else tr('無變更，略過備份', 'No changes, backup skipped') }}
       · {{ tr('移除紀錄', 'Removed references') }} {{ daily_report.rows }}
       {% if daily_report.files is defined %} · {{ tr('清理快取檔', 'Removed files') }} {{ daily_report.files }}{% endif %}
       {% if daily_report.index is defined %} · {{ tr('移除索引', 'Removed documents') }} {{ daily_report.index }}{% endif %}
+      {% if daily_report.aliases_updated is number %} · {{ tr('已更新別名', 'Updated aliases') }} {{ daily_report.aliases_updated }}{% endif %}
+      {% if daily_report.aliases_changed %} · {{ tr('待同步別名', 'Pending aliases') }} {{ daily_report.aliases_changed }}{% endif %}
+      {% if daily_report.aliases_recoverable %} · {{ tr('待完成別名核對', 'Alias check pending') }}{% endif %}
       {% if daily_report.repaired is number %} · {{ tr('補齊 AI 向量', 'Vectors repaired') }} {{ daily_report.repaired }}{% endif %}
       {% if daily_report.covers is defined %} · {{ tr('補齊封面', 'Generated covers') }} {{ daily_report.covers }}{% endif %}
       {% if daily_report.pages is defined %} · {{ tr('補齊內頁', 'Generated page thumbnails') }} {{ daily_report.pages }}{% endif %}
@@ -62,7 +69,7 @@
       <h3>{{ tr('搜尋索引', 'Search index') }} · Meilisearch</h3>
       <p>
       {% if not config.schedule_daily_paused and config.schedule_meilisearch_sync and feature_support and feature_support.scheduler and config.config_meilisearch_host and not config.config_use_google_drive %}
-        {{ tr('每日同步書目並補齊缺少的 AI 向量', 'Daily sync and repair of missing AI vectors') if config.ai_search_enabled else tr('每日同步書目', 'Daily metadata sync') }} · {{ schedule_time }}
+        {{ tr('每日同步書目與跨語別名', 'Daily metadata and multilingual alias sync') }}{% if config.ai_search_enabled %}{{ tr('並補齊缺少的 AI 向量', ' and repair of missing AI vectors') }}{% endif %} · {{ schedule_time }}
       {% else %}
         {{ tr('每日同步未啟用', 'Daily sync inactive') }}
       {% endif %}

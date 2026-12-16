@@ -73,13 +73,14 @@ class DailySnapshotTest(TestCase):
                 self.order.clear()
                 result = dict(removed=0, unknown=0, uploaded=0, library=11, vector_status=state,
                               embedded=11 if state == "ok" else 6, vector_missing=0 if state == "ok" else 5,
-                              repaired=5 if state == "ok" else 0)
+                              repaired=5 if state == "ok" else 0, aliases_changed=0, aliases_updated=4)
                 task = schedule.get_scheduled_tasks(False)[0][0]()
                 with patch.object(daily.meili_sync, "reconcile", side_effect=[({}, "plan"), (result, None)]) as sync:
                     task.start(None)
                 sync.assert_called_with("sync", approved="plan")
                 self.assertIn("cache", self.order)
-                for key in ("vector_status", "library", "embedded", "vector_missing", "repaired"):
+                for key in ("vector_status", "library", "embedded", "vector_missing", "repaired",
+                            "aliases_changed", "aliases_updated"):
                     self.assertEqual(task.latest[key], result[key])
                 if state in ("missing", "unavailable"):
                     self.assertEqual(task.state, "partial")
@@ -88,6 +89,21 @@ class DailySnapshotTest(TestCase):
                 else:
                     self.assertEqual(task.state, "done")
                     self.assertIn("prune", self.order)
+
+    def test_alias_errors_do_not_stop_other_maintenance(self):
+        self.config.config_meilisearch_enabled = True
+        self.config.config_meilisearch_host = "http://example.invalid"
+        for reason in ("alias_offline", "alias_pending", "alias_verify"):
+            with self.subTest(reason=reason):
+                self.order.clear()
+                task = schedule.get_scheduled_tasks(False)[0][0]()
+                with patch.object(daily.meili_sync, "reconcile", side_effect=[
+                        ({"aliases_changed": 2}, "plan"), daily.dbm.MaintenanceError(reason)]):
+                    task.start(None)
+                self.assertEqual(task.state, "partial")
+                self.assertEqual(task.latest["errors"], ["search/" + reason])
+                self.assertNotIn("aliases_updated", task.latest)
+                self.assertEqual(self.order, ["backup", "cache", "covers", "pages"])
 
     def test_cancel_and_failure_preserve_history(self):
         self.task.start("stop")

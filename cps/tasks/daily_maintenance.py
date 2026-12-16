@@ -81,7 +81,8 @@ class DailyMaintenance(CalibreTask):
                     guard()
                     result, _ = meili_sync.reconcile("sync", approved=plan)
                     report.update(index=result["removed"], uploaded=result["uploaded"])
-                    for field in ("library", "embedded", "vector_missing", "vector_status", "repaired"):
+                    for field in ("library", "embedded", "vector_missing", "vector_status", "repaired",
+                                  "aliases_changed", "aliases_updated", "aliases_recoverable"):
                         if field in result:
                             report[field] = result[field]
                     report["unknown"] += result["unknown"]

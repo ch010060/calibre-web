@@ -16,10 +16,12 @@
         embedded: t("已有 AI 向量", "With AI vectors"), "vector_missing": t("缺少 AI 向量", "Missing AI vectors"),
         repaired: t("已補齊 AI 向量", "Repaired AI vectors"), missing: t("待新增", "Missing"),
         changed: t("待更新", "Changed"), stale: t("待移除", "Stale"), uploaded: t("已送出", "Uploaded"),
+        "aliases_changed": t("待同步別名", "Pending aliases"), "aliases_updated": t("已更新別名", "Updated aliases"),
         bytes: t("檔案大小", "File size"), unknown: t("未確認，保留", "Unverified, kept"),
         generated: t("已處理", "Processed"), skipped: t("略過", "Skipped"), failed: t("失敗", "Failed"),
         removed: t("已移除", "Removed")
     };
+    const aliasErrors = JSON.parse(root.dataset.aliasErrors || "{}");
     const errors = {
         changed: stale, empty: t("書庫為空，已停止。", "Empty library. Stopped."),
         library: t("請確認書庫位置和識別碼。", "Check library location and identity."),
@@ -69,7 +71,8 @@
             if (!last) return;
             let message = t("完成", "Finished");
             if (last.error) {
-                message = errors[last.error] || t("執行失敗，請檢查任務並重新掃描。", "Failed. Check tasks and rescan.");
+                message = aliasErrors[card.dataset.kind + "/" + last.error] || errors[last.error] ||
+                    t("執行失敗，請檢查任務並重新掃描。", "Failed. Check tasks and rescan.");
             } else if (last.needs_confirmation) {
                 message = token ? t("待確認移除範圍", "Review pending removals") :
                     t("有待確認的移除項目，請先掃描差異。", "Pending removals. Scan to review.");
@@ -77,6 +80,7 @@
                 message = t("部分完成", "Partially completed");
             }
             if (last.vector_status === "disabled") message += t(" · AI 向量未啟用", " · AI vectors off");
+            if (last.aliases_recoverable) message += t(" · 待完成別名核對", " · Alias check pending");
             if (last.vector_status === "unavailable") message += t(" · 無法讀取 AI 向量", " · AI vectors unavailable");
             if (last.vector_status === "missing" && last.vector_missing > 0 && !last.error) {
                 message += t(" · 缺少 AI 向量 ", " · Missing AI vectors ") + last.vector_missing.toLocaleString();
@@ -146,6 +150,13 @@
                     t("新增及更新 ", "Add and update · ")) + count.toLocaleString() +
                     t(" 份，移除 ", ", remove · ") + last.stale.toLocaleString() +
                     t(" 份。保留未確認文件 ", ". Keep unverified · ") + last.unknown.toLocaleString() + t(" 份。", ".");
+                if (last.aliases_changed > 0) {
+                    impact.textContent += t(" 同步跨語別名 ", " Sync multilingual aliases · ") +
+                        last.aliases_changed.toLocaleString() + t(" 筆。", ".");
+                }
+                if (last.aliases_recoverable) {
+                    impact.textContent += t(" 核對上次別名更新的歸屬。", " Verify ownership of the previous alias update.");
+                }
                 if (last.vector_missing > 0) {
                     impact.textContent += t(" 一併補齊 AI 向量 ", " Also repair missing AI vectors · ") +
                         last.vector_missing.toLocaleString() + t(" 筆。", ".");

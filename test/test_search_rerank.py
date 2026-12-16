@@ -96,3 +96,128 @@ class SearchRerankTest(TestCase):
             self.assertEqual(100, len(model.call_args.args[1]))
             late = self.search.render_search_results("廣場", 300, None, 2)
             self.assertEqual([302, 303], [row.Books.id for row in late["entries"]])
+
+
+class MultilingualRerankTest(TestCase):
+    def setUp(self):
+        fixture.LibraryQueryTest.setUp(self)
+        self.rank = fixture.search._ai_rerank_ids
+        db = fixture.db
+        with self.library.session.bind.begin() as connection:
+            connection.execute(text("PRAGMA query_only=OFF"))
+            connection.execute(db.Tags.__table__.insert(), [
+                dict(id=3, name="色彩:全彩"), dict(id=4, name="作品:畫冊"),
+                dict(id=5, name="出版:マンガ"), dict(id=6, name="地點:Forest"),
+                dict(id=7, name="季節:雨季"), dict(id=8, name="色彩:フルカラー"),
+            ])
+            connection.execute(db.books_tags_link.insert(), [
+                dict(book=bid, tag=tid) for bid, tids in (
+                    (1, [3, 4]), (2, [4, 7]), (3, [5]), (4, [6]), (5, [8]),
+                    (6, [7]), (7, [3, 5]), (8, [3, 4, 5])
+                ) for tid in tids
+            ])
+            for bid, title in ((3, "Blue Art Book"), (6, "春日畫冊旅程"), (7, "Spring Forest")):
+                connection.execute(db.Books.__table__.update().where(db.Books.id == bid).values(title=title))
+            connection.execute(text("PRAGMA query_only=ON"))
+
+    def test_multilingual_tags_share_one_vote_per_concept(self):
+        for term in ("全彩插畫集", "full color art book", "フルカラーイラスト集", "FULL-COLOR artbook"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [8, 4, 5, 2, 1]), [1, 5, 2, 4])
+        self.assertEqual(self.rank("畫冊 全彩 full color フルカラー", [2, 5, 1]), [1, 2, 5])
+
+    def test_qualified_alias_keeps_its_namespace(self):
+        for term in ("作品:畫冊", "作品：畫冊", "作品:畫冊 full color"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [5, 1]), [1, 5])
+        vocabulary = {"作品:畫冊", "出版:畫冊", "分類:art book", "畫集", "全彩"}
+        groups, rest = fixture.search._query_tag_groups("出版:畫冊 分類:art book full color", vocabulary)
+        self.assertEqual(groups, {frozenset([key]) for key in ("出版:畫冊", "分類:art book", "全彩")})
+        self.assertEqual(rest, [])
+
+    def test_exact_composite_label_precedes_aliases_inside_it(self):
+        vocabulary = {"全彩畫冊", "全彩", "畫集", "漫畫", "blue art book"}
+        for term in ("全彩畫冊", "blue art book"):
+            with self.subTest(term=term):
+                groups, rest = fixture.search._query_tag_groups(term + " manga", vocabulary)
+                self.assertEqual(groups, {frozenset([term]), frozenset(["漫畫"])})
+                self.assertEqual(rest, [])
+
+    def test_literal_titles_survive_cross_language_aliases(self):
+        for term in ('"Blue Art Book"', '「Blue Art Book」', "《Blue Art Book》", "Blue Art Book"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [1, 3])[0], 3)
+        self.assertEqual(self.rank('找「Blue Art」全彩作品', [1, 3])[0], 3)
+        self.assertEqual(self.rank('找「畫冊」的作品', [1, 6])[0], 6)
+        self.assertEqual(self.rank('想找春日畫冊這本雨季作品', [2, 6])[0], 6)
+
+    def test_filler_words_are_not_extra_metadata(self):
+        self.assertEqual(self.rank("looking for art book with full color", [4, 5, 1])[0], 1)
+        self.assertEqual(self.rank("for artbook", [4, 2]), [2, 4])
+        self.assertEqual(self.rank("雨季 漫畫", [3, 6])[0], 6)
+        self.assertEqual(self.rank("manga", [6, 3]), [3, 6])
+
+    def test_exclusions_do_not_boost_negated_tags(self):
+        ids = [3, 2, 1]
+        for term in ("artbook without full color", "全彩以外的畫冊", "フルカラーを除くイラスト集"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, ids), ids)
+
+
+class MetadataBoundaryTest(TestCase):
+    def setUp(self):
+        fixture.LibraryQueryTest.setUp(self)
+        self.rank = fixture.search._ai_rerank_ids
+        db = fixture.db
+        with self.library.session.bind.begin() as connection:
+            connection.execute(text("PRAGMA query_only=OFF"))
+            connection.execute(db.Tags.__table__.insert(), [
+                dict(id=3, name="翻譯者:單行本"), dict(id=4, name="其他:單行本"),
+                dict(id=5, name="翻譯者：中文"), dict(id=6, name="語言:漢語"),
+                dict(id=7, name="自訂:其他:單行本"), dict(id=8, name="季節:夏日"),
+                dict(id=9, name="地點:海岸"), dict(id=10, name="色彩:全彩"),
+                dict(id=11, name="作品:畫集"), dict(id=12, name="原作:ABC:DEF"),
+            ])
+            connection.execute(db.books_tags_link.insert(), [
+                dict(book=bid, tag=tid) for bid, tids in (
+                    (1, [3, 5]), (2, [4, 6]), (3, [7]), (4, [8, 9, 10, 11]), (5, [8]), (6, [12])
+                ) for tid in tids
+            ])
+            for bid, title in ((5, "夏日海岸日記"), (6, "海岸與夏日"), (7, "夏日海岸")):
+                connection.execute(db.Books.__table__.update().where(db.Books.id == bid).values(title=title))
+            connection.execute(text("PRAGMA query_only=ON"))
+
+    def test_unrelated_namespaces_do_not_supply_publication_evidence(self):
+        for term in ("collected volume", "単行本", "中文", "中国語", "漢語"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [1, 3, 2]), [2, 1, 3])
+        for term in ("翻譯者:單行本", "翻譯者：中文", "翻譯者 : 中文"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [2, 1]), [1, 2])
+        self.assertEqual(self.rank("其他:單行本", [3, 2]), [2, 3])
+        self.assertEqual(self.rank("不存在:單行本", [1, 2]), [1, 2])
+
+    def test_colon_inside_a_label_is_not_an_extra_namespace(self):
+        for term in ("原作:ABC:DEF", "ABC:DEF", "原作 ： ABC:DEF"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [1, 6]), [6, 1])
+        self.assertEqual(self.rank("DEF", [1, 6]), [1, 6])
+        self.assertEqual(self.rank("想看： 中文 單行本", [1, 2]), [2, 1])
+
+    def test_partial_latin_matches_require_a_word_boundary(self):
+        vocabulary = {"party", "catalog", "selfie", "poster art", "海岸線"}
+        for term in ("cat", "elf", "art"):
+            with self.subTest(term=term):
+                groups, _ = fixture.search._query_tag_groups(term, vocabulary)
+                self.assertEqual(groups, {frozenset(["poster art"])} if term == "art" else set())
+        groups, _ = fixture.search._query_tag_groups("海岸", vocabulary)
+        self.assertEqual(groups, {frozenset(["海岸線"])})
+
+    def test_complete_tag_set_before_incidental_title_keywords(self):
+        for term in ("夏日 海岸", "夏日海岸"):
+            with self.subTest(term=term):
+                self.assertEqual(self.rank(term, [5, 6, 4])[0], 4)
+        self.assertEqual(self.rank("夏日海岸", [4, 7])[0], 7)
+        self.assertEqual(self.rank("「夏日海岸」", [4, 5])[0], 5)
+        self.assertEqual(self.rank("書名:夏日海岸", [4, 5])[0], 5)
+        self.assertEqual(self.rank("title:夏日海岸", [4, 5])[0], 5)

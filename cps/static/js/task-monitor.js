@@ -3,6 +3,7 @@
     const root = document.querySelector("#task-monitor, #tm-preview");
     const compact = root.id === "tm-preview";
     const dashboard = root.closest("#admin-dashboard");
+    const aliasErrors = JSON.parse(document.querySelector("[data-alias-errors]")?.dataset.aliasErrors || "{}");
     const get = (selector) => root.querySelector(selector);
     const t = (zh, en) => root.dataset.zh === "1" ? zh : en;
     const states = {
@@ -35,6 +36,8 @@
         snapshots: "盤點快照", expire: "淘汰過期快照", inventory: "盤點快取", "scan_covers": "檢查封面縮圖",
         "scan_pages": "檢查內頁縮圖", "clean_cache": "清理快取", catalog: "讀取書目", index: "讀取索引",
         "compare_index": "比對索引", "upload_index": "更新索引", "remove_index": "移除失聯索引",
+        "scan_aliases": "比對跨語別名", "sync_aliases": "同步跨語別名",
+        "aliases_changed": "待同步別名", "aliases_updated": "已更新別名",
         "scan_vectors": "檢查 AI 向量", "repair_vectors": "補齊 AI 向量", "verify_vectors": "驗證 AI 向量",
         repaired: "已補齊向量", "vector_missing": "缺少向量", embedded: "已有向量",
         "wait_index": "等待搜尋服務", "verify_index": "驗證索引", archive: "封存未確認項目", fingerprint: "核對檔案",
@@ -203,7 +206,8 @@
         const summaryText = task.kind === "DailyMaintenance" ? "" : task.message;
         const last = task.state !== "done" && Number.isFinite(task.progress) ?
             t("最後進度 ", "Last progress ") + task.progress + "%" : "";
-        const note = [summaryText, last, amount(task), report(task), task.error].filter(Boolean).join(" · ");
+        const error = task.error && task.error.split(", ").map((code) => aliasErrors[code] || code).join(", ");
+        const note = [summaryText, last, amount(task), report(task), error].filter(Boolean).join(" · ");
         if (note) details.append(element("p", note, "tm-note"));
         return details;
     }

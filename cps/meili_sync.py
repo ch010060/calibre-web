@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-from . import config, library_history, search_meilisearch as meili, ub
+from . import config, library_history, meili_alias_sync, search_meilisearch as meili, ub
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity
 from .task_progress import report
 
@@ -80,10 +80,12 @@ class _Index:
             raise MaintenanceError("service")
         return response.json()
 
-    def write(self, method, route, body, *, upload_progress=None):
+    def write(self, method, route, body, *, upload_progress=None, submitted=None):
         uid = self.request(method, route, json=body).get("taskUid")
         if type(uid) is not int:
             raise MaintenanceError("task")
+        if submitted is not None:
+            submitted(uid)
         deadline = time.monotonic() + 600
         pause = 0.2
         while time.monotonic() < deadline:
@@ -330,9 +332,15 @@ def reconcile(action="scan", approved=None):
     report("compare_index", checked=len(remote), missing=len(missing), unknown=len(unknown))
     target = _vector_target()
     gaps = _coverage(client, identity, remote, current, embedded, target, result)
+    report("scan_aliases")
+    aliases = meili_alias_sync.preview(client, identity, app, library, docs)
+    result.update(aliases_changed=aliases.changed, aliases_updated=0,
+                  aliases_recoverable=int(aliases.pending is not None))
     plan = _digest([client.host, client.uid, identity, library, stamp, current, remote, sorted(stale),
-                    target, result["vector_status"], gaps])
+                    target, result["vector_status"], gaps, aliases])
     if action == "scan":
+        report("scan_aliases", checked=len(remote), missing=len(missing), unknown=len(unknown),
+               aliases_changed=aliases.changed, aliases_updated=0)
         return result, plan
     if approved is not None and approved != plan:
         raise MaintenanceError("changed")
@@ -361,7 +369,7 @@ def reconcile(action="scan", approved=None):
     def repair(expected, identity, gaps):
         eligible = sorted(key for key in gaps if current[key] == expected[key])
         if not eligible:
-            return
+            return identity
         report("repair_vectors", 0, len(eligible), "documents")
         # Keep batches below the older Ollama extractor's 40-request buffer.
         for start in range(0, len(eligible), 32):
@@ -377,7 +385,8 @@ def reconcile(action="scan", approved=None):
         remaining = _coverage(client, identity, expected, current, count, target, result, "verify_vectors")
         if result["vector_missing"] is not None:
             result["repaired"] = len(set(eligible) - remaining.keys())
-        report("verify_vectors", repaired=result["repaired"])
+        report("verify_vectors", repaired=result["repaired"], aliases_changed=aliases.changed, aliases_updated=0)
+        return identity
 
     if action == "repair":
         repair(remote, identity, gaps)
@@ -423,7 +432,11 @@ def reconcile(action="scan", approved=None):
     result.update(indexed=len(expected), uploaded=len(upload), missing=0, changed=0)
     if upload or result["removed"]:
         gaps = _coverage(client, identity, expected, current, embedded, target, result)
-    repair(expected, identity, gaps)
+    identity = repair(expected, identity, gaps)
+    if aliases.changed:
+        report("sync_aliases", aliases_changed=aliases.changed)
+    updated = meili_alias_sync.apply(client, identity, app, library, aliases, guard)
+    result.update(aliases_changed=0, aliases_updated=updated, aliases_recoverable=0)
     report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"],
-           unknown=len(unknown), repaired=result["repaired"])
+           unknown=len(unknown), repaired=result["repaired"], aliases_changed=0, aliases_updated=updated)
     return result, None

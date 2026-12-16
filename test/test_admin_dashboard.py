@@ -193,6 +193,54 @@ class AdminDashboardTest(unittest.TestCase):
         self.assertEqual(page.locator('[data-meter="vectors"] b').text_content(), "99%")
         self.assertIn("補齊向量 2", page.locator("#ad-log").text_content())
 
+    def test_alias_only_preview_keeps_catalog_coverage_and_daily_counts(self):
+        run = dict(time=datetime.now().strftime("%Y-%m-%d 04:00:00"), duration=10, errors=[], rows=0, unknown=0,
+                   steps=[dict(name="search", start=0, duration=10)], uploaded=0, index=0, library=20,
+                   aliases_changed=0, aliases_updated=4)
+        scan = dict(action="scan", time=datetime.now().replace(hour=11).astimezone().isoformat(),
+                    library=20, indexed=20, missing=0, changed=0, stale=0, unknown=0, vector_status="disabled",
+                    aliases_changed=2, aliases_updated=0)
+        page = self.dashboard(820, history=[run], responses={
+            "/admin.search_maintenance": dict(last=scan, token="preview", expires=60)})
+        page.locator('[data-check="search"][data-state="warn"]').wait_for()
+        self.assertIn("待同步別名 2", page.locator("#ad-health").inner_text())
+        self.assertIn("已更新別名 4", page.locator("#ad-log").text_content())
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        self.assertIn("已更新別名 4", page.locator("#library-maintenance").inner_text())
+        self.assertEqual(page.locator('[data-meter="search"] b').inner_text(), "100%")
+        page.locator('[data-job="sync"]').click()
+        self.assertIn("同步跨語別名 2 筆", page.locator("#library-maintenance [data-impact]").inner_text())
+        self.assertTrue(page.locator('[data-job="repair"]').is_disabled())
+
+    def test_alias_errors_localized_in_daily_and_manual_status(self):
+        for reason, locale, message in (("alias_offline", "zh_Hant_TW", "下次同步再試"),
+                                        ("alias_pending", "zh_Hant_TW", "尚待確認"),
+                                        ("alias_verify", "en", "verification failed")):
+            with self.subTest(reason=reason):
+                run = dict(time=datetime.now().strftime("%Y-%m-%d 04:00:00"), duration=4,
+                           errors=["search/" + reason], steps=[dict(name="search", start=0, duration=4)])
+                last = dict(time=datetime.now().replace(hour=11).astimezone().isoformat(), action="sync", error=reason)
+                page = self.dashboard(820, locale=locale, history=[run],
+                                      responses={"/admin.search_maintenance": dict(last=last)})
+                page.locator('[data-kind="search"] [data-job="scan"]:enabled').wait_for(state="attached")
+                for selector in ("#ad-health", "#ad-log", "#library-maintenance > p", '[data-kind="search"] [data-status]'):
+                    self.assertIn(message, page.locator(selector).text_content())
+                self.assertEqual(page.locator('[data-meter="search"] b').text_content(), "—")
+                self.assertTrue(page.locator('[data-job="sync"]').is_disabled())
+                self.check_width(page)
+
+    def test_pending_alias_recovery_without_catalog_or_alias_changes(self):
+        scan = dict(action="scan", time=datetime.now().replace(hour=11).astimezone().isoformat(),
+                    library=20, indexed=20, missing=0, changed=0, stale=0, unknown=0, vector_status="disabled",
+                    aliases_changed=0, aliases_updated=0, aliases_recoverable=1)
+        page = self.dashboard(820, responses={"/admin.search_maintenance": dict(last=scan, token="token", expires=60)})
+        page.locator('[data-check="search"][data-state="warn"]').wait_for()
+        self.assertIn("待完成別名核對", page.locator("#ad-health").inner_text())
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        self.assertIn("待完成別名核對", page.locator('[data-kind="search"] [data-status]').inner_text())
+        page.locator('[data-job="sync"]').click()
+        self.assertIn("核對", page.locator("#library-maintenance [data-impact]").inner_text())
+
     def test_newer_daily_run_supersedes_previous_manual_error(self):
         last = dict(time=(datetime.now().astimezone() - timedelta(days=2)).isoformat(),
                     action="scan", error="offline")

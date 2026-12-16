@@ -1,0 +1,5 @@
+{% set errors = {
+  'search/alias_offline': tr('Ollama 無法連線，已略過別名更新，下次同步再試。', 'Ollama unavailable. Alias update skipped until the next sync.'),
+  'search/alias_pending': tr('上次別名更新尚待確認，已避免重複送出。', 'Previous alias update awaiting confirmation. Not resubmitted.'),
+  'search/alias_verify': tr('別名更新驗證異常，請檢查向量與索引設定。', 'Alias verification failed. Check vectors and index settings.')
+} %}
