@@ -229,11 +229,14 @@ def _index_revision():
     return None
 
 
-def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
+def ai_hybrid_search(query: str, status=None) -> Tuple[List[int], int]:
     """Return ordered ids and total.
     Prefer Meilisearch-native hybrid (embedder configured).
     Fallback to manual keyword+vector blend if hybrid is not available.
     """
+    # Per-call diagnostics only. Never share a fallback flag between requests.
+    if status is None:
+        status = {}
     query = _normalize_ai_query(query)
     ratio_percent = getattr(app_config, 'ai_semantic_ratio', 50) or 50
     ratio = max(0.0, min(1.0, float(ratio_percent) / 100.0))
@@ -252,13 +255,13 @@ def ai_hybrid_search(query: str) -> Tuple[List[int], int]:
             cached = lookup.candidates()
             if cached:
                 return cached
-        return _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup)
+        return _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status)
     finally:
         if lookup:
             lookup.finish()
 
 
-def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup):
+def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup, status):
     global _last_semantic_at
     kw_weight = 1.0 - ratio
     attempted_embedding = False
@@ -298,6 +301,8 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup):
             ids = extract_ids(hs)
             total = int(hs.get('estimatedTotalHits') or hs.get('nbHits') or len(ids))
             if ids:
+                if not (hs.get('semanticHitCount') or 0):
+                    status['degraded'] = True
                 if (lookup and (hs.get('semanticHitCount') or 0) > 0
                         and _index_revision() == lookup.revision):
                     lookup.publish(ids, total, supplied)
@@ -327,8 +332,10 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup):
             emb = _embed(query)
         except Exception:
             emb = None
+    vs = None
     if emb:
-        vs = vector_search(emb, limit=candidate_limit) or {}
+        vs = vector_search(emb, limit=candidate_limit)
+    if vs is not None:
         vhits = vs.get('hits', []) or []
         ids_vec: List[int] = []
         for h in vhits:
@@ -341,6 +348,8 @@ def _fetch_hybrid(query, ratio, embedder, candidate_limit, lookup):
             vec_scores[i] = float(rs) if rs is not None else (1.0 - (len(ids_vec) - 1) / max(1.0, float(len(vhits))))
 
     # Merge and blend using the configured semantic ratio.
+    if vs is None or not kw or not ratio:
+        status['degraded'] = True
     all_ids: List[int] = []
     seen = set()
     for i in ids_kw + list(vec_scores.keys()):
