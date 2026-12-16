@@ -68,7 +68,7 @@ def _review(bid=None, approved=None):
         current = {key: search._document_digest(doc) for key, doc in books.items()}
         client = search._Index()
         identity, remote, embedded = client.snapshot()
-        stale, _ = search._ownership(app, library, identity, current, remote)
+        stale, _ = search._ownership(app, library, identity, current, remote, individual_review=True)
         documents = remote.keys() - current.keys() - stale
     _require(context == _context())
     candidates = unknown | documents
@@ -135,8 +135,8 @@ def _persist_directory(path):
 
 
 def _archive(root, bid, library, folder, files, doc, identity, guard):
-    target = root
-    for part in ("recovered-legacy", str(bid)):
+    target = root.parent
+    for part in (root.name, "recovered-legacy", str(bid)):
         target = target / part
         target.mkdir(mode=0o700, exist_ok=True)
         _require(target.resolve(strict=True) == target and target.is_dir())

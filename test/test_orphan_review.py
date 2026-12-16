@@ -127,6 +127,40 @@ class OrphanReviewTest(TestCase):
         self.assertNotIn(77, self.service.docs)
         self.assertEqual(len(list(target.glob("*/document.json"))), 2)
 
+    def test_index_only_creates_missing_cache_root_only_on_confirmation(self):
+        root = self.root / "fresh-cache"
+        with patch.object(review.constants, "CACHE_DIR", root):
+            self.assertEqual(review._review()[0]["items"], [dict(book=77, index=True, cache=False, cover=False)])
+            _, plan = review._review(77)
+            self.assertFalse(root.exists())
+            result, _ = review._review(77, plan)
+            archive = root / result["location"]
+            self.assertEqual(json.loads((archive / "document.json").read_bytes())["_vectors"], self.vectors)
+            self.assertNotIn(77, self.service.docs)
+
+    def test_unverified_only_index_requires_individual_review(self):
+        self.service.docs = {77: self.service.docs[77], 78: dict(id=78, title="Other")}
+        with self.assertRaisesRegex(review.MaintenanceError, "ownership"):
+            review.search.reconcile("sync")
+        self.assertEqual(review._review()[0]["total"], 2)
+        _, plan = review._review(77)
+        self.assertFalse(self.service.writes)
+        review._review(77, plan)
+        self.assertEqual(set(self.service.docs), {78})
+        self.assertEqual(review._review()[0]["total"], 1)
+
+    def test_manual_review_blocks_active_id_collision_and_foreign_index_history(self):
+        original = self.service.docs[1]
+        self.service.docs[1] = dict(id=1, title="Unverified")
+        with self.assertRaisesRegex(review.MaintenanceError, "ownership"):
+            review._review(77)
+        self.service.docs[1] = original
+        identity = review.search._Index().identity()
+        review.search._remember(self.catalog.app, "foreign", identity[0], {1: "foreign"}, [])
+        with self.assertRaisesRegex(review.MaintenanceError, "ownership"):
+            review._review(77)
+        self.assertFalse(self.service.writes)
+
     def test_cache_only_and_index_only(self):
         doc = self.service.docs.pop(77)
         _, plan = review._review(77)
