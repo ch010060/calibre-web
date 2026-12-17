@@ -83,6 +83,7 @@
   {% set progress = library_progress.get(book.id) if library_progress and not read else none %}
   {% set comics = book.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt','zip','rar','tar'))|first %}
   <article class="book" data-book-id="{{ book.id }}"
+           {% if book.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt'))|first %}data-comic-gallery{% endif %}
            {% if not g.user.is_anonymous %}data-toggle-url="{{ url_for('web.toggle_read', book_id=book.id) }}"{% endif %}
            {% if progress and progress.page %}data-position="{{ progress.page }}{% if progress.total %} / {{ progress.total }}{% endif %} {{ '頁' if zh else _('Pages') }}"{% endif %}
            data-read-state="{{ 'read' if read else 'reading' if progress else 'unread' }}"
@@ -148,7 +149,7 @@
         {% for entry in entries %}
           {% set book = entry.Books %}
           {% set progress = library_progress.get(book.id) if library_progress else none %}
-          <tr data-book-id="{{ book.id }}">
+          <tr data-book-id="{{ book.id }}"{% if book.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt'))|first %} data-comic-gallery{% endif %}>
             <th scope="row">
               <a href="{{ url_for('web.show_book', book_id=book.id) }}" class="library-title-link title">{{ list_title(book.title) }}</a>
             </th>

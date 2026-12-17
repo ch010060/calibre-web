@@ -1,0 +1,36 @@
+#comic-immersive {
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: hidden;
+    background: #101114;
+}
+#comic-immersive::backdrop {
+    background: #101114;
+}
+#comic-immersive > iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+#comic-immersive > iframe[hidden] {
+    display: none;
+}
+/* In a narrow fullscreen gallery there is no browser back button. */
+@media (max-width: 767px) {
+    .comic-embedded #library-nav .navbar-brand { display: none; }
+    .comic-embedded #library-nav .plexBack {
+        display: block;
+        width: 48px;
+    }
+    .comic-embedded #library-nav .plexBack a { width: 48px; }
+    .comic-embedded #library-nav .plexBack .nav-caption { display: none; }
+}

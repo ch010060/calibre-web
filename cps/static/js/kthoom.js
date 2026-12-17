@@ -640,7 +640,18 @@ function rememberGalleryModal() {
     }
 }
 
+// frameElement is null for a top-level page or a cross-origin parent.
+function immersiveReaderHost() {
+    const host = window.frameElement && window.parent.CalibreImmersive;
+    return host?.owns?.(window) ? host : null;
+}
+
 function closeReaderWindow() {
+    const host = immersiveReaderHost();
+    if (host) {
+        host.back();
+        return;
+    }
     const gallery = getElem("closeTab");
     // Use Back only for a visit from this book. Direct links and new tabs
     // must stay open and must never send the reader to an arbitrary referrer.
@@ -1168,6 +1179,7 @@ async function init(filename) {
     });
 
     // F11 changes display-mode without necessarily entering DOM fullscreen.
+    const host = immersiveReaderHost();
     const fullscreenMode = window.matchMedia && window.matchMedia("(display-mode: fullscreen)");
     const canFullscreen = typeof screenfull !== "undefined" && screenfull && screenfull.isEnabled;
     const fullscreenButton = $("#fullscreen");
@@ -1180,7 +1192,7 @@ async function init(filename) {
         const native = nativeFullscreen();
         if (!browser || native) showTitleInBrowserFullscreen = false;
         if (native || browser) document.body.classList.remove("pseudo-fullscreen");
-        const active = native || (browser && !showTitleInBrowserFullscreen) ||
+        const active = host ? host.active() : native || (browser && !showTitleInBrowserFullscreen) ||
             document.body.classList.contains("pseudo-fullscreen");
         const root = document.documentElement.classList;
         const changed = root.contains("reader-fullscreen") !== active;
@@ -1196,6 +1208,7 @@ async function init(filename) {
         syncFullscreen();
         getElem("mainContent").focus({preventScroll: true});
     }
+    if (host) window.addEventListener("calibre-immersive-change", syncFullscreen);
     $(document).on("fullscreenchange webkitfullscreenchange", syncFullscreen);
     if (fullscreenMode) {
         if (fullscreenMode.addEventListener) fullscreenMode.addEventListener("change", syncFullscreen);
@@ -1203,7 +1216,9 @@ async function init(filename) {
     }
     syncFullscreen();
     fullscreenButton.off("click.__fs").on("click.__fs", function() {
-        if (!nativeFullscreen() && fullscreenMode && fullscreenMode.matches) {
+        if (host) {
+            host.toggle();
+        } else if (!nativeFullscreen() && fullscreenMode && fullscreenMode.matches) {
             // Only the browser can leave F11. Let the reader restore its own controls.
             showTitleInBrowserFullscreen = !showTitleInBrowserFullscreen;
             syncFullscreen();
@@ -1220,12 +1235,15 @@ async function init(filename) {
     });
 
     // A rejected automatic request gets one retry on a reading gesture.
-    if (Number(settings.autoFullscreen) === 1 && !nativeFullscreen() && !(fullscreenMode && fullscreenMode.matches)) {
+    if (!host && Number(settings.autoFullscreen) === 1 && !nativeFullscreen() && !fullscreenMode?.matches) {
         if (!canFullscreen) {
             setViewportFullscreen(true);
         } else {
             const content = getElem("mainContent");
-            const events = ["pointerdown", "click", "touchstart"];
+            // Touch has no transient activation until release. Keep the retry
+            // available for a real reading gesture, even after a cancelled tap.
+            const events = ["pointerup", "click", "touchend"];
+            const hasActivation = () => !navigator.userActivation || navigator.userActivation.isActive;
             let cancelled = false;
             function cleanup() {
                 cancelled = true;
@@ -1238,23 +1256,30 @@ async function init(filename) {
             }
             async function armOnce(e) {
                 if (readerTour?.active()) return;
-                if (e.key === "Escape" || e.key === "F11" || nativeFullscreen() ||
-                    (fullscreenMode && fullscreenMode.matches)) {
+                if (Number(settings.autoFullscreen) !== 1 || e.key === "Escape" || e.key === "F11" ||
+                    nativeFullscreen() || fullscreenMode?.matches) {
                     cleanup();
                     return;
                 }
-                if (e.key === "p" || e.key === "P" || (e.target.closest &&
-                    e.target.closest("#titlebar, #reader-navigation, #closeTab, #settings-modal, #reader-pair-dialog, #reader-pair-toast"))) return;
+                if (!e.isTrusted || !hasActivation() || e.isPrimary === false || e.button > 0 || e.touches?.length ||
+                    e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return;
+                if (e.type === "keydown" && !["ArrowLeft", "ArrowRight", "PageUp", "PageDown", " "].includes(e.key)) return;
+                if (e.target.closest?.("button, a, input, select, textarea, dialog, #sidebar, #titlebar, " +
+                    "#reader-navigation, #settings-modal, #reader-pair-toast")) return;
                 cleanup();
                 try {
                     await screenfull.request(document.documentElement);
-                    content.focus();
+                    syncFullscreen();
+                    content.focus({preventScroll: true});
                 } catch (_) {
-                    setViewportFullscreen(true);
+                    // The viewport fallback is already active. Do not restore
+                    // it if the user explicitly exited while waiting.
+                    syncFullscreen();
                 }
             }
             function arm() {
                 if (cancelled) return;
+                setViewportFullscreen(true);
                 events.forEach((type) => content.addEventListener(type, armOnce, true));
                 document.addEventListener("keydown", armOnce, true);
             }
@@ -1262,10 +1287,14 @@ async function init(filename) {
             if (fullscreenMode && fullscreenMode.addEventListener) {
                 fullscreenMode.addEventListener("change", cleanup);
             }
-            try {
-                screenfull.request(document.documentElement).then(cleanup, arm);
-            } catch (_) {
+            if (!hasActivation()) {
                 arm();
+            } else {
+                try {
+                    screenfull.request(document.documentElement).then(cleanup, arm);
+                } catch (_) {
+                    arm();
+                }
             }
         }
     }

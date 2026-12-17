@@ -285,12 +285,13 @@
                 </td>
               </tr>
               <tr>
-                <th>{{ _('Auto Fullscreen') }}:</th>
+                <th>{{ '自動啟用全螢幕' if traditional else _('Auto Fullscreen') }}:</th>
                 <td>
                   <div class="inputs">
                     <label for="yAutoFullscreen"><input type="radio" id="yAutoFullscreen" name="autoFullscreen" value="1" /> {{_('Yes')}}</label>
                     <label for="nAutoFullscreen"><input type="radio" id="nAutoFullscreen" name="autoFullscreen" value="0" /> {{_('No')}}</label>
                   </div>
+                  <small>{{ '開啟漫畫時套用。若要隱藏 iPhone 的 Safari 工具列，請加入主畫面並從主畫面開啟。' if traditional else _('Applies when opening comics. On iPhone, add to Home Screen and launch from there to hide Safari controls.') }}</small>
                 </td>
               </tr>
               <tr>

@@ -54,7 +54,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     env.globals.update(url_for=url_for, _=translate, csrf_token=lambda: "", get_flashed_messages=lambda **kw: [])
     user = dict(id=account, view_settings=user_settings or {},
                 is_authenticated=True, is_anonymous=False, locale=locale, role_upload=lambda: False,
-                role_download=lambda: admin, role_edit_shelfs=lambda: admin,
+                role_download=lambda: admin, role_edit_shelfs=lambda: admin, role_viewer=lambda: True,
                 role_admin=lambda: admin, show_detail_random=lambda: False,
                 check_visibility=lambda _: True, name="Reader", shelf=dict(all=lambda: []))
     sidebar = [dict(text=text, public=True, id=key, link="web.books_list", page=key,

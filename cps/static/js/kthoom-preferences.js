@@ -42,6 +42,17 @@ function createReaderPreferences(profile, visit, settings, redraw) {
 
     function receive(saved) {
         const next = {...defaults, ...saved};
+        if (typeof next.autoFullscreen === "number") {
+            if (window.frameElement && window.parent.CalibreImmersive?.owns(window)) {
+                window.parent.CalibreImmersive.preference(profile.account, next.autoFullscreen);
+            }
+            try {
+                sessionStorage.setItem("comic-fullscreen:" + profile.account,
+                    JSON.stringify({time: Date.now(), value: next.autoFullscreen}));
+            } catch {
+                // Returning via BFCache may require a refresh if storage is disabled.
+            }
+        }
         if (!keys.some((key) => settings[key] !== next[key])) return;
         const sameLayout = ["pageDisplay", "rotateTimes", "fitMode"].every((key) => settings[key] === next[key]);
         Object.assign(settings, next);

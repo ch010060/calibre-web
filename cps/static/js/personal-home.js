@@ -783,6 +783,7 @@
         });
     }
     document.addEventListener("visibilitychange", scheduleSync);
+    window.addEventListener("calibre-comic-return", scheduleSync);
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) scheduleSync();
     });

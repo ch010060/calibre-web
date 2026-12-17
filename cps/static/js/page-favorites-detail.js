@@ -104,6 +104,7 @@ window.createDetailFavorites = function(bar, grid, render) {
     all.onclick = () => select(false);
     saved.onclick = () => select(true);
     if (standalone) {
+        window.addEventListener("calibre-comic-return", () => load());
         window.addEventListener("pageshow", (event) => {
             if (event.persisted) load();
         });
