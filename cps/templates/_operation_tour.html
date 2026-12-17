@@ -1,0 +1,46 @@
+{% set tw_tour = (g.user.locale|default('')|string).startswith('zh') %}
+{% set reader_tour = tour_kind == 'reader' %}
+{% if not reader_tour %}
+  <button type="button" id="home-tour-help" hidden aria-haspopup="dialog" aria-controls="operation-tour"
+          aria-label="{{ '操作教學' if tw_tour else _('Help') }}">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
+    <span>{{ '操作教學' if tw_tour else _('Help') }}</span>
+  </button>
+{% endif %}
+<dialog id="operation-tour" aria-labelledby="tour-title" aria-describedby="tour-text"
+        data-kind="{{ tour_kind }}" data-zh="{{ 1 if tw_tour else 0 }}"
+        {% if g.user.is_authenticated and not g.user.is_anonymous and g.user.tour_pending is defined %}
+          data-touch="{{ 1 if g.user.tour_pending(tour_kind, 'touch') else 0 }}"
+          data-desktop="{{ 1 if g.user.tour_pending(tour_kind, 'desktop') else 0 }}"
+          data-url="{{ url_for('web.complete_tour') }}" data-csrf="{{ csrf_token() }}"
+        {% endif %}>
+  <div class="ot-spot"></div>
+  {% if reader_tour %}
+    <div class="ot-zones" hidden>
+      <div aria-hidden="true"><b>‹</b><span></span></div>
+      <button type="button" data-tour-center>
+        <b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10a5 5 0 1 1 10 0M10 15V9a2 2 0 0 1 4 0v4l4 1q3 1 2 5l-2 3h-8l-5-6q0-3 3-2z"/></svg></b>
+        {{ '顯示選單' if tw_tour else _('Show controls') }}
+      </button>
+      <div aria-hidden="true"><b>›</b><span></span></div>
+    </div>
+  {% endif %}
+  <div class="ot-card">
+    <div class="ot-label">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ 'M12 6Q7 3 2 5v15q5-2 10 0 5-2 10 0V5q-5-2-10 1v14' if reader_tour else 'M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9' }}"/></svg>
+      {% if reader_tour %}{{ '閱讀器教學' if tw_tour else _('Reader tips') }}
+      {% else %}{{ '首頁導覽' if tw_tour else _('Home tour') }}{% endif %}
+      <span class="ot-count"></span>
+      <button type="button" data-tour-skip>{{ '略過' if tw_tour else _('Skip') }}</button>
+    </div>
+    <div aria-live="polite" aria-atomic="true">
+      <h2 id="tour-title" tabindex="-1" autofocus></h2>
+      <p id="tour-text"></p>
+    </div>
+    <div class="ot-actions">
+      <div class="ot-dots" aria-hidden="true"></div>
+      <button type="button" data-tour-back>{{ '上一步' if tw_tour else _('Back') }}</button>
+      <button type="button" data-tour-next></button>
+    </div>
+  </div>
+</dialog>

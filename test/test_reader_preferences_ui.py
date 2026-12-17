@@ -75,6 +75,8 @@ class ReaderPreferencesUITest(unittest.TestCase):
         })""")
         page.goto(self.url)
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        if not touch:
+            page.mouse.move(200, 4)
         return page
 
     def tearDown(self):

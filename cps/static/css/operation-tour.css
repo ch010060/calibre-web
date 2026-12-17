@@ -1,0 +1,171 @@
+#home-tour-help, #operation-tour button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+#home-tour-help[hidden], #operation-tour [hidden] { display: none; }
+#home-tour-help {
+    flex: none;
+    gap: 7px;
+    font: 600 15px system-ui, sans-serif;
+    color: #e8eaf1;
+}
+#library-nav #home-tour-help svg, #operation-tour svg {
+    display: block;
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+@media (max-width: 1360px) {
+    #home-tour-help span { display: none; }
+}
+@media (max-width: 767px) {
+    #home-tour-help { position: absolute; top: 2px; right: 51px; }
+    body.personal_home #library-nav > div > form:not(.search-focus) { right: 96px; }
+    body.personal_home #library-nav .search-focus + #home-tour-help { display: none; }
+    body.personal_home #library-nav .navbar-brand {
+        max-width: calc(100vw - 204px);
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+}
+html:has(#operation-tour[open]), body:has(#operation-tour[open]) { overflow: hidden; }
+#operation-tour {
+    --ot-gold: #ffd16e;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    max-height: none;
+    max-width: none;
+    overflow: hidden;
+    background: transparent;
+    color: #f7f8fb;
+    font: 500 15px/1.45 system-ui, "PingFang TC", sans-serif;
+}
+#operation-tour *, #operation-tour *::before { box-sizing: border-box; }
+#operation-tour::backdrop { background: transparent; }
+#operation-tour .ot-spot {
+    position: absolute;
+    pointer-events: none;
+    border-radius: 15px;
+    border: 2px solid var(--ot-gold);
+    box-shadow: 0 0 0 200vmax rgba(5,8,16,.68), inset 0 0 0 1px #080d1855;
+}
+#operation-tour .ot-card {
+    position: absolute;
+    padding: 18px 24px 21px;
+    width: min(378px, 100% - 30px);
+    border-radius: 19px;
+    border: 1px solid #515560;
+    background: linear-gradient(145deg, #272b35, #1d2028 75%);
+    box-shadow: 0 18px 54px #0007;
+    text-align: left;
+}
+.ot-card::before {
+    content: "";
+    position: absolute;
+    width: 15px;
+    height: 15px;
+    background: #252934;
+    top: -9px;
+    left: calc(var(--point) - 8px);
+    border: solid #515560;
+    border-width: 1px 0 0 1px;
+    transform: rotate(45deg);
+}
+.ot-card[data-side=right]::before { left: -9px; top: calc(var(--point) - 8px); transform: rotate(-45deg); }
+.ot-card[data-side=above]::before { top: auto; bottom: -9px; transform: rotate(225deg); background: #1e2129; }
+.ot-card[data-side=fixed]::before { display: none; }
+.ot-label, .ot-actions, .ot-dots { display: flex; align-items: center; gap: 8px; }
+.ot-label { color: var(--ot-gold); font-size: 14px; font-weight: 650; margin-bottom: 8px; }
+.ot-count { color: #c5cad5; font-size: 13px; font-variant-numeric: tabular-nums; }
+#operation-tour [data-tour-skip] { margin: 0 -8px 0 auto; color: #c2c8d5; }
+#operation-tour #tour-title { color: #fff; font: 700 23px/1.38 system-ui, sans-serif; margin: 0 0 8px; outline: none; }
+#operation-tour #tour-text { color: #d4d8e1; font-size: 16px; line-height: 1.62; margin: 0; text-wrap: pretty; }
+.ot-actions { margin-top: 20px; font-weight: 650; }
+.ot-dots { flex: 1; gap: 5px; }
+.ot-dots i { width: 7px; height: 7px; border-radius: 10px; background: #737987; }
+.ot-dots i.current { width: 22px; background: var(--ot-gold); }
+#operation-tour [data-tour-next] { background: var(--ot-gold); color: #2a1c06; padding: 0 16px; }
+#home-tour-help:hover, #operation-tour button:hover { background-color: #ffffff14; }
+#operation-tour [data-tour-next]:hover { background: #ffe29b; }
+#home-tour-help:focus-visible, #operation-tour button:focus-visible { outline: 3px solid #ffda86; outline-offset: 2px; }
+.ot-zones {
+    position: absolute;
+    display: grid;
+    grid-template-columns: 35% 30% 35%;
+    align-items: center;
+    text-align: center;
+}
+#operation-tour .ot-zones > * {
+    display: grid;
+    justify-items: center;
+    gap: 9px;
+    padding: 0;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 650;
+    text-shadow: 0 1px 5px #090e22;
+}
+.ot-zones b {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    border: 1px solid #ffffff70;
+    background: #10172796;
+    font: 28px/1 system-ui;
+}
+.ot-zones button b { color: #191813; background: var(--ot-gold); box-shadow: 0 0 0 8px #ffd16e30; }
+@media (max-width: 500px) {
+    #operation-tour .ot-card { padding: 11px 17px 17px; }
+    #operation-tour #tour-title { font-size: 20px; }
+    #operation-tour #tour-text { font-size: 15px; }
+    #operation-tour .ot-zones > * { font-size: 14px; }
+    .ot-actions { gap: 4px; margin-top: 14px; }
+}
+@media (max-width: 355px) {
+    .ot-dots { display: none; }
+    .ot-actions { justify-content: flex-end; }
+}
+@media (max-height: 540px) {
+    #operation-tour .ot-card { padding: 4px 16px 10px; }
+    #operation-tour #tour-title { font-size: 18px; margin-bottom: 4px; }
+    #operation-tour #tour-text { font-size: 14px; }
+    .ot-label { margin: 0; }
+    .ot-actions { margin-top: 6px; }
+    .ot-zones b { width: 32px; height: 32px; }
+    #operation-tour .ot-zones > * { gap: 3px; font-size: 12px; }
+}
+/* On a short phone in landscape the mode selector occupies the lower left. */
+@media (min-width: 540px) and (max-width: 682px) and (max-height: 380px) {
+    #operation-tour[data-kind=reader] .ot-card[data-step="2"] {
+        width: min(340px, 100% - 316px);
+        padding-inline: 12px;
+    }
+    .ot-card[data-step="2"] .ot-dots { display: none; }
+    .ot-card[data-step="2"] .ot-actions { justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .ot-spot { transition: top .18s, left .18s, width .18s, height .18s; }
+}

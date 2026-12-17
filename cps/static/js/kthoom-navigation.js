@@ -76,7 +76,6 @@ function createReaderNavigation() {
             }
         }
         pending = null;
-        const initial = !shown;
         shown = page;
         nav.hidden = opener.disabled = false;
         // An older render can finish mid-drag. Do not move the track or
@@ -90,7 +89,7 @@ function createReaderNavigation() {
         getElem("reader-total").textContent = totalImages;
         const fraction = (page - 1) / Math.max(1, totalImages - 1);
         timeline.style.setProperty("--read", (fraction * 100) + "%");
-        if (initial || jumped) toggleReaderControls(true);
+        if (jumped) toggleReaderControls(true);
     }
 
     function goBack() {

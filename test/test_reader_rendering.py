@@ -133,6 +133,7 @@ class ReaderRenderingTest(unittest.TestCase):
             page.locator("a").click()
             page.wait_for_function("window.__kthoomRenderStats?.committedPage === 2")
             if action == "back":
+                page.mouse.move(200, 4)
                 page.locator("#closeTab").click()
             else:
                 page.keyboard.press("Escape")
@@ -190,6 +191,7 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("kthoomRenderStats.committedPage === 7")
         page.evaluate("document.querySelector('#fullscreen').click()")
         page.wait_for_function("!document.body.classList.contains('pseudo-fullscreen')")
+        page.mouse.move(200, 4)
         page.locator("#slider").click()
         page.wait_for_function("document.querySelector('#sidebar.open a.active')?.dataset.page === '8'")
         self.assertFalse(self.errors)
@@ -205,6 +207,53 @@ class ReaderRenderingTest(unittest.TestCase):
             page.touchscreen.tap(box["x"] + box["width"] * .75, box["y"] + box["height"] / 2)
             self.assertEqual(page.evaluate("currentImage"), i + 1)
         page.wait_for_function("kthoomRenderStats.committedPage === 4")
+
+    def test_phone_swipe_reaches_reader_beneath_legacy_arrow_regions(self):
+        page = self.browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        self.addCleanup(page.close)
+        page.set_default_timeout(5000)
+        page.add_init_script("localStorage.kthoomSettings = JSON.stringify({direction:0, arrow:1, autoFullscreen:0})")
+        page.goto(self.url)
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
+        self.assertEqual(page.evaluate("getComputedStyle(titlebar).opacity"), "0")
+        page.touchscreen.tap(245, 375)
+        page.locator("#titlebar.controls-visible").wait_for()
+        page.touchscreen.tap(245, 375)
+        self.assertEqual(page.evaluate("currentImage"), 0)
+        cdp = page.context.new_cdp_session(page)
+        for i in range(11):
+            cdp.send("Input.dispatchTouchEvent", {
+                "type": "touchMove" if i else "touchStart",
+                "touchPoints": [{"x": 300 - i * 24, "y": 375}],
+            })
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_function("kthoomRenderStats.committedPage === 1")
+        self.assertFalse(page.locator("#titlebar.controls-visible").count())
+
+    def test_reader_tour_replays_and_closes_without_turning_or_exiting(self):
+        page = self.open_reader()
+        page.goto(self.url + "?p=3")
+        page.wait_for_function("window.__kthoomRenderStats?.committedPage === 2")
+        for selector in ("#titlebar", "#reader-navigation"):
+            self.assertEqual(page.locator(selector).evaluate("el => getComputedStyle(el).opacity"), "0")
+        for finish in ("escape", "complete"):
+            page.mouse.click(480, 300)
+            page.locator("#reader-help").click()
+            page.locator("#operation-tour[open]").wait_for()
+            page.locator("[data-tour-center]").click()
+            page.wait_for_function("getComputedStyle(titlebar).opacity === '1'")
+            if finish == "escape":
+                page.keyboard.press("Escape")
+            else:
+                page.keyboard.press("ArrowRight")
+                page.keyboard.press("ArrowRight")
+                self.assertEqual(page.locator(".ot-count").inner_text(), "4 / 4")
+                page.locator("[data-tour-next]").click()
+            page.wait_for_function("getComputedStyle(titlebar).opacity === '0'")
+            self.assertFalse(page.locator("#operation-tour").is_visible())
+            self.assertEqual(page.evaluate("document.activeElement.id"), "mainContent")
+            self.assertEqual(page.evaluate("[currentImage, savedPage]"), [2, 2])
+        self.assertFalse(self.errors)
 
     def test_center_taps_toggle_once_without_a_render_or_bookmark(self):
         for mode in (0, 2, 1):
@@ -229,7 +278,7 @@ class ReaderRenderingTest(unittest.TestCase):
                     page.touchscreen.tap(365 if mode == 0 else 220, 220)
                     self.assertEqual(page.evaluate("currentImage"), 1 if mode == 0 else 2)
 
-    def test_rotated_mouse_uses_visible_page_and_restores_normal_clicks(self):
+    def test_rotated_mouse_uses_visible_page_in_both_display_modes(self):
         page = self.open_reader()
         page.keyboard.press("r")
         page.wait_for_function("pageSlots[0].__kthoomRender?.rotateTimes === 1")
@@ -241,8 +290,10 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("kthoomRenderStats.committedPage === 1")
         page.evaluate("document.getElementById('fullscreen').click()")
         page.wait_for_function("!document.documentElement.classList.contains('reader-fullscreen')")
+        page.evaluate("toggleReaderControls(false)")
         page.locator(".mainImage:not(.hide)").click()
-        self.assertNotEqual(page.evaluate("currentImage"), 1)
+        self.assertEqual(page.evaluate("currentImage"), 1)
+        self.assertTrue(page.locator("#titlebar.controls-visible").count())
         self.assertFalse(self.errors)
 
     def test_rar_decoder_failure_switches_to_abortable_image_requests(self):
@@ -337,6 +388,7 @@ class ReaderRenderingTest(unittest.TestCase):
 
     def test_immersive_controls_open_the_toc_and_settings_above_the_page(self):
         page = self.open_reader()
+        page.mouse.move(200, 4)
         page.locator("#slider").click()
         page.locator("#sidebar.open #tocView").wait_for()
         page.locator("#slider").click()
@@ -355,6 +407,7 @@ class ReaderRenderingTest(unittest.TestCase):
         page.keyboard.press("Space")
         self.assertEqual(page.evaluate("currentImage"), 0)
         self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "false")
+        page.mouse.move(200, 4)
         page.locator("#fullscreen").click()
         page.locator("#slider").click()
         page.locator("#thumbnails a[data-page='2']").click()
@@ -377,13 +430,13 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("getComputedStyle(titlebar).paddingTop === '36px'")
         self.assertEqual(bar.bounding_box()["y"], 0)
         self.assertEqual(back.bounding_box()["y"], before + 32)
-        self.assertEqual(bar.bounding_box()["height"], page.locator("#mainContent").bounding_box()["y"])
+        self.assertEqual(page.locator("#mainContent").bounding_box()["y"], 0)
         self.assertFalse(self.errors)
 
     def test_browser_fullscreen_uses_the_entire_reader_and_restores_on_exit(self):
         page = self.open_reader()
         page.evaluate("document.querySelector('#fullscreen').click()")
-        page.wait_for_function("pageSlots[0].height < 750")
+        page.wait_for_function("!document.documentElement.classList.contains('reader-fullscreen')")
         original = page.evaluate("pageSlots[0].height")
         # F11 changes the browser window state without a DOM fullscreen element.
         devtools = page.context.new_cdp_session(page)
@@ -398,7 +451,7 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0 && pageSlots[0].height === 750")
         self.assertFalse(page.evaluate("document.body.classList.contains('pseudo-fullscreen')"))
         devtools.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
-        page.wait_for_function("height => pageSlots[0].height === height", arg=original)
+        page.wait_for_function("height => !document.documentElement.classList.contains('reader-fullscreen') && pageSlots[0].height === height", arg=original)
         self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "false")
         self.assertFalse(self.errors)
 
@@ -419,6 +472,7 @@ class ReaderRenderingTest(unittest.TestCase):
         page.reload()
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         initial = page.evaluate("pageSlots[0].height")
+        page.mouse.move(200, 4)
         page.locator("#fullscreen").click()
         page.wait_for_function("!!document.fullscreenElement && pageSlots[0].height === 750")
         self.assertEqual(page.locator("#fullscreen").get_attribute("aria-pressed"), "true")
@@ -484,6 +538,7 @@ class ReaderRenderingTest(unittest.TestCase):
         page.wait_for_function("window.__kthoomRenderStats?.committedPage === 0")
         self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), 128 << 20)
         self.assertEqual(page.locator("#cacheMiB").input_value(), "0")
+        page.mouse.move(200, 4)
         page.locator("#setting").click()
         for choice, budget in [(128, 128), (512, 512), (0, 128), (256, 256)]:
             page.select_option("#cacheMiB", str(choice))
@@ -719,6 +774,7 @@ class ReaderRenderingTest(unittest.TestCase):
 
         page.route("**/web.reader_thumbnails*", cached)
         page.evaluate("document.querySelector('#fullscreen').click()")
+        page.mouse.move(200, 4)
         page.locator("#slider").click()
         page.wait_for_function("thumbnailReady[0] && thumbnailReady[1] && thumbnailReady[2]")
         first = page.locator("#thumbnails a[data-page='1'] img")
@@ -740,6 +796,7 @@ class ReaderRenderingTest(unittest.TestCase):
                 new Promise(resolve => { window.returnIndex = resolve; }) : original(url, options);
         }""")
         slider = page.locator("#slider")
+        page.mouse.move(200, 4)
         slider.click()
         page.wait_for_function("typeof returnIndex === 'function'")
         slider.click()
