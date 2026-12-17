@@ -21,6 +21,7 @@ vendor/
 .pylint.d
 
 # calibre-web
+.household-profiles.json
 *.db
 *.log
 cps/cache

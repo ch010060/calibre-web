@@ -41,7 +41,7 @@ except ImportError as e:
         OAuthConsumerMixin = BaseException
         oauth_support = False
 from sqlalchemy import create_engine, exc, exists, event, text
-from sqlalchemy import Column, ForeignKey, Index, UniqueConstraint
+from sqlalchemy import Column, ForeignKey, Index, LargeBinary, UniqueConstraint, inspect
 from sqlalchemy import String, Integer, SmallInteger, Boolean, DateTime, Float, JSON
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.expression import func
@@ -70,6 +70,8 @@ def signal_store_user_session(object, user):
 
 
 def store_user_session():
+    if flask_session.get('device_login'):
+        return
     if flask_session.get('user_id', ""):
         flask_session['_user_id'] = flask_session.get('user_id', "")
     if flask_session.get('_user_id', ""):
@@ -78,9 +80,6 @@ def store_user_session():
                 user_session = User_Sessions(flask_session.get('_user_id', ""), flask_session.get('_id', ""))
                 session.add(user_session)
                 session.commit()
-                log.debug("Login and store session : " + flask_session.get('_id', ""))
-            else:
-                log.debug("Found stored session: " + flask_session.get('_id', ""))
         except (exc.OperationalError, exc.InvalidRequestError) as e:
             session.rollback()
             log.exception(e)
@@ -90,7 +89,6 @@ def store_user_session():
 
 def delete_user_session(user_id, session_key):
     try:
-        log.debug("Deleted session_key: " + session_key)
         session.query(User_Sessions).filter(User_Sessions.user_id == user_id,
                                             User_Sessions.session_key == session_key).delete()
         session.commit()
@@ -103,7 +101,7 @@ def check_user_session(user_id, session_key):
     try:
         return bool(session.query(User_Sessions).filter(User_Sessions.user_id==user_id,
                                                        User_Sessions.session_key==session_key).one_or_none())
-    except (exc.OperationalError, exc.InvalidRequestError):
+    except (exc.OperationalError, exc.InvalidRequestError) as e:
         session.rollback()
         log.exception(e)
 
@@ -419,6 +417,27 @@ class HomeSignal(Base):
     reduced = Column(Boolean, nullable=False, default=False)
     impressions = Column(Integer, nullable=False, default=0)
     last_shown = Column(DateTime)
+
+
+class DeviceLogin(Base):
+    __tablename__ = 'device_login'
+    digest = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey('user.id'), nullable=False, index=True)
+    created = Column(Integer, nullable=False)
+    last_seen = Column(Integer, nullable=False)
+
+
+@event.listens_for(User, 'after_update')
+def revoke_after_password_change(mapper, connection, user):
+    if inspect(user).attrs.password.history.has_changes():
+        connection.execute(DeviceLogin.__table__.delete().where(DeviceLogin.user_id == user.id))
+
+
+class ProfileAvatar(Base):
+    __tablename__ = 'profile_avatar'
+    user_id = Column(Integer, ForeignKey('user.id'), primary_key=True)
+    version = Column(String(32), nullable=False, unique=True)
+    jpeg = Column(LargeBinary, nullable=False)
 
 
 class User_Sessions(Base):

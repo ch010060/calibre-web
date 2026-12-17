@@ -1,7 +1,54 @@
 {% extends "layout.html" %}
+{% set avatar_editor = profile and page == 'me' and profile_avatar_url is defined %}
+{% block header %}
+{% if avatar_editor %}
+<link href="{{ url_for('static', filename='css/profile-avatar.css') }}" rel="stylesheet">
+{% endif %}
+{% endblock %}
 {% block body %}
 <div class="discover">
   <h1>{{title}}</h1>
+  {% if avatar_editor %}
+  {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+  <section id="profile-avatar" aria-labelledby="avatar-title" data-url="{{ url_for('web.update_avatar') }}"
+           data-csrf="{{ csrf_token() }}"
+           data-invalid="{{ '請選擇 10 MB 以內、最多 2,500 萬畫素的 JPEG、PNG 或 WebP 圖片。' if tw else _('Choose a JPEG, PNG or WebP image up to 10 MB and 25 megapixels.') }}"
+           data-failure="{{ '無法儲存頭像，請再試一次。' if tw else _('Could not save your picture. Please try again.') }}"
+           data-saved="{{ '已更新個人頭像。' if tw else _('Profile picture updated.') }}"
+           data-saving="{{ '正在儲存頭像…' if tw else _('Saving picture…') }}">
+    <div class="avatar-preview" aria-hidden="true">
+      <span>{{ content.name[:1]|upper }}</span>
+      <img alt="" width="76" height="76" {% if avatar_url %}src="{{ avatar_url }}"{% else %}hidden{% endif %}>
+    </div>
+    <div>
+      <h2 id="avatar-title">{{ '個人頭像' if tw else _('Profile picture') }}</h2>
+      {% if profile_avatar_public %}
+      <p>{{ '登入前，所有人都能在帳號清單看到這張頭像。' if tw else _('This picture is visible in the account list before sign-in.') }}</p>
+      {% endif %}
+      <input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" hidden>
+      <div class="avatar-actions">
+        <button type="button" id="avatar-choose">{{ '選擇圖片' if tw else _('Choose image') }}</button>
+        <button type="button" id="avatar-reset" {% if not avatar_url %}hidden{% endif %}>{{ '恢復預設' if tw else _('Restore default') }}</button>
+      </div>
+      <p id="avatar-status" role="status"></p>
+    </div>
+    <dialog id="avatar-dialog" aria-labelledby="avatar-dialog-title">
+      <h1 id="avatar-dialog-title">{{ '調整頭像' if tw else _('Adjust picture') }}</h1>
+      <div id="avatar-crop">
+        <canvas width="384" height="384" tabindex="0" aria-label="{{ '圓形預覽' if tw else _('Circular preview') }}" aria-describedby="avatar-help"></canvas>
+        <p id="avatar-help">{{ '拖曳圖片或用方向鍵移動，也可點一下要置中的位置。' if tw else _('Drag or use the arrow keys to move. Tap a point to center it.') }}</p>
+        <label for="avatar-zoom">{{ '縮放' if tw else _('Zoom') }}</label>
+        <input type="range" id="avatar-zoom" min="100" max="400" value="100" step="5">
+      </div>
+      <p id="avatar-confirm" hidden>{{ '要移除目前的圖片並恢復預設頭像嗎？' if tw else _('Remove your picture and restore the default?') }}</p>
+      <p id="avatar-feedback" role="status"></p>
+      <div class="avatar-actions">
+        <button type="button" id="avatar-cancel">{{ _('Cancel') if not tw else '取消' }}</button>
+        <button type="button" id="avatar-save">{{ '儲存頭像' if tw else _('Save picture') }}</button>
+      </div>
+    </dialog>
+  </section>
+  {% endif %}
   <form role="form" method="POST" autocomplete="off">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-10 col-lg-8">
@@ -173,6 +220,9 @@
 {{ delete_confirm_modal() }}
 {% endblock %}
 {% block js %}
+{% if avatar_editor %}
+<script src="{{ url_for('static', filename='js/profile-avatar.js') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/libs/bootstrap-table/bootstrap-table.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/libs/bootstrap-table/bootstrap-table-editable.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/libs/bootstrap-table/bootstrap-editable.min.js') }}"></script>

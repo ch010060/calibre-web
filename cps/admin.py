@@ -53,7 +53,7 @@ from .render_template import render_title_template, get_sidebar_config
 from .tasks.search_maintenance import request_sync, search_endpoint
 from .services.worker import WorkerThread
 from .babel import get_available_translations, get_available_locale, get_user_locale_language
-from . import debug_info
+from . import debug_info, household
 
 log = logger.create()
 
@@ -108,10 +108,13 @@ def before_request():
     # make remember me function work
     # Only when not fresh yet: confirm_login() writes the session on every call, which re-signed the session
     # cookie on every request and, via Vary: Cookie, invalidated every cached cover image on each navigation.
-    if current_user.is_authenticated and not login_fresh():
-        confirm_login()
-    if not ub.check_user_session(current_user.id, flask_session.get('_id')) and 'opds' not in request.path:
-        logout_user()
+    if flask_session.get('device_login'):
+        household.validate(current_user, config)
+    else:
+        if current_user.is_authenticated and not login_fresh():
+            confirm_login()
+        if not ub.check_user_session(current_user.id, flask_session.get('_id')) and 'opds' not in request.path:
+            logout_user()
     g.constants = constants
     g.user = current_user
     g.allow_registration = config.config_public_reg
@@ -2188,6 +2191,8 @@ def _delete_user(content):
             ub.session.query(ub.ArchivedBook).filter(ub.ArchivedBook.user_id == content.id).delete()
             ub.session.query(ub.RemoteAuthToken).filter(ub.RemoteAuthToken.user_id == content.id).delete()
             ub.session.query(ub.User_Sessions).filter(ub.User_Sessions.user_id == content.id).delete()
+            ub.session.query(ub.DeviceLogin).filter_by(user_id=content.id).delete()
+            ub.session.query(ub.ProfileAvatar).filter_by(user_id=content.id).delete()
             ub.session.query(ub.KoboSyncedBooks).filter(ub.KoboSyncedBooks.user_id == content.id).delete()
             # delete KoboReadingState and all it's children
             kobo_entries = ub.session.query(ub.KoboReadingState).filter(ub.KoboReadingState.user_id == content.id).all()

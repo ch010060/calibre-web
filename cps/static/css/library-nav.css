@@ -4,6 +4,15 @@
   border-bottom: 1px solid #ffffff20;
 }
 #library-nav .nav-caption, #library-nav svg { display: none; }
+#library-nav #account-avatar {
+  width: 36px;
+  height: 36px;
+  border: 1px solid #ffcb50;
+}
+#library-nav #account-avatar:not(.hidden) ~ :is(svg, .glyphicon-user) { display: none; }
+@media (max-width: 767px) {
+  #library-nav #account-avatar { margin: 24px 12px; }
+}
 #library-nav svg {
   flex: none;
   width: 22px;

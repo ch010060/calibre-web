@@ -23,6 +23,7 @@ import base64
 import json
 from urllib.parse import unquote
 import mimetypes
+import secrets
 import chardet  # dependency of requests
 from collections import namedtuple
 try:
@@ -32,11 +33,10 @@ except ImportError:
 
 from flask import Blueprint, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
-from flask import session as flask_session
 from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
 from flask_babel import get_locale
-from flask_login import login_user, logout_user, login_required, current_user
+from flask_login import login_user, login_required, current_user
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
 from sqlalchemy.sql.expression import text, func, false, not_, and_, or_
 from sqlalchemy.orm.attributes import flag_modified
@@ -57,7 +57,7 @@ from .helper import check_valid_domain, check_email, check_username, \
     edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
 from .library_query import column_order, natural_key
-from . import home_history
+from . import home_history, household
 from .redirect import redirect_back
 from .babel import get_available_locale
 from .usermanagement import login_required_if_no_ano
@@ -1997,7 +1997,7 @@ def login():
                 log.debug(u"You are now logged in as: '{}'".format(user.name))
                 flash(_(u"you are now logged in as: '%(nickname)s'", nickname=user.name),
                       category="success")
-                return redirect_back(url_for("web.index"))
+                return redirect_back("web.index")
             elif login_result is None and user and check_password_hash(str(user.password), form['password']) \
                     and user.name != "Guest":
                 login_user(user, remember=bool(form.get('remember_me')))
@@ -2006,7 +2006,7 @@ def login():
                 flash(_(u"Fallback Login as: '%(nickname)s', LDAP Server not reachable, or user not known",
                         nickname=user.name),
                       category="warning")
-                return redirect_back(url_for("web.index"))
+                return redirect_back("web.index")
             elif login_result is None:
                 log.info(error)
                 flash(_(u"Could not login: %(message)s", message=error), category="error")
@@ -2030,20 +2030,26 @@ def login():
                     log.warning('Username missing for password reset IP-address: %s', ip_address)
             else:
                 if user and check_password_hash(str(user.password), form['password']) and user.name != "Guest":
-                    login_user(user, remember=bool(form.get('remember_me')))
-                    ub.store_user_session()
+                    household.sign_in(user, bool(form.get('remember_me')), config)
                     log.debug(u"You are now logged in as: '%s'", user.name)
                     flash(_(u"You are now logged in as: '%(nickname)s'", nickname=user.name), category="success")
                     config.config_is_initial = False
-                    return redirect_back(url_for("web.index"))
+                    return redirect_back("web.index")
                 else:
                     log.warning('Login failed for user "{}" IP-address: {}'.format(form['username'], ip_address))
                     flash(_(u"Wrong Username or Password"), category="error")
 
+    users = household.profiles(config)
+    profiles = [u.name for u in users]
+    selected = request.form.get("username", "")
     next_url = request.args.get('next', default=url_for("web.index"), type=str)
     if url_for("web.logout") == next_url:
         next_url = url_for("web.index")
     return render_title_template('login.html',
+                                 household_profiles=profiles,
+                                 remember_me=request.method != "POST" or bool(request.form.get("remember_me")),
+                                 selected_profile=selected if selected in profiles else "",
+                                 household_avatars={u.name: _avatar_url(u.id) for u in users},
                                  title=_(u"Login"),
                                  next_url=next_url,
                                  config=config,
@@ -2055,8 +2061,7 @@ def login():
 @login_required
 def logout():
     if current_user is not None and current_user.is_authenticated:
-        ub.delete_user_session(current_user.id, flask_session.get('_id', ""))
-        logout_user()
+        household.sign_out(current_user.id)
         if feature_support['oauth'] and (config.config_login_type == 2 or config.config_login_type == 3):
             logout_oauth_user()
     log.debug(u"User logged out")
@@ -2128,6 +2133,57 @@ def change_profile(kobo_support, local_oauth_check, oauth_status, translations, 
         flash(_(u"Database error: %(error)s.", error=e), category="error")
 
 
+def _avatar_url(user_id):
+    version = ub.session.query(ub.ProfileAvatar.version).filter_by(user_id=user_id).scalar()
+    return url_for("web.avatar", version=version) if version else None
+
+
+@web.app_template_global()
+def profile_avatar_url():
+    return _avatar_url(current_user.id) if current_user.is_authenticated else None
+
+
+@web.route("/avatar/<version>.jpg")
+def avatar(version):
+    picture = ub.session.query(ub.ProfileAvatar).filter_by(version=version).one_or_none()
+    if not picture:
+        abort(404)
+    if not (current_user.is_authenticated and current_user.id == picture.user_id):
+        if not any(u.id == picture.user_id for u in household.profiles(config)):
+            abort(404)
+    return make_response(picture.jpeg, 200, {"Content-Type": "image/jpeg",
+                                             "Cache-Control": "private, no-store",
+                                             "X-Content-Type-Options": "nosniff"})
+
+
+@web.route("/me/avatar", methods=["POST"])
+@login_required
+def update_avatar():
+    if current_user.is_anonymous:
+        abort(403)
+    owner = current_user.id
+    if request.form.get("reset") == "1":
+        ub.session.query(ub.ProfileAvatar).filter_by(user_id=owner).delete()
+    else:
+        image = request.files.get("avatar")
+        limit = 512 * 1024
+        data = image.stream.read(limit + 1) if image else b""
+        if len(data) > limit:
+            return jsonify(error=_("Image too large")), 413
+        try:
+            # Accept only the editor's fixed-size crop. Re-encode without metadata.
+            with Image.open(BytesIO(data), formats=["JPEG"]) as crop:
+                if crop.size != (384, 384) or crop.format != "JPEG":
+                    raise ValueError
+                output = BytesIO()
+                crop.convert("RGB").save(output, format="JPEG", quality=90)
+        except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+            return jsonify(error=_("Invalid image")), 400
+        ub.session.merge(ub.ProfileAvatar(user_id=owner, version=secrets.token_hex(16), jpeg=output.getvalue()))
+    ub.session.commit()
+    return jsonify(url=_avatar_url(owner))
+
+
 @web.route("/me", methods=["GET", "POST"])
 @login_required
 def profile():
@@ -2144,6 +2200,7 @@ def profile():
     if request.method == "POST":
         change_profile(kobo_support, local_oauth_check, oauth_status, translations, languages)
     return render_title_template("user_edit.html",
+                                 profile_avatar_public=any(u.id == current_user.id for u in household.profiles(config)),
                                  translations=translations,
                                  profile=1,
                                  languages=languages,

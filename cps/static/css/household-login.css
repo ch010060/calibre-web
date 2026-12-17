@@ -1,0 +1,212 @@
+/* Keep both the chooser and the password form in normal flow, including with
+   a short viewport or the on-screen keyboard open. */
+body.login.blur:not(.read-frame) {
+    background: #151619 !important;
+    overflow-y: auto;
+    margin: 0;
+}
+
+body.login.blur > div.container-fluid,
+body.login.blur > div.container-fluid > div.row-fluid > div.col-sm-10 {
+    position: static;
+    height: auto;
+    width: 100%;
+    padding: 0;
+    animation: none;
+}
+
+body.login.blur > div.navbar.navbar-default.navbar-static-top > div > div.navbar-header > a {
+    color: #ffce68 !important;
+    font: 650 21px/1.4 system-ui, sans-serif;
+    padding: 0 !important;
+    display: grid;
+    place-items: center;
+    height: 76px;
+}
+
+.household-login {
+    --gold: #ffce68;
+    --muted: #c6cad2;
+    width: min(100%, 680px);
+    padding: 36px 16px;
+    margin: 48px auto;
+    background: #151619;
+    color: #fafafa;
+    color-scheme: dark;
+    font: 400 16px/1.5 system-ui, sans-serif;
+    text-align: center;
+    border-radius: 20px;
+}
+
+.blur .household-login {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 85vh;
+    min-height: 85svh;
+    padding-top: 86px;
+    margin: 0 auto;
+}
+
+.household-login [hidden] { display: none !important; }
+
+.household-login h1 {
+    font: 650 clamp(26px, 4vw, 34px)/1.35 system-ui, sans-serif;
+    margin: 0 0 32px;
+    color: inherit;
+}
+
+.household-login button {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    padding: 0;
+    border-radius: 12px;
+    min-height: 46px;
+    touch-action: manipulation;
+}
+
+.household-login :is(button, input, a):focus-visible {
+    outline: 3px solid var(--gold);
+    outline-offset: 4px;
+}
+
+.household-profiles,
+.household-alternatives {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: start;
+    gap: clamp(8px, 4vw, 36px);
+}
+
+.household-login .household-profile {
+    display: grid;
+    justify-items: center;
+    gap: 16px;
+    width: clamp(114px, 36vw, 176px);
+    padding: 8px 4px;
+    font-size: 19px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.household-avatar {
+    position: relative;
+    display: block;
+    width: clamp(104px, 32vw, 144px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    overflow: hidden;
+    box-shadow: 0 0 0 4px #151619, 0 0 0 6px #42454b;
+}
+
+.household-avatar.cat { background: #ffc570; color: #fff2d1; --book: #1b7575; }
+.household-avatar.rabbit { background: #85c9c7; color: #47353a; --book: #9f4752; }
+.household-avatar:has(img:not([hidden])) svg { display: none; }
+.household-alternatives .github svg { fill: currentColor; }
+
+.household-avatar svg,
+.household-avatar img {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.household-profile:is(:hover, :focus-visible) .household-avatar {
+    box-shadow: 0 0 0 4px #151619, 0 0 0 7px var(--gold);
+}
+
+.household-login .household-link,
+.household-login .household-alternatives a {
+    color: var(--muted);
+    padding: 8px 16px;
+    margin-top: 14px;
+}
+
+.household-login .household-link:hover,
+.household-login .household-alternatives a:hover { color: var(--gold); }
+
+#household-manual {
+    margin-top: 32px;
+    border: 1px solid #51545c;
+    padding-inline: 24px;
+}
+
+#household-form {
+    width: min(100%, 350px);
+    margin: 0 auto;
+}
+
+#household-back {
+    display: block;
+    margin: 0 0 8px -12px;
+}
+
+#household-form label {
+    display: block;
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-weight: 500;
+    text-align: left;
+}
+
+#household-form input:not([type=checkbox]) {
+    width: 100%;
+    height: 52px;
+    border-radius: 12px;
+    border: 1px solid #50535c;
+    background: #26282d;
+    padding: 10px 16px;
+    color: #fafafa;
+    font-size: 18px;
+}
+
+.household-identity { margin-bottom: 18px; }
+.household-identity .household-avatar { width: 94px; margin: 0 auto 8px; }
+#household-form.has-profile h1,
+#household-form.has-profile label[for=username] {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+#household-form input#username[readonly] {
+    border: 0;
+    background: transparent;
+    font-size: 22px;
+    font-weight: 600;
+    text-align: center;
+}
+
+#household-form .household-remember {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    margin: 6px 0 14px;
+    cursor: pointer;
+}
+
+#household-form input[type=checkbox] {
+    margin: 0;
+    height: 20px;
+    width: 20px;
+    accent-color: var(--gold);
+}
+
+#household-form .household-submit {
+    width: 100%;
+    height: 52px;
+    font-weight: 650;
+    background: var(--gold);
+    color: #1b1912;
+}
+
+#household-form .household-submit:hover { background: #ffdb90; }

@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from .. import constants, database_maintenance as dbm, meili_sync, search_warmup, snapshots, task_progress, ub
+from .. import constants, database_maintenance as dbm, household, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
 from . import maintenance_history, thumbnail_coverage
@@ -70,6 +70,8 @@ class DailyMaintenance(CalibreTask):
             self.planned = (["database"] + (["search"] if search else []) + ["cache"]
                             + [name for enabled, name, _ in jobs if enabled] + ["coverage", "retention"])
             data, _ = dbm.maintain(*paths, "daily")
+            guard()
+            household.prune(paths[0])
             report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
             if search:
                 phase = "search"
