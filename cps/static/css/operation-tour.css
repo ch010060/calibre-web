@@ -92,6 +92,7 @@ html:has(#operation-tour[open]), body:has(#operation-tour[open]) { overflow: hid
     border-width: 1px 0 0 1px;
     transform: rotate(45deg);
 }
+.ot-card[data-side=left]::before { left: auto; right: -9px; top: calc(var(--point) - 8px); transform: rotate(135deg); }
 .ot-card[data-side=right]::before { left: -9px; top: calc(var(--point) - 8px); transform: rotate(-45deg); }
 .ot-card[data-side=above]::before { top: auto; bottom: -9px; transform: rotate(225deg); background: #1e2129; }
 .ot-card[data-side=fixed]::before { display: none; }
@@ -101,6 +102,20 @@ html:has(#operation-tour[open]), body:has(#operation-tour[open]) { overflow: hid
 #operation-tour [data-tour-skip] { margin: 0 -8px 0 auto; color: #c2c8d5; }
 #operation-tour #tour-title { color: #fff; font: 700 23px/1.38 system-ui, sans-serif; margin: 0 0 8px; outline: none; }
 #operation-tour #tour-text { color: #d4d8e1; font-size: 16px; line-height: 1.62; margin: 0; text-wrap: pretty; }
+.ot-history {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid #515560;
+    border-radius: 10px;
+    background: #161921;
+}
+.ot-history > div { display: flex; align-items: center; gap: 8px; }
+.ot-history > div:first-child { font-size: 13px; color: #c5cad5; margin-bottom: 8px; }
+.ot-history span, .ot-history svg:nth-of-type(2) { margin-left: auto; color: var(--ot-gold); }
+.ot-history svg:last-child { color: #ffa7a2; }
+@media (max-height: 440px) {
+    .ot-history { display: none; }
+}
 .ot-actions { margin-top: 20px; font-weight: 650; }
 .ot-dots { flex: 1; gap: 5px; }
 .ot-dots i { width: 7px; height: 7px; border-radius: 10px; background: #737987; }

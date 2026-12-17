@@ -1,6 +1,6 @@
 {% set tw_tour = (g.user.locale|default('')|string).startswith('zh') %}
 {% set reader_tour = tour_kind == 'reader' %}
-{% if not reader_tour %}
+{% if tour_kind == 'home' %}
   <button type="button" id="home-tour-help" hidden aria-haspopup="dialog" aria-controls="operation-tour"
           aria-label="{{ '操作教學' if tw_tour else _('Help') }}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
@@ -27,14 +27,32 @@
   {% endif %}
   <div class="ot-card">
     <div class="ot-label">
+      {% if tour_kind == 'advanced' %}
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      {{ '進階搜尋教學' if tw_tour else _('Advanced search tips') }}
+      {% else %}
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ 'M12 6Q7 3 2 5v15q5-2 10 0 5-2 10 0V5q-5-2-10 1v14' if reader_tour else 'M2 11l10-9 10 9M5 9v12h5v-7h4v7h5V9' }}"/></svg>
       {% if reader_tour %}{{ '閱讀器教學' if tw_tour else _('Reader tips') }}
       {% else %}{{ '首頁導覽' if tw_tour else _('Home tour') }}{% endif %}
+      {% endif %}
       <span class="ot-count"></span>
       <button type="button" data-tour-skip>{{ '略過' if tw_tour else _('Skip') }}</button>
     </div>
     <div aria-live="polite" aria-atomic="true">
       <h2 id="tour-title" tabindex="-1" autofocus></h2>
+      {% if tour_kind == 'home' %}
+      <div class="ot-history" data-tour-example="history" hidden aria-hidden="true">
+        <div>{{ '最近搜尋（範例）' if tw_tour else _('Recent searches (example)') }}
+          <span>{{ '清除全部' if tw_tour else _('Clear all') }}</span>
+        </div>
+        <div>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>
+          {{ '奇幻冒險' if tw_tour else _('Fantasy adventure') }}
+          <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </div>
+      </div>
+      {% endif %}
       <p id="tour-text"></p>
     </div>
     <div class="ot-actions">

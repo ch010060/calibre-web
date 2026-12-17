@@ -367,8 +367,18 @@
         if (event.key === "Enter" && !event.isComposing) event.preventDefault();
     });
     get("as-sort").addEventListener("change", browse);
+    let lastInput;
     $(form).on("input change typeahead:select typeahead:selected typeahead:autocomplete", "[name]", (event) => {
-        if (!loading && event.target.form === form) update(180);
+        const field = event.target;
+        if (loading || field.form !== form) return;
+        // A trailing change on blur must not redraw the submit button mid-tap in WebKit.
+        const duplicate = event.type === "change" && lastInput && lastInput.field === field &&
+            lastInput.value === field.value;
+        lastInput = event.type === "input" && field.tagName === "INPUT" ? {field, value: field.value} : null;
+        if (!duplicate) update(180);
+    });
+    form.addEventListener("focusout", () => {
+        lastInput = null;
     });
     narrow.addEventListener("change", render);
     get("as-mobile-steps").dataset.hint = t("點選標籤加入條件，再點一次移除。", "Tap a tag to add it and tap again to remove it.");

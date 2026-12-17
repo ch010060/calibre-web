@@ -40,7 +40,8 @@ class OperationTourTest(TestCase):
         ub.migrate_Database(self.db)
         old = self.db.query(ub.User).filter_by(name="Existing").one()
         self.assertEqual(old.tour_seen, 15)
-        self.assertFalse(any(old.tour_pending(*key) for key in ub.TOUR_BITS))
+        for key in ub.TOUR_BITS:
+            self.assertEqual(old.tour_pending(*key), key[0] == "advanced")
         new = ub.User(name="New", email="new@example.org")
         self.db.add(new)
         self.db.commit()
@@ -92,3 +93,10 @@ class OperationTourTest(TestCase):
         self.assertTrue(account.tour_pending("home", "desktop"))
         self.assertTrue(account.tour_pending("reader", "touch"))
         self.assertEqual([row[0] for row in self.db.query(ub.User.tour_seen).order_by(ub.User.id)], [9, 0, 0])
+        for device, expected in (("touch", 25), ("touch", 25), ("desktop", 57)):
+            payload = {"kind": "advanced", "device": device}
+            self.assertEqual(client.post(url, json=payload, headers=headers).json, {"ok": True})
+            self.assertFalse(account.tour_pending("advanced", "touch"))
+            self.assertEqual(account.tour_pending("advanced", "desktop"), device == "touch")
+            self.assertEqual([row[0] for row in self.db.query(ub.User.tour_seen).order_by(ub.User.id)],
+                             [expected, 0, 0])

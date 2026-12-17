@@ -76,8 +76,12 @@ class HomeDensityTest(TestCase):
         tour = page.locator("#operation-tour")
         tour.wait_for()
         self.assertIn("繼續", tour.locator("h2").inner_text())
-        for step in range(1, 6):
-            self.assertEqual(tour.locator(".ot-count").inner_text(), f"{step} / 5")
+        for step in range(1, 7):
+            self.assertEqual(tour.locator(".ot-count").inner_text(), f"{step} / 6")
+            self.assertEqual(tour.locator(".ot-history").is_visible(), step == 3)
+            if step == 3:
+                self.assertIn("下箭頭", tour.locator("#tour-text").inner_text())
+                self.assertIn("清除全部", tour.locator("#tour-text").inner_text())
             tour.locator("[data-tour-next]").tap()
         tour.wait_for(state="hidden")
         page.locator("#home-tour-help").tap()
@@ -86,6 +90,24 @@ class HomeDensityTest(TestCase):
         self.assertEqual(saves, [{"kind": "home", "device": "touch"}])
         page.goto(SITE + "/reading-history")
         self.assertEqual(tour.count(), 0)
+
+    def test_desktop_history_example_does_not_access_history(self):
+        page = self.visit(1440, 900)
+        requests = []
+        def record(route):
+            requests.append(route.request.method)
+            route.fulfill(json={})
+
+        history = page.locator("#library-nav form[data-history]").get_attribute("data-history")
+        page.route("**" + history + "**", record)
+        page.locator("#home-tour-help").click()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        page.locator(".ot-history").wait_for()
+        self.assertIn("滑鼠", page.locator("#tour-text").inner_text())
+        self.assertIn("移除單筆", page.locator("#tour-text").inner_text())
+        page.keyboard.press("Escape")
+        self.assertEqual(requests, [])
 
     def test_preview_and_persistence(self):
         page = self.visit(1440, 900)
