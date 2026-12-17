@@ -54,16 +54,15 @@
                 Object.assign(zones.style, {left: rect.left + "px", width: rect.width + "px",
                     top: top + "px", height: zoneHeight + "px"});
             }
+            // Match the desktop navigation breakpoint. Touch layouts follow the current viewport orientation.
+            const preferSide = device === "desktop" ? w >= 768 : w > h;
+            const fitsVertical = bottom + height + 30 <= h || top >= height + 30;
+            const trySide = !item.zones && (preferSide || !fitsVertical);
+            const onRight = trySide && right + width + 40 <= w;
+            const onLeft = trySide && !onRight && left >= width + 40;
+            const beside = onRight || onLeft;
             // A large cover can fill a short viewport. Highlight just its visible portion.
-            // Re-evaluate the live layout on rotation or split view without restarting the tour.
-            const tablet = device === "tablet";
-            const landscape = w > h;
-            const stack = tablet && !landscape && (bottom + height + 30 <= h || top >= height + 30);
-            const onLeft = !item.zones && left >= width + 40 &&
-                ((tablet && landscape && right + width + 40 > w) ||
-                 (kind === "advanced" && bottom + height + 30 > h && !stack));
-            const beside = onLeft || (!item.zones && !stack && right + width + 40 <= w);
-            if (!beside && bottom + height + 30 > h && top < height + 30 && !item.zones) {
+            if (!beside && !fitsVertical && !item.zones) {
                 if (top + bottom > h) top = Math.max(top, height + 30);
                 else bottom = Math.min(bottom, h - height - 30);
             }

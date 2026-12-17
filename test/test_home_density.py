@@ -91,6 +91,32 @@ class HomeDensityTest(TestCase):
         page.goto(SITE + "/reading-history")
         self.assertEqual(tour.count(), 0)
 
+    def test_tour_tracks_desktop_width_and_phone_rotation_without_restarting(self):
+        desktop = [(700, 900, "below"), (900, 900, "left"), (900, 1440, "left"),
+                   (900, 650, "left"), (700, 650, "below")]
+        phone = [(390, 844, "below"), (844, 390, "left"), (390, 844, "below")]
+        for touch, layouts in [(False, desktop), (True, phone)]:
+            with self.subTest(touch=touch):
+                width, height, _ = layouts[0]
+                page = self.visit(width, height, touch)
+                page.emulate_media(reduced_motion="reduce")
+                page.locator("#home-tour-help").click()
+                page.locator('.ot-card[data-step="1"][data-side="below"]').wait_for()
+                for _ in range(4):
+                    page.locator("[data-tour-next]").click()
+                for w, h, side in layouts:
+                    page.set_viewport_size(dict(width=w, height=h))
+                    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                    page.locator(f'.ot-card[data-step="5"][data-side="{side}"]').wait_for()
+                    card = page.locator(".ot-card").bounding_box()
+                    target = page.locator(".ph-settings").bounding_box()
+                    if side == "left":
+                        self.assertLess(card["x"] + card["width"], target["x"])
+                    else:
+                        self.assertGreater(card["y"], target["y"] + target["height"])
+                    self.assertLessEqual(card["y"] + card["height"], h)
+                page.keyboard.press("Escape")
+
     def test_desktop_history_example_does_not_access_history(self):
         page = self.visit(1440, 900)
         requests = []
