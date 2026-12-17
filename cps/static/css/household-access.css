@@ -80,6 +80,12 @@ dialog.pk-box .pk-actions { justify-content: flex-end; margin-top: 20px; }
 dialog.pk-box::backdrop { background: #000a; }
 dialog.pk-box:not([open]) { display: none; }
 #pk-suggest { position: fixed; bottom: max(3vw, env(safe-area-inset-bottom)); right: 3vw; z-index: 1040; }
+/* Leave the fixed login notification clear of the setup controls. */
+body:has(#flash_success) #pk-suggest {
+    bottom: max(76px, env(safe-area-inset-bottom));
+    max-height: calc(100vh - 92px);
+    max-height: calc(100dvh - 92px);
+}
 #pk-suggest .pk-actions { margin-top: 15px; }
 #pk-suggest button { border: 0; padding-inline: 8px; font-size: 14px; }
 .pk-locked {
