@@ -86,6 +86,27 @@ class AccessTest(TestCase):
             with self.assertRaisesRegex(RuntimeError, "fido2"):
                 self.access.configure(self.app, path)
 
+    def test_legacy_cookie_name_without_flask2(self):
+        from flask.sessions import SecureCookieSessionInterface
+        from flask import request
+        legacy = fixture.cps.StaticNoSessionInterface()
+        with self.app.test_request_context("/"), \
+                patch.object(SecureCookieSessionInterface, "open_session", return_value={}), \
+                patch.object(SecureCookieSessionInterface, "get_cookie_name", None, create=True):
+            self.assertEqual(legacy.open_session(self.app, request), {})
+
+    def test_secure_origin_needs_cookie_name_support(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from flask.sessions import SecureCookieSessionInterface
+        with TemporaryDirectory() as folder, \
+                patch.object(SecureCookieSessionInterface, "get_cookie_name", None, create=True):
+            path = Path(folder) / "app.db"
+            self.access.configure(self.app, path)
+            path.with_name(".household-origin").write_text(ORIGIN)
+            with self.assertRaisesRegex(RuntimeError, "Flask"):
+                self.access.configure(self.app, path)
+
     def test_lock_unlock(self):
         self.login()
         for value in ("123", "12345", "１２３４", "111 ", 1234, False):

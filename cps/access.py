@@ -8,6 +8,7 @@ import time
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, g, jsonify, redirect, render_template, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
 from flask_login import current_user, confirm_login
 from flask_wtf.csrf import generate_csrf
 from sqlalchemy import Boolean, Column, ForeignKey, Integer, String
@@ -49,6 +50,8 @@ def configure(app, path):
     source = Path(path).with_name(".household-origin")
     if not source.is_file():
         return
+    if not callable(getattr(SecureCookieSessionInterface, "get_cookie_name", None)):
+        raise RuntimeError("Configured household access requires Flask 2.0+ for isolated HTTPS cookies")
     if not passkeys.available():
         raise RuntimeError("Configured household access requires Python 3.10+ and fido2")
     origin = source.read_text(encoding="ascii").strip().lower().rstrip("/")

@@ -85,6 +85,10 @@ app.config.update(
 
 
 class StaticNoSessionInterface(SecureCookieSessionInterface):
+    def get_cookie_name(self, app):
+        # Flask 1.x reads the configured name directly and has no cookie-name hook.
+        return app.config["SESSION_COOKIE_NAME"]
+
     def open_session(self, app, request):
         # Flask applies its signature age to browser-only sessions too. Retain
         # that limit for legacy logins, extending only revocable device logins.
