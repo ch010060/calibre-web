@@ -299,6 +299,95 @@ class AdminDashboardTest(unittest.TestCase):
             page.locator(f'#ad-health[data-state="{status}"]').wait_for()
             self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "95%")
 
+    def test_daily_verification_refreshes_open_dashboard_and_supersedes_manual_scan(self):
+        stamp = datetime.now().astimezone().replace(hour=4, minute=0, second=0, microsecond=0)
+        verified = dict(source="scheduled", time=(stamp + timedelta(seconds=8)).isoformat(),
+                        covers=60, pages=1000, missing_covers=0, missing_pages=0, bad_sources=0, bad_archives=0)
+        old = dict(verified, source="manual", time=(stamp - timedelta(days=1)).isoformat(), missing_pages=40)
+        run = dict(time=stamp.strftime("%Y-%m-%d %H:%M:%S"), duration=8, running=True, errors=[],
+                   steps=[dict(name="coverage", start=0, duration=8)])
+        state = dict(last=dict(old, action="scan"), coverage=old)
+        page = self.dashboard(820, history=[run], responses={"/admin.thumbnail_maintenance": state})
+        page.locator('#ad-coverage[data-state="warn"]').wait_for(state="attached")
+        self.assertIn("手動掃描", page.locator("#ad-coverage").text_content())
+        self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "96%")
+        self.assertIn("縮圖驗證", page.locator("#ad-gantt").text_content())
+        state["coverage"] = verified
+        run.update(running=False, coverage=verified)
+        page.evaluate("""run => document.querySelector('#admin-dashboard').dispatchEvent(
+            new CustomEvent('monitor-update', { detail: {tasks: [], daily: [run]} }))""", run)
+        page.locator('#ad-coverage[data-state="ok"]').wait_for(state="attached")
+        self.assertIn("每日排程", page.locator("#ad-coverage").text_content())
+        self.assertIn("60 / 60", page.locator("#ad-log").text_content())
+        self.assertEqual(page.locator('[data-check="cache"]').get_attribute("data-state"), "ok")
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        self.assertEqual(page.locator('[data-meter="pages"] b').inner_text(), "100%")
+        self.check_width(page)
+
+    def test_verified_counts_with_unreadable_sources_or_missing_pages(self):
+        stamp = datetime.now().astimezone().isoformat()
+        verified = dict(source="scheduled", time=stamp, covers=25, pages=100, missing_covers=0, missing_pages=2,
+                        bad_sources=1, bad_archives=0)
+        run = dict(time=datetime.now().strftime("%Y-%m-%d 04:00:00"), duration=10,
+                   errors=["coverage/missing", "coverage/source"], coverage=verified,
+                   steps=[dict(name="coverage", start=0, duration=10)])
+        page = self.dashboard(390, history=[run], responses={"/admin.thumbnail_maintenance": dict(coverage=verified)})
+        page.locator('#ad-coverage[data-state="error"]').wait_for(state="attached")
+        self.assertIn("原始封面異常 1", page.locator("#ad-coverage").text_content())
+        self.assertIn("仍有縮圖缺漏", page.locator("#ad-log").text_content())
+        self.assertIn("內頁 98 / 100", page.locator("#ad-log").text_content())
+        self.assertEqual(page.locator('[data-meter="covers"] b').text_content(), "—")
+        self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "98%")
+        self.assertEqual(page.locator('[data-check="cache"]').get_attribute("data-state"), "error")
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        self.check_width(page)
+
+    def test_incomplete_verification_only_shows_last_valid_counts(self):
+        previous = dict(time=datetime.now().astimezone().isoformat(), source="scheduled", pages=12, missing_pages=0,
+                        covers=10, missing_covers=2, bad_archives=1, bad_sources=0)
+        for data, level, label, covers in (
+                (None, "idle", "Not verified", "—"),
+                (dict(interrupted=True), "warn", "Verification interrupted", "—"),
+                (dict(previous, stale=True, bad_archives=0), "warn", "Out of date", "80%"),
+                (dict(previous, interrupted=True), "error", "Previous result", "80%")):
+            with self.subTest(data=data):
+                state = dict(last=dict(previous, action="scan"), coverage=data)
+                page = self.dashboard(1024, locale="en", responses={"/admin.thumbnail_maintenance": state})
+                page.locator(f'#ad-coverage[data-state="{level}"]').wait_for(state="attached")
+                self.assertIn(label, page.locator("#ad-coverage").text_content())
+                self.assertEqual(page.locator('[data-meter="covers"] b').text_content(), covers)
+                if level == "error":
+                    self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), "—")
+
+    def test_empty_thumbnail_group_and_small_remaining_gap_are_not_complete(self):
+        data = dict(time=datetime.now().astimezone().isoformat(), source="manual", covers=0, missing_covers=0,
+                    pages=100000, missing_pages=1, bad_archives=0, bad_sources=0)
+        page = self.dashboard(1024, responses={"/admin.thumbnail_maintenance": dict(coverage=data)})
+        page.locator('#ad-coverage[data-state="warn"]').wait_for(state="attached")
+        self.assertEqual(page.locator('[data-meter="covers"] b').text_content(), "—")
+        self.assertEqual(page.locator('[data-meter="pages"] b').text_content(), ">99.99%")
+        self.assertIn("缺少 1", page.locator("#ad-coverage").text_content())
+
+    def test_refresh_does_not_change_cleanup_confirmation_or_flag_disabled_generator(self):
+        stamp = datetime.now().astimezone().isoformat()
+        old = dict(time=stamp, action="scan", bytes=10, cover_files=1, content_files=0, cover_rows=0)
+        state = dict(last=old, token="preview-a", expires=60, coverage=None)
+        page = self.dashboard(1024, responses={"/admin.thumbnail_maintenance": state})
+        page.locator('.ad-nav [href="#maintenance"]').click()
+        card = page.locator('[data-kind="cache"]')
+        card.locator('[data-job="cleanup"]').click()
+        state.update(token="preview-b", coverage=dict(time=stamp, source="scheduled", pages=100, missing_pages=100,
+                                                      covers=10, missing_covers=0, bad_archives=1, bad_sources=0))
+        card.evaluate("""node => {
+            node.querySelector('[data-job="pages"]').remove();
+            node.dispatchEvent(new Event('coverage-refresh'));
+        }""")
+        page.locator('#ad-coverage[data-state="ok"]').wait_for(state="attached")
+        self.assertEqual(page.locator('[data-meter="pages"] small').text_content(), "未啟用")
+        page.locator('#library-maintenance dialog input[required]').check()
+        page.locator('#library-maintenance dialog button[type="submit"]').click()
+        self.assertIn("重新掃描", card.locator("[data-status]").inner_text())
+
     def test_unverified_snapshot_does_not_confirm_health(self):
         row = dict(created=datetime.now().astimezone().isoformat(), valid=None, bytes=100)
         page = self.dashboard(1024, responses={"/admin.snapshots_api": dict(snapshots=[row])})

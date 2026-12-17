@@ -5,7 +5,7 @@ from pathlib import Path
 from .. import constants, database_maintenance as dbm, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
-from . import maintenance_history
+from . import maintenance_history, thumbnail_coverage
 from .database import TaskReconnectDatabase
 from .thumbnail import TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, TaskGenerateSeriesThumbnails
 
@@ -68,7 +68,7 @@ class DailyMaintenance(CalibreTask):
                 (cfg.schedule_generate_series_covers, "series", TaskGenerateSeriesThumbnails),
             )
             self.planned = (["database"] + (["search"] if search else []) + ["cache"]
-                            + [name for enabled, name, _ in jobs if enabled] + ["retention"])
+                            + [name for enabled, name, _ in jobs if enabled] + ["coverage", "retention"])
             data, _ = dbm.maintain(*paths, "daily")
             report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
             if search:
@@ -130,6 +130,30 @@ class DailyMaintenance(CalibreTask):
                     task_progress.phase(phase, state="partial" if processed else "failed")
                 if hasattr(child, "generated"):
                     report[phase] = child.generated
+            phase = "coverage"
+            self.message = phase
+            timing.begin(phase)
+            task_progress.phase(phase)
+            try:
+                summary, _, _ = thumbnail_coverage.scan(*paths, cache, scheduled=True, guard=guard)
+                report[phase] = summary
+                task_progress.report(phase, **{key: summary[key] for key in thumbnail_coverage.FIELDS})
+                # Report both totals, but intentionally disabled generators cannot fail the daily run.
+                covers = cfg.schedule_generate_book_covers
+                pages = cfg.config_content_thumbs_enabled
+                missing = (covers and summary["missing_covers"]) or (pages and summary["missing_pages"])
+                broken = (covers and summary["bad_sources"]) or (pages and summary["bad_archives"])
+                if missing:
+                    report["errors"].append("coverage/missing")
+                if broken:
+                    report["errors"].append("coverage/source")
+                if missing or broken:
+                    task_progress.phase(phase, state="partial")
+            except Exception as exc:
+                changed = isinstance(exc, dbm.MaintenanceError) and str(exc) == "changed"
+                report["errors"].append("coverage/changed" if changed else "coverage/failed")
+                task_progress.report(phase)
+                task_progress.phase(phase, state="failed")
             if not report["errors"]:
                 phase = "retention"
                 timing.begin(phase)
@@ -149,7 +173,7 @@ class DailyMaintenance(CalibreTask):
             task_progress.phase(phase, state="failed")
         DailyMaintenance.latest = report
         timing.finish()
-        self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key != "errors")
+        self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key not in ("errors", "coverage"))
         if report["errors"]:
             if "rows" in report:  # The database pass completed before a later failure.
                 task_progress.partial()

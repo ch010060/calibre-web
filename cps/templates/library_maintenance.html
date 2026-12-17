@@ -36,7 +36,7 @@
     <article data-kind="cache" data-url="{{ url_for('admin.thumbnail_maintenance') }}">
       <h3>{{ tr('縮圖快取', 'Thumbnail cache') }}</h3>
       {% if automatic %}
-      <p>{{ tr('每日自動清理已確認失聯的快取，並補齊封面及內頁縮圖。', 'Daily maintenance removes verified orphan thumbnails and fills missing covers and pages.') }}</p>
+      <p>{{ tr('每日清理已確認失聯的快取，依排程設定補圖，再自動驗證封面與內頁縮圖完整度。', 'Daily maintenance removes verified orphan thumbnails, generates enabled thumbnails, then verifies cover and page coverage.') }}</p>
       {% elif config.schedule_daily_paused %}
       <p>{{ tr('每日自動維護已暫停，仍可手動掃描與補圖。', 'Daily maintenance is paused. Manual scans and thumbnail generation remain available.') }}</p>
       {% else %}

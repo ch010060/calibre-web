@@ -27,6 +27,7 @@
         database: t("備份與清理", "Backup & cleanup"), search: t("搜尋索引同步", "Index sync"),
         cache: t("縮圖快取清理", "Cache cleanup"), reconnect: t("重新連線", "Reconnect"),
         covers: t("封面補齊", "Covers"), pages: t("內頁補齊", "Pages"),
+        coverage: t("縮圖驗證", "Verify thumbnails"),
         series: t("系列封面", "Series"), retention: t("快照淘汰", "Retention")
     };
     let history = JSON.parse(root.dataset.history);
@@ -52,6 +53,23 @@
         return parts.join(" · ");
     };
     const aliasErrors = JSON.parse(get("[data-alias-errors]")?.dataset.aliasErrors || "{}");
+    const coverageErrors = {
+        "coverage/failed": t("縮圖驗證失敗", "Thumbnail verification failed"),
+        "coverage/missing": t("仍有縮圖缺漏", "Missing thumbnails"),
+        "coverage/source": t("縮圖來源異常", "Invalid thumbnail sources"),
+        "coverage/changed": t("驗證期間書庫已變動", "Library changed during verification")
+    };
+    const errorText = (code) => coverageErrors[code] || aliasErrors[code] || code;
+    const thumbnailCounts = (data, key) => {
+        const total = data[key];
+        const missing = data["missing_" + key];
+        if (!Number.isSafeInteger(total) || !Number.isSafeInteger(missing) || missing < 0 || missing > total) return "";
+        return (total - missing).toLocaleString() + " / " + total.toLocaleString();
+    };
+    const sourceErrors = (data, covers = true, pages = true) => [
+        covers && data.bad_sources ? t("原始封面異常 ", "Invalid cover sources ") + data.bad_sources.toLocaleString() : "",
+        pages && data.bad_archives ? t("漫畫檔案異常 ", "Invalid archives ") + data.bad_archives.toLocaleString() : ""
+    ].filter(Boolean).join(" · ");
     const pendingAliases = (data) => [
         data.aliases_changed > 0 ? t("待同步別名 ", "Pending aliases ") + data.aliases_changed.toLocaleString() : "",
         data.aliases_recoverable ? t("待完成別名核對", "Alias check pending") : ""
@@ -61,6 +79,11 @@
         pendingAliases(run)
     ].filter(Boolean).join(" · ");
     const result = (run, name) => {
+        if (name === "coverage" && run.coverage) {
+            return [t("封面 ", "Covers ") + thumbnailCounts(run.coverage, "covers"),
+                t("內頁 ", "Pages ") + thumbnailCounts(run.coverage, "pages"),
+                sourceErrors(run.coverage)].filter(Boolean).join(" · ");
+        }
         if (name === "search" && run.errors.includes("search/vectors")) {
             return [vectorResult(run) || t("AI 向量需檢查", "Check AI vectors"), aliasResult(run)].filter(Boolean).join(" · ");
         }
@@ -159,7 +182,7 @@
                 log.append(row);
             }
             if (run.unknown) log.append(element("p", t("未確認，已保留 ", "Unverified, kept ") + run.unknown));
-            if (run.errors.length) log.append(element("p", run.errors.map((code) => aliasErrors[code] || code).join(", ")));
+            if (run.errors.length) log.append(element("p", run.errors.map(errorText).join(", ")));
             get("#ad-log").append(log);
         }
         get("[data-show-runs]").onclick = () => get("#ad-runs").showModal();
@@ -288,18 +311,90 @@
         item.querySelector("small").textContent = (total - missing).toLocaleString() + " / " + total.toLocaleString() +
             " · " + new Date(timestamp).toLocaleDateString();
     }
+    function showCoverage(data) {
+        const status = get("#ad-coverage");
+        const details = [phases.coverage];
+        const interrupted = t("驗證中斷", "Verification interrupted");
+        const stale = t("資料已過期", "Out of date");
+        const empty = t("尚未驗證", "Not verified");
+        const valid = data && Number.isFinite(Date.parse(data.time)) &&
+            thumbnailCounts(data, "covers") && thumbnailCounts(data, "pages");
+        let level = "idle", label = empty;
+        if (valid) {
+            // Keep the same health scope as the scheduled generators.
+            const covers = get("[data-kind=cache] [data-job=covers]");
+            const pages = get("[data-kind=cache] [data-job=pages]");
+            const errors = sourceErrors(data, covers, pages);
+            const missing = (covers ? data.missing_covers : 0) + (pages ? data.missing_pages : 0);
+            level = errors ? "error" : missing || data.stale || data.interrupted ? "warn" : "ok";
+            label = errors ? t("來源異常", "Source error") : data.interrupted ? interrupted : data.stale ? stale :
+                missing ? t("缺少 ", "Missing ") + missing.toLocaleString() : complete;
+            if (data.interrupted) details.push(interrupted);
+            if (data.stale) details.push(stale);
+            if (data.interrupted || data.stale) details.push(t("上次紀錄", "Previous result"));
+            details.push(data.source === "scheduled" ? t("每日排程", "Scheduled") : t("手動掃描", "Manual scan"),
+                new Date(data.time).toLocaleString());
+            if (errors) details.push(errors);
+            if (missing) details.push(t("缺少 ", "Missing ") + missing.toLocaleString());
+            for (const key of ["covers", "pages"]) {
+                const broken = key === "covers" ? data.bad_sources : data.bad_archives;
+                const item = get("[data-meter=\"" + key + "\"]");
+                if (!(key === "covers" ? covers : pages)) {
+                    resetMeter(key, off);
+                } else if (broken) {
+                    // An unreadable source makes the denominator incomplete.
+                    resetMeter(key, t("已知 ", "Known ") + thumbnailCounts(data, key));
+                    item.dataset.state = "error";
+                } else if (!data[key]) {
+                    resetMeter(key, t("無適用項目", "No applicable items"));
+                } else {
+                    meter(key, data[key], data["missing_" + key], data.time);
+                    if (data.stale || data.interrupted) item.dataset.state = "warn";
+                }
+            }
+        } else {
+            if (data) {
+                level = "warn";
+                label = data.interrupted ? interrupted : unavailable;
+            }
+            details.push(label);
+            resetMeter("covers", empty);
+            resetMeter("pages", empty);
+        }
+        const text = details.join(" · ");
+        status.dataset.state = level;
+        if (status.textContent !== text) status.textContent = text;
+        return {level, label};
+    }
+    function cacheStatus(state) {
+        const last = state.last;
+        // Older servers only exposed verification numbers on a manual scan.
+        const legacy = typeof state.coverage === "undefined";
+        const data = legacy && last && last.action === "scan" && !last.error ? last : state.coverage;
+        const coverage = showCoverage(data);
+        if (state.running) return checkManual("cache", state);
+        const older = superseded("cache", last) || (data && last && Date.parse(last.time) < Date.parse(data.time));
+        if (last && last.error && !older) return check("cache", "error", failedState);
+        if (latest && failed(latest, "cache") && (!last || older)) return check("cache", "error", failedState);
+        if (coverage.level === "error" || coverage.level === "warn") return check("cache", coverage.level, coverage.label);
+        if (last && !older) {
+            if (last.action === "scan" && (last.cover_files || last.content_files || last.cover_rows)) {
+                return check("cache", "warn", t("待清理", "Cleanup"));
+            }
+            if (last.unknown) return check("cache", "warn", labels.warn);
+        }
+        if (!legacy || data) check("cache", coverage.level, coverage.label);
+    }
     function libraryStatus(key, state) {
         if (!state) {
             if (key === "search") vectorStatus({"vector_status": "unavailable"});
+            else showCoverage({});
             return check(key, "warn", unavailable);
         }
+        if (key === "cache") return cacheStatus(state);
         if (state.running) return checkManual(key, state);
         const last = state.last;
-        if (!last) return;
-        // Daily cache maintenance only inventories orphans. Only an explicit
-        // scan checks missing thumbnails, source files and readable archives.
-        const older = superseded(key, last);
-        if (older && key !== "cache") return;
+        if (!last || superseded(key, last)) return;
         if (last.error) {
             if (key === "search") {
                 resetMeter("search", unavailable);
@@ -315,16 +410,7 @@
             if (pending || aliases) {
                 return check(key, "warn", [pending ? t("待同步 ", "Pending ") + pending : "", aliases].filter(Boolean).join(" · "));
             }
-        } else if (last.action === "scan") {
-            meter("covers", last.covers, last.missing_covers, last.time);
-            meter("pages", last.pages, last.missing_pages, last.time);
-            if (last.bad_sources || last.bad_archives) return check(key, "error", t("來源異常", "Source error"));
-            const missing = last.missing_pages + last.missing_covers;
-            if (missing) return check(key, "warn", t("缺少 ", "Missing ") + missing);
-            if (older) return;
-            if (last.cover_files || last.content_files || last.cover_rows) return check(key, "warn", t("待清理", "Cleanup"));
         }
-        if (older) return;
         check(key, last.unknown ? "warn" : "ok", last.unknown ? labels.warn : complete);
     }
 
@@ -495,7 +581,7 @@
             return;
         }
         days = calendar();
-        const wasRunning = latest && latest.running;
+        const previousRun = latest;
         history = daily;
         latest = history[history.length - 1];
         get("#ad-gantt").replaceChildren();
@@ -509,7 +595,10 @@
         if (dialog.open) dialog.onclose = redrawHistory;
         else redrawHistory();
         checkSchedule();
-        if (local && latest && !latest.running && (wasRunning || latest.backup)) loadSnapshots();
+        if (local && latest && !latest.running && (!previousRun || previousRun.running || previousRun.time !== latest.time)) {
+            get("[data-kind=\"cache\"]")?.dispatchEvent(new Event("coverage-refresh"));
+        }
+        if (local && latest && !latest.running && (previousRun?.running || latest.backup)) loadSnapshots();
     });
     shortcut.onclick = () => {
         location.hash = "backups";

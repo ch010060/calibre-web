@@ -1,11 +1,13 @@
 """All destructive cases run on synthetic files inside a private temporary directory."""
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 import sqlite3
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from flask import Flask
 from flask_login import LoginManager
@@ -15,7 +17,7 @@ import cps
 
 with NamedTemporaryFile() as gd, patch.object(cps.cli_param, "gd_path", gd.name, create=True):
     from cps import admin, cache_maintenance as cache, library_history, schedule
-    from cps.tasks import library_maintenance as jobs
+    from cps.tasks import library_maintenance as jobs, thumbnail, thumbnail_coverage as coverage
 
 if __package__:
     from .test_library_controls import ROOT, SITE, serve_library, sync_playwright
@@ -101,6 +103,131 @@ class CacheTest(TestCase):
             cache.maintain_cache(*self.args)
         self.assertTrue(self.stale.exists())
 
+    def make_cover(self):
+        folder = self.library / "sample"
+        folder.mkdir()
+        if thumbnail.use_PIL:
+            thumbnail.PILImage.new("RGB", (200, 460)).save(folder / "cover.jpg")
+        elif thumbnail.use_IM:
+            with thumbnail.Image(width=200, height=460) as image:
+                image.save(filename=str(folder / "cover.jpg"))
+        else:
+            self.skipTest("Cover generation requires Pillow or Wand")
+        return folder
+
+    def test_verification_without_pillow(self):
+        from unittest.mock import MagicMock
+        folder = self.make_cover()
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE books SET has_cover=1")
+        backend = MagicMock()
+        backend.ping.return_value.__enter__.return_value.height = 460
+        with patch.dict("sys.modules", {"PIL": None}), patch.object(thumbnail, "use_PIL", False), \
+                patch.object(thumbnail, "Image", getattr(thumbnail, "Image", backend), create=True), \
+                patch.object(thumbnail, "use_IM", True):
+            for scheduled in (False, True):
+                summary, _, _ = coverage.scan(*self.args, scheduled=scheduled)
+                self.assertEqual((summary["covers"], summary["bad_sources"]), (2, 0))
+            with patch.object(thumbnail.Image, "ping", side_effect=ValueError(), create=True):
+                summary, _, _ = coverage.scan(*self.args, scheduled=True)
+                self.assertEqual(summary["bad_sources"], 1)
+        self.assertTrue((folder / "cover.jpg").exists())
+
+    def test_verification_is_independent_of_inventory_and_approvals(self):
+        folder = self.make_cover()
+        with ZipFile(folder / "example.cbz", "w") as book:
+            book.writestr("01.jpg", b"1")
+            book.writestr("02.jpg", b"2")
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE books SET has_cover=1")
+            db.execute("INSERT INTO data VALUES (1,'CBZ','example')")
+        settings = SimpleNamespace(config_calibre_dir=str(self.library))
+        self.assertIsNone(coverage.latest(*self.args))
+        with patch.object(thumbnail, "config", settings), patch.object(cache, "_inventory") as inventory, \
+                patch.object(cache, "remember_ids") as remember:
+            summary, _, plan = coverage.scan(*self.args, scheduled=True)
+            inventory.assert_not_called()
+            remember.assert_not_called()
+            self.assertIsNone(plan)
+            self.assertEqual((summary["covers"], summary["pages"], summary["missing_pages"]), (2, 2, 2))
+            self.assertEqual(summary["source"], "scheduled")
+            self.assertEqual(coverage.latest(*self.args), dict(summary, stale=False, interrupted=False))
+            self.assertTrue(self.stale.exists())
+            for page in (1, 2):
+                name = cache.content_thumb_key(1, page, cache.CONTENT_THUMB_WIDTH, "jpg")
+                self.write("content_thumbs/books/000/1/" + name)
+            second, _, _ = coverage.scan(*self.args, scheduled=True)
+            self.assertEqual(second["missing_pages"], 0)
+        self.assertIsNone(coverage.latest(self.app, self.library, "other", self.cache))
+        with patch.object(coverage, "_MAX_AGE", timedelta(seconds=-1)):
+            self.assertTrue(coverage.latest(*self.args)["stale"])
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("INSERT INTO books VALUES (2,'missing',1)")
+        self.assertTrue(coverage.latest(*self.args)["stale"])
+        with patch.object(thumbnail, "config", settings):
+            manual, _, plan = coverage.scan(*self.args)
+        self.assertEqual(manual["bad_sources"], 1)
+        self.assertEqual(manual["source"], "manual")
+        self.assertNotIn("plan", coverage.latest(*self.args))
+
+    def test_interruption_and_catalog_change_keep_prior_counts_until_retry(self):
+        with patch.object(coverage, "maintain_cache", side_effect=SystemExit), self.assertRaises(SystemExit):
+            coverage.scan(*self.args, scheduled=True)
+        self.assertEqual(coverage.latest(*self.args), {"interrupted": True})
+        before, _, _ = coverage.scan(*self.args)
+        with patch.object(coverage, "_stamp", side_effect=["before", "after"]), \
+                self.assertRaisesRegex(cache.MaintenanceError, "changed"):
+            coverage.scan(*self.args, scheduled=True)
+        self.assertEqual(coverage.latest(*self.args), dict(before, interrupted=True, stale=True))
+        after, _, _ = coverage.scan(*self.args, scheduled=True)
+        self.assertEqual(coverage.latest(*self.args), dict(after, interrupted=False, stale=False))
+
+    def test_unwritable_history_does_not_prevent_manual_inventory_or_show_false_success(self):
+        coverage.scan(*self.args)
+        with patch.object(coverage, "_store", side_effect=sqlite3.OperationalError), \
+                self.assertLogs(coverage.__name__, level="WARNING"):
+            _, result, plan = coverage.scan(*self.args)
+        self.assertEqual(result["books"], 1)
+        self.assertIsNotNone(plan)
+        self.assertEqual(coverage.latest(*self.args), {"interrupted": True})
+        coverage.scan(*self.args, scheduled=True)
+        self.assertFalse(coverage.latest(*self.args)["interrupted"])
+
+    def test_daily_verifies_after_generation_and_persists_both_reports(self):
+        from cps.tasks import daily_maintenance as daily
+        from cps.services.worker import STAT_FINISH_SUCCESS
+        from unittest.mock import Mock
+
+        cfg = SimpleNamespace(config_calibre_dir=str(self.library), config_calibre_uuid="test",
+                              config_use_google_drive=False, schedule_auto_maintenance=True,
+                              schedule_generate_book_covers=True, config_content_thumbs_enabled=True,
+                              schedule_generate_series_covers=False, schedule_meilisearch_sync=False)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE books SET has_cover=1")
+            db.execute("INSERT INTO data VALUES (1,'CBZ','absent')")
+        child = Mock(stat=STAT_FINISH_SUCCESS, generated=99)
+        with patch.object(daily.ub, "app_DB_path", self.app), patch.object(daily.constants, "CACHE_DIR", self.cache), \
+                patch.object(daily.dbm, "maintain", return_value=({"rows": 0}, None)), \
+                patch.object(daily, "maintain_cache", return_value=({"unknown": 0}, None)), \
+                patch.object(daily, "TaskGenerateCoverThumbnails", return_value=child), \
+                patch.object(daily, "TaskGenerateContentThumbnails", return_value=child), \
+                patch.object(daily.snapshots, "prune") as prune, patch.object(thumbnail, "config", cfg), \
+                patch.object(daily.maintenance_history, "_latest", None):
+            task = daily.DailyMaintenance(cfg)
+            task.start(None)
+            self.assertEqual(task.state, "partial")
+            prune.assert_not_called()
+            daily.maintenance_history._latest = None
+            row = daily.dashboard_history(cfg)[0]
+            self.assertEqual(row["errors"], ["coverage/source"])
+            self.assertEqual(row["pages"], 99)
+            checked = row["coverage"]
+            self.assertEqual((checked["bad_sources"], checked["bad_archives"], checked["pages"]), (1, 1, 0))
+            self.assertEqual(coverage.latest(*self.args), dict(checked, stale=False, interrupted=False))
+            step = task.tracker.snapshot(False)["steps"][-2]
+            self.assertEqual((step["name"], step["state"]), ("coverage", "partial"))
+            self.assertEqual(step["counts"], {k: checked[k] for k in coverage.FIELDS})
+
     def test_daily_inventory_and_user_bound_approval(self):
         server = Flask(__name__)
         server.secret_key = "test"
@@ -123,11 +250,19 @@ class CacheTest(TestCase):
             task = next(factory() for factory, name, _ in schedule.get_scheduled_tasks() if name == "scan thumbnail cache")
             task.start(None)
             self.assertNotIn("token", client.get("/cache").json)
+            self.assertIsNone(client.get("/cache").json["coverage"])
             self.assertTrue(self.stale.exists())
             self.assertEqual(client.post("/cache", json=dict(action="scan"), headers={"Account": "3"}).status_code, 403)
             self.assertEqual(client.post("/cache", json=dict(action="scan")).status_code, 202)
             self.assertEqual(client.post("/cache", json=dict(action="scan")).status_code, 409)
             queued.pop().start(None)
+            verified = client.get("/cache").json["coverage"]
+            self.assertEqual(verified["source"], "manual")
+            with patch.object(jobs, "cache_panel", jobs.Panel(jobs.CacheMaintenance, ("cleanup",))):
+                restored = client.get("/cache").json
+                self.assertEqual(restored["coverage"], verified)
+                self.assertNotIn("token", restored)
+                self.assertIsNone(restored["last"])
             request = dict(action="cleanup", confirm=True, token=client.get("/cache").json["token"])
             self.assertEqual(client.post("/cache", json=request, headers={"Account": "2"}).status_code, 409)
             self.assertEqual(client.post("/cache", json=request).status_code, 202)

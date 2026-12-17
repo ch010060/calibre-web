@@ -6,6 +6,12 @@
     const aliasErrors = JSON.parse(document.querySelector("[data-alias-errors]")?.dataset.aliasErrors || "{}");
     const get = (selector) => root.querySelector(selector);
     const t = (zh, en) => root.dataset.zh === "1" ? zh : en;
+    const coverageErrors = {
+        "coverage/missing": t("仍有縮圖缺漏", "Missing thumbnails"),
+        "coverage/source": t("縮圖來源異常", "Invalid thumbnail sources"),
+        "coverage/changed": t("驗證期間書庫已變動", "Library changed during verification"),
+        "coverage/failed": t("縮圖驗證失敗", "Thumbnail verification failed")
+    };
     const states = {
         queued: t("排隊中", "Queued"), running: t("執行中", "Running"), stopping: t("正在取消", "Stopping"),
         done: t("已完成", "Completed"), partial: t("部分失敗", "Partial failure"), failed: t("失敗", "Failed"),
@@ -30,7 +36,7 @@
     };
     const labels = {
         database: "備份與清理", search: "索引同步", cache: "快取盤點", reconnect: "重新連線",
-        covers: "封面補圖", pages: "內頁補圖", series: "系列封面", retention: "快照淘汰",
+        covers: "封面補圖", pages: "內頁補圖", series: "系列封面", coverage: "縮圖驗證", retention: "快照淘汰",
         "verify_db": "驗證資料庫", "compare_db": "比對備份", "copy_app": "備份帳號資料", "copy_catalog": "備份書庫目錄",
         "hash_file": "檢查檔案雜湊", "scan_links": "掃描失聯紀錄", "cleanup_links": "清理失聯紀錄",
         snapshots: "盤點快照", expire: "淘汰過期快照", inventory: "盤點快取", "scan_covers": "檢查封面縮圖",
@@ -76,8 +82,26 @@
         el.dataset.state = task.state;
         return el;
     }
+    function coverageReport(counts) {
+        const parts = [];
+        for (const key of ["covers", "pages"]) {
+            const total = counts[key];
+            const missing = counts["missing_" + key];
+            if (!Number.isSafeInteger(total) || !Number.isSafeInteger(missing) || missing < 0 || missing > total) return "";
+            const label = key === "covers" ? t("封面 ", "Covers ") : t("內頁 ", "Pages ");
+            parts.push(label + num(total - missing) + " / " + num(total) + t("，缺少 ", ", missing ") + num(missing));
+        }
+        if (counts.bad_sources) parts.push(t("原始封面異常 ", "Invalid cover sources ") + num(counts.bad_sources));
+        if (counts.bad_archives) parts.push(t("漫畫檔案異常 ", "Invalid archives ") + num(counts.bad_archives));
+        return parts.join(" · ");
+    }
     function report(task) {
         const counts = task.counts || {};
+        // A stopped scan can have a running page count but no verified totals.
+        if (task.label === "coverage" || task.name === "coverage") {
+            const result = coverageReport(counts);
+            if (result) return result;
+        }
         const parts = [];
         const hasPage = Number.isFinite(counts.page) && counts.pages > 0;
         if (hasPage) parts.push(t("當本頁數 ", "Current book ") + counts.page + " / " + counts.pages);
@@ -206,7 +230,8 @@
         const summaryText = task.kind === "DailyMaintenance" ? "" : task.message;
         const last = task.state !== "done" && Number.isFinite(task.progress) ?
             t("最後進度 ", "Last progress ") + task.progress + "%" : "";
-        const error = task.error && task.error.split(", ").map((code) => aliasErrors[code] || code).join(", ");
+        const error = task.error && task.error.split(", ")
+            .map((code) => aliasErrors[code] || coverageErrors[code] || code).join(", ");
         const note = [summaryText, last, amount(task), report(task), error].filter(Boolean).join(" · ");
         if (note) details.append(element("p", note, "tm-note"));
         return details;

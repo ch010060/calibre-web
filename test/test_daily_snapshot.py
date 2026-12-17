@@ -26,6 +26,7 @@ class DailySnapshotTest(TestCase):
                         patch.object(daily, "Path"), patch.object(daily.dbm, "_catalog_stamp", return_value=1),
                         patch.object(daily.dbm, "maintain", side_effect=self.backup),
                         patch.object(daily, "maintain_cache", side_effect=self.cache),
+                        patch.object(daily.thumbnail_coverage, "scan", side_effect=self.coverage),
                         patch.object(daily.snapshots, "prune", side_effect=self.prune),
                         patch.object(daily, "TaskGenerateCoverThumbnails", side_effect=lambda: self.child("covers")),
                         patch.object(daily, "TaskGenerateContentThumbnails", side_effect=lambda: self.child("pages"))):
@@ -40,6 +41,12 @@ class DailySnapshotTest(TestCase):
     def cache(self, *args, **kwargs):
         self.order.append("cache")
         return {"unknown": 0}, None
+
+    def coverage(self, *args, scheduled, guard):
+        self.assertTrue(scheduled)
+        guard()
+        self.order.append("coverage")
+        return dict.fromkeys(daily.thumbnail_coverage.FIELDS, 0), {}, None
 
     def prune(self, *args):
         self.order.append("prune")
@@ -58,7 +65,7 @@ class DailySnapshotTest(TestCase):
     def test_single_switch(self):
         self.assertEqual(len(schedule.get_scheduled_tasks(False)), 1)
         self.task.start(None)
-        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "prune"])
+        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "coverage", "prune"])
         self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
         self.assertEqual(self.task.latest["retired"], 2)
         self.config.schedule_auto_maintenance = False
@@ -99,7 +106,7 @@ class DailySnapshotTest(TestCase):
                 patch.object(daily.search_warmup, "warm_async", side_effect=lambda: self.order.append("warm")):
             self.task.start(None)
         self.assertEqual(self.task.state, "done")
-        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "prune", "warm"])
+        self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "coverage", "prune", "warm"])
 
     def test_alias_errors_do_not_stop_other_maintenance(self):
         self.config.config_meilisearch_enabled = True
@@ -114,7 +121,7 @@ class DailySnapshotTest(TestCase):
                 self.assertEqual(task.state, "partial")
                 self.assertEqual(task.latest["errors"], ["search/" + reason])
                 self.assertNotIn("aliases_updated", task.latest)
-                self.assertEqual(self.order, ["backup", "cache", "covers", "pages"])
+                self.assertEqual(self.order, ["backup", "cache", "covers", "pages", "coverage"])
 
     def test_cancel_and_failure_preserve_history(self):
         self.task.start("stop")
@@ -125,6 +132,28 @@ class DailySnapshotTest(TestCase):
             self.task.start(None)
             self.assertTrue(self.task.latest["errors"])
             self.assertNotIn("prune", self.order)
+
+    def test_verification_results_and_failed_guard(self):
+        for failure in ("missing", "changed", "failed", "disabled"):
+            with self.subTest(failure=failure):
+                self.order.clear()
+                self.config.config_content_thumbs_enabled = failure != "disabled"
+                task = schedule.get_scheduled_tasks(False)[0][0]()
+                counts = dict.fromkeys(daily.thumbnail_coverage.FIELDS, 0)
+                counts.update(pages=1000, missing_pages=1)
+                error = {"changed": daily.dbm.MaintenanceError("changed"), "failed": OSError()}.get(failure)
+                with patch.object(daily.thumbnail_coverage, "scan", side_effect=error,
+                                  return_value=(counts, {}, None)):
+                    task.start(None)
+                if failure == "disabled":
+                    self.assertEqual(task.state, "done")
+                    self.assertIn("prune", self.order)
+                else:
+                    self.assertEqual(task.state, "partial")
+                    self.assertEqual(task.latest["errors"], ["coverage/" + failure])
+                    self.assertNotIn("prune", self.order)
+                if error:
+                    self.assertNotIn("coverage", task.latest)
 
     def test_one_checkbox(self):
         env = Environment(loader=FileSystemLoader(Path(__file__).resolve().parents[1] / "cps/templates"))

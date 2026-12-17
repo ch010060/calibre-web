@@ -12,6 +12,7 @@ from ..cache_maintenance import maintain_cache
 from ..database_maintenance import MaintenanceError
 from ..services.worker import CalibreTask, WorkerThread, STAT_FINISH_SUCCESS
 from ..task_progress import partial
+from . import thumbnail_coverage
 from .thumbnail import TaskGenerateContentThumbnails, TaskGenerateCoverThumbnails, TaskMigrateContentThumbnailCache
 
 
@@ -61,7 +62,7 @@ class Panel:
                 raise
             return True
 
-    def endpoint(self, actions):
+    def endpoint(self, actions, **extra):
         if request.method == "POST":
             payload = request.get_json(silent=True)
             if not isinstance(payload, dict) or payload.get("action") not in actions:
@@ -69,7 +70,7 @@ class Panel:
             if not self.enqueue(payload["action"], current_user.id, payload):
                 abort(409)
         with self.lock:
-            state = dict(running=self.active.action if self.active else None, last=self.last)
+            state = dict(running=self.active.action if self.active else None, last=self.last, **extra)
             state["task_id"] = str(self.active.id) if self.active else None
             pending = self.approval
             if pending and pending["owner"] == current_user.id and pending["until"] > time.monotonic():
@@ -110,8 +111,11 @@ class CacheMaintenance(CalibreTask):
             else:
                 if config.config_use_google_drive or (self.action == "cleanup" and not self.approved):
                     raise MaintenanceError("library")
-                result, plan = maintain_cache(ub.app_DB_path, config.config_calibre_dir, config.config_calibre_uuid,
-                                              constants.CACHE_DIR, self.approved, scheduled=self.action == "inventory")
+                paths = ub.app_DB_path, config.config_calibre_dir, config.config_calibre_uuid, constants.CACHE_DIR
+                if self.action == "scan":
+                    _, result, plan = thumbnail_coverage.scan(*paths)
+                else:
+                    result, plan = maintain_cache(*paths, self.approved, scheduled=self.action == "inventory")
             self.message = ", ".join("{}={}".format(k, v) for k, v in result.items())
             self._handleSuccess()
         except MaintenanceError as exc:
@@ -137,4 +141,6 @@ def cache_endpoint():
         actions.append("covers")
     if config.config_content_thumbs_enabled:
         actions.extend(("pages", "migrate"))
-    return cache_panel.endpoint(actions)
+    coverage = None if config.config_use_google_drive else thumbnail_coverage.latest(
+        ub.app_DB_path, config.config_calibre_dir, config.config_calibre_uuid, constants.CACHE_DIR)
+    return cache_panel.endpoint(actions, coverage=coverage)

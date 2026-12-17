@@ -138,6 +138,53 @@ class TaskMonitorUI(unittest.TestCase):
         for value in ("待同步別名 0", "已更新別名 4"):
             self.assertIn(value, active.inner_text())
 
+    def test_daily_coverage_progress_and_history(self):
+        page = self.render(820)
+        daily = self.payload["tasks"][1]
+        daily["planned"].insert(-1, "coverage")
+        daily["steps"][-1]["state"] = "done"
+        daily["steps"].append(dict(name="coverage", state="running"))
+        daily.update(label="scan_pages", progress=50, done=2, total=4, counts=dict(pages=128, missing=3, failed=0))
+        active = page.locator("#tm-active")
+        active.get_by_text("檢查內頁縮圖", exact=True).wait_for()
+        self.assertEqual(active.locator("progress").get_attribute("value"), "50")
+        for value in ("縮圖驗證", "2 / 4 本", "頁數 128", "缺少 3", "尚未開始"):
+            self.assertIn(value, active.inner_text())
+
+        counts = dict(covers=12, missing_covers=0, pages=256, missing_pages=3, bad_sources=1, bad_archives=2)
+        history = self.payload["history"]
+        for index, state in enumerate(("done", "partial", "skipped", "failed")):
+            step = dict(name="coverage", state=state, duration_ms=1450)
+            if state == "partial":
+                step["counts"] = counts
+            if state == "done":
+                step["counts"] = dict(counts, missing_pages=0, bad_sources=0, bad_archives=0)
+            history[index].update(kind="DailyMaintenance", state=state, steps=[step])
+        history[3]["steps"][0]["counts"] = dict(pages=128, missing=3, failed=0)
+        history[1]["error"] = "coverage/missing, coverage/source"
+        history[3]["error"] = "coverage/changed, coverage/failed"
+        page.locator('[aria-controls="tm-history"]').click()
+        listing = page.locator("#tm-list")
+        listing.get_by_text("縮圖驗證", exact=True).first.wait_for(state="attached")
+        for index, state in enumerate(("已完成", "部分失敗", "已略過", "失敗")):
+            row = listing.locator(f'details[data-id="{index}"]')
+            row.locator("summary").click()
+            self.assertIn(state, row.locator(".tm-steps").inner_text())
+            if index == 0:
+                self.assertIn("內頁 256 / 256，缺少 0", row.inner_text())
+            elif index == 1:
+                for value in ("封面 12 / 12，缺少 0", "內頁 253 / 256，缺少 3",
+                              "原始封面異常 1", "漫畫檔案異常 2", "仍有縮圖缺漏", "縮圖來源異常"):
+                    self.assertIn(value, row.inner_text())
+            elif index == 2:
+                self.assertNotIn("缺少", row.inner_text())
+            else:
+                self.assertIn("頁數 128", row.inner_text())
+                self.assertNotIn("內頁 128 /", row.inner_text())
+                self.assertIn("驗證期間書庫已變動", row.inner_text())
+                self.assertIn("縮圖驗證失敗", row.inner_text())
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
     def test_task_history_translates_alias_errors_and_preserves_unrelated_codes(self):
         page = self.render(820)
         self.payload["history"][2].update(state="failed", error="search/alias_pending")

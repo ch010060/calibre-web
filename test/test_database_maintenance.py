@@ -110,6 +110,9 @@ class DatabaseMaintenanceTest(TestCase):
         self.enable_daily()
         with closing(sqlite3.connect(self.catalog)) as db, db:
             db.execute("ALTER TABLE books ADD COLUMN title DEFAULT 'sample'")
+            db.execute("ALTER TABLE books ADD COLUMN path DEFAULT 'sample'")
+            db.execute("ALTER TABLE books ADD COLUMN has_cover INTEGER DEFAULT 0")
+            db.execute("CREATE TABLE data(book, format, name)")
             db.execute("CREATE TABLE comments(book, text)")
             for table, field in (("authors", "author"), ("tags", "tag"), ("publishers", "publisher"),
                                  ("series", "series")):
