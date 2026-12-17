@@ -152,8 +152,15 @@ body {
 }
 
 #mainContent {
+  height: 100%;
   overflow: auto;
   outline: none;
+}
+
+/* The legacy arrow hit boxes cover part of the center on a phone and
+   intercept swipes that must reach the reader's gesture handler. */
+@media (any-pointer: coarse), (max-width: 550px) {
+  #main .arrow { pointer-events: none; }
 }
 
 #mainText {
@@ -179,6 +186,24 @@ body {
 
 #mainContent.long-strip > canvas {
   margin-inline: auto;
+}
+
+#reader-loading {
+  display: none;
+  position: absolute;
+  inset: 50% 0 auto;
+  pointer-events: none;
+  color: #888;
+  font: 500 14px system-ui, sans-serif;
+}
+/* The original progress indicator sits inside the now hidden title bar. */
+#reader-navigation[hidden] ~ #reader-retry[hidden] + #reader-loading {
+  display: block;
+  animation: reader-wait 0s 500ms both;
+}
+@keyframes reader-wait {
+  from { visibility: hidden; }
+  to { visibility: visible; }
 }
 
 #reader-retry {
@@ -210,6 +235,8 @@ body {
 }
 
 #titlebar {
+  position: absolute;
+  inset: 0 0 auto;
   display: flex;
   gap: 16px;
   align-items: center;
@@ -217,13 +244,25 @@ body {
   box-sizing: border-box;
   height: auto;
   padding: calc(4px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 7px max(8px, env(safe-area-inset-left));
-  opacity: 1;
-  background: #1c1d21;
+  background: rgba(19, 20, 23, .94);
   font: 500 15px/1.3 system-ui, sans-serif;
   color: #f3f3f5;
   transition: opacity 140ms ease;
 }
 
+/* Keep both bars out of layout even before the first page or fullscreen event. */
+#main #titlebar {
+  opacity: 0;
+}
+#main #titlebar.controls-visible, #main #titlebar:focus-within, #main.closed #titlebar {
+  opacity: 1;
+}
+#main:not(.closed) #titlebar:not(.controls-visible):not(:focus-within) * {
+  pointer-events: none;
+}
+#titlebar #reader-help[hidden] {
+  display: none;
+}
 #titlebar #opener,
 #titlebar #title-controls {
   display: flex;
@@ -303,7 +342,7 @@ body {
   display: none;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   #titlebar { gap: 4px; }
   #titlebar #closeTab { padding: 0; }
   #titlebar #closeTab span, #main.closed #closeTab { display: none; }
@@ -311,8 +350,20 @@ body {
   #titlebar #opener, #titlebar #title-controls { gap: 2px; }
 }
 
-@media (max-width: 440px) {
+@media (max-width: 520px) {
   #titlebar #book-title { display: none; }
+  /* Let a long spread number wrap before it pushes an icon off-screen. */
+  #titlebar #title-controls { min-width: 0; }
+  #titlebar #title-controls #reader-page {
+    padding-inline: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.15;
+  }
+}
+@media (max-width: 440px) {
+  #main #titlebar:has(.ps-reader) :is(button, #closeTab) { min-width: min(42px, 11.5vw); }
+  #main #titlebar:has(.ps-reader) :is(#opener, #title-controls, .ps-reader) { gap: 0; }
 }
 
 /* Overlay controls must never change the canvas viewport or the strip offset. */
@@ -408,30 +459,13 @@ body {
 #reader-navigation #reader-reveal {
   display: none;
 }
-/* A touch device has no mouse hover to summon the collapsed timeline.
-   Keep the original centre tap gesture in fullscreen. */
+/* Preserve the bottom-edge tap without drawing a persistent handle. */
 @media (any-pointer: coarse) {
-  html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) {
-    opacity: 1;
-    background: none;
-    border-color: transparent;
-  }
-  html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) > :not(#reader-reveal) {
-    opacity: 0;
-  }
   html:not(.reader-fullscreen) #titlebar:not(.controls-visible) ~ #reader-navigation:not(:focus-within) #reader-reveal {
     display: flex;
     bottom: env(safe-area-inset-bottom);
     height: 52px;
     pointer-events: auto;
-  }
-  #reader-reveal::before {
-    content: "";
-    width: 64px;
-    height: 5px;
-    border-radius: 6px;
-    background: var(--gold);
-    box-shadow: 0 0 0 4px #191a1fca;
   }
 }
 #reader-timeline, #reader-track {
@@ -816,25 +850,7 @@ body.pseudo-fullscreen #main {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
-/* The floating toolbar never participates in the canvas size calculation. */
-.reader-fullscreen #titlebar {
-  position: absolute;
-  inset: 0 0 auto;
-  opacity: 0;
-  pointer-events: auto;
-  background: rgba(19, 20, 23, .94);
-}
-.reader-fullscreen #main:not(.closed) #titlebar:not(.controls-visible):not(:focus-within) * {
-  pointer-events: none;
-}
-.reader-fullscreen #titlebar.controls-visible,
-.reader-fullscreen #titlebar:focus-within,
-.reader-fullscreen #main.closed #titlebar {
-  opacity: 1;
-}
-
-/* Give Home Screen WebKit a solid top edge. Sticky reserves the toolbar's
-   actual height, including the safe area, without offsetting the page twice. */
+/* Give Home Screen WebKit a solid top edge. */
 @media (display-mode: standalone) {
   html, body {
     background-color: #1c1d21;
@@ -843,10 +859,6 @@ body.pseudo-fullscreen #main {
     border-radius: 0;
   }
   #titlebar {
-    position: sticky;
-    top: 0;
-  }
-  .reader-fullscreen #titlebar {
     position: fixed;
     background-color: #1c1d21;
   }

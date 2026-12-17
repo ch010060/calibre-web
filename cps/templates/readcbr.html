@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-toolbar.css') }}" type="text/css"/>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/kthoom-spreads.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/operation-tour.css') }}">
   {% set traditional = g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
   {% set personal = g.user.is_authenticated and not g.user.is_anonymous %}
   {% if page_favorites_config %}
@@ -50,6 +51,7 @@
   {% if reader_preferences %}
     <script src="{{ url_for('static', filename='js/kthoom-preferences.js') }}"></script>
   {% endif %}
+  <script defer src="{{ url_for('static', filename='js/operation-tour.js') }}"></script>
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
   {% if pk_enabled and pk_remembered %}{% set pk_reader = true %}{% include 'household_activity.html' %}{% endif %}
 </head>
@@ -96,6 +98,13 @@
         <button type="button" id="setting" aria-haspopup="dialog" aria-controls="settings-modal" aria-label="{{ settings_label }}" title="{{ settings_label }}">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+          </svg>
+        </button>
+        {% set help_label = '操作教學' if traditional else _('Help') %}
+        <button type="button" id="reader-help" hidden aria-label="{{ help_label }}" title="{{ help_label }}"
+                aria-haspopup="dialog" aria-controls="operation-tour">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/>
           </svg>
         </button>
         <button type="button" id="fullscreen" aria-label="{{ fullscreen_label }}" title="{{ fullscreen_label }}" aria-pressed="false">
@@ -154,6 +163,7 @@
       {% include 'reader_toolbar.html' %}
     </nav>
     <button type="button" id="reader-retry" hidden>{{ _('Page unavailable. Retry') }}</button>
+    <span id="reader-loading" role="status">{{ '載入中…' if traditional else _('Loading…') }}</span>
     <div id="left" class="arrow" onclick="showLeftPage()">‹</div>
     <div id="right" class="arrow" onclick="showRightPage()">›</div>
   </div>
@@ -470,7 +480,7 @@
     </script>
   <script>
     $(window).on('wheel', function(event){
-      if (document.getElementById("reader-pair-dialog").open ||
+      if (document.getElementById("operation-tour").open || document.getElementById("reader-pair-dialog").open ||
           (event.target.closest && event.target.closest("#reader-navigation, #reader-pair-toast, #settings-modal"))) return;
       // Only react to vertical wheel movement
       var dy = event && event.originalEvent ? event.originalEvent.deltaY : 0;
@@ -493,5 +503,7 @@
       }
     });
   </script>
+  {% set tour_kind = 'reader' %}
+  {% include '_operation_tour.html' %}
 </body>
 </html>

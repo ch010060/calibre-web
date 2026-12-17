@@ -220,6 +220,11 @@ class UserBase:
 
 # Baseclass for Users in Calibre-Web, settings which are depending on certain users are stored here. It is derived from
 # User Base (all access methods are declared there)
+# Stable bits let independent devices acknowledge tours without replacing other preferences.
+TOUR_BITS = {("home", "touch"): 1, ("home", "desktop"): 2,
+             ("reader", "touch"): 4, ("reader", "desktop"): 8}
+
+
 class User(UserBase, Base):
     __tablename__ = 'user'
     __table_args__ = {'sqlite_autoincrement': True}
@@ -243,6 +248,10 @@ class User(UserBase, Base):
     remote_auth_token = relationship('RemoteAuthToken', backref='user', lazy='dynamic')
     view_settings = Column(JSON, default={})
     kobo_only_shelves_sync = Column(Integer, default=0)
+    tour_seen = Column(Integer, nullable=False, default=0)
+
+    def tour_pending(self, kind, device):
+        return not self.is_anonymous and not (self.tour_seen & TOUR_BITS[kind, device])
 
 
 if oauth_support:
@@ -901,6 +910,11 @@ def migrate_Database(_session):
             conn.execute(text("DROP TABLE user"))
             conn.execute(text("ALTER TABLE user_id RENAME TO user"))
         _session.commit()
+    # Run after the legacy nickname table rebuild and before the first full User query.
+    # SQLite supplies all four bits for existing accounts. ORM inserts explicitly start at zero.
+    if "tour_seen" not in {col["name"] for col in inspect(engine).get_columns("user")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE user ADD COLUMN tour_seen INTEGER NOT NULL DEFAULT 15"))
     if _session.query(User).filter(User.role.op('&')(constants.ROLE_ANONYMOUS) == constants.ROLE_ANONYMOUS).first() \
        is None:
         create_anonymous_user(_session)

@@ -1354,6 +1354,25 @@ def shelf_preview():
     return center.preview()
 
 
+@web.route("/ajax/operation-tour", methods=["POST"])
+@login_required
+def complete_tour():
+    if current_user.is_anonymous:
+        abort(403)
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or set(body) != {"kind", "device"}
+            or not all(isinstance(v, str) for v in body.values())):
+        abort(400)
+    bit = ub.TOUR_BITS.get((body["kind"], body["device"]))
+    if bit is None:
+        abort(400)
+    table = ub.User.__table__
+    ub.session.execute(table.update().where(table.c.id == current_user.id).values(
+        tour_seen=table.c.tour_seen.op("|")(bit)))
+    ub.session.commit()
+    return jsonify(ok=True)
+
+
 @web.route('/ajax/personal-home', methods=['POST'])
 @login_required
 def home_action():

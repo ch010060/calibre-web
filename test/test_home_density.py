@@ -62,6 +62,31 @@ class HomeDensityTest(TestCase):
         page.locator(".ph-count").wait_for()
         return page
 
+    def test_first_touch_tour_and_replay(self):
+        self.base.session.query(ub.User).filter_by(id=1).update({"tour_seen": 0})
+        self.base.session.commit()
+        page = self.visit(390, 844, True)
+        saves = []
+
+        def save(route):
+            saves.append(route.request.post_data_json)
+            route.fulfill(json={"ok": True})
+
+        page.route("**/web.complete_tour", save)
+        tour = page.locator("#operation-tour")
+        tour.wait_for()
+        self.assertIn("繼續", tour.locator("h2").inner_text())
+        for step in range(1, 6):
+            self.assertEqual(tour.locator(".ot-count").inner_text(), f"{step} / 5")
+            tour.locator("[data-tour-next]").tap()
+        tour.wait_for(state="hidden")
+        page.locator("#home-tour-help").tap()
+        tour.locator("[data-tour-skip]").tap()
+        tour.wait_for(state="hidden")
+        self.assertEqual(saves, [{"kind": "home", "device": "touch"}])
+        page.goto(SITE + "/reading-history")
+        self.assertEqual(tour.count(), 0)
+
     def test_preview_and_persistence(self):
         page = self.visit(1440, 900)
         button = page.locator(".ph-count")

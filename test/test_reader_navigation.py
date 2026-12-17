@@ -59,6 +59,12 @@ class ReaderNavigationTest(unittest.TestCase):
         page.add_init_script(f"localStorage.kthoomSettings = JSON.stringify({json.dumps(config)})")
         page.goto(self.url)
         self.wait_page(page, 1)
+        # Navigation tests operate the controls after an explicit reveal.
+        if touch:
+            page.touchscreen.tap(417, 597)
+        else:
+            page.mouse.move(200, 4)
+        page.locator("#titlebar.controls-visible").wait_for()
         return page
 
     def tearDown(self):

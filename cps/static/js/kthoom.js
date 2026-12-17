@@ -379,7 +379,58 @@ function initProgressClick() {
 }
 
 let hideControlsTimer;
+let readerTour;
+
+function mountReaderTour() {
+    const button = getElem("reader-help");
+    const zh = getElem("operation-tour").dataset.zh === "1";
+    const content = getElem("mainContent");
+    readerTour = window.CalibreTour.mount({
+        kind: "reader", button,
+        steps: () => {
+            const touch = window.matchMedia("(pointer: coarse)").matches;
+            return [
+                {
+                    target: content, zones: true, rtl: Boolean(settings.direction),
+                    title: zh ? "點一下中央，叫出工具列" : "Tap the center for controls",
+                    text: touch ?
+                        (zh ? "再點一次就能收起。點兩側或左右滑動都能翻頁。" : "Tap again to hide. Tap either side or swipe to turn pages.") :
+                        (zh ? "再點一次就能收起。點兩側翻頁，滑鼠移到上、下緣也能叫出工具列。" : "Click again to hide. Click either side to turn pages, or move to the top or bottom edge for controls.")
+                },
+                {
+                    target: document.querySelector(".reader-modes"),
+                    title: zh ? "選擇閱讀版面" : "Choose a layout",
+                    text: zh ? "單頁看細節，雙頁看跨頁構圖。切換到「長條」即可上下捲動。" :
+                        "Choose one page, a two-page spread or a long strip for vertical scrolling."
+                },
+                {
+                    target: getElem("reader-timeline"),
+                    title: zh ? "快速跳到指定頁" : "Jump to a page",
+                    text: zh ? "拖曳進度條預覽，放開就能跳頁。點上方頁碼，也可以直接輸入頁數。" :
+                        "Drag to preview and release to jump. Tap the page number at the top to type a page."
+                },
+                {
+                    target: button,
+                    title: zh ? "隨時重看操作教學" : "Replay these tips",
+                    text: zh ? "平常開書會直接顯示漫畫。想複習時，點畫面中央，再點上方的問號。" :
+                        "Books open with controls hidden. Tap the center, then the question mark to see these tips again."
+                }
+            ];
+        },
+        onStep: (index) => {
+            if (getElem("sidebar").classList.contains("open")) getElem("slider").click();
+            clearTimeout(hideControlsTimer);
+            getElem("titlebar").classList.toggle("controls-visible", index > 0);
+        },
+        onClose: () => {
+            getElem("titlebar").classList.remove("controls-visible");
+            content.focus({preventScroll: true});
+        }
+    });
+}
+
 function toggleReaderControls(show) {
+    if (readerTour?.active()) return;
     clearTimeout(hideControlsTimer);
     const bar = getElem("titlebar");
     const visible = typeof show === "boolean" ? show : !bar.classList.contains("controls-visible");
@@ -545,6 +596,7 @@ function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
     updateProgress(100);
     readerNavigation.commit(currentImage);
+    if (!readerTour && window.CalibreTour) mountReaderTour();
     if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);
     scrollTocToActive();
     if (savedPage !== currentImage) {
@@ -865,6 +917,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (readerTour?.active() || evt.target.closest?.("#operation-tour")) return;
     if (pageFavorites && pageFavorites.handleKey(evt)) return;
     if (readerSpreads.handleKey(evt)) return;
     if (readerToolbar.handleKey(evt) || readerNavigation.handleKey(evt)) return;
@@ -991,70 +1044,32 @@ async function init(filename) {
             : ($('.mainImage').eq(currentImage)[0] || (evt.target || target));
         if (!canvasEl) return;
         var rect = canvasEl.getBoundingClientRect ? canvasEl.getBoundingClientRect() : { left: 0, top: 0, width: canvasEl.clientWidth||0, height: canvasEl.clientHeight||0 };
-        var comicWidth = rect.width || canvasEl.clientWidth || 0;
-        var comicHeight = rect.height || canvasEl.clientHeight || 0;
-        var clientX = (typeof evt.clientX === 'number') ? evt.clientX : (evt.originalEvent && evt.originalEvent.clientX);
-        var clientY = (typeof evt.clientY === 'number') ? evt.clientY : (evt.originalEvent && evt.originalEvent.clientY);
-        if ((clientX == null || clientY == null) && evt.originalEvent && evt.originalEvent.changedTouches && evt.originalEvent.changedTouches[0]) {
-            clientX = evt.originalEvent.changedTouches[0].clientX;
-            clientY = evt.originalEvent.changedTouches[0].clientY;
-        }
-        if (clientX == null && typeof evt.pageX === 'number') clientX = evt.pageX;
-        if (clientY == null && typeof evt.pageY === 'number') clientY = evt.pageY;
-        if (clientX == null || clientY == null) return;
-        if (document.documentElement.classList.contains("reader-fullscreen")) {
-            // Use one center zone across a whole spread. Clip zoomed pages to
-            // the visible area so the toolbar is reachable even while panned.
-            const viewport = getElem("mainContent").getBoundingClientRect();
-            const strip = settings.pageDisplay === 1;
-            const vertical = !strip && settings.rotateTimes % 2 === 1;
-            const paper = settings.pageDisplay === 2 ? viewport : rect;
-            const start = vertical ? Math.max(paper.top, viewport.top) : Math.max(paper.left, viewport.left);
-            const end = vertical ? Math.min(paper.bottom, viewport.bottom) : Math.min(paper.right, viewport.right);
-            const fraction = ((vertical ? clientY : clientX) - start) / (end - start);
-            if (fraction >= 0.35 && fraction <= 0.65) {
-                getElem("mainContent").focus({preventScroll: true});
-                toggleReaderControls();
-                return true;
-            }
-            if (!strip && end > start) {
-                const left = settings.rotateTimes >= 2 ? fraction > 0.5 : fraction < 0.5;
-                if (left) showLeftPage();
-                else showRightPage();
-                return true;
-            }
-        }
-        var clickX = clientX - (rect.left || 0);
-        var clickY = clientY - (rect.top || 0);
-        if (isFinite(comicWidth) && comicWidth > 0) {
-            if (clickX < 0) clickX = 0; else if (clickX > comicWidth) clickX = comicWidth;
-        }
-        if (isFinite(comicHeight) && comicHeight > 0) {
-            if (clickY < 0) clickY = 0; else if (clickY > comicHeight) clickY = comicHeight;
-        }
-        var clickedLeft = false;
-        switch (settings.rotateTimes) {
-            case 0:
-                if (settings.pageDisplay === 0) { clickedLeft = clickX < (comicWidth / 2); }
-                else { clickedLeft = clickY < (comicHeight / 2); }
-                break;
-            case 1:
-                if (settings.pageDisplay === 0) { clickedLeft = clickY < (comicHeight / 2); }
-                else { clickedLeft = clickX > (comicWidth / 2); }
-                break;
-            case 2:
-                if (settings.pageDisplay === 0) { clickedLeft = clickX > (comicWidth / 2); }
-                else { clickedLeft = clickY > (comicHeight / 2); }
-                break;
-            case 3:
-                if (settings.pageDisplay === 0) { clickedLeft = clickY > (comicHeight / 2); }
-                else { clickedLeft = clickX < (comicWidth / 2); }
-                break;
-        }
-        if (settings.pageDisplay === 0) {
-            if (clickedLeft) { showLeftPage(); } else { showRightPage(); }
+        // WebKit may report (0,0) on touchend itself. TouchSwipe can pass
+        // either a native event or jQuery's wrapper.
+        const point = evt.originalEvent?.changedTouches?.[0] || evt.changedTouches?.[0] || evt;
+        const clientX = point.clientX ?? evt.originalEvent?.clientX ?? evt.pageX;
+        const clientY = point.clientY ?? evt.originalEvent?.clientY ?? evt.pageY;
+        if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+
+        // One center zone across the spread, clipped to the visible page
+        // when panning a zoomed image. A pending first page has no canvas yet.
+        const content = getElem("mainContent");
+        const viewport = content.getBoundingClientRect();
+        const strip = settings.pageDisplay === 1;
+        const vertical = !strip && settings.rotateTimes % 2 === 1;
+        const paper = settings.pageDisplay === 2 || !rect.width || !rect.height ? viewport : rect;
+        const start = vertical ? Math.max(paper.top, viewport.top) : Math.max(paper.left, viewport.left);
+        const end = vertical ? Math.min(paper.bottom, viewport.bottom) : Math.min(paper.right, viewport.right);
+        if (end <= start) return;
+        const fraction = ((vertical ? clientY : clientX) - start) / (end - start);
+        const left = !strip && settings.rotateTimes >= 2 ? fraction > 0.5 : fraction < 0.5;
+        if (fraction >= 0.35 && fraction <= 0.65) {
+            content.focus({preventScroll: true});
+            toggleReaderControls();
+        } else if (left) {
+            showLeftPage();
         } else {
-            if (clickedLeft) { showPrevPage(); } else { showNextPage(); }
+            showRightPage();
         }
         return true;
     }
@@ -1174,7 +1189,6 @@ async function init(filename) {
         // Don't let focus scroll the title out of the clipping container.
         if (changed) getElem("main").scrollTop = 0;
         fullscreenButton.attr("aria-pressed", String(active));
-        if (changed) toggleReaderControls(true);
         if (changed && pageQueue) resize();
     }
     function setViewportFullscreen(active) {
@@ -1223,6 +1237,7 @@ async function init(filename) {
                 }
             }
             async function armOnce(e) {
+                if (readerTour?.active()) return;
                 if (e.key === "Escape" || e.key === "F11" || nativeFullscreen() ||
                     (fullscreenMode && fullscreenMode.matches)) {
                     cleanup();
@@ -1285,7 +1300,7 @@ async function init(filename) {
     $("#mainContent").on("click", function(e) {
         if (tapHandled) {
             tapHandled = false;
-            if (e.detail) return;
+            return;
         }
         flipByPointer(e, e.target);
     });
