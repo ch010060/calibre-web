@@ -13,6 +13,7 @@ from .content_thumbs import content_thumb_key, existing_content_cache, legacy_co
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from .library_history import known_ids, remember_ids
 from .task_progress import report
+from .tasks import thumbnail
 from .tasks.thumbnail import TaskGenerateContentThumbnails, CONTENT_THUMB_WIDTH, get_resize_height
 
 _PAGE = re.compile(r"(?:v2[sn]_)?p[0-9]{6,}(?:_w[0-9]+)?\.(?:jpg|jpeg|png|gif|webp|avif)")
@@ -113,8 +114,19 @@ def _inventory(connection, root, live, known, *, unknown_ids=None):
     return dict(sizes), (directories, records)
 
 
+def _cover_height(source):
+    # Match the generator's backend preference. Older Wand versions lack ping().
+    if thumbnail.use_PIL:
+        with thumbnail.PILImage.open(source) as image:
+            return image.height
+    if thumbnail.use_IM:
+        inspect = getattr(thumbnail.Image, "ping", thumbnail.Image)
+        with source.open("rb") as stream, inspect(file=stream) as image:
+            return image.height
+    raise OSError("Cover thumbnails require Pillow or Wand")
+
+
 def _coverage(connection, cache, library):
-    from PIL import Image
     report("scan_covers")
     result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
     existing = {}
@@ -137,9 +149,10 @@ def _coverage(connection, cache, library):
         try:
             source = library / folder / "cover.jpg"
             stamp = source.stat()
-            with Image.open(source) as img:
-                height = img.height
-        except (OSError, ValueError, Image.DecompressionBombError):
+            height = _cover_height(source)
+            if height <= 0:
+                raise ValueError("Invalid cover height")
+        except Exception:  # Pillow and Wand raise different exceptions for an unreadable source.
             result["bad_sources"] += 1
             continue
         required = {size for size in (1, 2, 3) if height > get_resize_height(size)}

@@ -103,11 +103,38 @@ class CacheTest(TestCase):
             cache.maintain_cache(*self.args)
         self.assertTrue(self.stale.exists())
 
-    def test_verification_is_independent_of_inventory_and_approvals(self):
-        from PIL import Image
+    def make_cover(self):
         folder = self.library / "sample"
         folder.mkdir()
-        Image.new("RGB", (200, 460)).save(folder / "cover.jpg")
+        if thumbnail.use_PIL:
+            thumbnail.PILImage.new("RGB", (200, 460)).save(folder / "cover.jpg")
+        elif thumbnail.use_IM:
+            with thumbnail.Image(width=200, height=460) as image:
+                image.save(filename=str(folder / "cover.jpg"))
+        else:
+            self.skipTest("Cover generation requires Pillow or Wand")
+        return folder
+
+    def test_verification_without_pillow(self):
+        from unittest.mock import MagicMock
+        folder = self.make_cover()
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE books SET has_cover=1")
+        backend = MagicMock()
+        backend.ping.return_value.__enter__.return_value.height = 460
+        with patch.dict("sys.modules", {"PIL": None}), patch.object(thumbnail, "use_PIL", False), \
+                patch.object(thumbnail, "Image", getattr(thumbnail, "Image", backend), create=True), \
+                patch.object(thumbnail, "use_IM", True):
+            for scheduled in (False, True):
+                summary, _, _ = coverage.scan(*self.args, scheduled=scheduled)
+                self.assertEqual((summary["covers"], summary["bad_sources"]), (2, 0))
+            with patch.object(thumbnail.Image, "ping", side_effect=ValueError(), create=True):
+                summary, _, _ = coverage.scan(*self.args, scheduled=True)
+                self.assertEqual(summary["bad_sources"], 1)
+        self.assertTrue((folder / "cover.jpg").exists())
+
+    def test_verification_is_independent_of_inventory_and_approvals(self):
+        folder = self.make_cover()
         with ZipFile(folder / "example.cbz", "w") as book:
             book.writestr("01.jpg", b"1")
             book.writestr("02.jpg", b"2")
