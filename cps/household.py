@@ -42,15 +42,17 @@ def _digest(key):
     return hashlib.sha256(key.encode("ascii")).hexdigest()
 
 
-def sign_in(user, remember, config):
+def sign_in(user, remember, config, *, transaction=None):
     if not remember or not local_login(config):
         return login_user(user, remember=remember)
     now = int(time.time())
     key = secrets.token_urlsafe(32)
     # Only the signed Flask session holds the random per-login identifier.
     # Do not issue a second, longer-lived Flask-Login remember cookie.
-    ub.session.add(ub.DeviceLogin(digest=_digest(key), user_id=user.id, created=now, last_seen=now))
-    ub.session.commit()
+    db = transaction if transaction is not None else ub.session
+    db.add(ub.DeviceLogin(digest=_digest(key), user_id=user.id, created=now, last_seen=now))
+    if transaction is None:
+        db.commit()
     session["device_login"] = key
     session.permanent = True
     session["_remember"] = "clear"

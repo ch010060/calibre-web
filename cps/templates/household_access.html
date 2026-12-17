@@ -30,5 +30,9 @@
 <script src="{{ url_for('static', filename='js/household-access.js') }}" data-base="{{ pk_base }}"
         data-can-verify="{{ 1 if pk_can_verify else 0 }}"
         data-user="{{ g.user.id }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if pk_tw else 0 }}"></script>
+{% if search_account %}
+<script src="{{ url_for('static', filename='js/household-stepup.js') }}" data-user="{{ g.user.id }}"
+        data-endpoint="{{ request.endpoint if request is defined else '' }}"></script>
+{% endif %}
 {% if search_account and pk_remembered %}{% include 'household_activity.html' %}{% endif %}
 {% if page == 'me' and search_account %}<script src="{{ url_for('static', filename='js/household-settings.js') }}"></script>{% endif %}

@@ -15,8 +15,8 @@
     <hr>
     <div class="pk-row">
       <div>
-        <h3>{{ '快速解鎖 PIN' if tw else _('Quick unlock PIN') }}</h3>
-        <p>{{ '勾選「記住登入狀態」後，從帳號選單選「鎖定書庫」，下次即可用四碼 PIN 解鎖。登出後需使用通行密鑰或密碼重新登入。' if tw else _('With Remember Me enabled, choose Lock library in the account menu to unlock with your four-digit PIN next time. After signing out, use a passkey or password to sign in again.') }}</p>
+        <h3>{{ '四碼 PIN 登入與解鎖' if tw else _('Four-digit PIN sign-in and unlock') }}</h3>
+        <p>{{ '使用密碼或通行密鑰登入時勾選記住此瀏覽器，即可用 PIN 解鎖書庫。在允許的網段，登出後仍可點選自己的頭像輸入 PIN 登入。' if tw else _('Remember this browser when signing in with a password or passkey to unlock with a PIN. On allowed networks, select your profile after signing out to sign back in with your PIN.') }}</p>
       </div>
       <div class="pk-actions">
         <button id="pk-lock-now" type="button" hidden>{{ '立即鎖定' if tw else _('Lock now') }}</button>
@@ -40,6 +40,7 @@
     </div>
     <p id="pk-temp">{{ '下次登入時勾選「記住登入狀態」，即可在這裡快速解鎖。' if tw else _('Select Remember Me at sign-in to enable quick unlock here.') }}</p>
     <div id="pk-devices"></div>
+    <button type="button" id="pk-forget" hidden>{{ '登出並忘記此瀏覽器' if tw else _('Sign out and forget this browser') }}</button>
   </div>
   <dialog id="pk-editor" class="pk-box" aria-labelledby="pk-edit-heading">
     <form>

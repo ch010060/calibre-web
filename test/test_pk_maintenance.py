@@ -9,7 +9,8 @@ from cps import ub
 
 
 class AccessCleanupTest(TestCase):
-    tables = ("user_session", "device_login", "access_device", "access_pin", "passkey_challenge", "passkey", "passkey_pause")
+    tables = ("user_session", "device_login", "access_device", "access_pin", "passkey_challenge", "passkey",
+              "passkey_pause", "access_pin_grant", "access_pin_delay")
 
     def setUp(self):
         engine = create_engine("sqlite://")
@@ -57,7 +58,8 @@ class VerificationPolicyTest(TestCase):
 
         for route in ("admin.edit_user", "web.profile"):
             check(route, True, data={"password": "new"})
-            check(route, False, data={"password": "", "locale": "en"})
+            # An admin edit recalculates all roles even when no boxes are checked.
+            check(route, route == "admin.edit_user", data={"password": "", "locale": "en"})
         check("admin.reset_user_password", True)
         check("admin.snapshots_api", True, json={"action": "restore"})
         for action in ("preview", "pin"):

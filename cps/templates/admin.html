@@ -8,6 +8,9 @@
 {% endblock %}
 {% block js %}
 <script src="{{ url_for('static', filename='js/admin-dashboard.js') }}"></script>
+{% if pk_enabled and g.user.role_admin() %}
+<script src="{{ url_for('static', filename='js/admin-pin-networks.js') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='js/task-monitor.js') }}"></script>
 <script src="{{ url_for('static', filename='js/database-maintenance.js') }}"></script>
 <script src="{{ url_for('static', filename='js/snapshots.js') }}"></script>
@@ -122,6 +125,22 @@
     </div>
   </div>
 
+  {% if pk_enabled and g.user.role_admin() %}
+  <form id="ad-pin-networks" class="ad-card" aria-labelledby="ad-pin-title" method="post" action="{{ pk_base }}/pin-networks">
+    <h2 id="ad-pin-title">{{ tr('PIN 登入', 'PIN sign-in') }}</h2>
+    <p>{{ tr('只有已授權的瀏覽器能在下列網段使用四碼 PIN 登入。清空並儲存即可停用 PIN 登入。', 'Only authorized browsers on these networks can sign in with a four-digit PIN. Save an empty list to disable PIN sign-in.') }}</p>
+    <div>
+      <label for="ad-pin-list">{{ tr('允許的網段', 'Allowed networks') }}</label>
+      <textarea id="ad-pin-list" name="networks" rows="3" spellcheck="false" autocapitalize="none" autocorrect="off"
+                aria-describedby="ad-pin-hint ad-pin-message" disabled></textarea>
+      <small id="ad-pin-hint">{{ tr('請用 CIDR 格式輸入私有 IPv4 或 IPv6 ULA 網段，每行一筆或以逗號分隔。', 'Enter private IPv4 or IPv6 ULA networks in CIDR notation, one per line or separated by commas.') }}</small>
+    </div>
+    <div class="ad-actions">
+      <button type="submit" class="ad-button ad-primary" disabled>{{ tr('儲存網段', 'Save networks') }}</button>
+      <p id="ad-pin-message" role="status"></p>
+    </div>
+  </form>
+  {% endif %}
   </section>
   <section data-panel="settings">
   <div class="row">

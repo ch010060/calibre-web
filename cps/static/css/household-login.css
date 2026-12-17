@@ -210,3 +210,60 @@ body.login.blur > div.navbar.navbar-default.navbar-static-top > div > div.navbar
 }
 
 #household-form .household-submit:hover { background: #ffdb90; }
+
+#household-password {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+#household-form:has(#pk-pad:not([hidden])) .household-identity {
+    margin-bottom: 0;
+}
+
+#household-form:has(#pk-pad:not([hidden])) .household-avatar {
+    width: clamp(56px, 9vh, 82px);
+    margin-bottom: 2px;
+}
+
+#household-form #pk-pad label {
+    text-align: center;
+}
+
+#household-form input#pk-login-code {
+    font: 600 24px/1.4 monospace;
+    letter-spacing: 14px;
+    padding: 0 0 0 14px;
+    text-align: center;
+    width: 176px;
+    color: var(--gold);
+}
+
+#household-form #pk-login-code::placeholder {
+    color: #a9acb5;
+    opacity: 1;
+}
+
+#pk-login-feedback {
+    color: #ffce91;
+    min-height: 26px;
+}
+
+#household-form .pk-keys {
+    margin-bottom: 0;
+}
+
+#household-form .pk-keys button {
+    background: #282a30;
+    font-size: 23px;
+    min-height: clamp(46px, 7vh, 60px);
+}
+
+#household-form .pk-keys button:active {
+    color: #151619;
+    background: var(--gold);
+}
+
+#pk-pad button:disabled { opacity: .6; }
+#household-form #pk-login-password { margin: 4px auto; }

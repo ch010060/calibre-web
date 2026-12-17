@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% set language = request.accept_languages.best_match(['zh-TW', 'zh-Hant', 'zh-Hant-TW', 'zh-HK', 'zh-CN', 'en', 'ja']) if request and request.accept_languages else none %}
 {% set tw = (language or g.user.locale) in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW', 'zh-TW', 'zh-Hant', 'zh-HK') %}
+{% set remember_text = ('記住此瀏覽器，允許 PIN 登入' if tw else _('Remember this browser and allow PIN sign-in')) if pk_enabled and household_profiles else ('記住登入狀態' if tw else _('Remember Me')) %}
 {% block header %}
 <link href="{{ url_for('static', filename='css/household-login.css') }}" rel="stylesheet">
 {% if household_profiles %}
@@ -14,7 +15,7 @@
     <h1 id="household-heading">{{ '今天誰要閱讀？' if tw else _("Who's reading today?") }}</h1>
     <div class="household-profiles">
       {% for name in household_profiles %}
-      <button type="button" class="household-profile" value="{{ name }}">
+      <button type="button" class="household-profile" value="{{ name }}"{% if pk_enabled and pk_pin_user and pk_pin_user == name %} data-pin{% endif %}>
         <span class="household-avatar {{ loop.cycle('cat', 'rabbit') }}" aria-hidden="true">
           <svg viewBox="0 0 120 120" fill="none">
             {% if loop.index is odd %}
@@ -46,7 +47,7 @@
   {% if pk_enabled %}
   <div id="pk-quick" hidden>
     <button id="pk-direct" class="pk-primary" type="button">{{ '使用通行密鑰登入' if tw else _('Sign in with a passkey') }}</button>
-    <label><input id="pk-remember" type="checkbox"{% if remember_me|default(true) %} checked{% endif %}> {{ '記住登入狀態' if tw else _('Remember Me') }}</label>
+    <label><input id="pk-remember" type="checkbox"{% if remember_me|default(true) %} checked{% endif %}> {{ remember_text }}</label>
   </div>
   {% endif %}
   {% endif %}
@@ -61,17 +62,34 @@
              spellcheck="false" required value="{{ selected_profile if selected_profile and selected_profile in household_profiles else '' }}">
     </div>
     {% if pk_enabled %}
+    {% if household_profiles and pk_pin_user and pk_pin_user in household_profiles %}
+    <div id="pk-pad" hidden>
+      <label for="pk-login-code">{{ '輸入四碼 PIN 登入' if tw else _('Enter your four-digit PIN to sign in') }}</label>
+      <input id="pk-login-code" type="password" inputmode="none" maxlength="4" autocomplete="off"
+             placeholder="○○○○" aria-describedby="pk-login-feedback" disabled>
+      <div id="pk-login-feedback" role="status"></div>
+      <div class="pk-keys">
+        {% for digit in '1234567890' %}
+        <button type="button" data-digit="{{ digit }}">{{ digit }}</button>
+        {% endfor %}
+        <button type="button" id="pk-erase" aria-label="{{ '刪除末碼' if tw else _('Backspace') }}">⌫</button>
+      </div>
+      <button id="pk-login-password" class="household-link" type="button">{{ '使用密碼登入' if tw else _('Use password') }}</button>
+    </div>
+    {% endif %}
     <button id="pk-account" class="pk-primary" type="button" hidden>{{ '使用通行密鑰登入' if tw else _('Sign in with a passkey') }}</button>
     {% endif %}
-    <label for="password">{{ '密碼' if tw else _('Password') }}</label>
-    <input type="password" id="password" name="password" autocomplete="current-password" required>
-    <label class="household-remember">
-      <input type="checkbox" name="remember_me"{% if remember_me|default(true) %} checked{% endif %}> {{ '記住登入狀態' if tw else _('Remember Me') }}
-    </label>
-    <button type="submit" name="submit" class="household-submit">{{ '登入' if tw else _('Login') }}</button>
-    {% if config.config_login_type == 0 and mail%}
-    <button type="submit" name="forgot" value="forgot" class="household-link" formnovalidate>{{ '忘記密碼？' if tw else _('Forgot Password?') }}</button>
-    {% endif %}
+    <fieldset id="household-password">
+      <label for="password">{{ '密碼' if tw else _('Password') }}</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+      <label class="household-remember">
+        <input type="checkbox" name="remember_me"{% if remember_me|default(true) %} checked{% endif %}> {{ remember_text }}
+      </label>
+      <button type="submit" name="submit" class="household-submit">{{ '登入' if tw else _('Login') }}</button>
+      {% if config.config_login_type == 0 and mail%}
+      <button type="submit" name="forgot" value="forgot" class="household-link" formnovalidate>{{ '忘記密碼？' if tw else _('Forgot Password?') }}</button>
+      {% endif %}
+    </fieldset>
   </form>
   {% if pk_enabled %}<p id="pk-status" role="status"></p>{% endif %}
   {% if error %}<div class="alert alert-danger" role="alert">{{error}}</div>{% endif %}

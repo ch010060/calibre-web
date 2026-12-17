@@ -46,6 +46,7 @@
         if (!response.ok || data.error) {
             const error = new Error("Request failed");
             error.name = data.error;
+            error.retryAfter = data.retry_after;
             throw error;
         }
         return data;
@@ -159,34 +160,88 @@
     }
 
     function setupPad(input) {
-        let busy = false;
-        async function enter(code) {
-            if (busy) {
+        const pad = document.getElementById("pk-pad");
+        const form = input.form;
+        const feedback = form ? document.getElementById("pk-login-feedback") : status;
+        const fallback = document.getElementById("pk-login-password");
+        const account = document.getElementById("pk-account");
+        const back = document.getElementById("household-back");
+        const controls = pad.querySelectorAll(".pk-keys button");
+        function pause(paused) {
+            input.disabled = paused;
+            controls.forEach((button) => {
+                button.disabled = paused;
+            });
+        }
+        function resume() {
+            pause(false);
+            if (input.offsetWidth && (document.activeElement === document.body || pad.contains(document.activeElement))) {
+                input.focus();
+            }
+        }
+        function failed(error) {
+            input.value = "";
+            if (error.name === "pin_blocked" || error.name === "unavailable") {
+                pad.hidden = true;
+                if (form) {
+                    document.querySelector(".household-profile[data-pin]").removeAttribute("data-pin");
+                    fallback.click();
+                    status.textContent = error.name === "pin_blocked" ?
+                        t("PIN 已暫停，請改用其他方式登入。", "PIN paused. Use another sign-in method.") :
+                        t("此瀏覽器目前無法使用 PIN，請重新登入。", "PIN unavailable. Sign in again.");
+                } else {
+                    panel.querySelector("details").open = true;
+                    status.textContent = explain(error);
+                }
                 return;
             }
+            input.setAttribute("aria-invalid", "true");
+            const seconds = error.retryAfter;
+            if (Number.isInteger(seconds) && seconds > 0) {
+                feedback.textContent = t("請於 " + seconds + " 秒後再試。", "Try again in " + seconds + " seconds.");
+                setTimeout(() => {
+                    feedback.textContent = "";
+                    input.removeAttribute("aria-invalid");
+                    resume();
+                }, seconds * 1000);
+            } else {
+                feedback.textContent = explain(error);
+                resume();
+            }
+        }
+        async function enter(code) {
+            if (input.disabled || !input.offsetWidth || (account && account.disabled)) {
+                return;
+            }
+            input.removeAttribute("aria-invalid");
+            feedback.textContent = "";
             input.value = code.replace(/[^0-9]/g, "").slice(0, 4);
             if (input.value.length !== 4) {
                 return;
             }
-            busy = true;
-            input.disabled = true;
+            pause(true);
             try {
-                await request("/unlock", {pin: input.value});
-                location.reload();
-            } catch (error) {
-                status.textContent = explain(error);
-                input.value = "";
-                busy = input.disabled = false;
-                if (error.name === "pin_blocked") {
-                    document.getElementById("pk-pad").hidden = true;
-                    panel.querySelector("details").open = true;
+                if (form) {
+                    account.disabled = fallback.disabled = back.disabled = true;
+                    const result = await request("/pin-login", {
+                        username: form.elements.username.value, pin: input.value, next: form.elements.next.value
+                    });
+                    redirect(result.url);
                 } else {
-                    input.focus();
+                    await request("/unlock", {pin: input.value});
+                    location.reload();
                 }
+            } catch (error) {
+                if (form) {
+                    account.disabled = fallback.disabled = back.disabled = false;
+                }
+                failed(error);
             }
         }
+        pad.dataset.ready = "1";
+        input.disabled = false;
         input.oninput = () => enter(input.value);
-        panel.querySelectorAll("[data-digit]").forEach((button) => {
+        pad.querySelectorAll("[data-digit]").forEach((button) => {
             button.onclick = () => enter(input.value + button.dataset.digit);
         });
         document.getElementById("pk-erase").onclick = () => enter(input.value.slice(0, -1));
@@ -203,6 +258,10 @@
 
     if (supported && document.getElementById("pk-account")) {
         login(document.getElementById("household-form"));
+    }
+    const loginCode = document.getElementById("pk-login-code");
+    if (loginCode) {
+        setupPad(loginCode);
     }
     if (panel) {
         verification(panel, panel.dataset.purpose, status, () => location.reload());

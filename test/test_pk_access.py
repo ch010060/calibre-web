@@ -142,9 +142,11 @@ class AccessTest(TestCase):
         self.login()
         self.post("/pin", pin="0012")
         self.post("/lock")
-        for i in range(5):
-            self.assertEqual(self.post("/unlock", pin="3456").json["error"],
-                             "bad_pin" if i < 4 else "pin_blocked")
+        with patch.object(self.access, "_now", return_value=int(fixture.time.time())) as clock:
+            for i in range(5):
+                result = self.post("/unlock", pin="3456").json
+                self.assertEqual(result["error"], "bad_pin" if i < 4 else "pin_blocked")
+                clock.return_value += result.get("retry_after", 0)
         self.assertEqual(self.post("/unlock", pin="0012").json["error"], "pin_blocked")
         self.assertTrue(self.post("/password", password=self.fx.password).json["ok"])
         self.assertTrue(self.get().json["recent"])
