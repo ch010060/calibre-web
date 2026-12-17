@@ -4,7 +4,7 @@
 
     const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-    function mount({kind, button, steps, onStep, onClose}) {
+    function mount({kind, button, steps, onStep, onClose, invite}) {
         const dialog = document.getElementById("operation-tour");
         const active = () => !!dialog && dialog.open;
         if (!dialog || !button || !dialog.showModal || dialog.dataset.kind !== kind) return {active};
@@ -13,6 +13,7 @@
         const spot = find(".ot-spot");
         const zones = find(".ot-zones");
         const title = find("#tour-title");
+        const example = find("[data-tour-example]");
         const back = find("[data-tour-back]");
         const next = find("[data-tour-next]");
         const skip = find("[data-tour-skip]");
@@ -33,6 +34,10 @@
             card.style.overflow = card.offsetHeight >= h - 20 ? "auto" : "visible";
             const width = card.offsetWidth;
             const height = card.offsetHeight;
+            if (kind === "advanced") {
+                const block = h < 2 * (height + 60) ? "start" : "center";
+                item.target.scrollIntoView({block, inline: "nearest", behavior: "instant"});
+            }
             const rect = item.target.getBoundingClientRect();
             let left = Math.max(4, rect.left - 5);
             let right = Math.min(w - 4, rect.right + 5);
@@ -50,7 +55,8 @@
                     top: top + "px", height: zoneHeight + "px"});
             }
             // A large cover can fill a short viewport. Highlight just its visible portion.
-            const beside = !item.zones && right + width + 40 <= w;
+            const onLeft = kind === "advanced" && left >= width + 40 && bottom + height + 30 > h;
+            const beside = onLeft || (!item.zones && right + width + 40 <= w);
             if (!beside && bottom + height + 30 > h && top < height + 30 && !item.zones) {
                 if (top + bottom > h) top = Math.max(top, height + 30);
                 else bottom = Math.min(bottom, h - height - 30);
@@ -61,8 +67,8 @@
             let y = bottom + 19;
             let side = "below";
             if (beside) {
-                side = "right";
-                x = right + 20;
+                side = onLeft ? "left" : "right";
+                x = onLeft ? left - width - 20 : right + 20;
                 y = clamp(midY - (height / 2), 10, h - height - 10);
             } else if (y + height > h - 8) {
                 side = "above";
@@ -101,6 +107,7 @@
                 }
             }
             title.textContent = item.title;
+            if (example) example.hidden = example.dataset.tourExample !== item.example;
             find("#tour-text").textContent = item.text;
             find(".ot-count").textContent = (i + 1) + " / " + items.length;
             find(".ot-dots").replaceChildren(...items.map((_, n) => {
@@ -117,7 +124,7 @@
             }
             back.hidden = !i;
             skip.textContent = last ? t("關閉", "Close") : t("略過", "Skip");
-            next.textContent = last ? (kind === "home" ? t("完成導覽", "Finish") : t("開始閱讀", "Read")) : t("下一步 ›", "Next ›");
+            next.textContent = last ? (kind === "reader" ? t("開始閱讀", "Read") : t("完成導覽", "Finish")) : t("下一步 ›", "Next ›");
             card.scrollTop = 0;
             observer.disconnect();
             observer.observe(card);
@@ -127,10 +134,16 @@
             title.focus({preventScroll: true});
         }
 
+        function hideInvite() {
+            invite.element.hidden = true;
+            button.focus({preventScroll: true});
+        }
+
         function start() {
             if (active() || !button.isConnected) return;
             items = steps();
             if (!items.length) return;
+            if (invite) hideInvite();
             dialog.showModal();
             window.addEventListener("resize", schedule);
             visit(0);
@@ -143,9 +156,13 @@
             window.removeEventListener("resize", schedule);
             dialog.close();
             if (onClose) onClose();
+            acknowledge();
+        }
+
+        function acknowledge() {
             if (!pending) return;
             pending = false;
-            // Never block reading on a preferences write. A failed save can retry on replay.
+            // A failed save can retry on replay.
             fetch(dialog.dataset.url, {
                 method: "POST", keepalive: true,
                 headers: {"Content-Type": "application/json", "X-CSRFToken": dialog.dataset.csrf},
@@ -172,7 +189,14 @@
             if (event.key === "ArrowLeft" && index) back.click();
             if (event.key === "ArrowRight") next.click();
         };
-        if (pending) {
+        if (invite) {
+            invite.element.hidden = !pending;
+            invite.start.onclick = start;
+            invite.dismiss.onclick = () => {
+                hideInvite();
+                acknowledge();
+            };
+        } else if (pending) {
             requestAnimationFrame(() => {
                 if (pending && !document.querySelector("dialog[open]")) start();
             });

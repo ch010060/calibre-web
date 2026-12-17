@@ -40,13 +40,28 @@
 <main class="as-page" data-api="{{ as_url }}" data-zh="{{ 1 if tw else 0 }}">
   <div class="as-wrap">
     <div class="as-line as-head">
-      <h1>{{ '進階搜尋' if tw else _('Advanced Search') }}</h1>
+      <div class="as-heading">
+        <h1>{{ '進階搜尋' if tw else _('Advanced Search') }}</h1>
+        {% if as_personal is not none %}
+        <button type="button" id="as-tour-help" hidden aria-haspopup="dialog" aria-controls="operation-tour"
+                aria-label="{{ '操作教學' if tw else _('Help') }}" title="{{ '操作教學' if tw else _('Help') }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
+        </button>
+        {% endif %}
+      </div>
       <button type="reset" form="search" class="as-btn as-minor"><span aria-hidden="true">↺</span>{{ '重設' if tw else _('Reset') }}</button>
       {% if as_personal is not none %}
       <button id="as-manage" type="button" class="as-btn"><span aria-hidden="true">☆</span>{{ '管理常用標籤' if tw else _('Manage pinned tags') }}</button>
       {% endif %}
     </div>
-    {% if as_personal is not none %}<div id="as-presets"></div>{% endif %}
+    {% if as_personal is not none %}
+    <div id="as-tour-invite" hidden>
+      <span>{{ '用 6 步學會挑選標籤、排除條件和儲存搜尋組合。' if tw else _('Learn to choose tags, exclude matches and save searches in 6 steps.') }}</span>
+      <button type="button" class="as-btn as-minor" id="as-tour-dismiss">{{ '略過' if tw else _('Skip') }}</button>
+      <button type="button" class="as-btn as-main" id="as-tour-start" aria-haspopup="dialog" aria-controls="operation-tour">{{ '開始教學' if tw else _('Start tour') }}</button>
+    </div>
+    <div id="as-presets"></div>
+    {% endif %}
     <form id="search" action="{{ url_for('search.advanced_search_form') }}" method="POST" aria-label="{{ _('Advanced Search') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="as-content">
@@ -174,6 +189,10 @@
   </div>
   <script type="application/json" id="as-data">{{ {'tags':as_tags, 'personal':as_personal}|tojson }}</script>
 </main>
+{% if as_personal is not none %}
+{% set tour_kind = 'advanced' %}
+{% include '_operation_tour.html' %}
+{% endif %}
 {% endblock %}
 
 {% block js %}
@@ -186,11 +205,18 @@
 <script src="{{ url_for('static', filename='js/libs/bootstrap-select/defaults-' + g.user.locale + '.min.js') }}" charset="UTF-8"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/advanced-search.js') }}"></script>
-{% if as_personal is not none %}<script src="{{ url_for('static', filename='js/advanced-personal.js') }}"></script>{% endif %}
+{% if as_personal is not none %}
+<script src="{{ url_for('static', filename='js/advanced-personal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/operation-tour.js') }}"></script>
+<script src="{{ url_for('static', filename='js/advanced-tour.js') }}"></script>
+{% endif %}
 {% endblock %}
 {% block header %}
 <link href="{{ url_for('static', filename='css/libs/typeahead.css') }}" rel="stylesheet">
 <link href="{{ url_for('static', filename='css/libs/bootstrap-select.min.css') }}" rel="stylesheet">
 <link href="{{ url_for('static', filename='css/advanced-search.css') }}" rel="stylesheet">
-{% if as_personal is not none %}<link href="{{ url_for('static', filename='css/advanced-personal.css') }}" rel="stylesheet">{% endif %}
+{% if as_personal is not none %}
+<link href="{{ url_for('static', filename='css/advanced-personal.css') }}" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/operation-tour.css') }}" rel="stylesheet">
+{% endif %}
 {% endblock %}

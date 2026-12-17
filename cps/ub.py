@@ -222,7 +222,8 @@ class UserBase:
 # User Base (all access methods are declared there)
 # Stable bits let independent devices acknowledge tours without replacing other preferences.
 TOUR_BITS = {("home", "touch"): 1, ("home", "desktop"): 2,
-             ("reader", "touch"): 4, ("reader", "desktop"): 8}
+             ("reader", "touch"): 4, ("reader", "desktop"): 8,
+             ("advanced", "touch"): 16, ("advanced", "desktop"): 32}
 
 
 class User(UserBase, Base):

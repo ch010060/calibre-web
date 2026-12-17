@@ -29,7 +29,21 @@
             text: t("搜尋書名、作者或標籤。", "Search by title, author or tag.") +
                 (ai ? t("也可以直接描述想看的故事。", " Or describe a story you’d like to read.") : "") +
                 t("要搭配多個條件，請用「進階搜尋」。", " Combine filters in Advanced Search.")
-        }, {
+        });
+        if (search.dataset.history) {
+            const touch = matchMedia("(pointer: coarse)").matches;
+            result.push({
+                target: search.querySelector(".form-group"),
+                example: "history",
+                title: t("預覽與管理最近搜尋", "Preview recent searches"),
+                text: t("點空白搜尋框查看紀錄。", "Select the empty search box. ") +
+                    (touch ? t("點下箭頭預覽封面，", "Tap the down arrow for covers. ") :
+                        t("滑鼠停在紀錄上可預覽封面，", "Hover over a search to preview covers. ")) +
+                    t("點文字重新搜尋。「×」移除單筆，「清除全部」需再按一次確認。",
+                        "Select the text to search again. × removes one entry. Select Clear all twice to confirm.")
+            });
+        }
+        result.push({
             target: find(".ph-count"),
             title: t("每列要放幾本？", "Adjust books per row"),
             text: t("減少本數可以看清封面，增加本數方便一次瀏覽更多書。選好後點「套用」。",

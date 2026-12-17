@@ -42,7 +42,42 @@ body.advsearch.blur:has(.as-page) > .container-fluid > .row-fluid > .col-sm-2::a
 .as-page h3 { font-size: 16px; }
 .as-page .as-line { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
 .as-page .as-head { margin-bottom: 18px; }
-.as-page .as-head h1 { margin-right: auto; }
+.as-page .as-heading { display: flex; align-items: center; margin-right: auto; }
+.as-page #as-tour-help {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 9px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--as-gold);
+}
+.as-page #as-tour-help svg {
+    display: block;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-width: 1.8;
+}
+.as-page #as-tour-help:is(:hover, :focus-visible) { background: #403729; }
+.as-page #as-tour-invite:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    border: 1px solid #75603a;
+    border-radius: 12px;
+    background: #302b23;
+}
+.as-page #as-tour-invite span { flex: 1 1 18em; }
+.as-page #as-tour-invite button { min-width: 44px; min-height: 44px; }
+.as-page :is(.as-basic, #bookAuthor, .as-searchbar, .as-mode, #as-manage, #as-filter, .ap-save) {
+    scroll-margin-top: 12px;
+}
 .as-page .as-caption { color: var(--as-muted); font-size: 14px; }
 .as-page :is(.as-btn, .as-tag, .form-control, .bootstrap-select > button) {
     background: #2c3038;
