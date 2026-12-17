@@ -5,8 +5,10 @@ from urllib.parse import urlsplit
 from jinja2 import Environment, FileSystemLoader
 
 if __package__:
+    from .test_profile_avatar_ui import profile_html
     from .test_library_controls import ROOT, serve_library, sync_playwright
 else:
+    from test_profile_avatar_ui import profile_html
     from test_library_controls import ROOT, serve_library, sync_playwright
 
 
@@ -108,6 +110,30 @@ class PasskeyUITest(unittest.TestCase):
         page.wait_for_function("!document.querySelector('#pk-editor').open")
         self.assertIn(("/access/pin", {"pin": "0099"}, "test-csrf"), self.calls)
         self.assertFalse(page.evaluate("document.body.scrollWidth > innerWidth"))
+
+    def test_password_save_verifies_before_submitting_once(self):
+        for profile in (True, False):
+            with self.subTest(profile=profile):
+                page = self.open(profile_html(profile=profile, household=True), dict(
+                    name="Demo", pin=False, recent=False, minutes=0, remembered=False, devices=[], keys=[]))
+                page.evaluate("""() => {
+                    window.saved = [];
+                    document.querySelector('[data-pk-password]').addEventListener('submit', event => {
+                        if (!event.defaultPrevented) window.saved.push(event.target.elements.email.value);
+                        event.preventDefault();
+                    });
+                }""")
+                page.fill("#email", "updated@example.org")
+                page.fill("#password", "new-test-value")
+                page.click("#user_submit")
+                page.click("#pk-reauth [data-cancel]")
+                self.assertEqual(page.evaluate("window.saved"), [])
+                self.assertEqual(page.input_value("#password"), "new-test-value")
+                page.click("#user_submit")
+                page.fill("#pk-reauth input", "old-test-value")
+                page.click("#pk-reauth [type=submit]")
+                page.wait_for_function("window.saved.length === 1")
+                self.assertEqual(page.evaluate("window.saved"), ["updated@example.org"])
 
     def test_manual_lock_reaches_reader_tab(self):
         context = self.browser.new_context()

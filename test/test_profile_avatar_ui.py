@@ -14,7 +14,7 @@ else:
     from test_library_controls import ROOT, SITE, serve_library, sync_playwright
 
 
-def profile_html(url=None, public=True, profile=True, theme=1):
+def profile_html(url=None, public=True, profile=True, theme=1, household=False):
     def url_for(endpoint, **args):
         return "/static/" + args["filename"] if endpoint == "static" else "/" + endpoint
 
@@ -30,7 +30,7 @@ def profile_html(url=None, public=True, profile=True, theme=1):
     return env.get_template("user_edit.html").render(
         g=dict(current_theme=theme, user=user), content=user, title="Profile", profile=profile,
         page="me" if profile else "admin", registered_oauth={}, profile_avatar_public=public,
-        request=dict(args={}))
+        request=dict(args={}), pk_enabled=household, pk_base="/access")
 
 
 def picture(fmt="PNG"):
