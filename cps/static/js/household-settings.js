@@ -52,10 +52,13 @@
         editor.oncancel = (e) => e.preventDefault();
         warning.textContent = "";
         try {
-            if (!state.recent && !await window.householdReauth()) {
+            if (submit !== forget && !state.recent && !await window.householdReauth()) {
                 return;
             }
             await submit(find("label").value.trim());
+            if (submit === forget) {
+                return;
+            }
             editor.close();
             await load();
             if (state.remembered) {
@@ -135,21 +138,30 @@
         find("timer").hidden = !state.remembered || !state.pin;
         timer.value = String(state.minutes);
         find("temp").hidden = state.remembered;
+        find("forget").hidden = !state.remembered;
         find("others").hidden = !state.devices.some((device) => !device.current);
         const devices = find("devices");
         devices.replaceChildren();
         for (const device of state.devices) {
-            const add = row(devices, device.label + (device.current ? t(" · 目前裝置", " · This device") : ""),
+            const pinStatus = device.signed_out ? t(" · 已登出，保留 PIN", " · Signed out, PIN enabled") :
+                (device.quick ? t(" · 可用 PIN 登入", " · PIN enabled") : "");
+            const add = row(devices, device.label + (device.current ? t(" · 目前裝置", " · This device") : "") + pinStatus,
                 t("上次使用 ", "Last active ") + timestamp(device.last_seen));
             if (!device.current) {
-                add(t("登出", "Sign out"), () => revoke(device.id, device.label));
+                add(t("撤銷授權", "Revoke access"), () => revoke(device.id, device.label));
             }
         }
         find("options").hidden = false;
     }
     function revoke(id, name) {
-        edit(t("登出裝置？", "Sign out?"), name, null, () => request("/devices", {id}));
+        edit(t("登出並撤銷 PIN 登入授權？", "Sign out and revoke PIN access?"), name, null, () => request("/devices", {id}));
     }
+    async function forget() {
+        const result = await request("/forget", {});
+        window.location.replace(result.url);
+    }
+    find("forget").onclick = () => edit(find("forget").textContent,
+        t("下次須以密碼或通行密鑰登入。", "A password or passkey will be required next time."), null, forget);
     async function load() {
         try {
             state = await request("");
@@ -183,7 +195,7 @@
     find("pin").onclick = () => edit(find("pin").textContent, t("輸入四位數字。", "Enter four digits."), "pin",
         () => request("/pin", {pin: find("new-pin").value}));
     find("disable").onclick = () => edit(t("停用 PIN？", "Disable PIN?"),
-        t("所有裝置都將停用快速解鎖 PIN。", "Applies to all your devices."), null, () => request("/pin", {pin: null}));
+        t("所有裝置都將停用 PIN 登入與解鎖。", "Disables PIN sign-in and unlock on all devices."), null, () => request("/pin", {pin: null}));
     find("others").onclick = () => revoke("others", t("所有其他裝置", "All other devices"));
     timer.onchange = async () => {
         timer.disabled = true;
