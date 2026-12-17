@@ -29,6 +29,9 @@
     {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
     {% set avatar_url = profile_avatar_url() if search_account and profile_avatar_url is defined else none %}
     {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
+    {% if cover_enabled or page == 'personal_home' %}
+      <script defer src="{{ url_for('static', filename='js/device-type.js') }}"></script>
+    {% endif %}
     {% if cover_enabled %}
       <script defer src="{{ url_for('static', filename='js/cover-density.js') }}"></script>
     {% endif %}

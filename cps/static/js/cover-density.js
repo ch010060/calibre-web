@@ -9,20 +9,7 @@
     const library = document.querySelector(".library-results");
     const manual = document.querySelector(".manual-cover-adjust");
 
-    // Use the physical screen for the preference bucket, and the actual shelf
-    // for layout. Rotating a tablet or opening the sidebar must not switch profiles.
-    function deviceType() {
-        const shortSide = Math.min(screen.width, screen.height);
-        const touch = matchMedia("(pointer: coarse)").matches;
-        if (/iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
-            return "tablet";
-        }
-        if (/iPhone|iPod/.test(navigator.userAgent)) return "phone";
-        if (touch || /Android/.test(navigator.userAgent)) return shortSide < 600 ? "phone" : "tablet";
-        return "desktop";
-    }
-
-    const device = deviceType();
+    const device = window.calibreDeviceType;
     const channel = "cover-size." + account + "." + device;
     function valid(value) {
         return Number.isInteger(value) && (value === 0 || (value >= 112 && value <= 4096));

@@ -37,7 +37,8 @@ class HomeTest(TestCase):
         self.addCleanup(home._catalog.cache_clear)
         for uid in (1, 2):
             self.session.add(ub.User(id=uid, name="Fixture %d" % uid, email="%d@example.invalid" % uid,
-                                     role=constants.ROLE_VIEWER if uid == 1 else 0, locale="zh_Hant_TW", tour_seen=15))
+                                     role=constants.ROLE_VIEWER if uid == 1 else 0, locale="zh_Hant_TW",
+                                     tour_seen=sum(ub.TOUR_BITS.values())))
         self.session.add(ub.Bookmark(user_id=1, book_id=1, format="CBZ", bookmark_key="6"))
         self.session.commit()
         with self.engine.begin() as conn:

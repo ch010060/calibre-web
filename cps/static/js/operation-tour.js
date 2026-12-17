@@ -17,7 +17,7 @@
         const back = find("[data-tour-back]");
         const next = find("[data-tour-next]");
         const skip = find("[data-tour-skip]");
-        const device = matchMedia("(pointer: coarse)").matches ? "touch" : "desktop";
+        const device = window.calibreDeviceType === "phone" ? "touch" : window.calibreDeviceType;
         const t = (tw, en) => dialog.dataset.zh === "1" ? tw : en;
         let index = 0;
         let frame;
@@ -55,8 +55,14 @@
                     top: top + "px", height: zoneHeight + "px"});
             }
             // A large cover can fill a short viewport. Highlight just its visible portion.
-            const onLeft = kind === "advanced" && left >= width + 40 && bottom + height + 30 > h;
-            const beside = onLeft || (!item.zones && right + width + 40 <= w);
+            // Re-evaluate the live layout on rotation or split view without restarting the tour.
+            const tablet = device === "tablet";
+            const landscape = w > h;
+            const stack = tablet && !landscape && (bottom + height + 30 <= h || top >= height + 30);
+            const onLeft = !item.zones && left >= width + 40 &&
+                ((tablet && landscape && right + width + 40 > w) ||
+                 (kind === "advanced" && bottom + height + 30 > h && !stack));
+            const beside = onLeft || (!item.zones && !stack && right + width + 40 <= w);
             if (!beside && bottom + height + 30 > h && top < height + 30 && !item.zones) {
                 if (top + bottom > h) top = Math.max(top, height + 30);
                 else bottom = Math.min(bottom, h - height - 30);

@@ -10,7 +10,7 @@ else:
     from test_library_controls import ROOT, SITE, serve_library, sync_playwright
 
 
-def render_search(personal):
+def render_search(personal, seen=()):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     env.filters.update(shortentitle=str, get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
                        last_modified=str, url_for_other_page=str)
@@ -18,7 +18,7 @@ def render_search(personal):
                        url_for=lambda endpoint, **kw: "/static/" + kw["filename"] if endpoint == "static" else "/" + endpoint)
     user = dict(id=7, is_authenticated=True, is_anonymous=False, locale="zh_Hant_TW", role_upload=lambda: False,
                 role_admin=lambda: False, role_viewer=lambda: True, check_visibility=lambda _: True, name="Reader",
-                tour_pending=lambda kind, device: kind == "advanced")
+                tour_pending=lambda kind, device: kind == "advanced" and device not in seen)
     tags = [dict(id=str(i), name=f"Color:{i}", label=str(i), group="Color", count=2) for i in range(1, 25)]
     return env.get_template("search_form.html").render(
         instance="Test", title="Search", sidebar=[], page="advsearch",
@@ -27,6 +27,68 @@ def render_search(personal):
 
 
 class AdvancedTourTest(unittest.TestCase):
+    @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+    def test_tablet_rotates_in_place_and_shares_one_acknowledgement(self):
+        saves = []
+
+        def handle(route):
+            path = urlsplit(route.request.url).path
+            if path == "/options":
+                return route.fulfill(json={"total": 2, "counts": {}, "steps": [2]})
+            if path == "/web.complete_tour":
+                saves.append(route.request.post_data_json["device"])
+                return route.fulfill(json={"ok": True})
+            html = render_search(dict(pins=[], hidden=[], presets=[]), saves) if path == "/" else ""
+            return serve_library(route, html)
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+
+            def open_device(width, height, touch=True, ipad=False):
+                page = browser.new_page(viewport=dict(width=width, height=height), has_touch=touch,
+                                        reduced_motion="reduce")
+                if ipad:
+                    # iPadOS in desktop mode with a trackpad and a narrow split view.
+                    page.add_init_script("""
+                        Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+                        Object.defineProperty(navigator, 'maxTouchPoints', {value: 5});
+                    """)
+                page.set_default_timeout(4000)
+                page.route("**/*", handle)
+                page.goto(SITE)
+                page.locator("#as-tour-help").wait_for()
+                return page
+
+            phone = open_device(844, 390)
+            phone.locator("#as-tour-dismiss").tap()
+            phone.wait_for_load_state("networkidle")
+            self.assertEqual(saves, ["touch"])
+            tablet = open_device(834, 1194)
+            tablet.locator("#as-tour-start").tap()
+            for _ in range(3):
+                tablet.locator("[data-tour-next]").tap()
+            for w, h, side in [(834, 1194, "below"), (1194, 834, "left"), (834, 1194, "below")]:
+                tablet.set_viewport_size(dict(width=w, height=h))
+                tablet.locator(f'.ot-card[data-side="{side}"]').wait_for()
+                self.assertEqual(tablet.locator(".ot-count").inner_text(), "4 / 6")
+                box = tablet.locator(".ot-spot").bounding_box()
+                target = tablet.locator("#as-manage").bounding_box()
+                self.assertAlmostEqual(box["x"], target["x"] - 5, delta=2)
+                self.assertAlmostEqual(box["y"], target["y"] - 5, delta=2)
+            self.assertEqual(saves, ["touch"])
+            tablet.locator("[data-tour-skip]").tap()
+            tablet.wait_for_load_state("networkidle")
+            self.assertEqual(saves, ["touch", "tablet"])
+            for page in (open_device(1194, 834), open_device(420, 1024, False, ipad=True)):
+                self.assertFalse(page.locator("#as-tour-invite").is_visible())
+                page.locator("#as-tour-help").click()
+                page.keyboard.press("Escape")
+            desktop = open_device(1194, 834, False)
+            desktop.locator("#as-tour-dismiss").click()
+            desktop.wait_for_load_state("networkidle")
+            self.assertEqual(saves, ["touch", "tablet", "desktop"])
+            browser.close()
+
     def test_no_tour_without_personal_controls(self):
         html = render_search(None)
         self.assertNotIn("as-tour-help", html)

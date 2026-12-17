@@ -41,7 +41,7 @@ class OperationTourTest(TestCase):
         old = self.db.query(ub.User).filter_by(name="Existing").one()
         self.assertEqual(old.tour_seen, 15)
         for key in ub.TOUR_BITS:
-            self.assertEqual(old.tour_pending(*key), key[0] == "advanced")
+            self.assertEqual(old.tour_pending(*key), key[0] == "advanced" or key[1] == "tablet")
         new = ub.User(name="New", email="new@example.org")
         self.db.add(new)
         self.db.commit()
@@ -100,3 +100,12 @@ class OperationTourTest(TestCase):
             self.assertEqual(account.tour_pending("advanced", "desktop"), device == "touch")
             self.assertEqual([row[0] for row in self.db.query(ub.User.tour_seen).order_by(ub.User.id)],
                              [expected, 0, 0])
+        for kind in ("home", "advanced", "reader"):
+            self.assertTrue(account.tour_pending(kind, "tablet"))
+            tablet = {"kind": kind, "device": "tablet"}
+            for _ in range(2):
+                self.assertEqual(client.post(url, json=tablet, headers=headers).json, {"ok": True})
+            self.assertFalse(account.tour_pending(kind, "tablet"))
+        self.assertTrue(account.tour_pending("reader", "touch"))
+        self.assertTrue(account.tour_pending("home", "desktop"))
+        self.assertEqual([row[0] for row in self.db.query(ub.User.tour_seen).order_by(ub.User.id)], [505, 0, 0])

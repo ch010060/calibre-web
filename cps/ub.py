@@ -221,9 +221,11 @@ class UserBase:
 # Baseclass for Users in Calibre-Web, settings which are depending on certain users are stored here. It is derived from
 # User Base (all access methods are declared there)
 # Stable bits let independent devices acknowledge tours without replacing other preferences.
+# Keep the original touch bits for phones and older clients. Both tablet orientations share one bit per tour.
 TOUR_BITS = {("home", "touch"): 1, ("home", "desktop"): 2,
              ("reader", "touch"): 4, ("reader", "desktop"): 8,
-             ("advanced", "touch"): 16, ("advanced", "desktop"): 32}
+             ("advanced", "touch"): 16, ("advanced", "desktop"): 32,
+             ("home", "tablet"): 64, ("reader", "tablet"): 128, ("advanced", "tablet"): 256}
 
 
 class User(UserBase, Base):

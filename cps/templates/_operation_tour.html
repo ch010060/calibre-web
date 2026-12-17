@@ -11,6 +11,7 @@
         data-kind="{{ tour_kind }}" data-zh="{{ 1 if tw_tour else 0 }}"
         {% if g.user.is_authenticated and not g.user.is_anonymous and g.user.tour_pending is defined %}
           data-touch="{{ 1 if g.user.tour_pending(tour_kind, 'touch') else 0 }}"
+          data-tablet="{{ 1 if g.user.tour_pending(tour_kind, 'tablet') else 0 }}"
           data-desktop="{{ 1 if g.user.tour_pending(tour_kind, 'desktop') else 0 }}"
           data-url="{{ url_for('web.complete_tour') }}" data-csrf="{{ csrf_token() }}"
         {% endif %}>
