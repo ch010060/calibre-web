@@ -107,6 +107,17 @@ class AccessTest(TestCase):
             with self.assertRaisesRegex(RuntimeError, "Flask"):
                 self.access.configure(self.app, path)
 
+    def test_mode_requires_full_verification_and_an_existing_key(self):
+        self.login()
+        self.assertFalse(self.get().json["paused"])
+        for value in ("false", 1, None, False, True):
+            self.assertEqual(self.post("/passkey-mode", enabled=value).status_code, 400)
+        self.post("/pin", pin="0001")
+        self.post("/lock")
+        self.assertEqual(self.post("/passkey-mode", enabled=True).status_code, 423)
+        self.post("/unlock", pin="0001")
+        self.assertEqual(self.post("/passkey-mode", enabled=True).status_code, 403)
+
     def test_lock_unlock(self):
         self.login()
         for value in ("123", "12345", "１２３４", "111 ", 1234, False):

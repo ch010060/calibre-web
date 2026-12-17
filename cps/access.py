@@ -231,10 +231,18 @@ def options():
     if not _enabled():
         return {"pk_enabled": False}
     device = _device() if current_user.is_authenticated else None
+    enrolled = paused = False
+    if current_user.is_authenticated:
+        db = _db()
+        enrolled, paused = db.query(
+            db.query(passkeys.Passkey).filter_by(user_id=current_user.id).exists(),
+            db.query(passkeys.PasskeyPause).filter_by(user_id=current_user.id).exists()).one()
     return dict(pk_enabled=True, pk_base=url_for("access.state"), pk_remembered=bool(device),
+                pk_can_verify=enrolled and not paused,
                 pk_minutes=device.minutes if device else 0,
                 pk_lockable=bool(device and _pin() and _pin().digest),
-                pk_suggest=bool(current_user.is_authenticated and session.get("pk_suggest")))
+                pk_suggest=bool(current_user.is_authenticated and session.get("pk_suggest") and not enrolled
+                                and not paused and not (_pin() and _pin().dismissed)))
 
 
 @bp.route("")
@@ -247,6 +255,7 @@ def state():
         ub.DeviceLogin.last_seen > _now() - household.IDLE,
         ub.DeviceLogin.created > _now() - household.MAX_AGE).order_by(ub.DeviceLogin.created.desc())
     return jsonify(name=current_user.name, keys=passkeys.list_keys(current_user.id), pin=bool(pin and pin.digest),
+                   paused=passkeys.paused(current_user.id),
                    minutes=device.minutes if device else 0, recent=bool(_recent()), remembered=bool(device),
                    devices=[dict(id=row.id, label=row.label, current=row == device, last_seen=login.last_seen,
                                  created=login.created) for row, login in devices])
@@ -296,7 +305,10 @@ def begin():
     try:
         if request.endpoint == "access.begin":
             return jsonify(passkeys.begin(user, purpose, origin))
-        uid = passkeys.finish(user, purpose, origin, g.body.get("credential"), g.body.get("label"))
+        label = g.body.get("label")
+        if purpose == "register" and label is None:
+            label = _label()
+        uid = passkeys.finish(user, purpose, origin, g.body.get("credential"), label)
     except passkeys.PasskeyError:
         return _error("invalid")
     if purpose == "login":
@@ -311,6 +323,21 @@ def begin():
     else:
         confirm_login()
         _verified()
+    return jsonify(ok=True)
+
+
+@bp.route("/passkey-mode", methods=["POST"])
+def passkey_mode():
+    if not _recent():
+        return _reauth()
+    enabled = g.body.get("enabled")
+    if type(enabled) is not bool:
+        return _error("invalid")
+    try:
+        passkeys.set_enabled(current_user.id, enabled)
+    except passkeys.PasskeyError:
+        return _error("invalid")
+    session.pop("pk_suggest", None)
     return jsonify(ok=True)
 
 

@@ -5,13 +5,14 @@
     if (!section) {
         return;
     }
-    const {t, request, passkey, supported, explain} = window.householdAccess;
+    const {t, request, passkey, enroll, supported, explain} = window.householdAccess;
     const find = (id) => document.getElementById("pk-" + id);
     const editor = find("editor");
     const form = editor.querySelector("form");
     const warning = editor.querySelector("[role=status]");
     const feedback = section.querySelector("[role=status]");
     const timer = find("minutes");
+    const toggle = find("toggle");
     let state;
     let submit;
 
@@ -103,11 +104,23 @@
     function render() {
         const keys = find("key-list");
         keys.replaceChildren();
-        find("add").hidden = !supported;
-        if (!supported) {
-            keys.textContent = t("此瀏覽器無法建立通行密鑰。", "This browser cannot create passkeys.");
-        } else if (!state.keys.length) {
-            keys.textContent = t("透過裝置驗證身分，免輸入帳號密碼。", "Use your device to sign in without a password.");
+        const count = state.keys.length;
+        const active = count > 0 && !state.paused;
+        toggle.setAttribute("aria-checked", String(active));
+        toggle.disabled = !supported && !count;
+        find("add").hidden = !supported || !active;
+        document.querySelector("#pk-reauth [data-verify]").hidden = !supported || !active;
+        const description = find("mode-description");
+        if (!count) {
+            description.textContent = supported ?
+                t("開啟後，使用此裝置建立第一把通行密鑰。", "Turn on to create your first passkey on this device.") :
+                t("此瀏覽器無法建立通行密鑰。", "This browser cannot create passkeys.");
+        } else {
+            description.textContent = active ?
+                t("已啟用 " + count + " 把。關閉會暫停所有裝置的通行密鑰，並保留密鑰。",
+                    "Active passkeys: " + count + ". Turn off to pause all passkeys without removing them.") :
+                t("已暫停。重新開啟即可使用原有的 " + count + " 把通行密鑰。",
+                    "Paused. Turn on to use your saved passkeys again.");
         }
         for (const key of state.keys) {
             const add = row(keys, key.label, key.last_used ?
@@ -147,6 +160,25 @@
         }
     }
 
+    toggle.onclick = async () => {
+        toggle.disabled = true;
+        feedback.textContent = "";
+        try {
+            if (state.keys.length) {
+                if (!await window.householdReauth()) {
+                    return;
+                }
+                await request("/passkey-mode", {enabled: Boolean(state.paused)});
+            } else if (!await enroll()) {
+                return;
+            }
+            await load();
+        } catch (error) {
+            feedback.textContent = explain(error);
+        } finally {
+            toggle.disabled = !supported && !state.keys.length;
+        }
+    };
     find("add").onclick = () => edit(find("add").textContent, "", "label", (label) => passkey("register", {label}));
     find("pin").onclick = () => edit(find("pin").textContent, t("輸入四位數字。", "Enter four digits."), "pin",
         () => request("/pin", {pin: find("new-pin").value}));
