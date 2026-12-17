@@ -33,6 +33,33 @@ class AdvancedTourTest(unittest.TestCase):
         self.assertNotIn("operation-tour", html)
 
     @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+    def test_webkit_can_submit_on_first_tap_after_tour(self):
+        html = render_search(dict(pins=[], hidden=[], presets=[]))
+
+        def handle(route):
+            path = urlsplit(route.request.url).path
+            if path == "/options":
+                return route.fulfill(json={"total": 12, "counts": {}, "steps": [12]})
+            if path == "/web.complete_tour":
+                return route.fulfill(json={"ok": True})
+            return serve_library(route, html)
+
+        with sync_playwright() as pw:
+            browser = pw.webkit.launch()
+            page = browser.new_page(viewport=dict(width=320, height=568), has_touch=True, is_mobile=True)
+            page.set_default_timeout(5000)
+            page.route("**/*", handle)
+            page.goto(SITE)
+            page.locator("#as-tour-start").tap()
+            page.locator("[data-tour-skip]").tap()
+            page.locator("#book_title").fill("Blue")
+            page.locator("#adv_submit", has_text="12").wait_for()
+            with page.expect_request("**/search.advanced_search_form") as submitted:
+                page.locator("#adv_submit").tap()
+            self.assertIn("book_title=Blue", submitted.value.post_data)
+            browser.close()
+
+    @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
     def test_opt_in_and_replay_preserve_filters(self):
         html = render_search(dict(pins=[], hidden=[], presets=[]))
         saves = []
