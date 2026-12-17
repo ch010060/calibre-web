@@ -13,6 +13,7 @@
         <link rel="stylesheet" href="{{ url_for('static', filename='css/libs/normalize.css') }}">
         <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
         <link rel="stylesheet" href="{{ url_for('static', filename='css/popup.css') }}">
+      {% if pk_enabled and pk_remembered %}{% set pk_reader = true %}{% include 'household_activity.html' %}{% endif %}
     </head>
     <body>
       <div id="sidebar">

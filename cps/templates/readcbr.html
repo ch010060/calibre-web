@@ -51,6 +51,7 @@
     <script src="{{ url_for('static', filename='js/kthoom-preferences.js') }}"></script>
   {% endif %}
   <script src="{{ url_for('static', filename='js/kthoom.js') }}"></script>
+  {% if pk_enabled and pk_remembered %}{% set pk_reader = true %}{% include 'household_activity.html' %}{% endif %}
 </head>
 <body>
   <div id="sidebar">

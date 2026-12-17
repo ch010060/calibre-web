@@ -31,7 +31,7 @@ try:
 except ImportError:
     gevent = None
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, current_app, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
 from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
@@ -2031,6 +2031,9 @@ def login():
             else:
                 if user and check_password_hash(str(user.password), form['password']) and user.name != "Guest":
                     household.sign_in(user, bool(form.get('remember_me')), config)
+                    if current_app.config.get('PASSKEY_ORIGIN'):
+                        from .access import signed_in
+                        signed_in(user, suggest=True)
                     log.debug(u"You are now logged in as: '%s'", user.name)
                     flash(_(u"You are now logged in as: '%(nickname)s'", nickname=user.name), category="success")
                     config.config_is_initial = False

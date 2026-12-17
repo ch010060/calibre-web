@@ -1,0 +1,171 @@
+(function () {
+    "use strict";
+
+    const section = document.getElementById("pk-settings");
+    if (!section) {
+        return;
+    }
+    const {t, request, passkey, supported, explain} = window.householdAccess;
+    const find = (id) => document.getElementById("pk-" + id);
+    const editor = find("editor");
+    const form = editor.querySelector("form");
+    const warning = editor.querySelector("[role=status]");
+    const feedback = section.querySelector("[role=status]");
+    const timer = find("minutes");
+    let state;
+    let submit;
+
+    function edit(title, note, mode, action) {
+        find("edit-heading").textContent = title;
+        find("note").textContent = note;
+        form.reset();
+        for (const id of ["label", "new-pin", "repeat"]) {
+            const input = find(id);
+            input.disabled = mode !== (id === "label" ? "label" : "pin");
+            input.parentElement.hidden = input.disabled;
+        }
+        find("label").value = mode === "label" ? note : "";
+        find("note").hidden = mode === "label" || !note;
+        submit = action;
+        warning.textContent = "";
+        editor.showModal();
+    }
+
+    editor.onclose = () => form.reset();
+    find("cancel").onclick = () => editor.close();
+    form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (find("save").disabled) {
+            return;
+        }
+        if (find("new-pin").value !== find("repeat").value) {
+            warning.textContent = t("兩次 PIN 不相同，請再試一次。", "The PINs do not match.");
+            return;
+        }
+        if (!find("label").disabled && !find("label").value.trim()) {
+            warning.textContent = t("請輸入名稱。", "Enter a name.");
+            return;
+        }
+        find("save").disabled = true;
+        find("cancel").disabled = true;
+        editor.oncancel = (e) => e.preventDefault();
+        warning.textContent = "";
+        try {
+            if (!state.recent && !await window.householdReauth()) {
+                return;
+            }
+            await submit(find("label").value.trim());
+            editor.close();
+            await load();
+            if (state.remembered) {
+                window.dispatchEvent(new Event("household-settings"));
+            }
+        } catch (error) {
+            if (error.name === "reauth_required") {
+                state.recent = false;
+                warning.textContent = t("驗證已過期，請再次確認。", "Verification expired. Confirm again.");
+            } else {
+                warning.textContent = explain(error);
+            }
+        } finally {
+            find("save").disabled = false;
+            find("cancel").disabled = false;
+            editor.oncancel = null;
+        }
+    };
+
+    function row(list, title, subtitle) {
+        const item = document.createElement("div");
+        item.className = "pk-row";
+        const info = document.createElement("div");
+        const label = document.createElement("strong");
+        label.textContent = title;
+        const note = document.createElement("p");
+        note.textContent = subtitle;
+        info.append(label, note);
+        const buttons = document.createElement("div");
+        buttons.className = "pk-actions";
+        item.append(info, buttons);
+        list.append(item);
+        return (caption, open) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = caption;
+            button.setAttribute("aria-label", caption + " " + title);
+            button.onclick = () => open(caption);
+            buttons.append(button);
+        };
+    }
+
+    function timestamp(value) {
+        return new Date(value * 1000).toLocaleString();
+    }
+    function render() {
+        const keys = find("key-list");
+        keys.replaceChildren();
+        find("add").hidden = !supported;
+        if (!supported) {
+            keys.textContent = t("此瀏覽器無法建立通行密鑰。", "This browser cannot create passkeys.");
+        } else if (!state.keys.length) {
+            keys.textContent = t("透過裝置驗證身分，免輸入帳號密碼。", "Use your device to sign in without a password.");
+        }
+        for (const key of state.keys) {
+            const add = row(keys, key.label, key.last_used ?
+                t("上次使用 ", "Last used ") + timestamp(key.last_used) : t("建立於 ", "Created ") + timestamp(key.created));
+            add(t("重新命名", "Rename"), (title) => edit(title, key.label, "label",
+                (label) => request("/keys", {action: "rename", id: key.id, label})));
+            add(t("移除", "Remove"), () => edit(t("移除通行密鑰？", "Remove passkey?"), key.label, null,
+                () => request("/keys", {action: "remove", id: key.id})));
+        }
+        find("pin").textContent = state.pin ? t("變更 PIN", "Change PIN") : t("設定 PIN", "Set PIN");
+        find("disable").hidden = !state.pin;
+        find("timer").hidden = !state.remembered || !state.pin;
+        timer.value = String(state.minutes);
+        find("temp").hidden = state.remembered;
+        find("others").hidden = !state.devices.some((device) => !device.current);
+        const devices = find("devices");
+        devices.replaceChildren();
+        for (const device of state.devices) {
+            const add = row(devices, device.label + (device.current ? t(" · 目前裝置", " · This device") : ""),
+                t("上次使用 ", "Last active ") + timestamp(device.last_seen));
+            if (!device.current) {
+                add(t("登出", "Sign out"), () => revoke(device.id, device.label));
+            }
+        }
+        find("options").hidden = false;
+    }
+    function revoke(id, name) {
+        edit(t("登出裝置？", "Sign out?"), name, null, () => request("/devices", {id}));
+    }
+    async function load() {
+        try {
+            state = await request("");
+            render();
+            feedback.textContent = "";
+        } catch (error) {
+            feedback.textContent = explain(error);
+        }
+    }
+
+    find("add").onclick = () => edit(find("add").textContent, "", "label", (label) => passkey("register", {label}));
+    find("pin").onclick = () => edit(find("pin").textContent, t("輸入四位數字。", "Enter four digits."), "pin",
+        () => request("/pin", {pin: find("new-pin").value}));
+    find("disable").onclick = () => edit(t("停用 PIN？", "Disable PIN?"),
+        t("所有裝置都將停用快速解鎖 PIN。", "Applies to all your devices."), null, () => request("/pin", {pin: null}));
+    find("others").onclick = () => revoke("others", t("所有其他裝置", "All other devices"));
+    timer.onchange = async () => {
+        timer.disabled = true;
+        try {
+            await request("/minutes", {minutes: Number(timer.value)});
+            state.minutes = Number(timer.value);
+            window.dispatchEvent(new Event("household-settings"));
+            feedback.textContent = t("已更新自動鎖定。", "Auto-lock updated.");
+        } catch (error) {
+            timer.value = String(state.minutes);
+            feedback.textContent = explain(error);
+        } finally {
+            timer.disabled = false;
+        }
+    };
+    load();
+}());

@@ -84,6 +84,20 @@ class RestoreTest(TestCase):
         restore.recover(self.app, ticket)
         self.assertEqual(restore.last_result(self.app), result)
 
+    def test_restore_cannot_reinstate_revoked_credentials(self):
+        tables = ("access_device", "access_pin", "passkey_challenge", "passkey", "device_login")
+        for table in tables:
+            self.sql(self.app, f"CREATE TABLE {table}(user_id INTEGER)")
+            self.sql(self.app, f"INSERT INTO {table} VALUES(1)")
+        label = dbm.backup_pair(self.app, self.catalog, "demo")
+        for table in tables:
+            self.sql(self.app, f"DELETE FROM {table}")
+        report = restore.preview(*self.args, label)
+        restore.recover(self.app, restore.queue_restore(*self.args, label, report["fingerprint"]))
+        self.assertEqual(restore.last_result(self.app)["status"], "success")
+        for table in tables:
+            self.assertEqual(self.sql(self.app, f"SELECT * FROM {table}"), [], table)
+
     def test_renamed_archive(self):
         self.live = self.live.rename(self.live.with_name("renamed.cbz"))
         self.sql(self.catalog, "UPDATE data SET name='renamed'")

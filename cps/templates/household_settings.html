@@ -1,0 +1,58 @@
+<section id="pk-settings" class="pk-box" aria-labelledby="pk-title">
+  <h2 id="pk-title">{{ '登入與安全性' if tw else _('Sign-in and security') }}</h2>
+  <p role="status">{{ '載入中…' if tw else _('Loading…') }}</p>
+  <div id="pk-options" hidden>
+    <div class="pk-row">
+      <h3>{{ '通行密鑰' if tw else _('Passkeys') }}</h3>
+      <button type="button" id="pk-add" class="pk-primary" hidden>{{ '新增通行密鑰' if tw else _('Add a passkey') }}</button>
+    </div>
+    <div id="pk-key-list"></div>
+    <hr>
+    <div class="pk-row">
+      <div>
+        <h3>{{ '快速解鎖 PIN' if tw else _('Quick unlock PIN') }}</h3>
+        <p>{{ '四碼 PIN 僅能解鎖已記住登入的瀏覽器。' if tw else _('Use your four-digit PIN only in browsers that remember you.') }}</p>
+      </div>
+      <div class="pk-actions">
+        <button id="pk-pin" type="button"></button>
+        <button id="pk-disable" type="button">{{ '停用 PIN' if tw else _('Disable PIN') }}</button>
+      </div>
+    </div>
+    <div class="pk-row" id="pk-timer">
+      <label for="pk-minutes">{{ '此瀏覽器自動鎖定' if tw else _('Auto-lock this browser') }}</label>
+      <select id="pk-minutes">
+        <option value="0">{{ '永不' if tw else _('Never') }}</option>
+        {% for n in [5, 15, 30, 60] %}
+          <option value="{{ n }}">{{ n }} {{ '分鐘' if tw else _('minutes') }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <hr>
+    <div class="pk-row">
+      <h3>{{ '已記住的裝置' if tw else _('Remembered devices') }}</h3>
+      <button type="button" id="pk-others">{{ '登出其他裝置' if tw else _('Sign out other devices') }}</button>
+    </div>
+    <p id="pk-temp">{{ '下次登入時勾選「記住登入狀態」，即可在這裡快速解鎖。' if tw else _('Select Remember Me at sign-in to enable quick unlock here.') }}</p>
+    <div id="pk-devices"></div>
+  </div>
+  <dialog id="pk-editor" class="pk-box" aria-labelledby="pk-edit-heading">
+    <form>
+      <h2 id="pk-edit-heading"></h2>
+      <p id="pk-note"></p>
+      <label>{{ '通行密鑰名稱' if tw else _('Passkey name') }}
+        <input id="pk-label" maxlength="48" required autocomplete="off">
+      </label>
+      <label>{{ '新 PIN' if tw else _('New PIN') }}
+        <input id="pk-new-pin" type="password" inputmode="numeric" maxlength="4" required pattern="[0-9]{4}" autocomplete="off">
+      </label>
+      <label>{{ '再次輸入 PIN' if tw else _('Confirm PIN') }}
+        <input id="pk-repeat" type="password" inputmode="numeric" maxlength="4" required pattern="[0-9]{4}" autocomplete="off">
+      </label>
+      <p role="status"></p>
+      <div class="pk-actions">
+        <button id="pk-cancel" type="button">{{ '取消' if tw else _('Cancel') }}</button>
+        <button id="pk-save" class="pk-primary" type="submit">{{ '確認' if tw else _('Confirm') }}</button>
+      </div>
+    </form>
+  </dialog>
+</section>

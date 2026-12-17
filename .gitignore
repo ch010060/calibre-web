@@ -22,6 +22,8 @@ vendor/
 
 # calibre-web
 .household-profiles.json
+.household-origin
+.venv-pk/
 *.db
 *.log
 cps/cache

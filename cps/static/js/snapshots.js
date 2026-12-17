@@ -43,15 +43,24 @@
     let selected;
     let token;
 
-    async function request(action) {
+    async function request(action, restoreRun) {
         const options = {cache: "no-store"};
         if (action) {
             options.method = "POST";
-            options.headers = {"Content-Type": "application/json", "X-CSRFToken": root.dataset.csrf};
+            options.headers = {"Content-Type": "application/json", "Accept": "application/json", "X-CSRFToken": root.dataset.csrf};
             options.body = JSON.stringify(action);
         }
         if (!action && AbortSignal.timeout) options.signal = AbortSignal.timeout(10000);
         const response = await fetch(open.dataset.url, options);
+        if (response.status === 403 && !response.redirected && restoreRun === generation && window.householdReauth) {
+            const result = await response.json();
+            if (result.error === "reauth_required") {
+                if (restoreRun !== generation || !dialog.open || !await window.householdReauth()
+                    || restoreRun !== generation || !dialog.open) throw new Error("cancelled");
+                // Retry only this confirmed restore and never a second time.
+                return request(action);
+            }
+        }
         if (response.redirected || [401, 403].includes(response.status)) throw new Error("login");
         const result = await response.json();
         if (!response.ok || result.error) throw new Error(result.error || "unavailable");
@@ -219,7 +228,7 @@
         const action = {action: "restore", id: selected, token, confirm: true};
         const run = start(text("正在準備還原，請勿編輯書庫。", "Preparing restore. Keep the catalog closed."));
         try {
-            await request(action);
+            await request(action, run);
             if (run === generation) await waitForRestart(run, action.id);
         } catch (error) {
             if (run === generation) failure(error);

@@ -1,0 +1,33 @@
+{% set pk_tw = tw|default(g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW')) %}
+{% if search_account %}
+<dialog id="pk-reauth" class="pk-box" aria-labelledby="pk-check-title">
+  <form>
+    <h2 id="pk-check-title">{{ '確認是你本人' if pk_tw else _('Verify your identity') }}</h2>
+    <button data-verify type="button" hidden>{{ '使用通行密鑰驗證' if pk_tw else _('Verify with a passkey') }}</button>
+    <label>{{ '目前的帳號密碼' if pk_tw else _('Current password') }}
+      <input name="password" type="password" required autocomplete="current-password">
+    </label>
+    <p role="status"></p>
+    <div class="pk-actions">
+      <button type="button" data-cancel>{{ '取消' if pk_tw else _('Cancel') }}</button>
+      <button class="pk-primary" type="submit">{{ '確認' if pk_tw else _('Confirm') }}</button>
+    </div>
+  </form>
+</dialog>
+{% if pk_suggest %}
+<aside class="pk-box" id="pk-suggest" data-account="pk-suggest-{{ g.user.id }}" hidden>
+  <h2>{{ '下次登入更快速' if pk_tw else _('Sign in faster next time') }}</h2>
+  <p>{{ '使用通行密鑰，透過裝置驗證身分，免輸入帳號密碼。' if pk_tw else _('Use a passkey to sign in with your device.') }}</p>
+  <div class="pk-actions">
+    <a class="pk-primary" href="{{ url_for('web.profile') }}#pk-settings">{{ '設定通行密鑰' if pk_tw else _('Set up passkey') }}</a>
+    <button type="button" data-later>{{ '稍後再說' if pk_tw else _('Later') }}</button>
+    <button type="button" data-dismiss>{{ '不再提醒' if pk_tw else _("Don't remind me") }}</button>
+  </div>
+  <p role="status"></p>
+</aside>
+{% endif %}
+{% endif %}
+<script src="{{ url_for('static', filename='js/household-access.js') }}" data-base="{{ pk_base }}"
+        data-user="{{ g.user.id }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if pk_tw else 0 }}"></script>
+{% if search_account and pk_remembered %}{% include 'household_activity.html' %}{% endif %}
+{% if page == 'me' and search_account %}<script src="{{ url_for('static', filename='js/household-settings.js') }}"></script>{% endif %}

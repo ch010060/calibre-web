@@ -91,7 +91,7 @@ class StaticNoSessionInterface(SecureCookieSessionInterface):
         normal = super().open_session(app, request)
         if normal is None or normal:
             return normal
-        cookie = request.cookies.get(app.config["SESSION_COOKIE_NAME"])
+        cookie = request.cookies.get(self.get_cookie_name(app))
         if cookie:
             from .household import IDLE
             try:
@@ -116,7 +116,38 @@ class StaticNoSessionInterface(SecureCookieSessionInterface):
             super().save_session(app, session, response)
 
 
-app.session_interface = StaticNoSessionInterface()
+class ReaderSession(StaticNoSessionInterface):
+    """The canonical site never consumes or issues a legacy HTTP session."""
+    salt = 'calibre-https-reader'
+
+    def get_cookie_name(self, app):
+        return '__Host-calibre'
+
+    def get_cookie_secure(self, app):
+        return True
+
+    def get_cookie_domain(self, app):
+        return None
+
+    def get_cookie_path(self, app):
+        return '/'
+
+
+class SiteSessions(StaticNoSessionInterface):
+    secure = ReaderSession()
+
+    def open_session(self, app, request):
+        if request.is_secure and request.host_url.rstrip('/') == app.config.get('PASSKEY_ORIGIN'):
+            return self.secure.open_session(app, request)
+        return super().open_session(app, request)
+
+    def save_session(self, app, session, response):
+        if request.is_secure and request.host_url.rstrip('/') == app.config.get('PASSKEY_ORIGIN'):
+            return self.secure.save_session(app, session, response)
+        return super().save_session(app, session, response)
+
+
+app.session_interface = SiteSessions()
 
 lm = MyLoginManager()
 
@@ -149,6 +180,9 @@ def create_app():
     # Recover a paired write before either ORM opens its database.
     from .snapshot_restore import recover
     recover(cli_param.settings_path, os.environ.pop("CW_RESTORE_TICKET", None))
+    # Register account tables before ub.init_db creates the schema.
+    from . import access
+    access.configure(app, cli_param.settings_path)
     ub.init_db(cli_param.settings_path, cli_param.user_credentials)
 
     # pylint: disable=no-member

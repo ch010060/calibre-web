@@ -2187,11 +2187,10 @@ def _delete_user(content):
                           ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PageFavorite).filter_by(user_id=content.id).delete()
+            ub.revoke_access(ub.session.connection(), content.id, remove_keys=True)
             ub.session.query(ub.User).filter(ub.User.id == content.id).delete()
             ub.session.query(ub.ArchivedBook).filter(ub.ArchivedBook.user_id == content.id).delete()
             ub.session.query(ub.RemoteAuthToken).filter(ub.RemoteAuthToken.user_id == content.id).delete()
-            ub.session.query(ub.User_Sessions).filter(ub.User_Sessions.user_id == content.id).delete()
-            ub.session.query(ub.DeviceLogin).filter_by(user_id=content.id).delete()
             ub.session.query(ub.ProfileAvatar).filter_by(user_id=content.id).delete()
             ub.session.query(ub.KoboSyncedBooks).filter(ub.KoboSyncedBooks.user_id == content.id).delete()
             # delete KoboReadingState and all it's children
