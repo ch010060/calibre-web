@@ -258,12 +258,14 @@
     }
 
     const hint = document.getElementById("pk-suggest");
-    if (hint && supported && !document.getElementById("pk-settings") && window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
-        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((available) => {
-            hint.hidden = !available || sessionStorage.getItem(hint.dataset.account) === "later";
-        }).catch(() => {
-            hint.hidden = true;
-        });
+    // Offer setup on the same browsers as account settings. The platform-only
+    // registration request runs only after a tap, even if capability probes fail.
+    if (hint && supported && typeof navigator.credentials.create === "function" && !document.getElementById("pk-settings")) {
+        try {
+            hint.hidden = sessionStorage.getItem(hint.dataset.account) === "later";
+        } catch (error) {
+            hint.hidden = false;
+        }
         const enrollButton = hint.querySelector("[data-enroll]");
         enrollButton.onclick = async () => {
             const message = hint.querySelector("[role=status]");

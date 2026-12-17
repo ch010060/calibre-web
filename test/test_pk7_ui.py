@@ -81,7 +81,15 @@ class PasskeySetupUI(unittest.TestCase):
         page = self.open(prompt=True)
         page.locator("#pk-suggest [data-later]").tap()
         page.locator("#pk-suggest").wait_for(state="hidden")
+        page.reload()
+        self.assertTrue(page.locator("#pk-suggest").is_hidden())
         self.assertEqual(self.posts, [])
+
+    def test_dismiss_only_updates_the_reminder(self):
+        page = self.open(prompt=True)
+        page.locator("#pk-suggest [data-dismiss]").tap()
+        page.locator("#pk-suggest").wait_for(state="hidden")
+        self.assertEqual(self.posts, [("/access/dismiss", {})])
 
     def test_first_switch_tap_registers_without_naming_form(self):
         page = self.open()
@@ -105,3 +113,34 @@ class PasskeySetupUI(unittest.TestCase):
             self.assertEqual(page.locator("#pk-add").is_visible(), enabled)
             self.assertIn("Tablet", page.locator("#pk-key-list").inner_text())
         self.assertEqual(len(self.posts), 4)
+
+
+@unittest.skipUnless(sync_playwright, "Browser tests require Playwright")
+class MobilePasskeyPrompt(unittest.TestCase):
+    def test_mobile_prompt_survives_unreliable_capability_and_storage_checks(self):
+        html = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <link rel="stylesheet" href="/static/css/caliBlur.css">
+            <link rel="stylesheet" href="/static/css/household-access.css">
+            <div class="row-fluid text-center"><div class="alert alert-success" id="flash_success">登入成功</div></div>
+        """ + screen("household_access.html", search_account=True, pk_suggest=True)
+        with sync_playwright() as runner:
+            browser = runner.webkit.launch()
+            for probe, blocked in (("async () => true", False), ("async () => false", False),
+                                   ("undefined", False), ("async () => true", True)):
+                with self.subTest(probe=probe, blocked=blocked):
+                    page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+                    page.route("**/*", lambda route: serve_library(route, html))
+                    page.add_init_script("PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = " + probe)
+                    if blocked:
+                        page.add_init_script("Storage.prototype.getItem = () => {throw new DOMException('Denied')}")
+                    page.goto("https://library.test/")
+                    prompt = page.locator("#pk-suggest")
+                    self.assertTrue(prompt.is_visible())
+                    box = prompt.bounding_box()
+                    self.assertLessEqual(box["y"] + box["height"],
+                                         page.locator("#flash_success").bounding_box()["y"])
+                    prompt.locator("[data-enroll]").tap(trial=True, timeout=1500)
+                    prompt.locator("[data-later]").tap(timeout=1500)
+                    self.assertTrue(prompt.is_hidden())
+                    page.close()
+            browser.close()
