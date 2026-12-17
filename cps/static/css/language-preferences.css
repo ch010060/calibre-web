@@ -1,0 +1,122 @@
+#language-badges {
+    margin: 0 15px 24px;
+    font: 500 15px/1.5 system-ui, sans-serif;
+}
+#language-badges [data-language=zh] { --tone: var(--book-lang-zh); color: #161203; }
+#language-badges [data-language=ja] { --tone: var(--book-lang-ja); color: #062236; }
+#language-badges [hidden] { display: none !important; }
+#language-badges button {
+    min-height: 44px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+}
+#language-badges button:disabled { cursor: wait; opacity: .7; }
+#language-badges button:focus-visible { outline: 3px solid #85bdff; outline-offset: 2px; }
+#language-badges #language-badges-open {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+    border-radius: 12px;
+    background: #23252c;
+    border: 1px solid #51535d;
+    color: #f1f2f5;
+    font-weight: 600;
+}
+#language-badges-open span:last-child { font-size: 22px; line-height: 1; }
+#language-badges-result { font-size: 14px; }
+#language-badges-dialog {
+    box-sizing: border-box;
+    margin: auto;
+    width: 456px;
+    max-width: calc(100vw - 28px);
+    max-height: calc(100vh - 28px);
+    max-height: calc(100dvh - 28px);
+    padding: clamp(16px, 5vw, 26px);
+    background: #21232a;
+    color: #f1f2f5;
+    border: 1px solid #ffffff28;
+    border-radius: 20px;
+    box-shadow: 0 25px 75px #0008;
+    overscroll-behavior: contain;
+}
+#language-badges-dialog::backdrop { background: #05070bc2; backdrop-filter: blur(4px); overflow: hidden; overscroll-behavior: contain; }
+#language-badges-dialog .lg-close {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    width: 44px;
+    color: #bfc2c9;
+    font: 26px/1 system-ui;
+}
+#language-badges-dialog .lg-path { display: block; margin-right: 30px; font-size: 13px; color: #ffce60; }
+#language-badges-dialog #language-badges-title {
+    outline: none;
+    color: inherit;
+    margin: 6px 0;
+    padding: 0;
+    font: 700 22px/1.4 system-ui, sans-serif;
+}
+#language-badges-dialog p { margin: 0; font-size: 14px; color: #bdc1cc; }
+#language-badges-dialog .lg-note { margin-top: 13px; font-size: 13px; }
+#language-badges-dialog .lg-feedback { color: #ffcd78; }
+#language-badges-dialog .lg-examples {
+    margin: 20px 0 8px;
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    border-radius: 12px;
+    background: #15161b;
+    padding: 16px 12px 14px;
+}
+#language-badges-dialog figure { flex: 1; max-width: 106px; min-width: 0; margin: 0; }
+#language-badges-dialog figcaption { font-size: 13px; text-align: center; margin-top: 7px; color: #c7cad2; }
+#language-badges-dialog .book-language-flag { font-size: 12px; padding: 5px 5px 5px 9px; }
+#language-badges-dialog button[role=switch] {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 0;
+    border-bottom: 1px solid #ffffff1c;
+    font-size: 14px;
+    color: #f0f1f5;
+}
+#language-badges .lg-swatch {
+    background: var(--tone);
+    clip-path: polygon(0 0,100% 0,100% 100%,0 100%,10% 50%);
+    font-weight: 800;
+    padding: 4px 9px 4px 13px;
+}
+#language-badges-open .lg-swatch { font-size: 13px; }
+#language-badges-dialog .lg-count { color: #b2b6c0; font: 400 13px/1.5 system-ui; }
+#language-badges-dialog .lg-toggle {
+    flex: none;
+    margin-left: auto;
+    box-sizing: border-box;
+    width: 47px;
+    padding: 3px;
+    background: #585b66;
+    border-radius: 24px;
+}
+#language-badges-dialog .lg-toggle::before {
+    display: block;
+    content: "";
+    width: 21px;
+    height: 21px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 2px 4px #0004;
+}
+#language-badges-dialog [aria-checked=true] .lg-toggle { background: var(--tone); }
+#language-badges-dialog [aria-checked=true] .lg-toggle::before { transform: translateX(20px); background: #201908; }
+#language-badges-dialog .lg-actions { display: flex; gap: 10px; justify-content: space-between; margin-top: 18px; }
+#language-badges-dialog .lg-default { color: #ced1d9; font-size: 14px; }
+#language-badges-dialog .lg-save { padding: 0 24px; border-radius: 10px; background: #ffce60; color: #181512; font-weight: 650; }
+@media (max-width: 380px) {
+    #language-badges-dialog .lg-tone { display: none; }
+}

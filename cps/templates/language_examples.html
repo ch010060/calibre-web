@@ -1,0 +1,13 @@
+{# Static demo in the home tour, live switches in account settings. #}
+{% for code, label in [('zh', '中文' if tw else _('Chinese')),
+                       ('ja', '日文' if tw else _('Japanese')),
+                       ('unset', '未設定' if tw else _('Unset'))] %}
+  <figure>
+    <div class="lg-sample" data-language="{{ code }}">
+      {% if code != 'unset' %}
+        <span {% if not demo %}hidden {% endif %}class="book-language-flag" data-language="{{ code }}">{{ '中文' if code == 'zh' else '日文' }}</span>
+      {% endif %}
+    </div>
+    <figcaption>{{ label }}</figcaption>
+  </figure>
+{% endfor %}

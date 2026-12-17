@@ -7,7 +7,7 @@ from flask_login import current_user
 from sqlalchemy import false, func, or_
 
 from . import calibre_db, config, db, isoLanguages, ub
-from .library_query import apply_list_filters
+from .library_query import LIST_FILTERS, apply_list_filters
 
 
 _FIELDS = {"tag": "標籤", "serie": "類型", "shelf": "書架", "language": "語言", "extension": "格式"}
@@ -18,6 +18,7 @@ _FLAGS = {"favorite": "我的收藏", "later": "想讀", "pages_saved": "有收�
 _BOUNDS = {"min_pages": "至少 {} 頁", "max_pages": "最多 {} 頁", "added_days": "近 {} 天入庫",
            "later_days": "加入想讀已滿 {} 天"}
 _READ = {"read": "已讀", "unread": "未讀", "reading": "閱讀中"}
+_LANGUAGES = {"zh": "中文", "ja": "日文", "unset": "未設定"}
 _SOURCES = {"author": ("作者", db.Authors, db.books_authors_link, db.Books.authors),
             "publisher": ("出版社", db.Publishers, db.books_publishers_link, db.Books.publishers),
             "category": ("分類", db.Tags, db.books_tags_link, db.Books.tags),
@@ -176,7 +177,7 @@ def _references(term, source, labels):
 
 
 def _resolve(raw):
-    allowed = set(_FLAGS) | set(_BOUNDS) | {"source", "advanced", "quick", "read_state", "stars"}
+    allowed = set(_FLAGS) | set(_BOUNDS) | set(LIST_FILTERS) | {"source", "advanced"}
     if not isinstance(raw, dict) or raw.keys() - allowed:
         raise ValueError("篩選條件格式無效")
     rules, labels = {}, {}
@@ -202,6 +203,11 @@ def _resolve(raw):
         if state not in _READ:
             raise ValueError("閱讀狀態無效")
         rules["read_state"] = state
+    language = _text(raw.get("book_lang", ""))
+    if language:
+        if language not in _LANGUAGES:
+            raise ValueError("書籍語言無效")
+        rules["book_lang"] = language
     if raw.get("stars", "") != "":
         if str(raw["stars"]) not in ("0", "1", "2", "3", "4", "5"):
             raise ValueError("評分無效")
@@ -316,6 +322,8 @@ def _summary(rules, selected, labels):
         parts.append("關鍵字 " + rules["quick"])
     if "read_state" in rules:
         parts.append(_READ[rules["read_state"]])
+    if "book_lang" in rules:
+        parts.append("書籍語言 " + _LANGUAGES[rules["book_lang"]])
     if "stars" in rules:
         parts.append("未評分" if rules["stars"] == "0" else rules["stars"] + " 星")
     parts.extend(name for key, name in _FLAGS.items() if rules.get(key))

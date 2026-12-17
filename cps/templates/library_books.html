@@ -5,6 +5,7 @@
 {% set series_label = '類型／系列' if zh else _('Series') %}
 {% set sortable = not relevance_order and page != 'hot' %}
 {% set personal = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
+{% set badges = cover_languages(entries|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
 
 {# Only emphasize an explicit volume marker or a short, space-separated numeric
    suffix. The book title is the source of truth, never the series index. #}
@@ -91,6 +92,7 @@
            {% if book is mapping or 'tags' in book.__dict__|default({}) %}data-tags="{{ book.tags|map(attribute='name')|join(' ') }}"{% endif %}>
     <div class="library-jacket">
       <a href="{{ href }}" class="library-cover">{{ image.book_cover(book, defer=True) }}</a>
+      {{ image.language_flag(badges.get(book.id)) }}
       {% if personal %}<span class="ps-grid" data-ps-pair="{{ book.id }}"></span>{% endif %}
       <button type="button" class="library-peek" aria-label="{{ '預覽' if zh else _('Preview') }} {{ book.title }}">
         <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
@@ -151,6 +153,7 @@
           {% set progress = library_progress.get(book.id) if library_progress else none %}
           <tr data-book-id="{{ book.id }}"{% if book.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt'))|first %} data-comic-gallery{% endif %}>
             <th scope="row">
+              {{ image.language_flag(badges.get(book.id)) }}
               <a href="{{ url_for('web.show_book', book_id=book.id) }}" class="library-title-link title">{{ list_title(book.title) }}</a>
             </th>
             <td>

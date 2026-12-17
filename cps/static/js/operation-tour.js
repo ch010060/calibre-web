@@ -13,7 +13,7 @@
         const spot = find(".ot-spot");
         const zones = find(".ot-zones");
         const title = find("#tour-title");
-        const example = find("[data-tour-example]");
+        const examples = dialog.querySelectorAll("[data-tour-example]");
         const back = find("[data-tour-back]");
         const next = find("[data-tour-next]");
         const skip = find("[data-tour-skip]");
@@ -112,7 +112,9 @@
                 }
             }
             title.textContent = item.title;
-            if (example) example.hidden = example.dataset.tourExample !== item.example;
+            examples.forEach((example) => {
+                example.hidden = example.dataset.tourExample !== item.example;
+            });
             find("#tour-text").textContent = item.text;
             find(".ot-count").textContent = (i + 1) + " / " + items.length;
             find(".ot-dots").replaceChildren(...items.map((_, n) => {

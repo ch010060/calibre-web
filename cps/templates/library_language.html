@@ -1,0 +1,6 @@
+<select name="book_lang" aria-label="{{ '書籍語言' if zh else _('Book language') }}">
+  {% for key, label in [('', '全部語言' if zh else _('All languages')), ('zh', '中文' if zh else _('Chinese')),
+                        ('ja', '日文' if zh else _('Japanese')), ('unset', '未設定' if zh else _('Not set'))] %}
+    <option value="{{ key }}"{% if params is defined and params.get('book_lang') == key %} selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+</select>

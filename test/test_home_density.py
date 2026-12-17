@@ -76,9 +76,13 @@ class HomeDensityTest(TestCase):
         tour = page.locator("#operation-tour")
         tour.wait_for()
         self.assertIn("繼續", tour.locator("h2").inner_text())
-        for step in range(1, 7):
-            self.assertEqual(tour.locator(".ot-count").inner_text(), f"{step} / 6")
+        for step in range(1, 8):
+            self.assertEqual(tour.locator(".ot-count").inner_text(), f"{step} / 7")
             self.assertEqual(tour.locator(".ot-history").is_visible(), step == 3)
+            self.assertEqual(tour.locator(".ot-languages").is_visible(), step == 6)
+            if step == 6:
+                self.assertIn("書籍語言標示", tour.locator("#tour-text").inner_text())
+                self.assertEqual(tour.locator(".book-language-flag:visible").all_text_contents(), ["中文", "日文"])
             if step == 3:
                 self.assertIn("下箭頭", tour.locator("#tour-text").inner_text())
                 self.assertIn("清除全部", tour.locator("#tour-text").inner_text())

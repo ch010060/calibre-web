@@ -37,7 +37,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
             path = f"/{values['data']}/{values['sort_param']}"
             if "query" not in values:
                 path += f"/{values.get('book_id', 1)}"
-            args = {k: v for k, v in values.items() if k in ("query", "ai", "quick", "read_state", "stars")
+            args = {k: v for k, v in values.items() if k in ("query", "ai", "quick", "read_state", "stars", "book_lang")
                     and v is not None}
             return path + ("?" + urlencode(args) if args else "")
         return "/" + endpoint
@@ -46,7 +46,8 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     env.filters.update(shortentitle=lambda text, length=20: text[:length], last_modified=lambda book: 1,
                        get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
                        formatseriesindex=str,
-                       url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1")
+                       url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1" +
+                       ("&" + urlencode({"book_lang": params["book_lang"]}) if params and params.get("book_lang") else ""))
     labels = {"Home": "首頁", "Back": "返回", "Browse": "瀏覽", "Shelves": "書架",
               "Advanced Search": "進階搜尋", "Account": "帳號",
               "Toggle Navigation": "切換側欄", "Create a Shelf": "建立書架", "About": "關於"}

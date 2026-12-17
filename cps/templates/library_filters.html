@@ -22,6 +22,7 @@
         </option>
       {% endfor %}
     </select>
+    {% if page != 'search' %}{% include 'library_language.html' %}{% endif %}
     <button type="reset">{{ '清除' if zh else _('Clear') }}</button>
     <noscript><button type="submit">{{ _('Filter') }}</button></noscript>
   </form>

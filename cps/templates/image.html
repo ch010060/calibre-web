@@ -1,3 +1,9 @@
+{% macro language_flag(code) -%}
+    {%- if code in ('zh', 'ja') -%}
+        <span class="book-language-flag" data-language="{{ code }}">{{ '中文' if code == 'zh' else '日文' }}</span>
+    {%- endif -%}
+{%- endmacro %}
+
 {% macro book_cover(book, alt=None, responsive=False, defer=False) -%}
     {%- set image_title = book.title if book.title else book.name -%}
     {%- set image_alt = alt if alt else image_title -%}

@@ -113,6 +113,23 @@ html:has(#operation-tour[open]), body:has(#operation-tour[open]) { overflow: hid
 .ot-history > div:first-child { font-size: 13px; color: #c5cad5; margin-bottom: 8px; }
 .ot-history span, .ot-history svg:nth-of-type(2) { margin-left: auto; color: var(--ot-gold); }
 .ot-history svg:last-child { color: #ffa7a2; }
+.ot-languages:not([hidden]) {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    margin-block: 12px;
+    padding: 12px;
+    border-radius: 12px;
+    background: #15161b;
+}
+.ot-languages figure { width: min(26%, 82px); margin: 0; text-align: center; }
+.ot-languages figcaption { margin-top: 5px; color: #c7cad2; font-size: 13px; }
+.ot-languages .book-language-flag { --rail: 7px; font-size: 12px; padding: 4px 4px 4px 7px; }
+@media (max-height: 540px) {
+    .ot-languages:not([hidden]) { padding: 6px; margin-block: 5px; }
+    .ot-languages figure { width: 48px; }
+    .ot-languages figcaption { display: none; }
+}
 @media (max-height: 440px) {
     .ot-history { display: none; }
 }

@@ -45,6 +45,8 @@ class HomeTest(TestCase):
             conn.execute(text("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT, timestamp INTEGER, "
                               "path TEXT DEFAULT '', last_modified INTEGER DEFAULT 1)"))
             conn.execute(text("CREATE TABLE data(book INTEGER, format TEXT)"))
+            conn.execute(text("CREATE TABLE languages(id INTEGER PRIMARY KEY, lang_code TEXT)"))
+            conn.execute(text("CREATE TABLE books_languages_link(book INTEGER, lang_code INTEGER)"))
             for key, tab in (("author", "authors"), ("publisher", "publishers"),
                              ("series", "series"), ("tag", "tags")):
                 conn.execute(text(f"CREATE TABLE {tab}(id INTEGER PRIMARY KEY, name TEXT)"))
@@ -127,6 +129,24 @@ class HomeTest(TestCase):
         self.assertEqual(self.payload("/reading-history")["history"][0]["page"], 7)
         self.assertEqual(self.post("unhide", id=1).status_code, 200)
         self.assertEqual(self.payload()["shelves"]["reading"][0]["page"], 7)
+
+    def test_language_badges_are_account_scoped_with_a_warm_catalog(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("INSERT INTO languages VALUES (1,'zho'), (2,'jpn')"))
+            conn.execute(text("INSERT INTO books_languages_link VALUES (1,1), (32,2), (32,1), (31,2)"))
+        self.session.query(ub.User).filter_by(id=2).update({"view_settings": {"language_badges": ["ja"]}})
+        self.session.commit()
+        first = self.payload()["shelves"]
+        self.assertEqual(first["reading"][0]["language"], "zh")
+        self.assertEqual(self.payload("/reading-history")["history"][0]["language"], "zh")
+        self.assertEqual([book["language"] for book in first["added"][:3]], ["zh", None, None])
+        second = self.payload(uid=2)["shelves"]
+        self.assertEqual([book["language"] for book in second["added"][:3]], ["ja", "ja", None])
+        self.assertEqual(self.post("shelves").json["shelves"], first)
+        self.session.query(ub.User).filter_by(id=1).update({"view_settings": {"language_badges": []}})
+        self.session.commit()
+        self.assertIsNone(self.post("history").json["history"][0]["language"])
+        self.assertEqual(home._catalog.cache_info().misses, 1)
 
     def test_replaced_cover_updates_home_url_while_catalog_is_warm(self):
         cover = self.root / "cover.jpg"

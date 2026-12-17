@@ -1,0 +1,82 @@
+:root {
+    --book-lang-zh: #ffdb47;
+    --book-lang-ja: #b2e6ff;
+}
+
+/* One silhouette (flag and short rail) over the image. No layout or hit target. */
+.book-language-flag {
+    --flag-color: var(--book-lang-zh);
+    --rail: 15px;
+    position: absolute;
+    z-index: 2;
+    isolation: isolate;
+    right: 0;
+    bottom: 25%;
+    padding: 7px 9px 7px 13px;
+    color: #161203;
+    font: 800 16px/1 system-ui, "PingFang TC", sans-serif;
+    letter-spacing: .035em;
+    white-space: nowrap;
+    pointer-events: none;
+    filter: drop-shadow(0 1px 1.5px #07050899);
+}
+.book-language-flag[data-language="ja"] {
+    --flag-color: var(--book-lang-ja);
+    color: #062236;
+}
+.book-language-flag::before,
+.book-language-flag::after {
+    position: absolute;
+    content: "";
+    z-index: -1;
+    background: var(--flag-color);
+}
+.book-language-flag::after {
+    inset: -1.5px 0 -1.5px -2px;
+    z-index: -2;
+    background: #16171f;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 10% 50%);
+}
+/* Keep the rail away from the progress bar and outside the text. */
+.book-language-flag::before {
+    inset: calc(-1 * var(--rail)) 0;
+    clip-path: polygon(0 var(--rail), calc(100% - 3px) var(--rail),
+        calc(100% - 3px) 0, 100% 0, 100% 100%, calc(100% - 3px) 100%,
+        calc(100% - 3px) calc(100% - var(--rail)), 0 calc(100% - var(--rail)), 10% 50%);
+}
+.single .cover:has(.book-language-flag),
+.random-books .cover:has(.book-language-flag),
+#row-grid .cover:has(.book-language-flag) { position: relative; }
+.single .col-xs-5 > .cover > .book-language-flag { right: 8px; }
+@media (max-width: 550px) {
+    .book-language-flag { font-size: 15px; padding: 7px 8px 7px 12px; }
+}
+[data-cover-size="tiny"] .book-language-flag,
+:is(.ph-thumb, .lg-sample, .ph-rail) .book-language-flag {
+    --rail: 11px;
+    font-size: 13px;
+    padding: 5px 6px 5px 9px;
+}
+.ph-thumb .book-language-flag {
+    --rail: 6px;
+    font-size: 12px;
+    padding: 4px 4px 4px 7px;
+}
+#row-list th .book-language-flag {
+    --rail: 0px;
+    float: left;
+    position: relative;
+    inset: auto;
+    font-size: 12px;
+    margin: 16px 8px 2px 0;
+    padding: 4px 5px 4px 8px;
+}
+#row-list[data-density="tight"] th .book-language-flag { margin-top: 11px; }
+.lg-sample {
+    position: relative;
+    aspect-ratio: 100 / 142;
+    border-radius: 6px;
+    background: url('../img/language-examples.svg') no-repeat 0 0 / 300% 100%;
+}
+.lg-sample[data-language=ja] { background-position: 50% 0; }
+.lg-sample[data-language=unset] { background-position: 100% 0; }

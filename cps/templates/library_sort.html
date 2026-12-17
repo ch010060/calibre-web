@@ -6,7 +6,7 @@
     {%- set _ignored = args.update({'ai': '1'}) -%}
   {%- endif -%}
   {%- if keep_filters -%}
-    {%- for name in ('quick', 'stars', 'read_state') if params.get(name) -%}
+    {%- for name in ('quick', 'stars', 'read_state', 'book_lang') if params.get(name) -%}
       {%- set _ignored = args.update({name: params.get(name)}) -%}
     {%- endfor -%}
   {%- endif -%}

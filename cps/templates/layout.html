@@ -114,6 +114,7 @@
        {% endif %}
     {% endif %}
     {% if g.user.is_authenticated or g.allow_anonymous %}
+      <link href="{{ url_for('static', filename='css/language-badges.css') }}" rel="stylesheet">
       <link href="{{ url_for('static', filename='css/search-history.css') }}" rel="stylesheet">
     {% endif %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->

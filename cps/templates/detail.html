@@ -1,5 +1,6 @@
 {% extends is_xhr|yesno("fragment.html", "layout.html") %}
 {% block body %}
+{% from 'image.html' import language_flag %}
 <div class="single">
   <div class="row">
     <div class="col-sm-3 col-lg-3 col-xs-5">
@@ -9,6 +10,7 @@
              src="{{url_for('web.get_cover', book_id=entry.id, resolution='lg', c=entry|last_modified)}}"
              data-original-src="{{url_for('web.get_cover', book_id=entry.id, resolution='og', c=entry|last_modified)}}"
              decoding="async" />
+        {% if detail_language is defined %}{{ language_flag(detail_language(entry, g.user)) }}{% endif %}
       </div>
     </div>
     <div class="col-sm-9 col-lg-9 book-meta">

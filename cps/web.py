@@ -56,7 +56,7 @@ from .helper import check_valid_domain, check_email, check_username, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
     edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
 from .pagination import Pagination
-from .library_query import column_order, natural_key
+from .library_query import LIST_FILTERS, column_order, natural_key
 from . import home_history, household
 from .redirect import redirect_back
 from .babel import get_available_locale
@@ -952,7 +952,7 @@ def _personal_list(data, page, order):
         page, 0, db.Books, predicate, fields, True, config.config_read_column, *joins)
     if pagination and page > max(1, pagination.pages):
         # Removing the final entry on a page can invalidate a filtered shelf URL.
-        filters = {key: request.args[key] for key in ("quick", "read_state", "stars") if key in request.args}
+        filters = {key: request.args[key] for key in LIST_FILTERS if key in request.args}
         response = redirect(url_for("web.books_list", data=data, sort_param=sort,
                                     book_id=1, page=max(1, pagination.pages), **filters))
     else:
