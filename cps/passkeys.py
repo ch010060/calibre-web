@@ -54,6 +54,12 @@ class Passkey(ub.Base):
     last_used = Column(Integer)
 
 
+class PasskeyPause(ub.Base):
+    """Absence preserves the behavior of existing credentials after upgrade."""
+    __tablename__ = "passkey_pause"
+    user_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+
+
 class PasskeyChallenge(ub.Base):
     __tablename__ = "passkey_challenge"
     digest = Column(LargeBinary, primary_key=True)
@@ -87,6 +93,25 @@ def _digest(token):
     return sha256(token.encode("ascii")).digest()
 
 
+def paused(user_id):
+    with closing(_session()) as db:
+        return db.query(PasskeyPause).filter_by(user_id=user_id).first() is not None
+
+
+def set_enabled(user_id, enabled):
+    with closing(_session()) as db:
+        # Serialize with key removal and invalidate any outstanding named ceremony.
+        db.query(PasskeyChallenge).filter_by(user_id=user_id).delete(synchronize_session=False)
+        if not db.query(Passkey.id).filter_by(user_id=user_id).first():
+            raise PasskeyError()
+        pause = db.query(PasskeyPause).filter_by(user_id=user_id)
+        if enabled:
+            pause.delete(synchronize_session=False)
+        elif not pause.first():
+            db.add(PasskeyPause(user_id=user_id))
+        db.commit()
+
+
 def begin(user, purpose, origin):
     """Return JSON-ready publicKey options. A null user requests discoverable login."""
     from fido2.webauthn import (AttestedCredentialData, AuthenticatorAttachment, PublicKeyCredentialUserEntity,
@@ -98,6 +123,8 @@ def begin(user, purpose, origin):
     uid = user.id if user is not None else None
     now = int(time.time())
     with closing(_session()) as db:
+        if uid is not None and db.query(PasskeyPause).filter_by(user_id=uid).first():
+            raise PasskeyError()
         keys = db.query(Passkey).filter_by(user_id=uid).order_by(Passkey.id).all() if uid is not None else []
         creds = [AttestedCredentialData(key.public_data) for key in keys]
         handle = None
@@ -187,6 +214,9 @@ def finish(user, purpose, origin, credential, label=""):
                 db.add(Passkey(user_id=uid, handle=pending.handle, credential_id=response.raw_id,
                                public_data=bytes(public), counter=data.counter, backup_eligible=data.is_backup_eligible(),
                                label=_label("Passkey" if label in (None, "") else label), created=now))
+                db.flush()
+                if db.query(PasskeyPause).filter_by(user_id=uid).first():
+                    raise PasskeyError()
             else:
                 uid = _verify(db, server, state, pending.user_id, response, now)
             db.commit()
@@ -210,7 +240,10 @@ def _verify(db, server, state, expected_user_id, response, now):
             or ((data.counter or key.counter) and data.counter <= key.counter)):
         raise PasskeyError()
     row = db.query(Passkey).filter_by(id=key.id, counter=key.counter, credential_id=key.credential_id)
-    if row.update({"counter": data.counter, "last_used": now}, synchronize_session=False) != 1:
+    # A discoverable login only identifies its owner here. Check atomically
+    # with the successful assertion, including when a synced counter is zero.
+    blocked = db.query(PasskeyPause).filter_by(user_id=key.user_id).exists()
+    if row.filter(~blocked).update({"counter": data.counter, "last_used": now}, synchronize_session=False) != 1:
         raise PasskeyError()
     return key.user_id
 
@@ -234,6 +267,8 @@ def remove(user_id, key_id):
         row = db.query(Passkey).filter_by(user_id=user_id, id=key_id)
         if row.delete(synchronize_session=False) != 1:
             raise PasskeyError()
+        if not db.query(Passkey.id).filter_by(user_id=user_id).first():
+            db.query(PasskeyPause).filter_by(user_id=user_id).delete(synchronize_session=False)
         db.commit()
 
 

@@ -2,7 +2,7 @@
 
 # Child rows go first. Older databases may contain only some of these tables.
 SESSION_TABLES = ("access_device", "access_pin", "passkey_challenge", "device_login", "user_session")
-CREDENTIAL_TABLES = SESSION_TABLES + ("passkey",)
+CREDENTIAL_TABLES = SESSION_TABLES + ("passkey_pause", "passkey")
 
 
 def needs_verification(request):

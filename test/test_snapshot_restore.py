@@ -85,7 +85,7 @@ class RestoreTest(TestCase):
         self.assertEqual(restore.last_result(self.app), result)
 
     def test_restore_cannot_reinstate_revoked_credentials(self):
-        tables = ("access_device", "access_pin", "passkey_challenge", "passkey", "device_login")
+        tables = ("access_device", "access_pin", "passkey_challenge", "passkey", "passkey_pause", "device_login")
         for table in tables:
             self.sql(self.app, f"CREATE TABLE {table}(user_id INTEGER)")
             self.sql(self.app, f"INSERT INTO {table} VALUES(1)")

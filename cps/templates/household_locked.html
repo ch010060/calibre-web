@@ -25,7 +25,11 @@
     </div>
   </div>
   {% elif pin_blocked and not reauth %}
+    {% if pk_can_verify %}
     <p>{{ 'PIN 已暫停，請使用通行密鑰或密碼解鎖。' if tw else _('PIN paused. Use a passkey or password.') }}</p>
+    {% else %}
+    <p>{{ 'PIN 已暫停，請使用帳號密碼解鎖。' if tw else _('PIN paused. Use your password to unlock.') }}</p>
+    {% endif %}
   {% endif %}
   <p id="pk-status" role="status"></p>
   <button type="button" class="pk-primary" data-verify hidden>{{ '使用通行密鑰' if tw else _('Use a passkey') }}</button>

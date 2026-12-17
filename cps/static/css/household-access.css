@@ -54,6 +54,15 @@
 #pk-direct { margin-top: 20px; min-width: 200px; }
 #pk-account { width: 100%; margin-bottom: 20px; }
 #pk-settings { margin: 0 15px 24px; scroll-margin-top: 92px; }
+#pk-settings .pk-row > div:has(#pk-mode-title) { flex: 1 1 180px; }
+#pk-toggle { border: 0; padding: 6px 0; min-width: 54px; position: relative; }
+#pk-toggle::before, #pk-toggle::after { content: ""; border-radius: 20px; }
+#pk-toggle::before { width: 52px; height: 30px; background: #676d79; }
+#pk-toggle::after { position: absolute; left: 5px; width: 22px; height: 22px; background: white; }
+#pk-toggle[aria-checked="true"]::before { background: #ffce68; }
+#pk-toggle[aria-checked="true"]::after { left: 27px; background: #241b0d; }
+#pk-key-list .pk-row { border-top: 1px solid #363941; }
+#pk-add { margin: 6px 0; }
 .pk-row, .pk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pk-row { justify-content: space-between; padding: 9px 0; }
 .pk-row > div { min-width: 0; }

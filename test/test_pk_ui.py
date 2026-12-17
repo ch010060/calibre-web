@@ -39,6 +39,11 @@ class PasskeyTemplateTest(unittest.TestCase):
         for options in (dict(reauth=True), dict(pin_blocked=True)):
             self.assertNotIn('id="pk-code"', screen("household_locked.html", **options))
 
+    def test_locked_screen_omits_unavailable_verification_method(self):
+        html = screen("household_locked.html", pk_can_verify=False, pin_blocked=True)
+        self.assertIn("PIN 已暫停，請使用帳號密碼解鎖。", html)
+        self.assertIn('data-can-verify="0"', html)
+
 
 @unittest.skipUnless(sync_playwright, "Browser tests require Playwright")
 class PasskeyUITest(unittest.TestCase):

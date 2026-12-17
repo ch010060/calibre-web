@@ -2,7 +2,7 @@
 (function () {
     "use strict";
 
-    const {base, user, zh} = document.currentScript.dataset;
+    const {base, user, zh, canVerify} = document.currentScript.dataset;
     let csrf = document.currentScript.dataset.csrf;
     const t = (tw, en) => zh === "1" ? tw : en;
     const supported = window.isSecureContext && window.PublicKeyCredential && navigator.credentials;
@@ -12,7 +12,9 @@
         NotAllowedError: t("驗證已取消或逾時，請重試或使用密碼。", "Cancelled or timed out. Try again or use your password."),
         InvalidStateError: t("已註冊此通行密鑰。", "This passkey is already registered."),
         "bad_pin": t("PIN 不正確，請重試。", "Incorrect PIN. Try again."),
-        "pin_blocked": t("PIN 已暫停，請使用通行密鑰或密碼。", "PIN paused. Use a passkey or password.")
+        "pin_blocked": supported && canVerify === "1" ?
+            t("PIN 已暫停，請使用通行密鑰或密碼。", "PIN paused. Use a passkey or password.") :
+            t("PIN 已暫停，請使用帳號密碼解鎖。", "PIN paused. Use your password to unlock.")
     };
     function explain(error) {
         return messages[error.name] || t("驗證失敗，請檢查輸入或重新登入。", "Could not verify. Check your input or sign in again.");
@@ -132,7 +134,7 @@
     function verification(container, purpose, output, done) {
         const form = container.querySelector("form");
         const verify = container.querySelector("[data-verify]");
-        verify.hidden = !supported;
+        verify.hidden = !supported || canVerify === "0";
         async function submit(action) {
             if (verify.disabled) {
                 return;
@@ -240,6 +242,21 @@
         }
     }
 
+    async function enroll() {
+        try {
+            await passkey("register");
+        } catch (error) {
+            if (error.name !== "reauth_required") {
+                throw error;
+            }
+            if (!await window.householdReauth()) {
+                return false;
+            }
+            await passkey("register");
+        }
+        return true;
+    }
+
     const hint = document.getElementById("pk-suggest");
     if (hint && supported && !document.getElementById("pk-settings") && window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
         window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((available) => {
@@ -247,6 +264,31 @@
         }).catch(() => {
             hint.hidden = true;
         });
+        const enrollButton = hint.querySelector("[data-enroll]");
+        enrollButton.onclick = async () => {
+            const message = hint.querySelector("[role=status]");
+            const buttons = hint.querySelectorAll("button");
+            message.textContent = "";
+            buttons.forEach((button) => {
+                button.disabled = true;
+            });
+            try {
+                if (await enroll()) {
+                    modal.querySelector("[data-verify]").hidden = false;
+                    hint.querySelector(".pk-actions").hidden = true;
+                    message.textContent = t("已啟用通行密鑰。", "Passkey created.");
+                    setTimeout(() => {
+                        hint.hidden = true;
+                    }, 3000);
+                }
+            } catch (error) {
+                message.textContent = explain(error);
+            } finally {
+                buttons.forEach((button) => {
+                    button.disabled = false;
+                });
+            }
+        };
         hint.querySelector("[data-later]").onclick = () => {
             hint.hidden = true;
             try {
@@ -265,6 +307,6 @@
         };
     }
     if (modal) {
-        window.householdAccess = {request, passkey, supported, t, explain};
+        window.householdAccess = {request, passkey, enroll, supported, t, explain};
     }
 }());

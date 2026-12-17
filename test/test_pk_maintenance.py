@@ -9,7 +9,7 @@ from cps import ub
 
 
 class AccessCleanupTest(TestCase):
-    tables = ("user_session", "device_login", "access_device", "access_pin", "passkey_challenge", "passkey")
+    tables = ("user_session", "device_login", "access_device", "access_pin", "passkey_challenge", "passkey", "passkey_pause")
 
     def setUp(self):
         engine = create_engine("sqlite://")
@@ -26,7 +26,7 @@ class AccessCleanupTest(TestCase):
 
     def check_owners(self, *, keep_keys):
         for table in self.tables:
-            expected = [1, 2] if keep_keys and table == "passkey" else [2]
+            expected = [1, 2] if keep_keys and table in ("passkey", "passkey_pause") else [2]
             self.assertEqual([row[0] for row in self.db.execute(text(f"SELECT user_id FROM {table} ORDER BY 1"))],
                              expected, table)
 

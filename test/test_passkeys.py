@@ -147,7 +147,7 @@ class PasskeysTest(TestCase):
         self.path = Path(folder.name) / "app.db"
         engine = create_engine("sqlite:///" + str(self.path))
         self.addCleanup(engine.dispose)
-        for model in (ub.User, passkeys.Passkey, passkeys.PasskeyChallenge):
+        for model in (ub.User, passkeys.Passkey, passkeys.PasskeyChallenge, passkeys.PasskeyPause):
             model.__table__.create(engine)
         self.db = Session(engine)
         self.addCleanup(self.db.close)
@@ -200,6 +200,42 @@ class PasskeysTest(TestCase):
         assertion = self.device.respond(self.pk.begin(None, "login", ORIGIN))
         assertion["authenticatorAttachment"] = "cross-platform"
         self.assertEqual(self.pk.finish(None, "login", ORIGIN, assertion), 1)
+
+    def test_pause_keeps_every_key_but_blocks_all_ceremonies(self):
+        self.register()
+        other = TestAuthenticator()
+        self.register(other)
+        keys = self.pk.list_keys(1)
+        assertion = self.device.respond(self.pk.begin(None, "login", ORIGIN))
+        self.pk.set_enabled(1, False)
+        self.assertTrue(self.pk.paused(1))
+        self.assertFalse(self.pk.paused(2))
+        with self.assertRaises(self.pk.PasskeyError):
+            self.pk.finish(None, "login", ORIGIN, assertion)
+        for purpose in ("register", "login", "reauth", "unlock"):
+            with self.assertRaises(self.pk.PasskeyError):
+                self.pk.begin(self.red, purpose, ORIGIN)
+        reply = other.respond(self.pk.begin(None, "login", ORIGIN))
+        with self.assertRaises(self.pk.PasskeyError):
+            self.pk.finish(None, "login", ORIGIN, reply)
+        self.assertEqual(self.pk.list_keys(1), keys)
+        self.pk.set_enabled(1, True)
+        for device in (self.device, other):
+            reply = device.respond(self.pk.begin(None, "login", ORIGIN))
+            self.assertEqual(self.pk.finish(None, "login", ORIGIN, reply), 1)
+
+    def test_pause_cancels_pending_registration_and_last_removal_resets_mode(self):
+        self.register()
+        reply = TestAuthenticator().respond(self.pk.begin(self.red, "register", ORIGIN))
+        self.pk.set_enabled(1, False)
+        with self.assertRaises(self.pk.PasskeyError):
+            self.pk.finish(self.red, "register", ORIGIN, reply)
+        key, = self.pk.list_keys(1)
+        self.pk.remove(1, key["id"])
+        self.assertFalse(self.pk.paused(1))
+        with self.assertRaises(self.pk.PasskeyError):
+            self.pk.set_enabled(1, True)
+        self.register()
 
     def test_scoped_management(self):
         self.register()
