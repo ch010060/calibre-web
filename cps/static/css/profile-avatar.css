@@ -1,0 +1,85 @@
+/* Replace caliBlur's decorative silhouette and duplicate "My Profile" heading. */
+.me.blur .col-sm-10:has(> .discover > #profile-avatar)::before,
+.me.blur .discover:has(> #profile-avatar)::before { content: none; }
+.me.blur .discover:has(> #profile-avatar) {
+  margin: 12px auto 0 !important;
+  width: min(100%, 1120px);
+  border-top: 0;
+}
+#profile-avatar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0 15px 24px;
+}
+.blur #profile-avatar { color: #f2f3f6; }
+#profile-avatar [hidden] { display: none !important; }
+#profile-avatar .avatar-preview {
+  display: grid;
+  flex: none;
+  width: 76px;
+  height: 76px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #38332b;
+  color: #ffcf60;
+  outline: 1px solid #ffcf60;
+  font: 600 30px system-ui, sans-serif;
+}
+#profile-avatar .avatar-preview > * { grid-area: 1 / 1; border-radius: 50%; }
+#profile-avatar .avatar-preview img { width: 76px; height: 76px; object-fit: cover; }
+#profile-avatar :is(h1, h2) {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 600;
+  color: inherit;
+}
+#profile-avatar p { margin: 8px 0; font-size: 14px; }
+#profile-avatar p:empty { margin: 0; }
+#profile-avatar .avatar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#profile-avatar button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #90939a;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  font-weight: 600;
+}
+#profile-avatar :is(#avatar-choose, #avatar-save) {
+  background: #ffcf60;
+  border-color: #ffcf60;
+  color: #241d0e;
+}
+#profile-avatar button:hover { filter: brightness(1.08); }
+#profile-avatar button:disabled { opacity: .65; cursor: wait; }
+#profile-avatar :focus-visible { outline: 3px solid #699cff; outline-offset: 3px; }
+#avatar-dialog {
+  width: min(420px, 94vw);
+  max-height: 92vh;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 22px;
+  border-radius: 18px;
+  border: 1px solid #505259;
+  background: #232429;
+  color: #fafafa;
+  overscroll-behavior: contain;
+}
+#avatar-dialog::backdrop { background: rgb(0 0 0 / 70%); touch-action: none; }
+body:has(#avatar-dialog[open]) { overflow: hidden; }
+#avatar-dialog canvas {
+  display: block;
+  width: min(100%, 44vh);
+  width: min(100%, 44dvh);
+  height: auto;
+  margin: 16px auto;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #ffcf60;
+  touch-action: none;
+  cursor: grab;
+}
+#avatar-dialog canvas:active { cursor: grabbing; }
+#avatar-dialog #avatar-zoom { display: block; width: 100%; height: 44px; margin: 0; accent-color: #ffcf60; }
+#avatar-dialog .avatar-actions { margin-top: 16px; justify-content: flex-end; }

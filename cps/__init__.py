@@ -24,9 +24,11 @@ __package__ = "cps"
 import sys
 import os
 import mimetypes
+from datetime import datetime, timedelta
 
 from flask import Flask, request
 from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadSignature
 from .MyLoginManager import MyLoginManager
 from flask_principal import Principal
 
@@ -74,6 +76,7 @@ log = logger.create()
 
 app = Flask(__name__)
 app.config.update(
+    SESSION_REFRESH_EACH_REQUEST=False,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
     REMEMBER_COOKIE_SAMESITE='Lax',  # will be available in flask-login 0.5.1 earliest
@@ -82,6 +85,29 @@ app.config.update(
 
 
 class StaticNoSessionInterface(SecureCookieSessionInterface):
+    def open_session(self, app, request):
+        # Flask applies its signature age to browser-only sessions too. Retain
+        # that limit for legacy logins, extending only revocable device logins.
+        normal = super().open_session(app, request)
+        if normal is None or normal:
+            return normal
+        cookie = request.cookies.get(app.config["SESSION_COOKIE_NAME"])
+        if cookie:
+            from .household import IDLE
+            try:
+                data = self.get_signing_serializer(app).loads(cookie, max_age=IDLE)
+            except BadSignature:
+                return normal
+            if data.get("device_login") and data.get("_permanent"):
+                return self.session_class(data)
+        return normal
+
+    def get_expiration_time(self, app, session):
+        if session.permanent and session.get("device_login"):
+            from .household import IDLE
+            return datetime.utcnow() + timedelta(seconds=IDLE)
+        return super().get_expiration_time(app, session)
+
     # ponytail: static files never need the session. Saving it there adds Vary: Cookie (+ Set-Cookie),
     # and the session cookie changes on every page load, so immutable static assets missed the browser cache
     # on every navigation; caliBlur.js then ran after first paint and the page flashed.

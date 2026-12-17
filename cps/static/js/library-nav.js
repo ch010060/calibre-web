@@ -41,6 +41,13 @@
     decorate("#top_tasks", "M3 6l2 2 4-5m3 3h9M3 14l2 2 4-5m3 3h9M12 20h9");
     decorate("#top_admin", "M9 4l.8-2h4.4l.8 2 2.3 1.3 2-.3 2.2 3.9-1.5 1.6v3l1.5 1.6-2.2 3.9-2-.3L15 20l-.8 2H9.8L9 20l-2.3-1.3-2 .3-2.2-3.9L4 13.5v-3L2.5 8.9 4.7 5l2 .3L9 4ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0");
     decorate(".profileDrop", "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 1 1 16 0");
+    const avatar = nav.querySelector("#account-avatar");
+    if (avatar) {
+        nav.querySelector(".profileDrop").prepend(avatar);
+        avatar.addEventListener("error", () => {
+            avatar.classList.add("hidden");
+        });
+    }
     const back = nav.querySelector(".plexBack.noBack a");
     if (back) {
         back.removeAttribute("href");

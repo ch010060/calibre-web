@@ -27,6 +27,7 @@
     {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
     {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
     {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
+    {% set avatar_url = profile_avatar_url() if search_account and profile_avatar_url is defined else none %}
     {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
     {% if cover_enabled %}
       <script defer src="{{ url_for('static', filename='js/cover-density.js') }}"></script>
@@ -166,7 +167,12 @@
               {% if g.user.role_admin() %}
                 <li><a id="top_admin" data-text="{{_('Settings')}}" href="{{url_for('admin.admin')}}"><span class="glyphicon glyphicon-dashboard"></span> <span class="hidden-sm">{{ '管理' if nav_tw else _('Admin') }}</span></a></li>
               {% endif %}
-              <li><a id="top_user" data-text="{{_('Account')}}" href="{{url_for('web.profile')}}"><span class="glyphicon glyphicon-user"></span> <span class="hidden-sm">{{g.user.name}}</span></a></li>
+              <li><a id="top_user" data-text="{{_('Account')}}" href="{{url_for('web.profile')}}">
+                {% if avatar_url or (search_account and page == 'me') %}
+                <img id="account-avatar" class="img-circle{% if not avatar_url %} hidden{% endif %}" width="24" height="24" alt="" {% if avatar_url %}src="{{ avatar_url }}"{% endif %}>
+                {% endif %}
+                <span class="glyphicon glyphicon-user{% if avatar_url and not library_nav %} hidden{% endif %}"></span> <span class="hidden-sm">{{g.user.name}}</span>
+              </a></li>
               {% if not g.user.is_anonymous %}
               <li><a id="logout" href="{{url_for('web.logout')}}"><span class="glyphicon glyphicon-log-out"></span> <span class="hidden-sm">{{_('Logout')}}</span></a></li>
               {% endif %}

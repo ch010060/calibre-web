@@ -56,6 +56,20 @@ class FilterTest(TestCase):
                 self.assertFalse(db.execute("SELECT * FROM " + table).fetchall())
             self.assertEqual(db.execute("SELECT schedule_auto_maintenance FROM settings").fetchone(), (1,))
 
+    def test_restore_forgets_devices_but_keeps_profile_images(self):
+        from cps.snapshot_filter import filter_deleted
+        with closing(sqlite3.connect(self.app)) as db:
+            db.executescript("""
+                CREATE TABLE device_login(user_id);
+                INSERT INTO device_login VALUES(1);
+                CREATE TABLE profile_avatar(user_id);
+                INSERT INTO profile_avatar VALUES(1);
+            """)
+        filter_deleted(self.app, self.catalog, set())
+        with closing(sqlite3.connect(self.app)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM device_login").fetchone(), (0,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM profile_avatar").fetchone(), (1,))
+
     def test_refuse_empty_result(self):
         from cps.snapshot_filter import filter_deleted
         from cps.database_maintenance import MaintenanceError

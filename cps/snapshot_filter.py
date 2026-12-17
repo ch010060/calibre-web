@@ -45,7 +45,7 @@ def filter_deleted(staged_app, staged_catalog, skipped, auto_maintenance=False):
         if "thumbnail" in tables:
             db.execute("DELETE FROM main.thumbnail WHERE type=? AND entity_id NOT IN (SELECT id FROM catalog.books)",
                        (constants.THUMBNAIL_TYPE_COVER,))
-        for table in tables.intersection({"user_session", "remote_auth_token", "search_snapshot"}):
+        for table in tables.intersection({"user_session", "device_login", "remote_auth_token", "search_snapshot"}):
             db.execute(f"DELETE FROM main.{table}")
         if "settings" in tables and not any(row[1] == "schedule_auto_maintenance"
                                             for row in db.execute("PRAGMA main.table_info(settings)")):
