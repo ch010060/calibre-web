@@ -6,7 +6,8 @@
   {# The legacy .row activates Isotope, which fixes each card's position. #}
   <div id="row-grid"{% if adjustable and entries %} data-cover-pending{% else %} class="row display-flex"{% endif %}>
     {% for entry in entries %}
-    <div class="{% if not adjustable %}col-sm-3 col-lg-2 col-xs-6 {% endif %}book" data-book-id="{{ entry.Books.id }}">
+    <div class="{% if not adjustable %}col-sm-3 col-lg-2 col-xs-6 {% endif %}book" data-book-id="{{ entry.Books.id }}"
+         {% if entry.Books.data|map(attribute='format')|map('lower')|select('in', ('cbz','cbr','cbt'))|first %}data-comic-gallery{% endif %}>
       <div class="{{ 'manual-jacket' if adjustable else 'cover' }}">
             <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
               <span class="img" title="{{entry.Books.title}}" >

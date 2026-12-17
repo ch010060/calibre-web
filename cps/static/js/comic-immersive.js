@@ -1,0 +1,247 @@
+/* eslint-env es6 */
+/* Keep the requesting document alive across gallery and reader navigation. */
+(function () {
+    "use strict";
+    const config = document.currentScript.dataset;
+    // Interactive thumbnails can precede window.load by seconds on slow links.
+    if (window.frameElement) {
+        window.parent.CalibreImmersive?.bindGallery?.(document);
+        return;
+    }
+    const root = document.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (window !== window.top || !request || !window.HTMLDialogElement?.prototype.showModal ||
+        !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) return;
+
+    const session = performance.timeOrigin;
+    const display = window.matchMedia("(display-mode: fullscreen)");
+    const label = config.label || "Comic Reader";
+    const dialog = document.createElement("dialog");
+    dialog.id = "comic-immersive";
+    dialog.setAttribute("aria-label", label);
+    let enabled = config.auto === "1";
+    let gallery, reader;
+    let owned = false;
+    let fallback = false;
+    let pending = false;
+    let showTitle = false;
+    let returning = false;
+    let opener;
+
+    // A reader opened normally while disabled may enable the setting and
+    // return to a cached list. Only newer saves in this tab supersede the HTML.
+    window.addEventListener("pageshow", (event) => {
+        if (!event.persisted) return;
+        try {
+            const saved = JSON.parse(sessionStorage.getItem("comic-fullscreen:" + config.account));
+            if (saved?.time > session) enabled = saved.value === 1;
+        } catch {
+            // Storage is optional.
+        }
+    });
+
+    function native() {
+        return document.fullscreenElement || document.webkitFullscreenElement;
+    }
+
+    function notify() {
+        if (!reader) return;
+        const child = reader.contentWindow;
+        if (reader.contentDocument) child.dispatchEvent(new child.Event("calibre-immersive-change"));
+    }
+
+    function changed() {
+        if (!native() && !pending) owned = false;
+        if (!display.matches || native()) showTitle = false;
+        // WebKit can promote the root above a dialog opened during the transition.
+        if (native() === root && dialog.open && !dialog.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2))) {
+            dialog.close();
+            dialog.showModal();
+            (reader || gallery)?.focus({preventScroll: true});
+        }
+        notify();
+    }
+
+    function exit() {
+        fallback = false;
+        if (owned && native() === root) {
+            owned = false;
+            const leave = document.exitFullscreen || document.webkitExitFullscreen;
+            Promise.resolve(leave.call(document)).catch(changed);
+        }
+        notify();
+    }
+
+    async function enter() {
+        if (pending || native() || display.matches) return;
+        pending = true;
+        owned = true;
+        try {
+            await request.call(root, {navigationUI: "hide"});
+        } catch (error) {
+            owned = false;
+            fallback = dialog.open;
+        } finally {
+            pending = false;
+            if (!dialog.open) exit();
+            changed();
+        }
+    }
+
+    function back() {
+        if (!returning && dialog.open) {
+            returning = true;
+            history.back();
+        }
+    }
+
+    window.CalibreImmersive = {
+        owns: (child) => child === reader?.contentWindow || child === gallery?.contentWindow,
+        active: () => !!(fallback || pending || native() || (display.matches && !showTitle)),
+        toggle() {
+            if (fallback || native()) {
+                exit();
+            } else if (display.matches) {
+                showTitle = !showTitle;
+                notify();
+            } else {
+                enter();
+            }
+        },
+        bindGallery,
+        preference(account, value) {
+            if (String(account) === config.account) enabled = value === 1;
+        },
+        back
+    };
+    document.addEventListener("fullscreenchange", changed);
+    document.addEventListener("webkitfullscreenchange", changed);
+    display.addEventListener("change", changed);
+    dialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        back();
+    });
+
+    function galleryKey(event) {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.repeat &&
+            !event.currentTarget.querySelector("dialog[open], .modal.in, .dropdown.open")) {
+            event.preventDefault();
+            back();
+        }
+    }
+
+    function bindGallery(doc) {
+        if (doc !== gallery?.contentDocument || doc.location.pathname !== new URL(gallery.src).pathname) return;
+        doc.addEventListener("click", click);
+        doc.addEventListener("keydown", galleryKey);
+        const search = doc.querySelector("form[role=search]");
+        if (search) search.target = "_top";
+        doc.documentElement.classList.add("comic-embedded");
+        const link = doc.querySelector(".plexBack a");
+        if (link) {
+            link.parentNode.classList.remove("noBack");
+            link.removeAttribute("aria-disabled");
+            link.href = opener;
+        }
+    }
+
+    function create(view, url) {
+        const frame = document.createElement("iframe");
+        frame.dataset.view = view;
+        frame.title = label;
+        frame.src = url;
+        frame.addEventListener("load", () => {
+            const doc = frame.contentDocument;
+            if (!doc || doc.location.pathname !== new URL(url).pathname) {
+                // Authentication redirects and other full navigations belong at top level.
+                location.replace(doc ? doc.location.href : url);
+                return;
+            }
+            if (view === "gallery") bindGallery(doc);
+        });
+        dialog.append(frame);
+        return frame;
+    }
+
+    function refresh(target) {
+        target.dispatchEvent(new target.Event("calibre-comic-return"));
+        target.PersonalShelves?.refresh();
+    }
+
+    function render(state) {
+        returning = false;
+        const closedReader = reader && reader.src !== state?.reader;
+        if (closedReader) {
+            reader.remove();
+            reader = null;
+        }
+        if (gallery && gallery.src !== state?.gallery) {
+            gallery.remove();
+            gallery = null;
+        }
+        if (!state) {
+            dialog.close();
+            dialog.remove();
+            exit();
+            refresh(window);
+            return;
+        }
+        if (!dialog.open) {
+            document.body.append(dialog);
+            dialog.showModal();
+        }
+        if (state.gallery && !gallery) gallery = create("gallery", state.gallery);
+        if (gallery) gallery.hidden = !!state.reader;
+        if (state.reader && !reader) reader = create("reader", state.reader);
+        (reader || gallery).focus({preventScroll: true});
+        if (closedReader && gallery?.contentDocument) refresh(gallery.contentWindow);
+    }
+
+    function click(event) {
+        const link = event.target.closest("a[href]");
+        if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+            event.shiftKey || event.altKey || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+        const child = link.ownerDocument !== document;
+        if (child && link.closest(".plexBack")) {
+            event.preventDefault();
+            back();
+            return;
+        }
+        const url = new URL(link.href);
+        if (url.origin !== location.origin) return;
+        const read = /\/read\/\d+\/cb[zrt]\/?$/i.test(url.pathname);
+        const book = !child && /\/book\/\d+\/?$/.test(url.pathname) &&
+            link.closest("[data-comic-gallery], #personal-home, .ph-sheet, .ph-list, #favorite-gallery");
+        if (!book && !read) {
+            if (child && !link.getAttribute("href").startsWith("#") && !link.hasAttribute("data-toggle") &&
+                !/\/download\//.test(url.pathname)) {
+                event.preventDefault();
+                location.assign(link.href);
+            }
+            return;
+        }
+        if (!child && (!enabled || dialog.open)) return;
+        event.preventDefault();
+        if (link.dataset.target === "#bookDetailsModal") event.stopPropagation();
+        if (!child) {
+            opener = location.href;
+            showTitle = false;
+            enter();
+        }
+        const state = {session, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
+        history.pushState({comicImmersive: state}, "", url.href);
+        render(state);
+    }
+
+    // Bootstrap delegates modal clicks to document. Other clicks bubble normally
+    // so NF-5 cancellation, long press and thumbnail position handlers run first.
+    document.addEventListener("click", (event) => {
+        if (event.target.closest("a[data-target=\"#bookDetailsModal\"]")) click(event);
+    }, true);
+    document.addEventListener("click", click);
+    window.addEventListener("popstate", (event) => {
+        const state = event.state?.comicImmersive;
+        if (state?.session === session) render(state);
+        else if (dialog.open) render(null);
+    });
+}());

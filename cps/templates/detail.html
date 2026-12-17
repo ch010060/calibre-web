@@ -343,6 +343,7 @@
             });
           }
           window.addEventListener('pageshow', markProgress);
+          if (gallery) window.addEventListener('calibre-comic-return', markProgress);
           var modal = grid.closest('#bookDetailsModal');
           if (modal && window.jQuery) {
             jQuery(modal).one('hidden.bs.modal', function() {

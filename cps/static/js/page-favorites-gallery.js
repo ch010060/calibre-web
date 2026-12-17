@@ -41,6 +41,7 @@
     }
 
     function remember() {
+        if (document.getElementById("comic-immersive")?.open) return;
         // Keep free text out of request logs. Scope restoration to this history entry.
         const url = new URL(location.href);
         url.searchParams.set("by", grouped ? "book" : "time");
@@ -251,8 +252,11 @@
     window.addEventListener("pagehide", remember);
     let validation;
     window.addEventListener("pagehide", () => validation?.abort());
-    window.addEventListener("pageshow", async (event) => {
-        if (!event.persisted) return;
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) validate();
+    });
+    window.addEventListener("calibre-comic-return", validate);
+    async function validate() {
         validation?.abort();
         validation = new AbortController();
         const {signal} = validation;
@@ -275,7 +279,7 @@
         } catch {
             if (!signal.aborted) location.reload();
         }
-    });
+    }
     render();
     if (saved) {
         panel.scrollTop = saved.y;
