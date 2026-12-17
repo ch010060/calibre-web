@@ -66,10 +66,15 @@
             return;
         }
         choose.disabled = reset.disabled = true;
-        const url = URL.createObjectURL(image);
         try {
             const decoded = new Image();
-            decoded.src = url;
+            // The profile's image policy allows data URLs, not blob URLs.
+            decoded.src = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reader.onabort = reject;
+                reader.readAsDataURL(image);
+            });
             await decoded.decode();
             if (decoded.naturalWidth * decoded.naturalHeight > 25000000) {
                 status.textContent = root.dataset.invalid;
@@ -79,7 +84,6 @@
         } catch {
             status.textContent = root.dataset.invalid;
         } finally {
-            URL.revokeObjectURL(url);
             choose.disabled = reset.disabled = false;
         }
     });

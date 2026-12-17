@@ -8,6 +8,7 @@
     const channel = window.BroadcastChannel && new window.BroadcastChannel("household-activity");
     const root = document.documentElement;
     const logout = document.getElementById("logout");
+    const lockNow = document.getElementById("pk-lock-now");
     const link = document.createElement("a");
     let minutes = Number(data.minutes);
     let timer;
@@ -50,7 +51,7 @@
             }
             minutes = result.minutes;
             data.csrf = result.csrf || data.csrf;
-            link.parentElement.hidden = !result.lockable;
+            showLockActions(result.lockable);
             schedule(result.remaining);
             root.style.visibility = "";
             return true;
@@ -96,7 +97,12 @@
 
     const item = document.createElement("li");
     item.className = "dropdown";
-    item.hidden = data.lockable !== "1";
+    function showLockActions(available) {
+        item.hidden = !available;
+        if (lockNow) {
+            lockNow.hidden = !available;
+        }
+    }
     item.append(link);
     if (logout) {
         link.href = "#";
@@ -105,24 +111,29 @@
         icon.className = "glyphicon glyphicon-lock";
         link.append(icon, " " + data.label);
         logout.parentElement.before(item);
-        link.onclick = async (event) => {
-            event.preventDefault();
-            try {
-                if (await send("/lock")) {
-                    if (channel) {
-                        channel.postMessage("locked");
-                    }
-                    goToLock();
-                    return;
-                }
-            } catch (error) {
-                // The page must not claim the lock worked if the server was unreachable.
-            }
-            if (!leaving) {
-                window.alert(document.documentElement.lang.startsWith("zh") ? "鎖定失敗，請重新整理頁面。" : "Could not lock. Reload this page.");
-            }
-        };
     }
+    async function lockLibrary(event) {
+        event.preventDefault();
+        try {
+            if (await send("/lock")) {
+                if (channel) {
+                    channel.postMessage("locked");
+                }
+                goToLock();
+                return;
+            }
+        } catch (error) {
+            // The page must not claim the lock worked if the server was unreachable.
+        }
+        if (!leaving) {
+            window.alert(document.documentElement.lang.startsWith("zh") ? "鎖定失敗，請重新整理頁面。" : "Could not lock. Reload this page.");
+        }
+    }
+    link.onclick = lockLibrary;
+    if (lockNow) {
+        lockNow.onclick = lockLibrary;
+    }
+    showLockActions(data.lockable === "1");
     if (channel) {
         channel.onmessage = (event) => {
             if (event.data === "locked") {

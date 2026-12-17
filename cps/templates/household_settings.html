@@ -16,9 +16,10 @@
     <div class="pk-row">
       <div>
         <h3>{{ '快速解鎖 PIN' if tw else _('Quick unlock PIN') }}</h3>
-        <p>{{ '四碼 PIN 僅能解鎖已記住登入的瀏覽器。' if tw else _('Use your four-digit PIN only in browsers that remember you.') }}</p>
+        <p>{{ '勾選「記住登入狀態」後，從帳號選單選「鎖定書庫」，下次即可用四碼 PIN 解鎖。登出後需使用通行密鑰或密碼重新登入。' if tw else _('With Remember Me enabled, choose Lock library in the account menu to unlock with your four-digit PIN next time. After signing out, use a passkey or password to sign in again.') }}</p>
       </div>
       <div class="pk-actions">
+        <button id="pk-lock-now" type="button" hidden>{{ '立即鎖定' if tw else _('Lock now') }}</button>
         <button id="pk-pin" type="button"></button>
         <button id="pk-disable" type="button">{{ '停用 PIN' if tw else _('Disable PIN') }}</button>
       </div>
