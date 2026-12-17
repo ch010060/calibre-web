@@ -135,10 +135,11 @@
 
     function updatePictures(url) {
         const account = document.getElementById("account-avatar");
-        for (const image of [root.querySelector(".avatar-preview img"), account]) {
+        const preview = root.querySelector(".avatar-preview img");
+        for (const image of [preview, account, document.getElementById("mobile-account-avatar")]) {
             if (!image) continue;
-            if (image === account) image.classList.toggle("hidden", !url);
-            else image.hidden = !url;
+            if (image === preview) image.hidden = !url;
+            else image.classList.toggle("hidden", !url);
             if (url) image.src = url;
             else image.removeAttribute("src");
         }
