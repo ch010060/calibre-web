@@ -48,6 +48,9 @@
             {% for n in range(5,-1,-1) %}<option value="{{ n }}">{{ '★ ' ~ n if n else t('未評分','Unrated') }}</option>{% endfor %}
           </select>
         </label>
+        <label>{{ t('書籍語言','Book language') }}
+          {% include 'library_language.html' %}
+        </label>
         <label>{{ t('最近入庫（天）','Added within (days)') }}<input type="number" min="1" max="36500" name="added_days"></label>
         <label>{{ t('加入想讀已滿（天）','On want-to-read for (days)') }}<input type="number" min="1" max="36500" name="later_days"></label>
         {% if page_counts %}

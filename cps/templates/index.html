@@ -4,6 +4,7 @@
 {% block body %}
 {% if g.user.show_detail_random() and page not in ("discover", "personal-favorite", "personal-later", "personal-reading", "smart") %}
 <div class="discover random-books">
+  {% set random_badges = cover_languages(random|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
   <h2 class="random-books">{{_('Discover (Random Books)')}}</h2>
   <div class="row display-flex">
    {% for entry in random %}
@@ -12,6 +13,7 @@
           <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
               <span class="img" title="{{ entry.Books.title }}">
                 {{ image.book_cover(entry.Books) }}
+                {{ image.language_flag(random_badges.get(entry.Books.id)) }}
                 {% if entry[2] == True %}<span class="badge read glyphicon glyphicon-ok"></span>{% endif %}
               </span>
           </a>

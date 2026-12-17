@@ -79,11 +79,12 @@
 
     // Relevance-ranked searches only have the current page available locally.
     const fields = filter.elements;
+    const criteria = Array.from(filter.querySelectorAll("input[type=search], select"));
     const feedback = root.querySelector("#library-feedback");
     // The bulk action uses the server's complete search, not filtered rows.
     function updateShelf(busy = false) {
         const shelf = document.getElementById("shelf-actions");
-        if (shelf) shelf.hidden = busy || Boolean(fields.quick.value || fields.stars.value || fields.read_state.value);
+        if (shelf) shelf.hidden = busy || criteria.some((field) => field.value);
     }
     function filterPage() {
         const fold = (text) => text.normalize("NFKC").toLowerCase();
@@ -416,7 +417,7 @@
                 root.hidden = false;
                 view = nextView;
                 filter.action = nextFilter.getAttribute("action");
-                for (const key of ["quick", "read_state", "stars"]) fields[key].value = nextFilter.elements[key].value;
+                for (const field of criteria) field.value = nextFilter.elements[field.name].value;
                 // Keep the sort menu's listeners but refresh all labels, selected
                 // items, random action and smart-shelf criteria as one unit.
                 const nextSort = nextToolbar.querySelector(".library-sort");
@@ -502,7 +503,7 @@
     });
     filter.addEventListener("reset", (e) => {
         e.preventDefault();
-        fields.quick.value = fields.stars.value = fields.read_state.value = "";
+        for (const field of criteria) field.value = "";
         schedule(0);
     });
     initPager();

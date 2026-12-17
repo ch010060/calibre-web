@@ -1,0 +1,47 @@
+{% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% set title = '書籍語言標示' if tw else _('Book language badges') %}
+{% set choices = [
+  ('zh', '中文' if tw else _('Chinese'), '亮黃' if tw else _('Yellow')),
+  ('ja', '日文' if tw else _('Japanese'), '淺藍' if tw else _('Light blue'))
+] %}
+<div id="language-badges">
+  <button type="button" id="language-badges-open" aria-haspopup="dialog" aria-controls="language-badges-dialog">
+    {{ title }}
+    {% for code, label, tone in choices %}
+      <span class="lg-swatch" data-language="{{ code }}" aria-hidden="true">{{ label }}</span>
+    {% endfor %}
+    <span aria-hidden="true">›</span>
+  </button>
+  <span role="status" id="language-badges-result"></span>
+  <dialog id="language-badges-dialog" aria-labelledby="language-badges-title"
+          data-url="{{ url_for('language_preferences.preferences') }}" data-account="{{ g.user.id }}"
+          data-csrf="{{ csrf_token() }}" data-unit="{{ ' 本' if tw else _(' books') }}"
+          data-loading="{{ '正在讀取設定…' if tw else _('Loading settings…') }}"
+          data-error="{{ '無法更新設定，請重新開啟面板再試一次。' if tw else _('Please reopen the panel and try again.') }}"
+          data-saved="{{ '已更新書籍語言標示。' if tw else _('Book language badges updated.') }}">
+    <button type="button" class="lg-close" aria-label="{{ '取消' if tw else _('Cancel') }}">×</button>
+    <strong class="lg-path">{{ '個人設定　／　書庫顯示' if tw else _('Profile / Library display') }}</strong>
+    <h1 id="language-badges-title" tabindex="-1" autofocus>{{ title }}</h1>
+    <p>{{ '只標示你選的語言，所有書籍都會保留。' if tw else _('Choose which languages to mark. No books will be hidden.') }}</p>
+    <div class="lg-examples" aria-hidden="true">
+      {% with demo=false %}{% include 'language_examples.html' %}{% endwith %}
+    </div>
+    {% for code, label, tone in choices %}
+      <button type="button" role="switch" data-language="{{ code }}" aria-checked="false" disabled>
+        <span class="lg-swatch" data-language="{{ code }}">{{ label }}</span>
+        <span class="lg-tone">{{ tone }}</span>
+        <span class="lg-count"></span>
+        <span class="lg-toggle"></span>
+      </button>
+    {% endfor %}
+    <p class="lg-note" hidden>
+      <span class="lg-unset"></span> {{ '未設定語言，封面維持原樣。' if tw else _('without a language will remain unmarked.') }}<br>
+      {{ '設定會同步到使用此帳號的所有裝置。' if tw else _('Settings sync across your devices.') }}
+    </p>
+    <p class="lg-feedback" role="status"></p>
+    <div class="lg-actions">
+      <button type="button" class="lg-default" disabled>{{ '恢復預設' if tw else _('Restore defaults') }}</button>
+      <button type="button" class="lg-save" disabled>{{ '套用' if tw else _('Apply') }}</button>
+    </div>
+  </dialog>
+</div>

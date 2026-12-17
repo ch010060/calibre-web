@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 142">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#191733"/><stop offset="1" stop-color="#886fc2"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#2ea9b2"/><stop offset="1" stop-color="#001e47"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H100V142H0Z"/>
+  <circle fill="#a993eb" cx="56" cy="65" r="35"/>
+  <g fill="white">
+    <path d="M13 32l1 8 5 1-5 1-1 8-1-8-5-1 5-1Zm72 0 1 4 4 1-4 1-1 4-1-4-4-1 4-1Z"/>
+    <circle cx="34" cy="36" r="1"/><circle cx="14" cy="94" r="1"/>
+    <text x="10" y="22" font-family="serif" font-size="18">星際列車</text>
+  </g>
+  <path d="M0 86L100 37V45L0 89Z" fill="#e3a9de"/>
+  <path d="M0 108L100 57V76L0 128Z" fill="#ffe9c8"/>
+  <path d="M0 120L100 68V73L0 125Z" fill="#df6946"/>
+  <path d="M0 111L100 60V65L0 116Z" stroke="#ffe9c8" stroke-width="2" stroke-dasharray="10 2" fill="#393265"/>
+  <path fill="#3091bd" d="M100 0H200V142H100Z"/>
+  <path fill="#1a6f85" d="M100 72L130 50L160 73L200 65V142H100Z"/>
+  <path fill="#25b9ad" d="M100 84H200V142H100Z"/>
+  <path fill="#fff7d7" d="M100 36Q115 23 120 29Q130 5 138 26Q152 25 156 36ZM100 142L170 83H178L140 142Z"/>
+  <path fill="#122542" d="M100 142L170 83H173L109 142ZM108 66H110V136H108ZM124 72H126V120H124ZM138 75H140V110H138Z"/>
+  <text x="178" y="20" fill="white" font-family="serif" font-size="17">海<tspan x="178" dy="18">街</tspan><tspan x="178" dy="18">日</tspan><tspan x="178" dy="18">和</tspan></text>
+  <path fill="url(#sea)" d="M200 0H300V142H200Z"/>
+  <path d="M211 59C220 11 270 8 275 43Z" fill="#b5f4eb"/>
+  <path d="M222 56Q227 32 235 30M265 45Q256 24 239 27M222 56Q239 84 221 95M234 54Q254 80 240 89M247 52Q277 70 251 98M259 48Q284 55 274 86" fill="none" stroke="#efffff" stroke-width="1.5"/>
+  <text x="210" y="124" fill="white" font-family="serif" font-size="18">深海通信</text>
+</svg>

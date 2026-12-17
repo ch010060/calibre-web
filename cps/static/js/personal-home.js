@@ -240,13 +240,25 @@
         };
     }
 
+    function labelCover(anchor, book, action) {
+        let label = action + " · " + book.title;
+        if (book.language === "zh" || book.language === "ja") {
+            const name = book.language === "zh" ? "中文" : "日文";
+            const flag = node("span", "book-language-flag", name);
+            flag.dataset.language = book.language;
+            anchor.append(flag);
+            label += " · " + name;
+        }
+        anchor.setAttribute("aria-label", label);
+    }
+
     function tile(book, kind, feature = false, leading = false, previous) {
         const reading = kind === "reading";
         const image = previous?.querySelector(".ph-cover img");
         const kept = image?.getAttribute("src") === book.cover;
         const a = link((reading && book.reader) || book.gallery, "ph-cover",
             kept ? image : cover(book, kind && !feature, leading));
-        a.setAttribute("aria-label", (reading && book.reader ? t.reading : t.gallery) + " · " + book.title);
+        labelCover(a, book, reading && book.reader ? t.reading : t.gallery);
         a.append(icon(reading && book.reader ? "reading" : "gallery"));
         const title = node("div", "ph-title", titleLink(book));
         const caption = node("div", "ph-caption", title);
@@ -660,7 +672,7 @@
 
     function historyRow(book, date, leading) {
         const coverLink = link(book.gallery, "ph-thumb", cover(book, false, leading));
-        coverLink.setAttribute("aria-label", t.gallery + " · " + book.title);
+        labelCover(coverLink, book, t.gallery);
         return node("article", "ph-entry",
             node("time", "", date ? timeFormat.format(date) : "—"), coverLink,
             node("div", "ph-info", titleLink(book), details(book)),

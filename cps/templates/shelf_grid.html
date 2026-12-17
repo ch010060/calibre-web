@@ -4,6 +4,7 @@
     </div>
   {% endif %}
   {# The legacy .row activates Isotope, which fixes each card's position. #}
+  {% set badges = cover_languages(entries|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
   <div id="row-grid"{% if adjustable and entries %} data-cover-pending{% else %} class="row display-flex"{% endif %}>
     {% for entry in entries %}
     <div class="{% if not adjustable %}col-sm-3 col-lg-2 col-xs-6 {% endif %}book" data-book-id="{{ entry.Books.id }}"
@@ -12,6 +13,7 @@
             <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
               <span class="img" title="{{entry.Books.title}}" >
                 {{ image.book_cover(entry.Books) }}
+                {{ image.language_flag(badges.get(entry.Books.id)) }}
                 {% if entry[2] == True %}<span class="{{ 'manual-read' if adjustable else 'badge' }} read glyphicon glyphicon-ok" aria-label="{{ _('Read') }}"></span>{% endif %}
               </span>
             </a>

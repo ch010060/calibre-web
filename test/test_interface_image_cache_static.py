@@ -88,10 +88,23 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         self.assertNotIn("FLASK_DEBUG", source[max(0, init_call - 120):init_call])
 
     def test_static_responses_skip_session_cookie_vary(self):
-        source = APP_INIT.read_text(encoding="utf-8")
+        import cps
+        from flask import Flask, session
 
-        self.assertIn("app.session_interface = StaticNoSessionInterface()", source)
-        self.assertIn("if request.endpoint != 'static':", source)
+        site = Flask(__name__, static_folder=str(REPO_ROOT / "cps" / "static"))
+        site.config.update(SECRET_KEY="fixture", PASSKEY_ORIGIN="https://library.test")
+        site.session_interface = cps.app.session_interface
+
+        @site.before_request
+        def mark_session():
+            session["test"] = True
+
+        for origin in ("http://library.test", "https://library.test"):
+            response = site.test_client().get("/static/css/language-badges.css", base_url=origin)
+            self.addCleanup(response.close)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("Cookie", response.vary)
+            self.assertNotIn("Set-Cookie", response.headers)
 
     def test_session_is_not_rewritten_on_every_request(self):
         source = ADMIN.read_text(encoding="utf-8")
@@ -155,9 +168,17 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         self.assertIn("selectinload(Books.series)", db_source)
         self.assertIn("selectinload(Books.ratings)", db_source)
         self.assertIn("selectinload(Books.data)", db_source)
-        self.assertIn("authors_by_sort", db_source)
-        self.assertIn("Authors.sort.in_(author_sorts)", db_source)
-        self.assertNotIn("filter(Authors.sort == auth.lstrip().strip()).all()", db_source)
+        # Reordering the already-loaded links must not require any SQL.
+        from types import SimpleNamespace
+        from cps import db
+
+        library = db.CalibreDB()
+        library.session = None
+        rows = [SimpleNamespace(author_sort="B & A", authors=[SimpleNamespace(sort=s) for s in "AB"])
+                for _ in range(60)]
+        library.order_authors(rows, list_return=True)
+        for row in rows:
+            self.assertEqual([author.sort for author in row.ordered_authors], ["B", "A"])
 
     def test_detail_content_thumbnails_prioritize_initial_visible_batch(self):
         detail = DETAIL.read_text(encoding="utf-8")

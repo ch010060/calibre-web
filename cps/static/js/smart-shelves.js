@@ -5,7 +5,7 @@
     const t = (tw, en) => meta.dataset.zh === "1" ? tw : en;
     const unavailable = t("暫時無法載入，請重新整理。", "Unable to load. Refresh and retry.");
     const invalid = t("請確認篩選範圍及進階條件是否仍有效。", "Check ranges and selected criteria.");
-    const quickKeys = ["quick", "read_state", "stars"];
+    const quickKeys = ["quick", "read_state", "stars", "book_lang"];
     const fields = [...quickKeys, "min_pages", "max_pages", "added_days", "later_days"];
     const flags = ["favorite", "later", "pages_saved", "multi_author"];
     const multiple = /^(include|exclude)_/;

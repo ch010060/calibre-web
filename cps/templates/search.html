@@ -1,6 +1,6 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
-{% set filtering = request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state')) %}
+{% set filtering = request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state') or request.args.get('book_lang')) %}
 {% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined) %}
 {% block body %}
 <div class="discover{% if library_controls %} library-results{% endif %}">

@@ -9,9 +9,11 @@ from sqlalchemy import Float, Integer, case, cast, func, or_
 from sqlalchemy.orm import selectinload
 
 from . import db, ub
+from .language_badges import LANGUAGE_ALIASES
 
 
 _numbers = re.compile(r'[0-9]+')
+LIST_FILTERS = ("quick", "read_state", "stars", "book_lang")
 
 
 def _fold(value):
@@ -94,7 +96,7 @@ def column_order(session, sort_param, read_column):
 def has_list_filters():
     # OPDS, management and background tasks also use the paged query helpers.
     return (has_request_context() and request.endpoint in ("web.index", "web.books_list")
-            and any(request.args.get(key, "").strip() for key in ("quick", "read_state", "stars")))
+            and any(request.args.get(key, "").strip() for key in LIST_FILTERS))
 
 
 def apply_filters(query, read_column):
@@ -106,6 +108,15 @@ def apply_filters(query, read_column):
 def apply_list_filters(query, read_column, values):
     """Apply the same intersection to request parameters or a persisted filter."""
     books = db.Books
+    language = values.get("book_lang")
+    if language:
+        # Filter by metadata before COUNT / LIMIT. A multilingual book can
+        # match either language, independently of the user's visible badge.
+        code = func.lower(func.trim(db.Languages.lang_code))
+        if language in LANGUAGE_ALIASES:
+            query = query.filter(books.languages.any(code.in_(LANGUAGE_ALIASES[language])))
+        elif language == "unset":
+            query = query.filter(~books.languages.any(code != ""))
     # Bound the number of expressions for pasted text. Keep the remainder as
     # a single phrase. INSTR treats % and _ literally, unlike LIKE.
     for part in _fold(values.get("quick", "")).strip().split(None, 7):

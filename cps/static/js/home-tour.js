@@ -54,6 +54,17 @@
             text: t("調整書架順序、隱藏不常看的區塊，也能加入個人書架。",
                 "Reorder shelves, hide sections or add a personal shelf.")
         }, {
+            get target() {
+                // The account menu moves when a tablet rotates or the window narrows.
+                const mobile = document.querySelector("#library-nav .navbar-toggle");
+                if (mobile && mobile.getClientRects().length) return mobile;
+                return document.querySelector("#library-nav .profileDrop") || first || button;
+            },
+            example: "languages",
+            title: t("從封面辨認書籍語言", "Spot a book’s language"),
+            text: t("亮黃代表中文，淺藍代表日文。預設只標中文。點頭像進入個人設定，在「書籍語言標示」選擇要顯示的語言。",
+                "Yellow marks Chinese and blue marks Japanese. Only Chinese is on by default. Open your profile from the account menu and choose Book language badges.")
+        }, {
             target: button,
             title: t("想複習，點這裡", "Replay this tour"),
             text: t("點問號可以重看首頁教學。開啟漫畫後，閱讀器也有自己的操作教學。",

@@ -15,6 +15,7 @@ from . import calibre_db, config, db, home_history, personal_shelves, ub
 from .cover_cache import cover_version
 from .helper import edit_book_read_status
 from .home_ranking import Index, is_generic_author
+from .language_badges import enabled_languages, selected_language
 from .render_template import render_title_template
 
 _DEFAULTS = dict(reading=True, later=True, suggested=True, added=True, favorite=False, recent=False)
@@ -133,7 +134,7 @@ def _catalog(engine, stamp, wal):
                 "WHERE d.format IN ('CBZ','CBR','CBT') ORDER BY b.timestamp DESC,b.id DESC,d.format DESC")):
             if key not in books:
                 books[key] = dict(title=title, formats=[], authors=[], publishers=[], tags=[], types=[],
-                                  author_ids=[], path=folder, modified=modified)
+                                  author_ids=[], languages=[], path=folder, modified=modified)
             books[key]["formats"].append(fmt.lower())
         for table, field, attr in (("authors", "author", "authors"), ("publishers", "publisher", "publishers"),
                                    ("tags", "tag", "tags"), ("series", "series", "types")):
@@ -145,6 +146,10 @@ def _catalog(engine, stamp, wal):
                     books[key][attr].append(name)
                     if attr == "authors" and not is_generic_author(name):
                         books[key]["author_ids"].append(item_id)
+        for key, code in connection.execute(text(
+                "SELECT l.book, a.lang_code FROM books_languages_link l JOIN languages a ON l.lang_code=a.id")):
+            if key in books:
+                books[key]["languages"].append(code)
     return books, Index(books)
 
 
@@ -159,6 +164,7 @@ def _visible():
 class _Home:
     def __init__(self):
         self.books, self.ranking, self.blocked = _visible()
+        self.badges = enabled_languages(current_user)
         uid = current_user.id
         saved = (current_user.view_settings or {}).get("personal_home")
         self.settings = _settings(saved.get("layout") if isinstance(saved, dict) else None) or dict(
@@ -185,6 +191,7 @@ class _Home:
         author = book["author_ids"]
         return dict(id=key, title=book["title"], author="、".join(book["authors"]).replace("|", ","),
                     publisher="、".join(book["publishers"]), type="、".join(book["types"]),
+                    language=selected_language(book["languages"], self.badges),
                     cover=url_for("web.get_cover", book_id=key, resolution="lg",
                                   c=cover_version(config, book["path"], book["modified"])),
                     gallery=url_for("web.show_book", book_id=key),

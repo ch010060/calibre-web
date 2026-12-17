@@ -1,6 +1,10 @@
 {% extends "layout.html" %}
 {% set avatar_editor = profile and page == 'me' and profile_avatar_url is defined %}
+{% set badge_editor = profile and page == 'me' and not g.user.is_anonymous %}
 {% block header %}
+{% if badge_editor %}
+<link href="{{ url_for('static', filename='css/language-preferences.css') }}" rel="stylesheet">
+{% endif %}
 {% if avatar_editor %}
 <link href="{{ url_for('static', filename='css/profile-avatar.css') }}" rel="stylesheet">
 {% endif %}
@@ -51,6 +55,9 @@
   {% endif %}
   {% if pk_enabled and avatar_editor %}
     {% include 'household_settings.html' %}
+  {% endif %}
+  {% if badge_editor %}
+    {% include 'language_preferences.html' %}
   {% endif %}
   <form role="form" method="POST" autocomplete="off"{% if pk_enabled and not new_user %} data-pk-password{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -223,6 +230,9 @@
 {{ delete_confirm_modal() }}
 {% endblock %}
 {% block js %}
+{% if badge_editor %}
+<script src="{{ url_for('static', filename='js/language-preferences.js') }}"></script>
+{% endif %}
 {% if avatar_editor %}
 <script src="{{ url_for('static', filename='js/profile-avatar.js') }}"></script>
 {% endif %}

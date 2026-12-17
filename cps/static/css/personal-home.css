@@ -207,6 +207,13 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
     box-shadow: 0 0 0 600px #0a0b1088;
     opacity: 0;
 }
+/* Keep the hover and keyboard hint clear of the flag on narrow covers. */
+#personal-home .ph-cover .book-language-flag + svg {
+    width: min(30%, 68px);
+    height: auto;
+    aspect-ratio: 1;
+    padding: min(7%, 17px);
+}
 @media (hover: hover) and (pointer: fine) {
     #personal-home .ph-cover:hover svg { opacity: 1; }
 }
