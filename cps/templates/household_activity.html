@@ -1,0 +1,4 @@
+<script defer src="{{ url_for('static', filename='js/household-activity.js') }}"
+        data-base="{{ pk_base }}" data-user="{{ g.user.id }}" data-csrf="{{ csrf_token() }}" data-minutes="{{ pk_minutes }}"
+        data-lockable="{{ 1 if pk_lockable else 0 }}" data-reader="{{ 1 if pk_reader else 0 }}"
+        data-label="{{ '鎖定書庫' if g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else _('Lock library') }}"></script>

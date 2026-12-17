@@ -53,7 +53,7 @@ except ImportError:
 from sqlalchemy.orm import backref, relationship, sessionmaker, Session, scoped_session
 from werkzeug.security import generate_password_hash
 
-from . import constants, logger
+from . import constants, logger, reauth_policy
 
 log = logger.create()
 
@@ -427,10 +427,19 @@ class DeviceLogin(Base):
     last_seen = Column(Integer, nullable=False)
 
 
+def revoke_access(connection, user_id, *, remove_keys=False):
+    """Revoke a single account's access in the caller's transaction."""
+    available = set(inspect(connection).get_table_names())
+    tables = reauth_policy.CREDENTIAL_TABLES if remove_keys else reauth_policy.SESSION_TABLES
+    for table in tables:
+        if table in available:
+            connection.execute(text(f'DELETE FROM "{table}" WHERE user_id=:uid'), {"uid": user_id})
+
+
 @event.listens_for(User, 'after_update')
 def revoke_after_password_change(mapper, connection, user):
     if inspect(user).attrs.password.history.has_changes():
-        connection.execute(DeviceLogin.__table__.delete().where(DeviceLogin.user_id == user.id))
+        revoke_access(connection, user.id)
 
 
 class ProfileAvatar(Base):

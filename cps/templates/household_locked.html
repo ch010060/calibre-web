@@ -1,0 +1,44 @@
+{% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+{% set heading = ('確認是你本人' if tw else _('Verify your identity')) if reauth else ('書庫已鎖定' if tw else _('Library locked')) %}
+<!doctype html>
+<html lang="{{ 'zh-Hant' if tw else 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{ heading }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/household-access.css') }}">
+</head>
+<body class="pk-locked">
+<main id="pk-screen" class="pk-box" data-purpose="{{ 'reauth' if reauth else 'unlock' }}">
+  <h1>{{ heading }}</h1>
+  <p>{{ name }}</p>
+  {% if not reauth and not pin_blocked %}
+  <div id="pk-pad">
+    <label>{{ '輸入四碼 PIN' if tw else _('Enter your four-digit PIN') }}
+      <input id="pk-code" type="password" inputmode="none" pattern="[0-9]{4}" maxlength="4" autocomplete="off" autofocus>
+    </label>
+    <div class="pk-keys">
+    {% for digit in '1234567890' %}
+      <button type="button" data-digit="{{ digit }}">{{ digit }}</button>
+    {% endfor %}
+      <button type="button" id="pk-erase" aria-label="{{ '刪除末碼' if tw else _('Backspace') }}">⌫</button>
+    </div>
+  </div>
+  {% elif pin_blocked and not reauth %}
+    <p>{{ 'PIN 已暫停，請使用通行密鑰或密碼解鎖。' if tw else _('PIN paused. Use a passkey or password.') }}</p>
+  {% endif %}
+  <p id="pk-status" role="status"></p>
+  <button type="button" class="pk-primary" data-verify hidden>{{ '使用通行密鑰' if tw else _('Use a passkey') }}</button>
+  <details{% if reauth or pin_blocked %} open{% endif %}>
+    <summary>{{ '使用帳號密碼' if tw else _('Use password') }}</summary>
+    <form>
+      <label>{{ '密碼' if tw else _('Password') }}<input name="password" required type="password" autocomplete="current-password"></label>
+      <button type="submit">{{ '確認' if tw else _('Confirm') }}</button>
+    </form>
+  </details>
+  <a href="{{ url_for('web.logout') }}">{{ '登出' if tw else _('Logout') }}</a>
+  <noscript>{{ '請啟用 JavaScript，或登出後重新登入。' if tw else _('Enable JavaScript or log out and sign in again.') }}</noscript>
+</main>
+{% include 'household_access.html' %}
+</body>
+</html>

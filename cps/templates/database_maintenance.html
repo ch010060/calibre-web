@@ -85,7 +85,7 @@
       <div data-ready hidden>
         <p>{{ tr('還原前會先備份目前狀態，再將書庫目錄及所有帳號的設定、書架和閱讀紀錄回復到快照時間。之後新增的帳號和變更將不再保留。','A full backup runs first. The catalog and all accounts, including settings, shelves and reading history, will revert to the snapshot. Newer accounts and changes will be lost.') }}</p>
         <p>{{ tr('已刪除的書籍將自動略過，相關書架與閱讀紀錄也會一併清理。只還原資料庫，漫畫原檔不變。','Deleted books will be skipped and their shelf and reading records removed. Only the databases change. Book files stay untouched.') }}</p>
-        <p>{{ tr('伺服器將重新啟動，可能需要重新登入。請在 10 分鐘內確認。','The server will restart. You may need to sign in again. Confirm within 10 minutes.') }}</p>
+        <p>{{ tr('伺服器將重新啟動。還原後請使用快照當時的密碼登入，並重新設定通行密鑰與 PIN 碼。請在 10 分鐘內確認。','The server will restart. Sign in with your password from the snapshot and set up passkeys and PIN again. Confirm within 10 minutes.') }}</p>
         <label><input type="checkbox"> {{ tr('已關閉 Calibre 並停止編輯，同意還原所有帳號','I closed Calibre, stopped edits and agree to restore all accounts') }}</label>
       </div>
       <footer>

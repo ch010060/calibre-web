@@ -43,6 +43,12 @@
     </div>
     <button type="button" class="household-link" id="household-manual">{{ '其他帳號' if tw else _('Other account') }}</button>
   </section>
+  {% if pk_enabled %}
+  <div id="pk-quick" hidden>
+    <button id="pk-direct" class="pk-primary" type="button">{{ '使用通行密鑰登入' if tw else _('Sign in with a passkey') }}</button>
+    <label><input id="pk-remember" type="checkbox"{% if remember_me|default(true) %} checked{% endif %}> {{ '記住登入狀態' if tw else _('Remember Me') }}</label>
+  </div>
+  {% endif %}
   {% endif %}
   <form id="household-form" method="POST" data-retry="{{ 1 if request and request.method == 'POST' else 0 }}">
     <button type="button" class="household-link" id="household-back" hidden>← {{ '返回' if tw else _('Back') }}</button>
@@ -54,6 +60,9 @@
       <input type="text" id="username" name="username" autocapitalize="off" autocomplete="username"
              spellcheck="false" required value="{{ selected_profile if selected_profile and selected_profile in household_profiles else '' }}">
     </div>
+    {% if pk_enabled %}
+    <button id="pk-account" class="pk-primary" type="button" hidden>{{ '使用通行密鑰登入' if tw else _('Sign in with a passkey') }}</button>
+    {% endif %}
     <label for="password">{{ '密碼' if tw else _('Password') }}</label>
     <input type="password" id="password" name="password" autocomplete="current-password" required>
     <label class="household-remember">
@@ -64,6 +73,7 @@
     <button type="submit" name="forgot" value="forgot" class="household-link" formnovalidate>{{ '忘記密碼？' if tw else _('Forgot Password?') }}</button>
     {% endif %}
   </form>
+  {% if pk_enabled %}<p id="pk-status" role="status"></p>{% endif %}
   {% if error %}<div class="alert alert-danger" role="alert">{{error}}</div>{% endif %}
   <div class="household-alternatives">
     {% if config.config_remote_login %}

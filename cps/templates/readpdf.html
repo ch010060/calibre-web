@@ -51,6 +51,7 @@ See https://github.com/adobe-type-tools/cmap-resources
 
     <script src="{{ url_for('static', filename='js/libs/viewer.js') }}"></script>
 
+    {% if pk_enabled and pk_remembered %}{% set pk_reader = true %}{% include 'household_activity.html' %}{% endif %}
   </head>
 
   <body tabindex="1">

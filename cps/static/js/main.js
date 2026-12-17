@@ -95,8 +95,17 @@ $(document).on("click", ".sendbutton", function (event) {
 });*/
 
 $(document).on("click", ".postAction", function (event) {
-    // $(".sendbutton").on("click", "body", function(event) {
-    postButton(event, $(this).data('action'));
+    var action = $(this).data("action");
+    if (this.id === "resend_password" && window.householdReauth) {
+        event.preventDefault();
+        window.householdReauth().then(function (verified) {
+            if (verified) {
+                postButton(event, action);
+            }
+        });
+        return;
+    }
+    postButton(event, action);
 });
 
 
@@ -719,10 +728,6 @@ $(function() {
         );
     });
 
-
-    $("#user_submit").click(function() {
-        this.closest("form").submit();
-    });
 
     function handle_response(data) {
         if (!jQuery.isEmptyObject(data)) {

@@ -62,6 +62,14 @@ class DailySnapshotTest(TestCase):
         child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
         return child
 
+    def test_auth_cleanup_runs_after_backup(self):
+        from cps import access, passkeys
+        with patch.object(passkeys, "prune") as keys, patch.object(access, "prune") as devices:
+            self.task.start(None)
+            self.assertEqual(self.order[0], "backup")
+            keys.assert_called_once_with("app")
+            devices.assert_called_once_with("app")
+
     def test_single_switch(self):
         self.assertEqual(len(schedule.get_scheduled_tasks(False)), 1)
         self.task.start(None)

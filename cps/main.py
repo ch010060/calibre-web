@@ -28,6 +28,7 @@ def main():
     from .web import web
     from .opds import opds
     from .admin import admi
+    from .access import bp as access
     from .gdrive import gdrive
     from .editbooks import editbook
     from .about import about
@@ -60,6 +61,7 @@ def main():
     app.register_blueprint(about)
     app.register_blueprint(shelf)
     app.register_blueprint(admi)
+    app.register_blueprint(access)
     app.register_blueprint(remotelogin)
     app.register_blueprint(meta)
     app.register_blueprint(gdrive)

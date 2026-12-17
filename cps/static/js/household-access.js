@@ -1,0 +1,270 @@
+/* eslint-env es2021 */
+(function () {
+    "use strict";
+
+    const {base, user, zh} = document.currentScript.dataset;
+    let csrf = document.currentScript.dataset.csrf;
+    const t = (tw, en) => zh === "1" ? tw : en;
+    const supported = window.isSecureContext && window.PublicKeyCredential && navigator.credentials;
+    const panel = document.getElementById("pk-screen");
+    const status = document.getElementById("pk-status");
+    const messages = {
+        NotAllowedError: t("驗證已取消或逾時，請重試或使用密碼。", "Cancelled or timed out. Try again or use your password."),
+        InvalidStateError: t("已註冊此通行密鑰。", "This passkey is already registered."),
+        "bad_pin": t("PIN 不正確，請重試。", "Incorrect PIN. Try again."),
+        "pin_blocked": t("PIN 已暫停，請使用通行密鑰或密碼。", "PIN paused. Use a passkey or password.")
+    };
+    function explain(error) {
+        return messages[error.name] || t("驗證失敗，請檢查輸入或重新登入。", "Could not verify. Check your input or sign in again.");
+    }
+    function redirect(path) {
+        const destination = new URL(path || "/", window.location.origin);
+        window.location.replace(destination.origin === window.location.origin ? destination.href : "/");
+    }
+    async function request(path, payload, retry = true) {
+        const response = await fetch(base + path, {
+            method: payload ? "POST" : "GET",
+            credentials: "same-origin", cache: "no-store", redirect: "error",
+            headers: {"X-CSRFToken": csrf, "Content-Type": "application/json"},
+            body: JSON.stringify(payload)
+        });
+        if (!panel && response.status === 423) {
+            redirect(base + "/locked?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
+        }
+        // The lock screen may have been left open beyond the CSRF lifetime.
+        if (panel && retry && response.status === 400 && !(response.headers.get("Content-Type") || "").includes("application/json")) {
+            const state = await request("/status", void 0, false);
+            if (String(state.user_id) === user && state.csrf) {
+                csrf = state.csrf;
+                return request(path, payload, false);
+            }
+            location.reload();
+        }
+        const data = await response.json();
+        if (!response.ok || data.error) {
+            const error = new Error("Request failed");
+            error.name = data.error;
+            throw error;
+        }
+        return data;
+    }
+
+    // Older WebKit lacks WebAuthn JSON helpers. Convert only binary fields.
+    function decode(value) {
+        return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    }
+    function encode(value) {
+        return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    function options(raw, create) {
+        const parse = create ? "parseCreationOptionsFromJSON" : "parseRequestOptionsFromJSON";
+        if (window.PublicKeyCredential[parse]) {
+            return window.PublicKeyCredential[parse](raw);
+        }
+        raw.challenge = decode(raw.challenge);
+        if (create) {
+            raw.user.id = decode(raw.user.id);
+        }
+        (raw.allowCredentials || raw.excludeCredentials || []).forEach((entry) => {
+            entry.id = decode(entry.id);
+        });
+        return raw;
+    }
+    function serialize(key) {
+        if (key.toJSON) {
+            return key.toJSON();
+        }
+        const response = {};
+        ["clientDataJSON", "attestationObject", "authenticatorData", "signature", "userHandle"].forEach((field) => {
+            if (key.response[field]) {
+                response[field] = encode(key.response[field]);
+            }
+        });
+        if (key.response.getTransports) {
+            response.transports = key.response.getTransports();
+        }
+        return {id: key.id, type: key.type, rawId: encode(key.rawId), response,
+            authenticatorAttachment: key.authenticatorAttachment, clientExtensionResults: key.getClientExtensionResults()};
+    }
+    async function passkey(purpose, details = {}) {
+        const {username} = details;
+        const create = purpose === "register";
+        const raw = await request("/begin", {purpose, username});
+        const key = await navigator.credentials[create ? "create" : "get"]({publicKey: options(raw, create)});
+        return request("/finish", {purpose, ...details, credential: serialize(key)});
+    }
+
+    function login(form) {
+        const account = document.getElementById("pk-account");
+        const quick = document.getElementById("pk-quick");
+        const remember = form.elements.remember_me;
+        const direct = document.getElementById("pk-direct");
+        if (quick) {
+            const checkbox = document.getElementById("pk-remember");
+            checkbox.onchange = () => {
+                remember.checked = checkbox.checked;
+            };
+            remember.onchange = () => {
+                checkbox.checked = remember.checked;
+            };
+            quick.hidden = false;
+        }
+        account.hidden = false;
+        [account, direct].filter(Boolean).forEach((button) => {
+            button.onclick = async () => {
+                button.disabled = true;
+                status.textContent = "";
+                try {
+                    const username = button === account && form.elements.username.readOnly && form.elements.username.value;
+                    const result = await passkey("login", {
+                        username: username || void 0, remember: remember.checked, next: form.elements.next.value
+                    });
+                    redirect(result.url);
+                } catch (error) {
+                    status.textContent = explain(error);
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        });
+    }
+
+    function verification(container, purpose, output, done) {
+        const form = container.querySelector("form");
+        const verify = container.querySelector("[data-verify]");
+        verify.hidden = !supported;
+        async function submit(action) {
+            if (verify.disabled) {
+                return;
+            }
+            output.textContent = "";
+            verify.disabled = true;
+            try {
+                await action();
+                done();
+            } catch (error) {
+                output.textContent = explain(error);
+            } finally {
+                form.reset();
+                verify.disabled = false;
+            }
+        }
+        verify.onclick = () => submit(() => passkey(purpose));
+        form.onsubmit = (event) => {
+            event.preventDefault();
+            submit(() => request("/password", {password: form.elements.password.value}));
+        };
+    }
+
+    function setupPad(input) {
+        let busy = false;
+        async function enter(code) {
+            if (busy) {
+                return;
+            }
+            input.value = code.replace(/[^0-9]/g, "").slice(0, 4);
+            if (input.value.length !== 4) {
+                return;
+            }
+            busy = true;
+            input.disabled = true;
+            try {
+                await request("/unlock", {pin: input.value});
+                location.reload();
+            } catch (error) {
+                status.textContent = explain(error);
+                input.value = "";
+                busy = input.disabled = false;
+                if (error.name === "pin_blocked") {
+                    document.getElementById("pk-pad").hidden = true;
+                    panel.querySelector("details").open = true;
+                } else {
+                    input.focus();
+                }
+            }
+        }
+        input.oninput = () => enter(input.value);
+        panel.querySelectorAll("[data-digit]").forEach((button) => {
+            button.onclick = () => enter(input.value + button.dataset.digit);
+        });
+        document.getElementById("pk-erase").onclick = () => enter(input.value.slice(0, -1));
+        document.addEventListener("keydown", (event) => {
+            if (event.target.tagName === "INPUT" || event.ctrlKey || event.altKey || event.metaKey || !input.offsetWidth) {
+                return;
+            }
+            if (/^[0-9]$/.test(event.key) || event.key === "Backspace") {
+                event.preventDefault();
+                enter(event.key === "Backspace" ? input.value.slice(0, -1) : input.value + event.key);
+            }
+        });
+    }
+
+    if (supported && document.getElementById("pk-account")) {
+        login(document.getElementById("household-form"));
+    }
+    if (panel) {
+        verification(panel, panel.dataset.purpose, status, () => location.reload());
+        const input = document.getElementById("pk-code");
+        if (input) {
+            setupPad(input);
+        }
+    }
+
+    const modal = document.getElementById("pk-reauth");
+    if (modal) {
+        const message = modal.querySelector("[role=status]");
+        verification(modal, "reauth", message, () => modal.close("confirmed"));
+        modal.querySelector("[data-cancel]").onclick = () => modal.close();
+        window.householdReauth = () => new Promise((resolve) => {
+            message.textContent = "";
+            modal.returnValue = "";
+            modal.onclose = () => {
+                modal.querySelector("form").reset();
+                resolve(modal.returnValue === "confirmed");
+            };
+            modal.showModal();
+        });
+        const form = document.querySelector("[data-pk-password]");
+        if (form) {
+            let confirmed = false;
+            form.addEventListener("submit", async (event) => {
+                if (!confirmed && form.elements.password && form.elements.password.value) {
+                    event.preventDefault();
+                    if (await window.householdReauth()) {
+                        confirmed = true;
+                        form.requestSubmit(event.submitter || void 0);
+                        confirmed = false;
+                    }
+                }
+            });
+        }
+    }
+
+    const hint = document.getElementById("pk-suggest");
+    if (hint && supported && !document.getElementById("pk-settings") && window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then((available) => {
+            hint.hidden = !available || sessionStorage.getItem(hint.dataset.account) === "later";
+        }).catch(() => {
+            hint.hidden = true;
+        });
+        hint.querySelector("[data-later]").onclick = () => {
+            hint.hidden = true;
+            try {
+                sessionStorage.setItem(hint.dataset.account, "later");
+            } catch (error) {
+                // The prompt is still hidden for this page in private mode.
+            }
+        };
+        hint.querySelector("[data-dismiss]").onclick = async () => {
+            try {
+                await request("/dismiss", {});
+                hint.hidden = true;
+            } catch (error) {
+                hint.querySelector("[role=status]").textContent = explain(error);
+            }
+        };
+    }
+    if (modal) {
+        window.householdAccess = {request, passkey, supported, t, explain};
+    }
+}());

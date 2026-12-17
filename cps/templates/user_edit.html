@@ -49,7 +49,10 @@
     </dialog>
   </section>
   {% endif %}
-  <form role="form" method="POST" autocomplete="off">
+  {% if pk_enabled and avatar_editor %}
+    {% include 'household_settings.html' %}
+  {% endif %}
+  <form role="form" method="POST" autocomplete="off"{% if pk_enabled and not new_user %} data-pk-password{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="col-md-10 col-lg-8">
     {% if new_user or ( g.user and content.name != "Guest" and g.user.role_admin() ) %}
@@ -187,7 +190,7 @@
     {% endif %}
     </div>
     <div class="col-sm-12">
-      <div id="user_submit" class="btn btn-default">{{_('Save')}}</div>
+      <button id="user_submit" type="submit" class="btn btn-default">{{_('Save')}}</button>
       {% if not profile %}
         <div class="btn btn-default" data-back="{{ url_for('admin.admin') }}" id="back">{{_('Cancel')}}</div>
       {% endif %}

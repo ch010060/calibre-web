@@ -71,7 +71,10 @@ class DailyMaintenance(CalibreTask):
                             + [name for enabled, name, _ in jobs if enabled] + ["coverage", "retention"])
             data, _ = dbm.maintain(*paths, "daily")
             guard()
+            from .. import access, passkeys
             household.prune(paths[0])
+            access.prune(paths[0])
+            passkeys.prune(paths[0])
             report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
             if search:
                 phase = "search"

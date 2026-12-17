@@ -21,8 +21,89 @@ def panel(locale):
             '<script src="/static/js/snapshots.js"></script>')
 
 
+def verification_dialog():
+    env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+    env.globals.update(_=str, csrf_token=lambda: "csrf", url_for=lambda endpoint, filename: "/static/" + filename)
+    return env.get_template("household_access.html").render(g=dict(user=dict(locale="en")),
+                                                          search_account=True, pk_base="/access")
+
+
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class SnapshotUITest(unittest.TestCase):
+    def test_restore_retries_once_only_after_verification(self):
+        html = panel("en") + verification_dialog()
+        row = dict(id="sample", created="2026-12-01T04:00:00Z", kind="daily", pinned=False,
+                   bytes=30000000, books=4000, protected=False, expires=True, valid=True)
+        attempts = []
+
+        def handle(route):
+            if route.request.url == SITE + "/access/password":
+                return route.fulfill(json={"ok": True})
+            if route.request.url == SITE + "/admin.database_maintenance":
+                return route.fulfill(json={"backups": 1, "latest": "sample"})
+            if route.request.url != SITE + "/admin.snapshots_api":
+                return serve_library(route, html)
+            if route.request.method == "GET":
+                return route.fulfill(json=dict(snapshots=[row], automatic=True, last=None))
+            action = route.request.post_data_json
+            if action["action"] == "preview":
+                return route.fulfill(json=dict(books=4, current=4, skipped=0, ready=True, token="fresh"))
+            attempts.append(action)
+            return route.fulfill(status=403, json={"error": "reauth_required"})
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            for accepted in (False, True):
+                attempts.clear()
+                page = browser.new_page()
+                page.set_default_timeout(3000)
+                page.route("**/*", handle)
+                page.goto(SITE)
+                page.locator("#snapshot-open").click()
+                page.locator("[data-preview]").click()
+                page.locator("#snapshot-history input").check()
+                page.locator("[data-restore]").click()
+                if accepted:
+                    page.locator("#pk-reauth input").fill("synthetic")
+                    page.locator("#pk-reauth [type=submit]").click()
+                else:
+                    page.locator("#pk-reauth [data-cancel]").click()
+                page.locator("#snapshot-history [data-reload]").wait_for()
+                self.assertFalse(page.locator("#pk-reauth").is_visible())
+                self.assertEqual(attempts, [dict(action="restore", id="sample", token="fresh", confirm=True)]
+                                 * (2 if accepted else 1))
+                page.close()
+            browser.close()
+
+    def test_admin_reset_can_be_cancelled(self):
+        html = """<a class="postAction" id="resend_password" data-action="/reset">Reset</a>
+                  <input name="csrf_token" value="synthetic">
+                  <script src="/static/js/libs/jquery.min.js"></script>
+                  <script src="/static/js/main.js"></script>""" + verification_dialog()
+        actions = []
+
+        def handle(route):
+            if route.request.method == "POST":
+                actions.append(route.request.url)
+                return route.fulfill(json={"ok": True})
+            return serve_library(route, html)
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page()
+            page.set_default_timeout(3000)
+            page.route("**/*", handle)
+            page.goto(SITE)
+            page.locator("#resend_password").click()
+            page.locator("#pk-reauth [data-cancel]").click()
+            self.assertEqual(actions, [])
+            page.locator("#resend_password").click()
+            page.locator("#pk-reauth input").fill("synthetic")
+            page.locator("#pk-reauth [type=submit]").click()
+            page.wait_for_url(SITE + "/reset")
+            self.assertEqual(actions, [SITE + "/access/password", SITE + "/reset"])
+            browser.close()
+
     def test_history(self):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)

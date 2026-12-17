@@ -19,6 +19,7 @@
             "use strict";
         </script>
         <script src="{{ url_for('static', filename='js/reading/txt_reader.js') }}"></script>
+      {% if pk_enabled and pk_remembered %}{% set pk_reader = true %}{% include 'household_activity.html' %}{% endif %}
     </head>
     <body>
       <div id="readmain" data-load="{{ url_for('web.serve_book', book_id=txtfile, book_format='txt') }}">

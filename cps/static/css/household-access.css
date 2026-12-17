@@ -1,0 +1,121 @@
+/* Shared controls for the sign-in page, account settings, and the stand-alone lock screen. */
+.pk-box {
+    color-scheme: dark;
+    color: #fafafa;
+    background: #212329;
+    border: 1px solid #43464f;
+    border-radius: 18px;
+    padding: clamp(14px, 3vw, 24px);
+    font: 400 16px/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+.pk-box [hidden], .pk-box[hidden],
+#household-picker[hidden] + #pk-quick { display: none !important; }
+.pk-box *, .pk-box { box-sizing: border-box; }
+.pk-box :is(button, input, select, a), .household-login .pk-primary {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    color: inherit;
+    font: inherit;
+    line-height: 1.35;
+    padding: 9px 15px;
+    border: 1px solid #666a75;
+    border-radius: 11px;
+    background: transparent;
+    min-height: 44px;
+    max-width: 100%;
+    cursor: pointer;
+    text-decoration: none;
+    touch-action: manipulation;
+}
+.pk-box :is(button, a):hover { border-color: #ffd06a; color: #ffd06a; }
+.pk-box button:disabled, .household-login .pk-primary:disabled { opacity: .6; cursor: wait; }
+.pk-box :is(button, a).pk-primary, .household-login button.pk-primary {
+    background: #ffce68;
+    color: #241b0d;
+    font-weight: 650;
+    border: none;
+}
+.pk-box .pk-primary:hover, .household-login button.pk-primary:hover { background: #ffda8b; color: #241b0d; }
+.pk-box :focus-visible { outline: 3px solid #ffce68; outline-offset: 3px; }
+.pk-box :is(h1, h2, h3) { margin: 0; color: inherit; line-height: 1.4; font-weight: 650; }
+.pk-box h2 { font-size: 21px; margin-bottom: 14px; }
+.pk-box h3 { font-size: 17px; }
+.pk-box hr { border: 0; height: 1px; background: #42454f; margin: 12px 0; }
+.pk-box p { margin: 5px 0; color: #c2c7d4; font-size: 15px; }
+.pk-box :is(label, input) { display: block; margin: 6px 0; font-weight: 500; color: inherit; }
+.pk-box input { width: 100%; background: #16171a; cursor: text; }
+.pk-box select { background: #2a2c32; }
+.pk-box p:empty, #pk-status:empty { display: none; }
+.pk-box [role=status], #pk-status { color: #ffce91; margin: 10px 0; }
+.household-login #pk-quick label { display: block; font-weight: 400; color: #c6cad2; margin-top: 14px; }
+#pk-quick input { accent-color: #ffce68; width: 18px; height: 18px; vertical-align: middle; }
+#pk-direct { margin-top: 20px; min-width: 200px; }
+#pk-account { width: 100%; margin-bottom: 20px; }
+#pk-settings { margin: 0 15px 24px; scroll-margin-top: 92px; }
+.pk-row, .pk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pk-row { justify-content: space-between; padding: 9px 0; }
+.pk-row > div { min-width: 0; }
+.pk-row + .pk-row { border-top: 1px solid #363941; }
+dialog.pk-box, #pk-suggest {
+    width: min(410px, 94vw);
+    max-height: 92vh;
+    max-height: 92dvh;
+    margin: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+    box-shadow: 0 16px 50px #0006;
+}
+dialog.pk-box .pk-actions { justify-content: flex-end; margin-top: 20px; }
+dialog.pk-box::backdrop { background: #000a; }
+dialog.pk-box:not([open]) { display: none; }
+#pk-suggest { position: fixed; bottom: max(3vw, env(safe-area-inset-bottom)); right: 3vw; z-index: 1040; }
+#pk-suggest .pk-actions { margin-top: 15px; }
+#pk-suggest button { border: 0; padding-inline: 8px; font-size: 14px; }
+.pk-locked {
+    background: #151619;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+}
+#pk-screen {
+    width: min(380px, 100%);
+    text-align: center;
+    background: transparent;
+    border: 0;
+}
+#pk-screen h1 { font-size: 26px; }
+#pk-screen h1 + p { color: #ffce68; font-size: 18px; margin-bottom: 18px; }
+#pk-screen a { border: 0; color: #cbcfd9; }
+#pk-screen summary { cursor: pointer; padding: 12px; }
+#pk-screen .pk-primary { width: min(280px, 100%); }
+#pk-code {
+    margin: 6px auto 14px;
+    width: 180px;
+    text-align: center;
+    letter-spacing: 12px;
+    padding: 0 0 0 12px;
+    font: 600 26px/1.3 monospace;
+    border: none;
+    color: #ffce68;
+    background: #25272c;
+}
+.pk-keys {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px;
+    max-width: 280px;
+    margin: 0 auto 18px;
+}
+.pk-keys button {
+    font-size: 23px;
+    font-variant-numeric: tabular-nums;
+    background: #282a30;
+    border-color: #3e4048;
+    min-height: clamp(46px, 7vh, 62px);
+}
+.pk-keys button:active { color: #151619; background: #ffce68; }
+.pk-keys [data-digit="0"] { grid-column: 2; }
