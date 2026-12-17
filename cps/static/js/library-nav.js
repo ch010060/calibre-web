@@ -44,9 +44,17 @@
     const avatar = nav.querySelector("#account-avatar");
     if (avatar) {
         nav.querySelector(".profileDrop").prepend(avatar);
-        avatar.addEventListener("error", () => {
-            avatar.classList.add("hidden");
-        });
+        // The narrow header opens the drawer with a separate button.
+        const toggle = nav.querySelector(".navbar-toggle");
+        if (toggle) {
+            const mobile = avatar.cloneNode(false);
+            mobile.id = "mobile-account-avatar";
+            toggle.appendChild(mobile);
+        }
+        for (const image of nav.querySelectorAll("#account-avatar, #mobile-account-avatar")) {
+            image.addEventListener("error", () => image.classList.add("hidden"));
+            if (image.complete && !image.naturalWidth) image.classList.add("hidden");
+        }
     }
     const back = nav.querySelector(".plexBack.noBack a");
     if (back) {

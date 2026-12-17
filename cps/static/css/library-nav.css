@@ -12,6 +12,16 @@
 #library-nav #account-avatar:not(.hidden) ~ :is(svg, .glyphicon-user) { display: none; }
 @media (max-width: 767px) {
   #library-nav #account-avatar { margin: 24px 12px; }
+  #library-nav .navbar-toggle:has(> #mobile-account-avatar:not(.hidden))::before { content: none; }
+  #library-nav #mobile-account-avatar {
+    position: absolute;
+    top: 9px;
+    left: 9px;
+    width: 30px;
+    height: 30px;
+    border: 1px solid #ffcb50;
+    pointer-events: none;
+  }
 }
 #library-nav svg {
   flex: none;
