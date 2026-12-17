@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from flask import Flask
-from flask_login import AnonymousUserMixin, current_user, login_fresh
+from flask_login import AnonymousUserMixin, current_user, login_fresh, session_protected
 from flask_wtf.csrf import CSRFProtect, generate_csrf
 from PIL import Image
 from sqlalchemy import create_engine
@@ -124,10 +124,19 @@ class HouseholdTest(TestCase):
         self.assertEqual(client.get("/").json["uid"], 1)
         self.assertNotIn("Set-Cookie", client.get("/").headers)
         client.environ_base.update(REMOTE_ADDR="192.0.2.2", HTTP_USER_AGENT="UpdatedBrowser")
-        info = client.get("/").json
+        with session_protected.connected_to(self.on_network_change, client.application):
+            self.changes = 0
+            info = client.get("/").json
+            repeat = client.get("/")
+            self.assertEqual(self.changes, 1)
+        self.assertNotIn("Set-Cookie", repeat.headers)
+        self.assertFalse(repeat.json["fresh"])
         self.assertEqual(info["uid"], 1)
         self.assertFalse(info["fresh"])
         self.assertEqual(client.get("/").json["uid"], 1)
+
+    def on_network_change(self, sender, **kwargs):
+        self.changes += 1
 
     def test_only_remembered_sign_in_extends_flask_default_lifetime(self):
         temporary = self.app.test_client()

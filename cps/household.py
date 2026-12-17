@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 import time
 
-from flask import request, session
+from flask import current_app, request, session
 from flask_login import login_user, logout_user
 
 from . import constants, ub
@@ -80,8 +80,16 @@ def validate(user, config):
             or now >= device.last_seen + IDLE or now >= device.created + MAX_AGE):
         sign_out(user.id)
         return
-    # Refresh at most once a day. Static assets never save a session.
-    if request.endpoint != "static" and now >= device.last_seen + DAY:
+    if request.endpoint == "static":
+        return
+    # Acknowledge a network/browser change once, only after validation. Keep
+    # Flask-Login's non-fresh status until the reader supplies a password.
+    if not session.get("_fresh"):
+        identifier = current_app.login_manager._session_identifier_generator()
+        if identifier != session.get("_id"):
+            session["_id"] = identifier
+    # Refresh the inactivity window at most once a day.
+    if now >= device.last_seen + DAY:
         _device(user.id).filter_by(last_seen=device.last_seen).update(
             {"last_seen": now}, synchronize_session=False)
         ub.session.commit()
