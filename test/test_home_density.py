@@ -19,6 +19,7 @@ class HomeDensityTest(TestCase):
     def setUpClass(cls):
         pw = sync_playwright().start()
         cls.addClassCleanup(pw.stop)
+        cls.webkit = pw.webkit
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
@@ -27,7 +28,7 @@ class HomeDensityTest(TestCase):
         self.addCleanup(self.base.doCleanups)
         self.base.setUp()
         self.posts = []
-        self.fail = False
+        self.reject_next_size = False
         for key in range(1, 13):
             self.base.session.add(ub.ComicHistory(
                 user_id=1, book_id=key, format="cbz", visit=key, sequence=key, page=key + 1,
@@ -39,7 +40,8 @@ class HomeDensityTest(TestCase):
         if path == "/ajax/personal-home":
             body = route.request.post_data_json
             self.posts.append(body)
-            if self.fail and body["action"] == "size":
+            if self.reject_next_size and body["action"] == "size":
+                self.reject_next_size = False
                 return route.fulfill(status=409, json={})
             reply = self.base.client.post(path, json=body)
             return route.fulfill(status=reply.status_code, json=reply.json)
@@ -81,11 +83,10 @@ class HomeDensityTest(TestCase):
         button.click()
         self.assertEqual(int(slider.input_value()), original)
         slider.press("End")
-        self.fail = True
+        self.reject_next_size = True
         page.locator(".ph-size-actions .ph-resume").click()
         page.locator("#ph-toast").wait_for()
         self.assertTrue(slider.is_visible())
-        self.fail = False
         page.locator(".ph-size-actions .ph-resume").click()
         slider.wait_for(state="hidden")
         page.reload()
@@ -101,6 +102,21 @@ class HomeDensityTest(TestCase):
         page.goto(SITE + "/reading-history")
         self.assertEqual(button.count(), 0)
         self.assertTrue(page.locator(".ph-thumb img").first.get_attribute("src"))
+
+    def test_webkit_resizes_without_observer_errors(self):
+        self.browser = self.webkit.launch()
+        self.addCleanup(self.browser.close)
+        page = self.visit(390, 844, touch=True)
+        for width in (390, 767, 768, 844, 1440, 390):
+            page.set_viewport_size(dict(width=width, height=900))
+            page.wait_for_function("""() => {
+                const content = document.querySelector('#ph-content');
+                const width = content.clientWidth;
+                const expected = width > 1130 ? 5 : width > 755 ? 4 : width > 555 ? 3 : 2;
+                return Number(content.style.getPropertyValue('--visible')) === expected;
+            }""")
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
     def test_touch_and_rotation(self):
         for w, h, limit, device in [(1024, 1366, 8, "tablet"), (390, 844, 3, "phone")]:

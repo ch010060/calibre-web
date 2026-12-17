@@ -760,10 +760,17 @@
     } else {
         home();
         let lastWidth;
+        let resizeFrame = null;
         new ResizeObserver(([entry]) => {
             if (entry.contentRect.width === lastWidth) return;
             lastWidth = entry.contentRect.width;
-            densityControl.mountHome(paintSize);
+            // Changing the column count resizes this same container. Measure
+            // the latest width once the observer has finished delivering.
+            if (resizeFrame !== null) return;
+            resizeFrame = requestAnimationFrame(() => {
+                resizeFrame = null;
+                if (content.isConnected && content.clientWidth) densityControl.mountHome(paintSize);
+            });
         }).observe(content);
     }
     // A BFCache return can fire both events before the first visible frame.
