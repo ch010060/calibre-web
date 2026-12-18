@@ -46,6 +46,7 @@ from flask_babel import get_locale
 from flask import flash
 
 from . import logger, ub, isoLanguages
+from . import search_language
 from .pagination import Pagination
 
 from weakref import WeakSet
@@ -907,11 +908,14 @@ class CalibreDB:
             query = query.outerjoin(join[0])
 
         cc = self.get_cc_columns(config, filter_config_custom_read=True)
-        filter_expression = [Books.tags.any(func.lower(Tags.name).ilike("%" + term + "%")),
+        filter_expression = [Books.tags.any(and_(~Tags.name.in_(search_language.LEGACY),
+                                                 func.lower(Tags.name).ilike("%" + term + "%"))),
                              Books.series.any(func.lower(Series.name).ilike("%" + term + "%")),
                              Books.authors.any(and_(*q)),
                              Books.publishers.any(func.lower(Publishers.name).ilike("%" + term + "%")),
                              func.lower(Books.title).ilike("%" + term + "%")]
+        if term == "中文" or any(term in label for label in search_language.LEGACY):
+            filter_expression.append(Books.languages.any(search_language.is_chinese(Languages.lang_code)))
         for c in cc:
             if c.datatype not in ["datetime", "rating", "bool", "int", "float"]:
                 filter_expression.append(

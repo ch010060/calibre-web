@@ -14,6 +14,11 @@ class SearchRerankTest(TestCase):
         self.search = fixture.search
         with self.library.session.bind.begin() as connection:
             connection.execute(text("PRAGMA query_only=OFF"))
+            connection.execute(self.db.Languages.__table__.insert(), [
+                dict(id=1, lang_code=" ZHO "), dict(id=2, lang_code="zh-Hant"), dict(id=3, lang_code="jpn")])
+            connection.execute(self.db.books_languages_link.insert(), [
+                dict(book=5, lang_code=1), dict(book=5, lang_code=2),
+                dict(book=8, lang_code=1), dict(book=2, lang_code=3)])
             connection.execute(self.db.Tags.__table__.insert(), [
                 dict(id=3, name="地點:海岸"), dict(id=4, name="天氣：晴天"),
                 dict(id=5, name="季節:夏日"), dict(id=6, name="海岸線"),
@@ -21,7 +26,7 @@ class SearchRerankTest(TestCase):
             ])
             connection.execute(self.db.books_tags_link.insert(), [
                 dict(book=bid, tag=tid) for bid, tids in (
-                    (1, [3, 4]), (2, [4]), (3, [3, 4, 5]), (4, [5, 6]), (5, [7]), (8, [3, 4, 5]), (9, [4])
+                    (1, [3, 4]), (2, [4, 7]), (3, [3, 4, 5]), (4, [5, 6]), (8, [3, 4, 5]), (9, [4])
                 ) for tid in tids
             ])
             connection.execute(self.db.Books.__table__.insert(), [
@@ -61,6 +66,25 @@ class SearchRerankTest(TestCase):
         self.assertEqual(self.search._ai_rerank_ids("海岸線夏日", [3, 4]), [4, 3])
         self.assertEqual(self.search._ai_rerank_ids("中文 漢語 晴天", [2, 5]), [2, 5])
         self.assertEqual(self.search._ai_rerank_ids("中文", [2, 5]), [5, 2])
+
+    def test_language_field_overrides_stale_tags_in_recall_and_both_rankers(self):
+        _, labels = self.search._recall_catalog()
+        self.assertEqual(labels["漢語"], {5, 8})
+        self.assertEqual(labels["語言:漢語"], {5, 8})
+        for term in ("中文", "中国語", "Chinese-language", "語言:漢語"):
+            self.assertEqual(self.search._ai_rerank_ids(term, [8, 2, 6, 5]), [5, 2, 6])
+        self.library.config.ai_rerank_enabled = True
+        self.library.config.ai_rerank_url = "http://example.invalid"
+        with patch.object(self.search.meili, "external_rerank", return_value=[1, 0]) as rerank:
+            self.search._apply_external_rerank("中文", [8, 2, 5])
+            passages = rerank.call_args.args[1]
+            self.assertEqual([p.count("語言:漢語") for p in passages], [0, 1])
+
+    def test_sql_fallback_keeps_language_search_and_visibility(self):
+        self.library.config.config_columns_to_ignore = ""
+        for term in ("中文", "漢語", "語言:漢語", "語言：漢語", "語言：漢"):
+            rows = self.library.search_query(term, self.library.config).all()
+            self.assertEqual([row[0].id for row in rows], [5])
 
     def test_exact_metadata_and_width_normalization(self):
         for term, first in (("海 ２", 2), ("ÉTÉ", 1), ("City 10", 1), ("南川|澪", 1)):
@@ -171,6 +195,8 @@ class MetadataBoundaryTest(TestCase):
         db = fixture.db
         with self.library.session.bind.begin() as connection:
             connection.execute(text("PRAGMA query_only=OFF"))
+            connection.execute(db.Languages.__table__.insert(), dict(id=1, lang_code="zho"))
+            connection.execute(db.books_languages_link.insert(), dict(book=2, lang_code=1))
             connection.execute(db.Tags.__table__.insert(), [
                 dict(id=3, name="翻譯者:單行本"), dict(id=4, name="其他:單行本"),
                 dict(id=5, name="翻譯者：中文"), dict(id=6, name="語言:漢語"),

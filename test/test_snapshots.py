@@ -108,7 +108,8 @@ class SnapshotsTest(TestCase):
             with closing(sqlite3.connect(self.catalog)) as db, db:
                 db.execute("UPDATE books SET title='new' WHERE id=9")
         with closing(sqlite3.connect(self.catalog)) as db, db:
-            original = meili_sync._documents(db, "main")[9]
+            # This historical fixture predates the language tables.
+            original = meili_sync._documents(db, "main", legacy=True)[9]
             db.execute("DELETE FROM books WHERE id=9")
         for n in range(5):
             self.create(n)
