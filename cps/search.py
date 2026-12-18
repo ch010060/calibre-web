@@ -30,6 +30,7 @@ from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
 from . import advanced_preferences, search_aliases, search_history, smart_filters
+from .search_language import search_tags
 from .cover_cache import cover_version
 from . import search_breaker, search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
@@ -502,10 +503,8 @@ def _ai_rerank_ids(term, ids):
     visible = list(titles)
     # Group integer IDs only. This keeps each tag string in Python just once
     # and avoids parsing IDs for metadata unrelated to this query.
-    link = db.books_tags_link.c
-    rows = (session.query(db.Tags.name, func.group_concat(link.book))
-            .join(db.books_tags_link, link.tag == db.Tags.id)
-            .filter(link.book.in_(visible)).group_by(db.Tags.id))
+    link = search_tags(session, visible)
+    rows = session.query(link.name, func.group_concat(link.book)).group_by(link.name)
     labels = {}
     for tag, bids in rows:
         full = search_aliases.normalize(tag or "")
@@ -592,9 +591,8 @@ def _apply_external_rerank(term, ids):
         .filter(calibre_db.common_filters(True)).all()
     id_to_title = {int(bid): (title or '') for bid, title in title_rows}
 
-    tag_rows = calibre_db.session.query(db.books_tags_link.c.book, db.Tags.name)\
-        .join(db.Tags, db.books_tags_link.c.tag == db.Tags.id)\
-        .filter(db.books_tags_link.c.book.in_(candidates)).all()
+    link = search_tags(calibre_db.session, list(id_to_title))
+    tag_rows = calibre_db.session.query(link.book, link.name).all()
     id_to_tags = {}
     for bid, tname in tag_rows:
         id_to_tags.setdefault(int(bid), []).append(tname)
@@ -658,9 +656,8 @@ def _recall_catalog():
         return cached[1:]
     books = calibre_db.session.query(db.Books.id, db.Books.title).order_by(db.Books.id)
     titles = {bid: search_aliases.normalize(title or "") for bid, title in conn.execute(books.statement)}
-    link = db.books_tags_link.c
-    query = (calibre_db.session.query(db.Tags.name, func.group_concat(link.book))
-             .join(db.books_tags_link, link.tag == db.Tags.id).group_by(db.Tags.id))
+    link = search_tags(calibre_db.session)
+    query = calibre_db.session.query(link.name, func.group_concat(link.book)).group_by(link.name)
     labels = {}
     for name, bids in conn.execute(query.statement):
         full = re.sub(r"\s*:\s*", ":", search_aliases.normalize(name or ""))

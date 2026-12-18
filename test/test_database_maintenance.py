@@ -115,6 +115,8 @@ class DatabaseMaintenanceTest(TestCase):
             db.execute("ALTER TABLE books ADD COLUMN has_cover INTEGER DEFAULT 0")
             db.execute("CREATE TABLE data(book, format, name)")
             db.execute("CREATE TABLE comments(book, text)")
+            db.execute("CREATE TABLE languages(id INTEGER PRIMARY KEY, lang_code)")
+            db.execute("CREATE TABLE books_languages_link(book, lang_code)")
             for table, field in (("authors", "author"), ("tags", "tag"), ("publishers", "publisher"),
                                  ("series", "series")):
                 db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, name)")

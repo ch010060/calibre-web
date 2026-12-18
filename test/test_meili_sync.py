@@ -158,6 +158,8 @@ class MeiliSyncTest(TestCase):
                 INSERT INTO library_id VALUES ('demo');
                 CREATE TABLE books(id INTEGER PRIMARY KEY, title);
                 CREATE TABLE comments(book, text);
+                CREATE TABLE languages(id INTEGER PRIMARY KEY, lang_code);
+                CREATE TABLE books_languages_link(book, lang_code);
                 INSERT INTO comments VALUES (1, 'sample');
             """)
             for table, field in (("authors", "author"), ("tags", "tag"), ("publishers", "publisher"),
@@ -512,6 +514,36 @@ class MeiliSyncTest(TestCase):
         self.assertEqual((data["removed"], data["unknown"]), (8, 1))
         self.assertEqual(set(self.service.docs), {1, 2, 3, 30})
         self.assertEqual(sync.reconcile()[0]["stale"], 0)
+
+    def test_language_projection_preserves_index_and_aliases_without_writes(self):
+        self.sql("INSERT INTO languages VALUES (1,' ZHO '),(2,'zh-Hant'),(3,'jpn')")
+        self.sql("INSERT INTO books_languages_link VALUES (1,1),(1,2),(2,3)")
+        self.sql("INSERT INTO tags VALUES (2,'語言:漢語'),(3,'雪')")
+        self.sql("INSERT INTO books_tags_link VALUES (1,2),(1,3)")
+        with closing(sqlite3.connect(self.path)) as con:
+            legacy = sync._documents(con, "main", legacy=True)
+        sync.reconcile("sync")
+        self.assertEqual(self.service.docs, legacy)
+        self.service.writes.clear()
+        self.sql("DELETE FROM books_tags_link WHERE tag=2")
+        result, _ = sync.reconcile("sync")
+        self.assertEqual((result["changed"], result["uploaded"], result["aliases_changed"]), (0, 0, 0))
+        self.assertFalse(self.service.writes)
+        self.assertEqual(self.service.docs, legacy)
+        self.sql("UPDATE books_languages_link SET book=2 WHERE book=1")
+        self.assertEqual(sync.reconcile()[0]["changed"], 2)
+
+    def test_snapshot_recognizes_exact_legacy_and_projected_versions(self):
+        self.sql("INSERT INTO languages VALUES (1,'chi')")
+        self.sql("INSERT INTO books_languages_link VALUES (1,1)")
+        with closing(sqlite3.connect(self.path)) as con:
+            fingerprints = sync._snapshot_digests(con, {1, 99})
+            self.assertEqual(set(fingerprints), {1})
+            self.assertEqual(len(fingerprints[1]), 2)
+            for legacy in (True, False):
+                doc = sync._documents(con, "main", legacy=legacy)[1]
+                self.assertIn(sync._document_digest(doc), fingerprints[1])
+                self.assertNotIn(sync._document_digest(dict(doc, title="unrelated")), fingerprints[1])
 
     def test_backup_requires_matching_uuid_and_content(self):
         folder = self.root / ".calibre-web-backups" / "synthetic"

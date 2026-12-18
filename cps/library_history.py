@@ -72,14 +72,14 @@ def remember_ids(app, expected, ids):
 
 def remember_catalog(app, expected, catalog):
     """Preserve only IDs and exact document fingerprints before a snapshot expires."""
-    from .meili_sync import _document_digest, _documents
+    from .meili_sync import _snapshot_digests
 
     if not expected or catalog.execute("SELECT uuid FROM library_id").fetchall() != [(expected,)]:
         raise ValueError("library")
-    docs = _documents(catalog, "main")
+    digests = _snapshot_digests(catalog)
     with history(app, write=True) as db:
         db.execute("CREATE TABLE IF NOT EXISTS archived (library TEXT, book INTEGER, digest TEXT, "
                    "PRIMARY KEY(library, book, digest))")
-        db.executemany("INSERT OR IGNORE INTO seen VALUES (?, ?)", ((expected, key) for key in docs))
+        db.executemany("INSERT OR IGNORE INTO seen VALUES (?, ?)", ((expected, key) for key in digests))
         db.executemany("INSERT OR IGNORE INTO archived VALUES (?, ?, ?)",
-                       ((expected, key, _document_digest(doc)) for key, doc in docs.items()))
+                       ((expected, key, digest) for key, values in digests.items() for digest in values))

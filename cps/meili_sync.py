@@ -9,6 +9,7 @@ import time
 from . import config, library_history, meili_alias_sync, search_meilisearch as meili, ub
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity
 from .task_progress import report
+from .search_language import project_documents
 
 _CHUNK = 500
 _SETTINGS = {
@@ -30,7 +31,7 @@ def _document_digest(doc):
     return _digest(doc)
 
 
-def _documents(db, schema):
+def _documents(db, schema, *, legacy=False):
     """Single snapshot, no visibility filters or per-book ORM queries."""
     docs = {
         key: dict(id=key, title=title, authors=[], tags=[], publisher=[], series=[], comments="")
@@ -45,7 +46,21 @@ def _documents(db, schema):
             docs[key][field].append(value)
     for key, comment in db.execute(f"SELECT book, text FROM {schema}.comments"):
         docs[key]["comments"] = comment or ""
+    if not legacy:
+        project_documents(db, schema, docs)
     return docs
+
+
+def _snapshot_digests(db, keys=None):
+    """A snapshot can predate language projection. Require an exact digest either way."""
+    docs = _documents(db, "main", legacy=True)
+    selected = docs.keys() if keys is None else docs.keys() & keys
+    digests = {key: {_document_digest(docs[key])} for key in selected}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='books_languages_link'").fetchone():
+        project_documents(db, "main", docs)
+        for key in selected:
+            digests[key].add(_document_digest(docs[key]))
+    return digests
 
 
 def _catalog(app, path, library):
@@ -176,8 +191,8 @@ def _ownership(app, library, identity, current, remote, *, individual_review=Fal
             # Avoid reading full metadata for old IDs not in any backup.
             if not pending.intersection(row[0] for row in backup.execute("SELECT id FROM books")):
                 continue
-            docs = _documents(backup, "main")
-            known.update(key for key in pending.intersection(docs) if remote[key] == _document_digest(docs[key]))
+            digests = _snapshot_digests(backup, pending)
+            known.update(key for key, values in digests.items() if remote[key] in values)
             pending = remote.keys() - known
             if not pending:
                 break
