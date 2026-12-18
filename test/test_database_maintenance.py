@@ -54,7 +54,8 @@ class DatabaseMaintenanceTest(TestCase):
     def enable_daily(self):
         with closing(sqlite3.connect(self.app)) as db, db:
             db.execute("ALTER TABLE settings ADD COLUMN schedule_auto_maintenance INTEGER DEFAULT 1")
-            db.execute("CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,entity_id,filename,type,uuid,resolution)")
+            db.execute("CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,entity_id,filename,type,uuid,resolution,"
+                       "generated_at,expiration)")
         with closing(sqlite3.connect(self.catalog)) as db, db:
             db.execute("INSERT INTO books VALUES (3)")
 
