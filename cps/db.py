@@ -914,7 +914,7 @@ class CalibreDB:
                              Books.authors.any(and_(*q)),
                              Books.publishers.any(func.lower(Publishers.name).ilike("%" + term + "%")),
                              func.lower(Books.title).ilike("%" + term + "%")]
-        if term in search_language.CHINESE or term == "中文":
+        if term == "中文" or any(term in label for label in search_language.LEGACY):
             filter_expression.append(Books.languages.any(search_language.is_chinese(Languages.lang_code)))
         for c in cc:
             if c.datatype not in ["datetime", "rating", "bool", "int", "float"]:

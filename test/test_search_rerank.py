@@ -82,7 +82,7 @@ class SearchRerankTest(TestCase):
 
     def test_sql_fallback_keeps_language_search_and_visibility(self):
         self.library.config.config_columns_to_ignore = ""
-        for term in ("中文", "漢語", "語言:漢語"):
+        for term in ("中文", "漢語", "語言:漢語", "語言：漢語", "語言：漢"):
             rows = self.library.search_query(term, self.library.config).all()
             self.assertEqual([row[0].id for row in rows], [5])
 
