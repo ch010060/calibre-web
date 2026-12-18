@@ -30,6 +30,7 @@ from cps.config_sql import resolve_unrar_binary
 from cps.services.worker import CalibreTask, STAT_CANCELLED, STAT_ENDED
 from cps.task_progress import partial, report, skipped as mark_skipped
 from datetime import datetime
+from functools import lru_cache
 from sqlalchemy import func, text, or_
 from flask_babel import lazy_gettext as N_
 
@@ -39,6 +40,7 @@ from ..content_thumbs import cache_file_is_current, magick_thumbnail, publish_th
     isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
 
 try:
+    from wand.exceptions import WandException
     from wand.image import Image
     use_IM = True
 except (ImportError, RuntimeError) as e:
@@ -83,20 +85,46 @@ def get_best_fit(width, height, image_width, image_height):
     return {'width': resize_width, 'height': resize_height}
 
 
+@lru_cache(maxsize=16384)
+def _readable_cover_jpeg(path, revision):
+    """Decode once per file revision. Only the result, never pixels, is retained."""
+    if use_PIL:
+        with PILImage.open(path, formats=('JPEG',)) as image:
+            image.draft('RGB', (1, 1))
+            image.load()
+            return True
+    if use_IM:
+        try:
+            with open(path, 'rb') as stream, Image(file=stream, format='jpeg') as image:
+                return image.format == 'JPEG'
+        except WandException:
+            return False
+    # Existing thumbnails remain usable on hosts without an encoder.
+    return True
+
+
+def local_cover_is_current(source, path):
+    """Use the actual local cover and derived JPEG, independent of catalog edits."""
+    try:
+        cached = os.stat(path)
+        if not current_cover_file(source, cached):
+            return False
+        revision = (cached.st_dev, cached.st_ino, cached.st_size, cached.st_mtime_ns, cached.st_ctime_ns)
+        return _readable_cover_jpeg(os.fspath(path), revision)
+    except (OSError, ValueError, SyntaxError):
+        return False
+
+
 def cover_is_current(cache, book, thumbnail):
     if not thumbnail or not thumbnail.filename or not thumbnail.generated_at:
         return False
-    if book.last_modified and book.last_modified > thumbnail.generated_at:
-        return False
     try:
         path = cache.get_cache_file_path(thumbnail.filename, constants.CACHE_TYPE_THUMBNAILS)
-        cached = os.stat(path)
-        if not cached.st_size:
-            return False
         if config.config_use_google_drive:
-            return True
+            return (not book.last_modified or book.last_modified <= thumbnail.generated_at) and \
+                os.stat(path).st_size > 0
         source = os.stat(os.path.join(config.config_calibre_dir, book.path, 'cover.jpg'))
-        return current_cover_file(source, cached)
+        return local_cover_is_current(source, path)
     except OSError:
         return False
 

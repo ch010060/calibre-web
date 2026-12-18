@@ -45,10 +45,12 @@ class CacheTest(TestCase):
         with closing(sqlite3.connect(self.app)) as db, db:
             db.execute("CREATE TABLE settings(config_calibre_dir,config_calibre_uuid)")
             db.execute("INSERT INTO settings VALUES (?, 'test')", (str(self.library),))
-            db.execute("CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,entity_id,filename,type,uuid,resolution)")
+            db.execute("CREATE TABLE thumbnail(id INTEGER PRIMARY KEY,entity_id,filename,type,uuid,resolution,"
+                       "generated_at,expiration)")
             for i, kind in ((1, 1), (2, 1), (3, 2)):
                 uid = "00000000-0000-4000-8000-%012d" % i
-                db.execute("INSERT INTO thumbnail VALUES (?,?,?,?,?,1)", (i, i, uid+".jpg", kind, uid))
+                db.execute("INSERT INTO thumbnail VALUES (?,?,?,?,?,1,CURRENT_TIMESTAMP,NULL)",
+                           (i, i, uid+".jpg", kind, uid))
                 self.write("thumbnails/00/" + uid + ".jpg")
         library_history.remember_ids(self.app, "test", [1, 2, 3])
         self.live = self.write("content_thumbs/books/000/1/p000001_w160.jpg")

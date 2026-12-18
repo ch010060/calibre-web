@@ -1,6 +1,8 @@
-"""External cover changes leave the book ID and metadata timestamp untouched."""
+"""Cover changes and book metadata edits have independent lifetimes."""
+from datetime import datetime, timedelta
 from io import BytesIO
 import os
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -61,6 +63,83 @@ class CoverReplacementTest(TestCase):
         for size in (1, 2, 3):
             self.assertEqual(self.request(size)[0], 200)
 
+    def test_batch_metadata_edits_keep_all_local_sizes_and_http_validators(self):
+        self.replace('blue')
+        self.assertEqual(self.setup.covers()[1:], (3, 0, 0))
+        version = jinjia.book_last_modified(self.book)
+        url = '?c=' + version
+        etag = self.request(1, url)[1]['ETag']
+        before = self.setup.session.query(fixture.ub.Thumbnail.generated_at).order_by(fixture.ub.Thumbnail.id).all()
+        with patch.object(fixture.thumbnail, '_encode_cover', wraps=fixture.thumbnail._encode_cover) as encode:
+            for field in ('languages', 'series', 'tags', 'authors', 'title'):
+                setattr(self.book, field, 'edited')
+                self.book.last_modified = datetime.utcnow()
+                self.assertEqual(jinjia.book_last_modified(self.book), version)
+                self.assertEqual(self.request(1, url, {'If-None-Match': etag})[0], 304)
+                self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+            encode.assert_not_called()
+        self.assertEqual(before, self.setup.session.query(fixture.ub.Thumbnail.generated_at)
+                         .order_by(fixture.ub.Thumbnail.id).all())
+
+    def test_mixed_batch_updates_only_the_replaced_cover(self):
+        books = [self.book]
+        for bid in (10, 11):
+            folder = self.setup.root / str(bid)
+            folder.mkdir()
+            (folder / 'cover.jpg').write_bytes(self.source.read_bytes())
+            books.append(SimpleNamespace(id=bid, path=folder.name, last_modified=self.book.last_modified))
+        with patch.object(fixture.thumbnail.TaskGenerateCoverThumbnails, 'get_books_with_covers', return_value=books):
+            task = fixture.thumbnail.TaskGenerateCoverThumbnails()
+            task.run(None)
+            self.assertEqual((task.generated, task.skipped, task.failed), (6, 3, 0))
+            for book in books:
+                book.last_modified = datetime.utcnow()
+            self.replace('blue')
+            with patch.object(fixture.thumbnail, '_encode_cover', wraps=fixture.thumbnail._encode_cover) as encode:
+                task = fixture.thumbnail.TaskGenerateCoverThumbnails()
+                task.run(None)
+                self.assertEqual((task.generated, task.skipped, task.failed), (3, 6, 0))
+                self.assertEqual([call.args[0].id for call in encode.call_args_list], [9, 9, 9])
+        for resolution in (1, 2, 3):
+            self.assertEqual(self.request(resolution)[0], 200)
+
+    def test_metadata_edit_followed_by_atomic_replacement_refreshes_http_and_worker(self):
+        with self.app.test_request_context('/cover/9'):
+            old = fixture.helper.get_book_cover_internal(self.book, True, 1)
+            etag = old.headers['ETag']
+            old.close()
+        self.book.last_modified = datetime.utcnow()
+        self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+        previous = self.source
+        self.source = self.setup.root / 'incoming.jpg'
+        self.replace('blue')
+        self.source.replace(previous)
+        self.source = previous
+        status, headers, _ = self.request(1, headers={'If-None-Match': etag})
+        self.assertEqual(status, 200)
+        self.assertNotEqual(etag, headers['ETag'])
+        self.assertEqual(self.setup.covers()[1:], (2, 1, 0))
+        self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+
+    def test_drive_still_uses_metadata_timestamp(self):
+        row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=1).one()
+        cache = fixture.fs.FileSystem()
+        with patch.object(self.config, 'config_use_google_drive', True):
+            self.assertTrue(fixture.thumbnail.cover_is_current(cache, self.book, row))
+            self.book.last_modified = row.generated_at + timedelta(seconds=1)
+            self.assertFalse(fixture.thumbnail.cover_is_current(cache, self.book, row))
+
+    def test_wand_only_worker_keeps_valid_jpegs_and_repairs_corruption(self):
+        if not hasattr(fixture.thumbnail, 'Image'):
+            self.skipTest('Wand not available')
+        with patch.object(fixture.thumbnail, 'use_PIL', False), patch.object(fixture.thumbnail, 'use_IM', True):
+            self.book.last_modified = datetime.utcnow()
+            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+            row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=1).one()
+            self.setup.cache_path(row).write_bytes(b'invalid')
+            self.assertEqual(self.setup.covers()[1:], (1, 2, 0))
+            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+
     def test_http_refreshes_without_waiting_for_next_job(self):
         version = jinjia.book_last_modified(self.book)
         self.replace('blue')
@@ -103,7 +182,7 @@ class CoverReplacementTest(TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(self.request(1)[0], 200)
 
-    def test_scan_excludes_stale_covers(self):
+    def missing_counter(self):
         connection = self.setup.session.connection().connection
         connection.execute("ATTACH DATABASE ':memory:' AS catalog")
         connection.execute('CREATE TABLE catalog.books(id, path, has_cover)')
@@ -115,8 +194,46 @@ class CoverReplacementTest(TestCase):
             db = self.setup.session.connection().connection
             return cache_maintenance._coverage(db, fixture.fs.FileSystem(), self.setup.root)['missing_covers']
 
+        return missing
+
+    def test_scan_excludes_stale_covers(self):
+        missing = self.missing_counter()
         self.assertEqual(missing(), 0)
         self.replace('blue')
         self.assertEqual(missing(), 3)
         self.setup.covers()
         self.assertEqual(missing(), 0)
+
+    def test_missing_generation_time_and_truncated_jpeg_are_not_counted(self):
+        missing = self.missing_counter()
+        small, medium, large = self.setup.session.query(fixture.ub.Thumbnail).order_by(
+            fixture.ub.Thumbnail.resolution).all()
+        small.generated_at = None
+        medium.expiration = datetime.utcnow() + timedelta(days=1)
+        self.setup.session.commit()
+        path = self.setup.cache_path(large)
+        path.write_bytes(path.read_bytes()[:-100])
+        self.assertEqual(missing(), 2)
+        self.assertEqual(self.setup.covers()[1:], (2, 1, 0))
+        self.assertEqual(missing(), 0)
+
+    def test_expired_missing_and_corrupt_files_are_repaired_only_once(self):
+        self.replace('blue')
+        self.assertEqual(self.setup.covers()[1:], (3, 0, 0))
+        missing = self.missing_counter()
+        self.assertEqual(missing(), 0)
+        small, medium, large = self.setup.session.query(fixture.ub.Thumbnail).order_by(
+            fixture.ub.Thumbnail.resolution).all()
+        path = self.setup.cache_path(small)
+        stamp = path.stat()
+        path.write_bytes(b'\xff\xd8' + bytes(stamp.st_size - 4) + b'\xff\xd9')
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.setup.cache_path(medium).rename(self.setup.root / 'missing.jpg')
+        large.expiration = datetime.utcnow() - timedelta(seconds=1)
+        self.setup.session.commit()
+        self.assertEqual(missing(), 3)
+        self.assertEqual(self.request(1)[0], 200)
+        self.assertEqual(missing(), 2)
+        self.assertEqual(self.setup.covers()[1:], (2, 1, 0))
+        self.assertEqual(missing(), 0)
+        self.assertEqual(self.setup.covers()[1:], (0, 3, 0))

@@ -1,6 +1,7 @@
 """Read-only inventory and explicitly approved reclamation of derived thumbnails."""
 from collections import Counter
 from contextlib import closing
+from datetime import datetime
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -8,7 +9,6 @@ import re
 import stat
 
 from . import constants
-from .cover_cache import current_cover_file
 from .content_thumbs import content_thumb_key, existing_content_cache, legacy_content_thumb_key
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from .library_history import known_ids, remember_ids
@@ -130,17 +130,15 @@ def _coverage(connection, cache, library):
     report("scan_covers")
     result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
     existing = {}
-    registered = connection.execute("SELECT entity_id, resolution, filename FROM thumbnail WHERE type=?",
-                                    (constants.THUMBNAIL_TYPE_COVER,))
+    registered = connection.execute(
+        "SELECT entity_id, resolution, filename FROM thumbnail WHERE type=? AND generated_at IS NOT NULL "
+        "AND (expiration IS NULL OR expiration > ?)", (constants.THUMBNAIL_TYPE_COVER, datetime.utcnow()))
     for index, (bid, resolution, name) in enumerate(registered):
         if index and index % 128 == 0:
             report("scan_covers", checked=index)
         if _COVER.fullmatch(name or ""):
             path = Path(cache.get_cache_file_path(name, constants.CACHE_TYPE_THUMBNAILS))
-            try:
-                existing.setdefault(bid, {})[resolution] = path.stat()
-            except FileNotFoundError:
-                continue
+            existing.setdefault(bid, {})[resolution] = path
     cover_count = connection.execute("SELECT count(*) FROM catalog.books WHERE has_cover=1").fetchone()[0]
     sources = connection.execute("SELECT id, path FROM catalog.books WHERE has_cover=1")
     for index, (bid, folder) in enumerate(sources):
@@ -159,7 +157,7 @@ def _coverage(connection, cache, library):
         result["covers"] += len(required)
         available = existing.get(bid, {})
         result["missing_covers"] += sum(
-            size not in available or not current_cover_file(stamp, available[size]) for size in required)
+            size not in available or not thumbnail.local_cover_is_current(stamp, available[size]) for size in required)
     if cover_count:
         report("scan_covers", cover_count, cover_count, "books", missing=result["missing_covers"],
                failed=result["bad_sources"])
