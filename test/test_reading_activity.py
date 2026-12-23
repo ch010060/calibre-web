@@ -207,6 +207,20 @@ class ActivityTest(TestCase):
         events.append(item(3, [4, 5]))
         self.assertEqual(measure(events, day, day)[0]["completions"], 1)
 
+    def test_finish_when_another_reader_is_lingering_on_the_last_page(self):
+        from cps.reading_insights import measure
+        t = self.midnight
+        day = date(2025, 1, 2)
+        events = [(t, t + 10000, 1, "cbz", "v1", 5, "desktop", "single", [5])]
+        events.extend((t + i * 800, t + (i + 1) * 800, 1, "cbz", "v1", 5, "phone", "single", [i])
+                      for i in range(1, 6))
+        result = measure(events, day, day)[0]
+        self.assertEqual((result["active_ms"], result["views"], result["completions"]), (10000, 5, 1))
+        single = [(t + ms, t + ms + 1000, 1, "cbz", "v2", 1, "phone", "single", [1])
+                  for ms in (0, 500, 1000)]
+        result = measure(single, day, day)[0]
+        self.assertEqual((result["views"], result["completions"], result["rereads"]), (1, 1, 0))
+
     def test_same_page_in_distinct_archives_shares_time_not_views(self):
         from cps.reading_insights import measure
         t = self.midnight

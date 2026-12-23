@@ -102,7 +102,9 @@ def measure(events, first, last):
         revisit = book in last_book and start - last_book[book] >= BREAK
         last_book[book] = max(end, last_book.get(book, 0))
         cycle = cycles[book, fmt, revision, total]
-        completed = cycle.observe(new, total)
+        # Another device may already have the last page open. Count the
+        # arrival, but only a fresh view can start the next reading cycle.
+        completed = cycle.observe(new if cycle.at_end else numbers, total)
         if end <= lower:
             continue
         if total:
