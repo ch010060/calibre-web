@@ -166,6 +166,40 @@ class HomeDensityTest(TestCase):
             request = next(p for p in reversed(self.posts) if p["action"] == "refresh")
             self.assertEqual(request["batches"], visible[:3])
 
+    def test_sync_rotates_departing_suggestions_once(self):
+        self.add_suggestions()
+        page = self.visit(390, 844, True)
+        rail = page.locator("[data-kind=suggested] .ph-rail")
+        rail.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+
+        def visible():
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            return rail.locator("article").evaluate_all("items => items.slice(0,2).map(el => Number(el.dataset.book))")
+
+        first = visible()
+        page.locator(".ph-refresh").tap()
+        page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book !== id", arg=str(first[0]))
+        second = visible()
+        shelves = self.base.post("shelves", batches=[second, first]).json
+        third = [b["id"] for b in shelves["shelves"]["suggested"][:2]]
+
+        def restore(route):
+            if route.request.post_data_json.get("action") != "shelves":
+                return route.fallback()
+            route.fulfill(json=shelves)
+
+        page.route("**/ajax/personal-home", restore)
+        for _ in range(2):
+            with page.expect_response(lambda r: r.url.endswith("/ajax/personal-home") and
+                                      r.request.post_data_json["action"] == "shelves"):
+                page.evaluate("window.dispatchEvent(new Event('calibre-comic-return'))")
+            page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book === id", arg=str(third[0]))
+            self.assertEqual(visible(), third)
+        with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home") and
+                                 req.post_data_json["action"] == "refresh") as request:
+            page.locator(".ph-refresh").tap()
+        self.assertEqual(request.value.post_data_json["batches"], [third, second, first])
+
     def test_webkit_scroll_and_rotation_preserve_exposed_cards(self):
         self.browser = self.webkit.launch()
         self.addCleanup(self.browser.close)

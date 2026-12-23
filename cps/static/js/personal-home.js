@@ -316,6 +316,20 @@
 
     let revision = 0;
     let offset = 0;
+    function seenSuggestions() {
+        return (data.shelves.suggested || []).filter((book) => seen.has(book.id)).map((book) => book.id);
+    }
+
+    function rememberDepartures(items) {
+        // Metadata-only updates and reordering must not consume a rotation slot.
+        const retained = new Set(items.map((book) => book.id));
+        const departed = seenSuggestions().filter((id) => !retained.has(id));
+        if (departed.length) previousBatches = [departed, ...previousBatches].slice(0, 2);
+        for (const id of seen) {
+            if (!retained.has(id)) seen.delete(id);
+        }
+    }
+
     function replaceSuggestions(items) {
         revision++;
         data.shelves.suggested = items;
@@ -439,8 +453,7 @@
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
         if (key === "suggested") {
             tools.append(button(t.refresh, (event) => submit(event.currentTarget, async () => {
-                const current = books.filter((book) => seen.has(book.id)).map((book) => book.id);
-                const batches = [current, ...previousBatches];
+                const batches = [seenSuggestions(), ...previousBatches];
                 // Custom shelf exclusions must survive even when older batches are relaxed.
                 const exclude = new Set();
                 for (const key of data.settings.order) {
@@ -449,8 +462,7 @@
                 const response = await post("refresh", {offset: offset + 1, batches, exclude: Array.from(exclude).slice(0, 60)});
                 const result = await response.json();
                 if (section.isConnected && result.books.length) {
-                    previousBatches = batches.filter((batch) => batch.length).slice(0, 2);
-                    seen.clear();
+                    rememberDepartures(result.books);
                     offset += 1;
                     replaceSuggestions(result.books);
                 } else {
@@ -533,7 +545,7 @@
         const requested = ++revision;
         const sizeRevision = densityControl?.revision;
         try {
-            const rotation = offset ? {offset, batches: previousBatches} : {};
+            const rotation = offset || previousBatches.length ? {offset, batches: previousBatches} : {};
             const response = await post(updateHistory ? "history" : "shelves", rotation);
             const updated = await response.json();
             if (requested !== revision) return;
@@ -548,6 +560,7 @@
             }
             today = day;
             if (sizeRevision === densityControl.revision) densityControl.receive(updated.sizes?.[densityControl.device]);
+            rememberDepartures(updated.shelves.suggested || []);
             Object.assign(data, updated);
             home();
         } catch {
