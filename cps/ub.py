@@ -548,6 +548,9 @@ class ReadingActivity(Base):
     __tablename__ = 'reading_activity'
     __table_args__ = (Index("ix_activity_period", "user_id", "end_ms"),)
 
+    # Pre-D2 observations do not establish the length or version of the archive.
+    total = Column(Integer)
+    revision = Column(String)
     user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
     book_id = Column(Integer, primary_key=True)
     book_uuid = Column(String, nullable=False)
@@ -835,6 +838,13 @@ def migrate_shelfs(engine, _session):
 
 
 def migrate_readBook(engine, _session):
+    if "reading_activity" in inspect(engine).get_table_names():
+        columns = {col["name"] for col in inspect(engine).get_columns("reading_activity")}
+        with engine.begin() as conn:
+            if "total" not in columns:
+                conn.execute(text("ALTER TABLE reading_activity ADD COLUMN total INTEGER"))
+            if "revision" not in columns:
+                conn.execute(text("ALTER TABLE reading_activity ADD COLUMN revision TEXT"))
     try:
         _session.query(exists().where(ReadBook.read_status)).scalar()
     except exc.OperationalError:

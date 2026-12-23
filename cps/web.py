@@ -171,6 +171,8 @@ def reading_activity_api(book_id, book_format):
     if (current_user.is_anonymous or not current_user.role_viewer() or fmt not in home_history.FORMATS
             or account != str(current_user.id)):
         abort(403)
+    if not reading_activity.preferences(current_user)["enabled"]:
+        abort(410)
     book = calibre_db.get_filtered_book(book_id)
     if not book or not book.uuid or request.args.get("edition") != book.uuid or not any(
             item.format.lower() == fmt for item in book.data):
@@ -183,6 +185,12 @@ def reading_activity_api(book_id, book_format):
         return response
     if not revision or request.form.get("revision") != revision:
         abort(412)
+    settings = (getattr(current_user, "view_settings", None) or {}).get("reading_stats") or {}
+    try:
+        if int(request.form.get("visit", 0)) < settings.get("since", 0):
+            abort(410)
+    except ValueError:
+        abort(422)
     return reading_activity.record(int(current_user.id), book_id, book.uuid, fmt, request.form)
 
 
@@ -192,7 +200,51 @@ def reading_stats_api():
     from . import reading_activity
     if current_user.is_anonymous or not current_user.role_viewer():
         abort(403)
-    response = jsonify(reading_activity.summary(int(current_user.id), request.args))
+    if request.args.get("account", str(current_user.id)) != str(current_user.id):
+        abort(409)
+    response = jsonify(reading_activity.summary(int(current_user.id), request.args,
+                                               details=request.args.get("details") == "1"))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route("/reading-stats")
+@login_required
+def reading_stats():
+    from . import reading_activity
+    if current_user.is_anonymous or not current_user.role_viewer():
+        abort(403)
+    account = int(current_user.id)
+    payload = dict(reading_activity.preferences(current_user), account=account,
+                   statsUrl=url_for("web.reading_stats_api", account=account, details=1),
+                   settingsUrl=url_for("web.reading_stats_settings"),
+                   stats=reading_activity.summary(account, {}, details=True))
+    payload["today"] = payload["stats"]["period"]["to"]
+    response = make_response(render_title_template("reading_stats.html", page="reading_stats",
+                                                  title=_(u"Reading statistics"), payload=payload))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route("/ajax/reading-stats/settings", methods=["POST"])
+@login_required
+def reading_stats_settings():
+    from . import reading_activity
+    if current_user.is_anonymous or not current_user.role_viewer():
+        abort(403)
+    if request.form.get("account") != str(current_user.id):
+        abort(409)
+    fields = [key for key in ("enabled", "guided") if key in request.form]
+    if len(fields) != 1 or request.form[fields[0]] not in ("0", "1"):
+        abort(400)
+    key = fields[0]
+    change = {key: request.form[key] == "1"}
+    if key == "enabled":
+        # Reject offline replays from visits that began before tracking resumed.
+        change["since"] = home_history.new_visit()
+    if not current_user.save_view_settings({"reading_stats": change}):
+        abort(503)
+    response = jsonify(reading_activity.preferences(current_user))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -2376,7 +2428,7 @@ def read_book(book_id, book_format):
                     if book.series_index:
                         title = title + " #" + '{0:.2f}'.format(book.series_index).rstrip('0').rstrip('.')
                 log.debug(u"Start comic reader for %d", book_id)
-                from . import page_favorites, reader_preferences
+                from . import page_favorites, reader_preferences, reading_activity
                 revision = page_favorites.revision(book, fileExt)
                 if "favorite" in request.args and not revision:
                     abort(404)
@@ -2387,7 +2439,8 @@ def read_book(book_id, book_format):
                 response = make_response(render_title_template(
                     'readcbr.html', comicfile=all_name, title=title,
                     activity_url=url_for("web.reading_activity_api", book_id=book_id, book_format=fileExt,
-                                         edition=book.uuid) if comic_base and getattr(book, "uuid", None) else "",
+                                         edition=book.uuid) if comic_base and getattr(book, "uuid", None)
+                    and reading_activity.preferences(current_user)["enabled"] else "",
                     comic_revision=archive_version(_comic_archive_path(book, fileExt)),
                     return_to_favorites=bool(favorites and request.args.get("source") == "favorites"),
                     page_favorites_config=favorites, reader_preferences=reader_preferences.bootstrap(),

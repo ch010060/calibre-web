@@ -26,12 +26,13 @@ function storage() {
     return data;
 }
 
-function reader({account = 7, device = "tablet", mode = "", sessionStorage = storage(), online = true} = {}) {
+function reader({account = 7, device = "tablet", mode = "", sessionStorage = storage(), online = true,
+    activityUrl = "/activity", visit = epoch * 1000} = {}) {
     const events = {};
     const observed = new Set();
     const mounted = new Set();
     const posted = [];
-    let mutate, intersect, flush;
+    let mutate, modeChange, intersect, flush;
     let time = 0;
     const on = (name, handler) => {
         events[name] = handler;
@@ -57,9 +58,12 @@ function reader({account = 7, device = "tablet", mode = "", sessionStorage = sto
     window.IntersectionObserver = IntersectionObserver;
     class MutationObserver {
         constructor(cb) {
-            mutate = cb;
+            this.cb = cb;
         }
-        observe() {}
+        observe(target, options) {
+            if (options.subtree) mutate = this.cb;
+            else modeChange = this.cb;
+        }
     }
     const env = {window, document, sessionStorage, IntersectionObserver, MutationObserver, totalImages: 90,
         getElem: () => ({classList: {contains: (s) => mode === s}, querySelectorAll: () => mounted}),
@@ -72,11 +76,15 @@ function reader({account = 7, device = "tablet", mode = "", sessionStorage = sto
         }};
     vm.runInNewContext(script, env);
     window.trackReaderActivity({readerPreferences: {account}, progressRevision: "rev", bookId: 17,
-        archiveType: "cbz", readerVisit: epoch * 1000, activityUrl: "/activity"});
+        archiveType: "cbz", readerVisit: visit, activityUrl});
     return {
         posted, events, observed, flush, env,
         at(ms) {
             time = ms;
+        },
+        change(name) {
+            mode = name;
+            modeChange();
         },
         mount(page, width = 1000) {
             const canvas = {nodeType: 1, isConnected: true, dataset: {page: String(page - 1)}, width};
@@ -113,7 +121,7 @@ test("strip requires visible rendered pixels, skips placeholders, prefetch and r
     r.render(first);
     assert.ok(r.observed.has(first));
     r.show(first, 0.5);
-    r.at(5999);
+    r.at(5499);
     r.remove(first);
     assert.equal(r.observed.has(first), false);
     const page = r.mount(19);
@@ -122,7 +130,7 @@ test("strip requires visible rendered pixels, skips placeholders, prefetch and r
     r.show(page, 0);
     r.at(9500);
     r.flush();
-    assert.deepEqual(r.posted[0].segments, [[epoch + 5999, epoch + 9000, [19]]]);
+    assert.deepEqual(r.posted[0].segments, [[epoch + 5499, epoch + 9000, [19]]]);
     assert.equal(r.posted[0].mode, "strip");
     assert.equal(r.posted[0].priority, "low");
 });
@@ -130,7 +138,8 @@ test("strip requires visible rendered pixels, skips placeholders, prefetch and r
 test("strip ignores marginal next-page pixels but records tall images", () => {
     const r = reader({mode: "long-strip"});
     r.show(r.mount(4), 0.04, 20000);
-    r.show(r.mount(5), 0.12);
+    r.show(r.mount(5), 0.49);
+    r.show(r.mount(6), 0.02, 20000);
     r.at(2000);
     r.flush();
     assert.deepEqual(r.posted[0].segments, [[epoch, epoch + 2000, [4]]]);
@@ -158,7 +167,7 @@ test("spread, hide, resume, idle and reactivation use foreground intervals only"
     r.events.pagehide();
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(r.posted[1].segments, [
-        [epoch + 50000, epoch + 170000, [2]], [epoch + 250000, epoch + 252000, [2]]
+        [epoch + 50000, epoch + 95000, [2]], [epoch + 250000, epoch + 252000, [2]]
     ]);
 });
 
@@ -170,7 +179,48 @@ test("batch boundary keeps sub-second tail without advancing idle cutoff", async
     r.at(30200);
     r.events.pagehide();
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(r.posted[1].segments, [[epoch + 29000, epoch + 30200, [8]]]);
+    assert.deepEqual(r.posted[1].segments, [[epoch + 29500, epoch + 30200, [8]]]);
+});
+
+test("fast comic flips qualify from 500 ms but seek and hidden frames do not", () => {
+    const r = reader();
+    let time = 0;
+    for (const [index, dwell] of [250, 499, 500, 800, 999, 1000].entries()) {
+        const page = r.mount(index + 1);
+        r.show(page);
+        time += dwell;
+        r.at(time);
+        r.remove(page);
+    }
+    r.hide(true);
+    r.show(r.mount(7));
+    r.at(20000);
+    r.flush();
+    assert.deepEqual(r.posted[0].segments.map(([a, b, pages]) => [b - a, pages]),
+        [[500, [3]], [800, [4]], [999, [5]], [1000, [6]]]);
+});
+
+test("opt-out creates no queue or handlers", () => {
+    const r = reader({activityUrl: ""});
+    assert.equal(typeof r.flush, "undefined");
+    assert.deepEqual(r.events, {});
+});
+
+test("a retained canvas switches reading mode even when its visibility ratio is unchanged", async () => {
+    const r = reader();
+    const page = r.mount(2);
+    r.show(page);
+    r.at(900);
+    r.change("two-pages");
+    r.show(page);
+    r.show(r.mount(3));
+    r.at(1700);
+    r.flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(r.posted.map(({mode, segments}) => [mode, segments]), [
+        ["single", [[epoch, epoch + 900, [2]]]],
+        ["double", [[epoch + 900, epoch + 1700, [2, 3]]]]
+    ]);
 });
 
 test("expired CSRF retries once and preserves an unacknowledged batch", async () => {
@@ -196,6 +246,23 @@ test("expired CSRF retries once and preserves an unacknowledged batch", async ()
     const reopened = reader({sessionStorage});
     await reopened.events.online();
     assert.equal(reopened.posted.length, 1);
+    assert.equal(Object.keys(sessionStorage).length, 0);
+});
+
+test("reopen replays a lost ACK and dispatches the fresh pagehide batch before it resolves", async () => {
+    const sessionStorage = storage();
+    const previous = reader({sessionStorage, online: false});
+    previous.show(previous.mount(1));
+    previous.at(1200);
+    previous.events.pagehide();
+    const current = reader({sessionStorage, visit: (epoch + 2000) * 1000});
+    assert.equal(current.posted.length, 1);
+    current.show(current.mount(2));
+    current.at(800);
+    current.events.pagehide();
+    assert.deepEqual(current.posted.map((item) => item.segments[0][2]), [[1], [2]]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(current.posted.length, 2);
     assert.equal(Object.keys(sessionStorage).length, 0);
 });
 

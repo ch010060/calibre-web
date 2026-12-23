@@ -1,0 +1,126 @@
+{% extends 'layout.html' %}
+{% set zh = (g.user.locale|string).startswith('zh') %}
+{% macro tr(tw, en) %}{{ tw if zh else _(en) }}{% endmacro %}
+{% macro tabs(name, label, choices) %}
+  <div class="rs-tabs" role="group" aria-label="{{ label }}">
+    {% for value, text in choices %}<button type="button" data-{{ name }}="{{ value }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ text }}</button>{% endfor %}
+  </div>
+{% endmacro %}
+{% macro heading(label, path) %}
+  <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>{{ label }}</h2>
+{% endmacro %}
+{% block header %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/reading-stats.css') }}">
+<script defer src="{{ url_for('static', filename='js/reading-stats.js') }}"></script>
+{% endblock %}
+{% block body %}
+<main id="reading-stats" data-zh="{{ 1 if zh else 0 }}" data-csrf="{{ csrf_token() }}">
+  <script id="rs-data" type="application/json">{{ payload|tojson }}</script>
+  <noscript>{{ tr('請啟用 JavaScript 查看閱讀統計。','Enable JavaScript to view your statistics.') }}</noscript>
+  <div class="rs-wrap">
+    <div class="rs-row">
+      <h1>{{ tr('我的閱讀統計','Reading statistics') }}</h1>
+      <button id="rs-help" type="button" aria-haspopup="dialog">{{ tr('操作教學','Guide') }}</button>
+      <label class="rs-opt"><input type="checkbox" id="rs-enabled" {% if payload.enabled %}checked{% endif %}>{{ tr('記錄閱讀活動','Track my reading') }}</label>
+    </div>
+    <div class="rs-row">
+      {{ tabs('period',tr('統計期間','Period'),[(30,tr('近 30 天','30 days')),(7,tr('近 7 天','7 days')),('month',tr('月回顧','Monthly')),('year',tr('年回顧','Yearly'))]) }}
+      <div class="rs-row rs-dates">
+        <button type="button" id="rs-prev" aria-label="{{ tr('上一期','Previous period') }}">‹</button>
+        <span id="rs-range" aria-live="polite"></span>
+        <button type="button" id="rs-next" aria-label="{{ tr('下一期','Next period') }}">›</button>
+      </div>
+    </div>
+    <p id="rs-error" role="alert" hidden></p>
+    <p id="rs-paused" hidden>{{ tr('已暫停這個帳號的新統計。既有統計與續讀進度均保留。','Tracking is paused for this account. Past statistics and resume positions are preserved.') }}</p>
+    <section class="rs-hero">
+      {{ heading(tr('有效閱讀時間','Active reading time'),'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2') }}
+      <div id="rs-time"></div>
+      <p id="rs-average"></p>
+      <dl id="rs-counts"></dl>
+    </section>
+    <p id="rs-empty" hidden>{{ tr('這段期間還沒有閱讀活動。開啟漫畫閱讀器開始累積，舊書籤與手動已讀不列入。','No activity in this period. Start reading a comic to collect statistics. Old bookmarks and manual flags are excluded.') }}</p>
+    <div class="rs-columns">
+      <section id="rs-trends">
+        <div class="rs-row">
+          {{ heading(tr('閱讀活動','Activity'),'M3 17l6-7 4 4 8-10M3 21h18M16 4h5v5') }}
+          {{ tabs('view',tr('檢視','View'),[('trend',tr('趨勢','Trend')),('calendar',tr('日曆','Calendar'))]) }}
+          <select id="rs-metric" aria-label="{{ tr('閱讀指標','Metric') }}">
+            {% for code, label in [('active_ms',tr('時間','Time')),('views',tr('翻閱頁數','Page views')),('books',tr('作品','Books')),('completions',tr('完讀','Finishes')),('rereads',tr('重讀','Rereads'))] %}
+            <option value="{{ code }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div id="rs-months" hidden></div>
+        <div id="rs-plot"></div>
+        <div class="rs-row rs-foot">
+          <span id="rs-selection" aria-live="polite"></span>
+          <button type="button" id="rs-back" aria-label="{{ tr('前一天','Previous day') }}">‹</button>
+          <button type="button" id="rs-ahead" aria-label="{{ tr('後一天','Next day') }}">›</button>
+        </div>
+      </section>
+      <section id="rs-habits">
+        <div class="rs-row">
+          {{ heading(tr('閱讀習慣','Reading habits'),'M2 4h14v13H2zM5 20h8M18 9h4v11h-4z') }}
+          {{ tabs('split',tr('時間占比','Time share'),[('devices',tr('裝置','Device')),('modes',tr('模式','Mode'))]) }}
+        </div>
+        <div id="rs-ring"></div>
+      </section>
+      <section id="rs-day" hidden>
+        {{ heading(tr('單日書單','Daily reading list'),'M6 3h12v18l-6-4-6 4z') }}
+        <div id="rs-day-list" class="rs-list"></div>
+      </section>
+    </div>
+    <div class="rs-columns">
+      <section>
+        <div class="rs-row">
+          {{ heading(tr('作品排行','Top works'),'M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1z') }}
+          {{ tabs('rank',tr('作品排行','Rank by'),[('active_ms',tr('時間','Time')),('revisits',tr('重訪','Returns')),('rereads',tr('重讀','Rereads')),('favorites',tr('收藏頁','Saved pages'))]) }}
+        </div>
+        <div id="rs-ranking" class="rs-list"></div>
+      </section>
+      <section>
+        <div class="rs-row">
+          {{ heading(tr('閱讀節奏','Rhythm'),'M4 20V9h3v11zM11 20V4h3v16zM18 20V12h3v8z') }}
+          {{ tabs('rhythm',tr('時段','By'),[('week',tr('星期','Weekday')),('hours',tr('時段','Hour'))]) }}
+        </div>
+        <div id="rs-rhythm"></div>
+      </section>
+    </div>
+    <section>
+      <div class="rs-row">
+        {{ heading(tr('作品分布','Breakdown'),'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5') }}
+        {{ tabs('unit',tr('分布依據','Measure'),[('active_ms',tr('時間','Time')),('books',tr('本數','Books')),('views',tr('頁數','Views'))]) }}
+      </div>
+      <div class="rs-columns">
+        <div><h3>{{ tr('作品類型','Type') }}</h3><div id="rs-types"></div></div>
+        <div><h3>{{ tr('篇幅','Length') }}</h3><div id="rs-lengths"></div></div>
+      </div>
+    </section>
+    <section>
+      <div class="rs-row">
+        {{ heading(tr('閱讀偏好','Interests'),'M12 2q1 9 10 10-9 1-10 10-1-9-10-10Q11 11 12 2z') }}
+        {{ tabs('interest',tr('閱讀偏好','Interests'),[('authors',tr('作者','Authors')),('tags',tr('標籤','Tags')),('languages',tr('語言','Languages'))]) }}
+      </div>
+      <div id="rs-interests"></div>
+      <p>{{ tr('依有效閱讀時間排列。一本作品可以有多個作者或標籤，數值不宜加總。','Ranked by active time. Multiple authors or tags can describe the same book, so totals may overlap.') }}</p>
+    </section>
+    <details>
+      <summary>{{ tr('統計方式與隱私','Counting and privacy') }}</summary>
+      <p>{{ tr('以台灣時間計算，僅統計帳號目前可見的漫畫。跨裝置重疊時間只計一次。雙頁算兩張原圖，重看會增加翻閱頁數，不重複頁數則在所選期間內去重。','Dates use Taipei time and include only comics visible to this account. Overlapping time counts once. A spread counts both images. Repeated views add to page views but not to distinct pages in the period.') }}</p>
+      <p>{{ tr('頁面需實際顯示至少 0.5 秒，閒置 45 秒後暫停計時。看過八成頁面並到達結尾計為完讀，從同一版本的前兩成重新開始並再次讀完計為重讀。間隔至少 30 分鐘再看同一作品算重訪。','Pages must be visible for at least half a second. Timing pauses after 45 seconds of inactivity. Finishing requires seeing 80% of pages and reaching the end. Restarting in the first fifth of the same version and finishing again counts as a reread. Returning to a book after 30 minutes counts as a revisit.') }}</p>
+      <p>{{ tr('統計只供本人查看。暫停記錄不影響續讀、書籤或收藏。重新啟用後，請重開閱讀器才會開始記錄。','Only you can view your statistics. Pausing tracking does not affect resume positions, bookmarks or favorites. Reopen the reader after enabling tracking again.') }}</p>
+    </details>
+  </div>
+  <dialog id="rs-guide" aria-labelledby="rs-tip" aria-describedby="rs-explain">
+    <small id="rs-step"></small>
+    <h2 id="rs-tip"></h2>
+    <p id="rs-explain"></p>
+    <div class="rs-row">
+      <button type="button" id="rs-skip">{{ tr('略過','Skip') }}</button>
+      <button type="button" id="rs-return">{{ tr('上一步','Back') }}</button>
+      <button type="button" id="rs-forward"></button>
+    </div>
+  </dialog>
+</main>
+{% endblock %}

@@ -1589,9 +1589,11 @@ window.trackReaderActivity = function(config) {
     const account = config.readerPreferences?.account;
     const revision = config.progressRevision;
     const visit = config.readerVisit;
-    if (!account || !revision || !visit || !window.IntersectionObserver) return;
+    if (!config.activityUrl || !account || !revision || !visit || !window.IntersectionObserver) return;
 
     const content = getElem("mainContent");
+    const minimumMs = 500;
+    const idleMs = 45000;
     // The URL also includes the edition UUID. A reused numeric book ID must
     // never inherit a removed book's pending activity.
     const prefix = ["reader-activity", account, config.activityUrl, revision, ""].join(":");
@@ -1599,7 +1601,7 @@ window.trackReaderActivity = function(config) {
     const pending = new Map();
     const batches = [];
     let sequence = 0;
-    let sending = false;
+    const inFlight = new Set();
     let paused = document.hidden;
     let idleAt = 0;
     // Anchor device clocks to the server visit. Some mobile clocks stop during sleep.
@@ -1632,10 +1634,14 @@ window.trackReaderActivity = function(config) {
     }
 
     async function send() {
-        if (sending || navigator.onLine === false) return;
-        sending = true;
-        try {
-            for (const [key, item] of pending) {
+        if (navigator.onLine === false || (!paused && inFlight.size)) return;
+        // Navigation can freeze JS before an older ACK arrives. Start the
+        // newest keepalive immediately and never post the same packet twice.
+        const queue = paused ? Array.from(pending).reverse() : pending;
+        for (const [key, item] of queue) {
+            if (inFlight.has(key) || !pending.has(key)) continue;
+            inFlight.add(key);
+            try {
                 const body = new URLSearchParams({...item, account, revision});
                 const csrf = document.querySelector("input[name=csrf_token]");
                 body.set("csrf_token", csrf.value);
@@ -1656,19 +1662,20 @@ window.trackReaderActivity = function(config) {
                 }
                 if (result.status !== 201 && ![403, 404, 409, 410, 412, 422].includes(result.status)) break;
                 remove(key);
+            } catch {
+                // Retry the same visit and sequence on reconnect.
+                break;
+            } finally {
+                inFlight.delete(key);
             }
-        } catch {
-            // Retry the same visit and sequence on reconnect.
-        } finally {
-            sending = false;
         }
     }
 
     function record(canvas, time, reading) {
         const end = Math.min(time, idleAt);
-        // A delayed batch timer can span several active two-minute windows.
+        // A delayed batch timer can exceed the server's two-minute segment limit.
         while (end - reading.from > 120000) record(canvas, reading.from + 120000, reading);
-        if (end - reading.from < 1000 || reading.sent === end) return;
+        if (end - reading.from < minimumMs || reading.sent === end) return;
         let batch = batches[batches.length - 1];
         if (!batch || batch.mode !== reading.mode || batch.segments.length === 100) {
             batch = {mode: reading.mode, segments: []};
@@ -1682,8 +1689,8 @@ window.trackReaderActivity = function(config) {
         } else {
             segments.push([reading.from, end, [page]]);
         }
-        // Server unions intervals. Overlap by one second to keep short tails.
-        reading.from = end - 1000;
+        // Server unions intervals. Keep the shortest valid overlap for short tails.
+        reading.from = end - minimumMs;
         reading.sent = end;
     }
 
@@ -1713,7 +1720,7 @@ window.trackReaderActivity = function(config) {
                 reading.from = time;
             });
         }
-        idleAt = time + 120000;
+        idleAt = time + idleMs;
     }
 
     function leave(canvas) {
@@ -1722,24 +1729,26 @@ window.trackReaderActivity = function(config) {
         visible.delete(canvas);
     }
 
-    // A strip often exposes a sliver of the next page. Size the minimum by the
-    // shorter of page and viewport, so a very tall page can still qualify.
+    // A strip often exposes the next page. Require half of the shorter of
+    // page and viewport, so a tall page still qualifies at a small canvas ratio.
     const observer = new IntersectionObserver((entries) => {
+        const layout = mode();
+        const minimum = layout === "strip" ? 0.5 : 0.2;
         for (const entry of entries) {
             const canvas = entry.target;
             const height = Math.min(entry.boundingClientRect.height, entry.rootBounds?.height || window.innerHeight);
             if (!paused && canvas.isConnected && canvas.width > 1 && entry.intersectionRatio > 0 &&
-                height > 0 && entry.intersectionRect.height >= height * 0.2) {
+                height > 0 && entry.intersectionRect.height >= height * minimum) {
                 if (!visible.has(canvas)) {
                     active();
-                    visible.set(canvas, {from: now(), mode: mode()});
+                    visible.set(canvas, {from: now(), mode: layout});
                 }
             } else {
                 leave(canvas);
             }
         }
     }, {threshold: [0, 0.0001, 0.0005, 0.001, 0.002, 0.005,
-        ...Array.from({length: 20}, (_, i) => (i + 1) / 100)]});
+        ...Array.from({length: 50}, (_, i) => (i + 1) / 100)]});
 
     function watch(canvas) {
         if (!paused && canvas.isConnected && canvas.width > 1 && canvas.dataset?.page) {
@@ -1768,6 +1777,17 @@ window.trackReaderActivity = function(config) {
         }
     }).observe(content, {childList: true, subtree: true, attributes: true, attributeFilter: ["width"]});
 
+    // A layout change can reuse the same visible canvas without crossing any threshold.
+    new MutationObserver(() => {
+        const layout = mode();
+        visible.forEach((reading, canvas) => {
+            if (reading.mode === layout) return;
+            leave(canvas);
+            observer.unobserve(canvas);
+            watch(canvas);
+        });
+    }).observe(content, {attributes: true, attributeFilter: ["class"]});
+
     function pause() {
         if (paused) return;
         paused = true;
@@ -1785,6 +1805,7 @@ window.trackReaderActivity = function(config) {
     }
 
     restore();
+    if (!paused && pending.size) send();
     for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
         document.addEventListener(event, active, {passive: true});
     }
