@@ -390,11 +390,15 @@ function mountReaderTour() {
         kind: "reader", button,
         steps: () => {
             const touch = window.matchMedia("(pointer: coarse)").matches;
+            const rotated = settings.pageDisplay !== 1;
+            const vertical = rotated && settings.rotateTimes % 2 === 1;
+            const reversed = rotated && settings.rotateTimes >= 2;
             return [
                 {
-                    target: content, zones: true, rtl: Boolean(settings.direction),
+                    target: content, zones: true, vertical, rtl: Boolean(settings.direction) !== reversed,
                     title: zh ? "點一下中央，叫出工具列" : "Tap the center for controls",
-                    text: touch ?
+                    text: vertical ?
+                        (zh ? "書頁已旋轉。點上方或下方翻頁，點中央切換工具列。" : "The page is rotated. Tap the top or bottom to turn, and the center for controls.") : touch ?
                         (zh ? "再點一次就能收起。點兩側或左右滑動都能翻頁。" : "Tap again to hide. Tap either side or swipe to turn pages.") :
                         (zh ? "再點一次就能收起。點兩側翻頁，滑鼠移到上、下緣也能叫出工具列。" : "Click again to hide. Click either side to turn pages, or move to the top or bottom edge for controls.")
                 },
@@ -1224,6 +1228,8 @@ async function init(filename) {
     var request = new XMLHttpRequest();
     // TouchSwipe may emit a tap before the same gesture's native click.
     let tapHandled = false;
+    let touchStart;
+    let cancelled = false;
     // Helper to map a pointer (mouse/touch) location on the canvas to a flip action
     function flipByPointer(event, target) {
         var evt = event || window.event;
@@ -1490,12 +1496,34 @@ async function init(filename) {
     $("#mainContent").focus();
 
 
-    $("#mainContent").on("pointerdown touchstart", function() {
+    const surface = getElem("mainContent");
+    surface.addEventListener("touchstart", (event) => {
+        const point = event.touches[0];
+        touchStart = {x: point.clientX, y: point.clientY, time: event.timeStamp};
+        cancelled = event.touches.length !== 1;
+    }, {passive: true});
+    surface.addEventListener("touchmove", (event) => {
+        const point = event.touches[0];
+        if (touchStart && Math.hypot(point.clientX - touchStart.x, point.clientY - touchStart.y) > 12) {
+            tapHandled = true;
+        }
+    }, {passive: true});
+    surface.addEventListener("touchcancel", () => { cancelled = true; }, {passive: true});
+    surface.addEventListener("touchend", (event) => {
+        if (touchStart && event.timeStamp - touchStart.time >= 500) tapHandled = true;
+    }, {passive: true});
+    function turn(swipe) {
+        tapHandled = true;
+        if (!cancelled && !(window.visualViewport?.scale > 1)) swipe();
+    }
+    $("#mainContent").on("pointerdown touchstart", function(event) {
+        if (event.type === "pointerdown") cancelled = false;
         tapHandled = false;
     }).swipe({
-        swipeRight: function() { showLeftPage(); },
-        swipeLeft: function() { showRightPage(); },
+        swipeRight: function() { turn(showLeftPage); },
+        swipeLeft: function() { turn(showRightPage); },
         tap: function(e, target) {
+            if (cancelled || tapHandled) return;
             // Handle taps on touch devices where click may be suppressed
             tapHandled = !!flipByPointer(e, target);
         },
@@ -1504,7 +1532,7 @@ async function init(filename) {
     });
 
     $("#mainContent").on("click", function(e) {
-        if (tapHandled) {
+        if (cancelled || tapHandled) {
             tapHandled = false;
             return;
         }

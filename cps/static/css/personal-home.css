@@ -26,11 +26,9 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
 #ph-content {
     padding: 22px clamp(14px, 3.2cqw, 64px) max(42px, env(safe-area-inset-bottom));
 }
-@media (display-mode: standalone) {
-    #ph-content {
-        padding-left: max(clamp(14px, 3.2cqw, 64px), env(safe-area-inset-left));
-        padding-right: max(clamp(14px, 3.2cqw, 64px), env(safe-area-inset-right));
-    }
+[data-standalone] #ph-content {
+    padding-left: max(clamp(14px, 3.2cqw, 64px), env(safe-area-inset-left));
+    padding-right: max(clamp(14px, 3.2cqw, 64px), env(safe-area-inset-right));
 }
 #personal-home [hidden] { display: none !important; }
 #personal-home :is(h1,h2,h3,p) {

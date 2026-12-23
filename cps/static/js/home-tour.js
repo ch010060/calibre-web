@@ -9,6 +9,12 @@
     const zh = document.getElementById("operation-tour").dataset.zh === "1";
     const t = (cn, en) => zh ? cn : en;
     const ai = search.querySelector("[name=ai]").value === "1";
+    const install = document.querySelector("#operation-tour .ot-install");
+    if (install && location.protocol === "https:" && window.top === window &&
+        (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+         ((navigator.platform === "MacIntel" || /Macintosh/.test(navigator.userAgent)) && navigator.maxTouchPoints > 1))) {
+        install.hidden = false;
+    }
 
     function steps() {
         const find = (selector) => document.querySelector("#ph-content " + selector);
@@ -73,5 +79,7 @@
         return result.filter((item) => item.target && item.target.getClientRects().length);
     }
 
-    window.CalibreTour.mount({kind: "home", button, steps});
+    window.CalibreTour.mount({kind: "home", button, steps, onStep() {
+        if (install) install.open = false;
+    }});
 }());
