@@ -81,30 +81,36 @@ def measure(events, first, last):
     """Merge overlapping reports before counting time and individual page appearances."""
     lower, upper = _bounds(first, last)
     cycles = defaultdict(Cycle)
-    last_book, page_end, lengths = {}, {}, {}
+    last_book, page_end, visit_end, lengths = {}, {}, {}, {}
     works, daily = defaultdict(Metrics), defaultdict(lambda: defaultdict(Metrics))
     intervals = defaultdict(list)
     devices, modes, hours = Breakdown(), Breakdown(), Breakdown()
     page_views = Counter()
     busy_until = lower
-    for start, end, book, fmt, revision, total, device, mode, numbers in sorted(events):
+    for start, end, book, fmt, revision, total, device, mode, visit, numbers in sorted(events):
         if start >= upper:
             break
         # A flush overlaps the next by 500 ms. Concurrent readers can see
         # the same page too. A return after it left the screen is a new view.
-        new = set()
+        new, arrivals = set(), set()
         images = [(book, fmt, revision, page) for page in numbers]
         for key in images:
             previous = page_end.get(key, 0)
             if previous < start:
                 new.add(key[-1])
             page_end[key] = max(end, previous)
+            # A stationary tab must not hide a page turn in a different visit.
+            # Within a visit, overlapping flushes describe the same dwell.
+            prior = visit_end.get((visit, key), 0)
+            if prior < start:
+                arrivals.add(key[-1])
+            visit_end[visit, key] = max(end, prior)
         revisit = book in last_book and start - last_book[book] >= BREAK
         last_book[book] = max(end, last_book.get(book, 0))
         cycle = cycles[book, fmt, revision, total]
-        # Another device may already have the last page open. Count the
-        # arrival, but only a fresh view can start the next reading cycle.
-        completed = cycle.observe(new if cycle.at_end else numbers, total)
+        # A single image or spread shown concurrently is still one read.
+        duplicate = cycle.at_end and total in arrivals and not new
+        completed = not duplicate and cycle.observe(arrivals, total)
         if end <= lower:
             continue
         if total:
@@ -175,11 +181,11 @@ def report(user_id, active, first, last, editions, library):
     # Only fetch prior coverage for books in this window. No archive reads,
     # no write-side counters that can diverge after offline retries or removals.
     rows = (ub.session.query(model.book_id, model.book_uuid, model.format, model.revision, model.total,
-                             model.device, model.mode, model.segments)
+                             model.device, model.mode, model.visit, model.segments)
             .filter(model.user_id == user_id, model.start_ms < upper,
                     model.book_id.in_(active.with_entities(model.book_id))).yield_per(250))
-    events = ((start, end, book, fmt, rev or "", total or 0, device, mode, pages)
-              for book, uuid, fmt, rev, total, device, mode, segments in rows
+    events = ((start, end, book, fmt, rev or "", total or 0, device, mode, visit, pages)
+              for book, uuid, fmt, rev, total, device, mode, visit, segments in rows
               if (book, uuid, fmt) in editions for start, end, pages in segments)
     result, lengths, views = measure(events, first, last)
     saved = ub.PageFavorite

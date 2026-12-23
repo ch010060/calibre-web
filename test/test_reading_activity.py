@@ -199,7 +199,7 @@ class ActivityTest(TestCase):
         t = self.midnight
         def item(index, pages, revision="v1"):
             a = t + index * 1000
-            return (a, a + 800, 1, "cbz", revision, 5, "tablet", "double", pages)
+            return (a, a + 800, 1, "cbz", revision, 5, "tablet", "double", 1, pages)
         events = [item(0, [1, 2]), item(1, [5])]
         self.assertEqual(measure(events, day, day)[0]["completions"], 0)
         events.append(item(2, [4, 5], "v2"))
@@ -211,21 +211,35 @@ class ActivityTest(TestCase):
         from cps.reading_insights import measure
         t = self.midnight
         day = date(2025, 1, 2)
-        events = [(t, t + 10000, 1, "cbz", "v1", 5, "desktop", "single", [5])]
-        events.extend((t + i * 800, t + (i + 1) * 800, 1, "cbz", "v1", 5, "phone", "single", [i])
+        events = [(t, t + 10000, 1, "cbz", "v1", 5, "desktop", "single", 1, [5])]
+        events.extend((t + i * 800, t + (i + 1) * 800, 1, "cbz", "v1", 5, "phone", "single", 2, [i])
                       for i in range(1, 6))
         result = measure(events, day, day)[0]
         self.assertEqual((result["active_ms"], result["views"], result["completions"]), (10000, 5, 1))
-        single = [(t + ms, t + ms + 1000, 1, "cbz", "v2", 1, "phone", "single", [1])
+        single = [(t + ms, t + ms + 1000, 1, "cbz", "v2", 1, "phone", "single", ms, [1])
                   for ms in (0, 500, 1000)]
         result = measure(single, day, day)[0]
         self.assertEqual((result["views"], result["completions"], result["rereads"]), (1, 1, 0))
+
+    def test_reread_with_first_page_open_in_another_tab(self):
+        t = self.midnight
+        # Same device class, two different visits. An overlapping flush in
+        # the stationary tab must not restart the cycle after the second read.
+        self.assertEqual(self.send(total=5, segments=json.dumps([
+            [t, t + 10000, [1]], [t + 9500, t + 12000, [1]]])), 201)
+        turns = [[t + i * 800, t + (i + 1) * 800, [1 + (i - 1) % 5]] for i in range(1, 11)]
+        self.assertEqual(self.send(total=5, visit=t * 1000, segments=json.dumps(turns)), 201)
+        self.assertEqual(self.send(total=5, visit=t * 1000, sequence=2, segments=json.dumps([
+            [t + 10000, t + 11000, [2, 3, 5]]])), 201)
+        result = self.detailed()
+        self.assertEqual((result["completions"], result["rereads"]), (2, 1))
+        self.assertEqual((result["active_ms"], result["views"], result["unique_pages"]), (12000, 12, 5))
 
     def test_same_page_in_distinct_archives_shares_time_not_views(self):
         from cps.reading_insights import measure
         t = self.midnight
         day = date(2025, 1, 2)
-        events = [(t + 800 * i, t + 800 * (i + 1), 1, fmt, rev, 5, "tablet", "single", [i + 1])
+        events = [(t + 800 * i, t + 800 * (i + 1), 1, fmt, rev, 5, "tablet", "single", 1, [i + 1])
                   for fmt, rev in (("cbz", "v1"), ("cbz", "v2"), ("cbr", "v2")) for i in range(5)]
         result, _, views = measure(events + events, day, day)
         self.assertEqual((result["books"], result["active_ms"], result["completions"]), (1, 4000, 3))
