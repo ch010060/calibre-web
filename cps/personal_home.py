@@ -360,6 +360,31 @@ def _signal(keys, command):
             connection.execute(table.update().where(match).values(**values))
 
 
+def _offset(data):
+    offset = data.get("offset", 0)
+    if type(offset) is not int or not 0 <= offset <= 1000000:
+        abort(400)
+    return offset
+
+
+def _batch_picks(home, data, exclude):
+    """Relax the oldest visible batch only on exhaustion, never an account or shelf exclusion."""
+    offset = _offset(data)
+    batches = data.get("batches", [])
+    if not isinstance(batches, list) or len(batches) > 3:
+        abort(400)
+    recent = [_ids(batch) for batch in batches]
+    if any(len(batch) > _MAX_COLUMNS for batch in batches):
+        abort(400)
+    # On refresh the newest batch is still on screen. On a shelf sync all are past batches.
+    keep = 1 if data["action"] == "refresh" else 0
+    while True:
+        books = home.picks(offset=offset, exclude=exclude.union(*recent))
+        if books or len(recent) <= keep:
+            return books
+        recent.pop()
+
+
 def action():
     data = request.get_json(silent=True)
     if current_user.is_anonymous:
@@ -380,7 +405,7 @@ def action():
         home = _Home()
         shelves = home.shelves()
         if home.settings["enabled"]["suggested"]:
-            shelves["suggested"] = home.picks()
+            shelves["suggested"] = _batch_picks(home, data, set())
         return jsonify(shelves=shelves, custom=home.custom, counts=home.counts, settings=home.settings, sizes=_sizes())
     if command == "size":
         _save_preferences(size=_size(data))
@@ -389,15 +414,14 @@ def action():
         if not settings:
             abort(400)
         _save_layout(settings, data.get("previous"), _size(data["size"]) if "size" in data else None)
-    elif command in ("refresh", "similar"):
+    elif command == "refresh":
+        return jsonify(books=_batch_picks(_Home(), data, _ids(data.get("exclude", []))))
+    elif command == "similar":
         home = _Home()
-        key = data.get("id") if command == "similar" else None
-        if command == "similar" and (type(key) is not int or key not in home.books):
+        key = data.get("id")
+        if type(key) is not int or key not in home.books:
             abort(404)
-        offset = data.get("offset", 0)
-        if type(offset) is not int or not 0 <= offset <= 1000000:
-            abort(400)
-        return jsonify(books=home.picks(key, offset, _ids(data.get("exclude", []))))
+        return jsonify(books=home.picks(key, _offset(data), _ids(data.get("exclude", []))))
     elif command in ("done", "expose", "dismiss", "reduce", "hide", "unhide"):
         keys = _ids(data.get("ids") if command == "expose" else [data.get("id")])
         if not keys or not keys.issubset(_visible()[0]):

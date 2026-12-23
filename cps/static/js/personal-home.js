@@ -295,12 +295,18 @@
         if (target.isConnected) updateSteps(target);
     }));
     const exposed = new Set();
+    // The rail can scroll past the first row. Only rotate what this tab actually saw.
+    const seen = new Set();
+    let previousBatches = [];
     const exposures = new IntersectionObserver((entries) => {
+        if (document.hidden) return;
         const ids = [];
         for (const {target, isIntersecting, intersectionRatio} of entries) {
             const id = Number(target.dataset.suggestion);
-            if (isIntersecting && intersectionRatio >= 0.25 && target.isConnected && !exposed.has(id)) {
+            if (isIntersecting && intersectionRatio >= 0.25 && target.isConnected && !target.hidden) {
                 exposures.unobserve(target);
+                seen.add(id);
+                if (exposed.has(id)) continue;
                 ids.push(id);
                 exposed.add(id);
             }
@@ -433,14 +439,18 @@
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
         if (key === "suggested") {
             tools.append(button(t.refresh, (event) => submit(event.currentTarget, async () => {
-                // Reuse the visible previews rather than re-running every smart shelf.
-                const exclude = new Set(books.slice(0, Math.max(6, columns)).map((b) => b.id));
+                const current = books.filter((book) => seen.has(book.id)).map((book) => book.id);
+                const batches = [current, ...previousBatches];
+                // Custom shelf exclusions must survive even when older batches are relaxed.
+                const exclude = new Set();
                 for (const key of data.settings.order) {
                     if (data.custom?.[key]) data.shelves[key].forEach((b) => exclude.add(b.id));
                 }
-                const response = await post("refresh", {offset: offset + 1, exclude: Array.from(exclude).slice(0, 60)});
+                const response = await post("refresh", {offset: offset + 1, batches, exclude: Array.from(exclude).slice(0, 60)});
                 const result = await response.json();
                 if (section.isConnected && result.books.length) {
+                    previousBatches = batches.filter((batch) => batch.length).slice(0, 2);
+                    seen.clear();
                     offset += 1;
                     replaceSuggestions(result.books);
                 } else {
@@ -523,7 +533,8 @@
         const requested = ++revision;
         const sizeRevision = densityControl?.revision;
         try {
-            const response = await post(updateHistory ? "history" : "shelves");
+            const rotation = offset ? {offset, batches: previousBatches} : {};
+            const response = await post(updateHistory ? "history" : "shelves", rotation);
             const updated = await response.json();
             if (requested !== revision) return;
             const day = new Date().toDateString();
@@ -799,7 +810,12 @@
             if (!document.hidden) syncShelves();
         });
     }
-    document.addEventListener("visibilitychange", scheduleSync);
+    document.addEventListener("visibilitychange", () => {
+        exposures.disconnect();
+        if (document.hidden) return;
+        content.querySelectorAll("[data-suggestion]").forEach((card) => exposures.observe(card));
+        scheduleSync();
+    });
     window.addEventListener("calibre-comic-return", scheduleSync);
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) scheduleSync();

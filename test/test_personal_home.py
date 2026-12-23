@@ -178,6 +178,23 @@ class HomeTest(TestCase):
         self.assertEqual(self.post("refresh", exclude=[{}]).status_code, 400)
         self.assertEqual(self.post("refresh", offset=-1).status_code, 400)
 
+    def test_refresh_relaxes_only_older_batches_and_keeps_account_filters(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE books SET title=title || ' journal' WHERE id>2"))
+        first = [b["id"] for b in self.payload()["shelves"]["suggested"]]
+        self.assertGreaterEqual(len(first), 4)
+        batches = [first[:1], first[1:2], first[2:-1]]
+        for action in ("refresh", "shelves"):
+            reply = self.post(action, batches=batches).json
+            books = reply["books"] if action == "refresh" else reply["shelves"]["suggested"]
+            self.assertEqual([b["id"] for b in books], first[-1:])
+        response = self.post("refresh", batches=batches, exclude=[first[-1], first[2]])
+        self.assertEqual({b["id"] for b in response.json["books"]}, set(first[3:-1]))
+        self.assertFalse(self.post("refresh", batches=[first]).json["books"])
+        for bad in (None, [True], [[False]], [[1] * 13], [[1]] * 4):
+            self.assertEqual(self.post("refresh", batches=bad).status_code, 400)
+        self.assertEqual(self.post("refresh", batches=batches, account=2).status_code, 409)
+
     def test_preferences_and_library_revision(self):
         settings = self.payload()["settings"]
         settings["order"].reverse()

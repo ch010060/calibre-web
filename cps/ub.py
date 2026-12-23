@@ -41,7 +41,7 @@ except ImportError as e:
     except ImportError as e:
         OAuthConsumerMixin = BaseException
         oauth_support = False
-from sqlalchemy import create_engine, exc, exists, event, text
+from sqlalchemy import case, create_engine, exc, exists, event, text
 from sqlalchemy import Column, ForeignKey, Index, LargeBinary, UniqueConstraint, inspect
 from sqlalchemy import String, Integer, SmallInteger, Boolean, DateTime, Float, JSON
 from sqlalchemy.sql.expression import func
@@ -530,6 +530,7 @@ class ReadBook(Base):
     book_id = Column(Integer, unique=False)
     user_id = Column(Integer, ForeignKey('user.id'), unique=False)
     read_status = Column(Integer, unique=False, default=STATUS_UNREAD, nullable=False)
+    completed_at = Column(DateTime)
     kobo_reading_state = relationship("KoboReadingState", uselist=False,
                                       primaryjoin="and_(ReadBook.user_id == foreign(KoboReadingState.user_id), "
                                                   "ReadBook.book_id == foreign(KoboReadingState.book_id))",
@@ -637,6 +638,16 @@ class KoboStatistics(Base):
 @event.listens_for(Session, 'before_flush')
 def receive_before_flush(session, flush_context, instances):
     for change in itertools.chain(session.new, session.dirty):
+        if isinstance(change, ReadBook) and inspect(change).attrs.read_status.history.has_changes():
+            if change.read_status != ReadBook.STATUS_FINISHED:
+                change.completed_at = None
+            elif change in session.new:
+                change.completed_at = datetime.datetime.utcnow()
+            else:
+                # A second device may already have finished the same book.
+                # Preserve its date (including NULL for legacy completions).
+                change.completed_at = case({ReadBook.STATUS_FINISHED: ReadBook.completed_at},
+                                           value=ReadBook.read_status, else_=datetime.datetime.utcnow())
         if isinstance(change, (ReadBook, KoboStatistics, KoboBookmark)):
             if change.kobo_reading_state:
                 change.kobo_reading_state.last_modified = datetime.datetime.utcnow()
@@ -812,6 +823,9 @@ def migrate_readBook(engine, _session):
             conn.execute("ALTER TABLE book_read_link ADD column 'last_time_started_reading' DATETIME")
             conn.execute("ALTER TABLE book_read_link ADD column 'times_started_reading' INTEGER DEFAULT 0")
         _session.commit()
+    if "completed_at" not in {col["name"] for col in inspect(engine).get_columns("book_read_link")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE book_read_link ADD COLUMN completed_at DATETIME"))
     test = _session.query(ReadBook).filter(ReadBook.last_modified == None).all()
     for book in test:
         book.last_modified = datetime.datetime.utcnow()

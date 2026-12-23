@@ -2,6 +2,8 @@
 import datetime
 import time
 
+from sqlalchemy import func
+
 from . import calibre_db, config, db, ub
 from .library_progress import _page_counts, comic_bookmark_filter
 
@@ -31,21 +33,21 @@ def position(form):
 
 
 def completed_ids(user_id, book_id=None):
-    """Use the same completion source as the library. Only local status has a timestamp."""
+    """Map completed IDs to observed dates. Shared Calibre flags carry no personal date."""
     column_id = getattr(config, "config_read_column", 0)
     if column_id:
         column = db.cc_classes.get(column_id)
         if column is None:
-            return []
+            return {}
         field = column.book
         query = calibre_db.session.query(field).filter(column.value == ub.ReadBook.STATUS_FINISHED)
     else:
         field = ub.ReadBook.book_id
-        query = ub.session.query(field).filter_by(
-            user_id=user_id, read_status=ub.ReadBook.STATUS_FINISHED).order_by(ub.ReadBook.last_modified.desc())
+        query = ub.session.query(field, func.max(ub.ReadBook.completed_at)).filter_by(
+            user_id=user_id, read_status=ub.ReadBook.STATUS_FINISHED).group_by(field)
     if book_id is not None:
         query = query.filter(field == book_id)
-    return [key for key, in query]
+    return dict.fromkeys(key for key, in query) if column_id else dict(query.all())
 
 
 def save(user_id, book_id, fmt, state):
@@ -60,9 +62,13 @@ def save(user_id, book_id, fmt, state):
     if state["finished"]:
         ub.set_personal_membership(user_id, book_id, "later", False)
     if row is None:
-        # Preserve a legacy completion on first re-read. No invented date.
-        if not state["finished"] and completed_ids(user_id, book_id):
+        prior = {} if state["finished"] else completed_ids(user_id, book_id)
+        # The reader's finished flag can arrive before its first bookmark.
+        # Only a completion predating this visit can be an earlier read-through.
+        started = datetime.datetime(1970, 1, 1) + datetime.timedelta(microseconds=state["visit"])
+        if book_id in prior and (prior[book_id] is None or prior[book_id] < started):
             ub.session.add(model(**key, visit=0, sequence=0, finished=True,
+                                 updated_at=prior[book_id],
                                  page=state["total"], total=state["total"]))
     elif row.finished and (row.visit == state["visit"] or state["finished"]):
         # Revisiting the last spread or moving back within the same finished
@@ -120,12 +126,12 @@ def records(user_id, visible_books, *, resume_only=False):
     if resume_only:
         # Sidebar counts need neither legacy page totals nor synthetic history.
         if positions:
-            finished = set(completed_ids(user_id))
+            finished = completed_ids(user_id)
             result.extend(dict(book_id=key, page=value[1], finished=False)
                           for key, value in positions.items() if key not in finished)
         return result
-    finished = set(completed_ids(user_id))
-    for book_id in sorted(finished.intersection(visible_books) - seen - positions.keys()):
+    finished = completed_ids(user_id)
+    for book_id in sorted((finished.keys() & visible_books.keys()) - seen - positions.keys()):
         fmt = next((f for f in FORMATS if f in visible_books[book_id]["formats"]), None)
         if fmt:
             positions[book_id] = (fmt, None)
@@ -140,5 +146,6 @@ def records(user_id, visible_books, *, resume_only=False):
                 total = None
             done = book_id in finished
             result.append(dict(book_id=book_id, format=fmt, page=total if done else page,
-                               total=total, when=None, finished=done))
+                               total=total, when=finished.get(book_id), finished=done))
+    result.sort(key=lambda row: (row["when"] is not None, row["when"]), reverse=True)
     return result
