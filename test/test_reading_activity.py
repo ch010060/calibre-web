@@ -15,7 +15,8 @@ else:
     import test_database_maintenance as maintenance
     import test_page_favorites as fixtures
 
-from cps import db, home_history, reading_activity as activity, ub, web
+from cps import db, home_history, library_progress, ub, web
+from cps import reading_activity as activity
 
 
 class ActivityTest(TestCase):
@@ -38,8 +39,7 @@ class ActivityTest(TestCase):
         self.library = SimpleNamespace(session=self.session, common_filters=lambda: True,
                                        get_filtered_book=lambda key: fixture.book if key == 1 else None)
         for obj, name, value in ((web, "calibre_db", self.library), (activity, "calibre_db", self.library),
-                                 (home_history, "config", SimpleNamespace(config_read_column=0)),
-                                 (activity.library_progress, "_page_counts", lambda ids: {1: 24})):
+                                 (home_history, "config", SimpleNamespace(config_read_column=0))):
             mock = patch.object(obj, name, value)
             mock.start()
             self.addCleanup(mock.stop)
@@ -92,7 +92,7 @@ class ActivityTest(TestCase):
         self.assertEqual(self.send(2), 403)
         self.assertEqual(self.send(edition="old"), 404)
         self.assertEqual(self.send(revision="stale"), 412)
-        self.assertEqual(self.send(total=25), 412)
+        self.assertEqual(self.send(total=0), 422)
         for data in ([], [None], [[t, t + 999, [1]]], [[t, t + 120001, [1]]],
                      [[t, t + 3000, [True]]], [[t, t + 3000, [25]]], [[t, t + 3000, []]],
                      [[t, t + 3000, [1]]] * 101):
@@ -101,6 +101,13 @@ class ActivityTest(TestCase):
         self.assertEqual(self.stats(dates="from=invalid").status_code, 400)
         self.assertEqual(self.stats(dates="from=2023-12-31&to=2025-01-01").status_code, 400)
         self.assertEqual(self.session.query(ub.ReadingActivity).count(), 0)
+
+    def test_stale_custom_total_does_not_drop_current_archive_pages(self):
+        t = self.midnight
+        with patch.object(library_progress, "_page_counts", return_value={1: 1}) as counts:
+            self.assertEqual(self.send(total=2, segments=json.dumps([[t, t + 2000, [2]]])), 201)
+            self.assertEqual(self.stats().json["unique_pages"], 1)
+            counts.assert_not_called()
 
     def test_refresh_after_csrf_rejection_is_private_and_account_bound(self):
         from flask_wtf.csrf import CSRFProtect

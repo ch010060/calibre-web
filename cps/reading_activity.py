@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from flask import abort
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import calibre_db, db, home_history, library_progress, ub
+from . import calibre_db, db, home_history, ub
 
 
 TAIPEI = timezone(timedelta(hours=8))
@@ -39,9 +39,8 @@ def record(user_id, book_id, book_uuid, fmt, form):
                 and isinstance(pages, list) and 1 <= len(pages) <= 32
                 and all(type(p) is int and 1 <= p <= total for p in pages)):
             abort(422)
-    known = library_progress._page_counts([book_id]).get(book_id)
-    if known and total != known:
-        abort(412)
+    # The route verifies the current archive revision. Bound observed pages
+    # by the reader's image list, never an editable or stale Calibre column.
     values = dict(book_uuid=book_uuid, device=device, mode=mode, segments=segments,
                   start_ms=min(s[0] for s in segments), end_ms=max(s[1] for s in segments))
     key = dict(user_id=user_id, book_id=book_id, format=fmt, visit=visit, sequence=sequence)
