@@ -26,9 +26,10 @@ def record(user_id, book_id, book_uuid, fmt, form):
         visit, sequence, total = (int(form[key]) for key in ("visit", "sequence", "total"))
         device, mode = form["device"], form["mode"]
         raw = form["segments"]
-        if len(raw) > 32768:
+        if len(raw) > 32768 or len(form.get("partial_ends", "")) > 512:
             abort(400)
         segments = json.loads(raw)
+        partial = json.loads(form.get("partial_ends", "[]"))
     except (KeyError, ValueError, RecursionError):
         abort(422)
     if not (device in ("desktop", "phone", "tablet") and mode in ("single", "double", "strip")
@@ -44,10 +45,15 @@ def record(user_id, book_id, book_uuid, fmt, form):
                 and isinstance(pages, list) and 1 <= len(pages) <= 32
                 and all(type(p) is int and 1 <= p <= total for p in pages)):
             abort(422)
+    # Indices of segments where the final image was visible but its bottom
+    # wasn't reached. Older batches retain their original interpretation.
+    if not isinstance(partial, list) or len(partial) > len(segments) or not all(
+            type(i) is int and 0 <= i < len(segments) and total in segments[i][2] for i in partial):
+        abort(422)
     # The route verifies the current archive revision. Bound observed pages
     # by the reader's image list, never an editable or stale Calibre column.
     values = dict(book_uuid=book_uuid, device=device, mode=mode, segments=segments,
-                  total=total, revision=form["revision"],
+                  total=total, revision=form["revision"], partial_ends=partial or None,
                   start_ms=min(s[0] for s in segments), end_ms=max(s[1] for s in segments))
     key = dict(user_id=user_id, book_id=book_id, format=fmt, visit=visit, sequence=sequence)
     model = ub.ReadingActivity

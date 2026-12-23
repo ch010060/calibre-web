@@ -1,4 +1,5 @@
 """Exercise comic progress with the real Flask route and isolated SQLite."""
+import json
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest import TestCase
@@ -38,7 +39,7 @@ class HomeHistoryTest(TestCase):
                          web.set_bookmark, methods=["GET", "POST"])
         app.add_url_rule("/toggle/<int:book_id>", "web.toggle_read", web.toggle_read, methods=["POST"])
         self.client = app.test_client()
-        book = SimpleNamespace(data=[SimpleNamespace(format="CBZ"), SimpleNamespace(format="CBR")])
+        book = SimpleNamespace(uuid="book-1", data=[SimpleNamespace(format="CBZ"), SimpleNamespace(format="CBR")])
         db = SimpleNamespace(get_filtered_book=lambda k, allow_show_archived=False: book if k == 1 else None,
                              get_book_read_archived=lambda k, column: (book, ub.ReadBook.STATUS_FINISHED))
         for obj, attr, value in ((ub, "session", self.session), (web, "calibre_db", db),
@@ -57,6 +58,98 @@ class HomeHistoryTest(TestCase):
     def rows(self, uid=1):
         return home_history.records(uid, self.visible)
 
+    def checked(self, **changes):
+        params = dict(bookmark=9, total=10, account=1, revision="v1", base="0:0", finished=1, seen="[10]")
+        params.update(changes)
+        with patch.object(helper, "config", SimpleNamespace(config_read_column=0)), \
+                patch.object(web, "_comic_archive_path", return_value="fixture"), \
+                patch.object(web, "archive_version", return_value=params["revision"]):
+            return self.submit(**params)
+
+    def test_end_requires_coverage_and_a_confirmed_endpoint_across_visits(self):
+        ub.set_personal_membership(1, 1, "later", True)
+        ub.set_personal_membership(1, 1, "favorite", True)
+        self.session.commit()
+        self.assertEqual(self.checked(), 201)
+        self.assertEqual(self.checked(visit=101, base="100:1", seen="[1,2,3,4,5,6,6,10]"), 201)
+        self.assertEqual(self.checked(visit=102, base="100:1", seen="[7,8,9]"), 409)
+        self.assertEqual(self.checked(visit=103, base="101:1", seen="[10]"), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+        # A full page count alone still does not prove the bottom was visible.
+        self.assertEqual(self.checked(sequence=2, visit=103, finished=0, seen="[9]"), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+        self.assertIsNotNone(self.session.query(ub.PersonalShelf).one().later_at)
+        self.assertFalse(self.session.query(ub.ReadBook).count())
+        # Exactly 8 distinct pages, including a final spread starting on page 9.
+        self.assertEqual(self.checked(visit=104, base="103:2", bookmark=8, seen="[9,10]"), 201)
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertIsNone(self.session.query(ub.ComicHistory).one().coverage)
+        self.assertEqual(self.session.query(ub.ReadBook).one().completed_via, "reader")
+        self.assertIsNone(self.session.query(ub.PersonalShelf).one().later_at)
+        self.assertIsNotNone(self.session.query(ub.PersonalShelf).one().favorite_at)
+
+        ub.set_personal_membership(1, 1, "later", True)
+        self.session.commit()
+        self.assertEqual(self.checked(visit=104, base="103:2", bookmark=8, seen="[9,10]"), 201)
+        self.assertEqual(self.checked(visit=104, sequence=2, bookmark=7, finished=0, seen="[8]"), 201)
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertIsNotNone(self.session.query(ub.PersonalShelf).one().later_at)
+        self.assertEqual(self.checked(visit=105, base="104:2", bookmark=0, finished=0, seen="[1]"), 201)
+        self.assertEqual(self.checked(visit=105, sequence=2), 201)
+        self.assertEqual([r["finished"] for r in self.rows()], [False, True])
+        self.assertIsNotNone(self.session.query(ub.PersonalShelf).one().later_at)
+
+    def test_coverage_never_crosses_an_edition_or_an_account(self):
+        for sequence, args in enumerate((dict(revision="v2"), dict(total=11, bookmark=10, seen="[11]")), 1):
+            self.assertEqual(self.checked(sequence=sequence * 2 - 1, seen="[1,2,3,4,5,6,7]", finished=0), 201)
+            self.assertEqual(self.checked(sequence=sequence * 2, **args), 201)
+            self.assertFalse(self.rows()[0]["finished"])
+        self.assertEqual(self.checked(sequence=5, seen="[1,2,3,4,5,6,7]", finished=0), 201)
+        self.assertEqual(self.checked(uid=2, account=2), 201)
+        self.assertEqual(self.checked(url="/1/CBR"), 201)
+        web.calibre_db.get_filtered_book(1).uuid = "replaced"
+        self.assertEqual(self.checked(sequence=6), 201)
+        web.calibre_db.get_filtered_book(1).uuid = None
+        self.assertEqual(self.checked(sequence=7, seen="[1,2,3,4,5,6,7,8,9,10]"), 201)
+        self.assertFalse(self.session.query(ub.ReadBook).count())
+
+    def test_manual_completion_invalidates_pending_coverage(self):
+        self.assertEqual(self.checked(finished=0, seen="[1,2,3,4,5,6,7]"), 201)
+        with patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
+            self.assertEqual(self.client.post("/toggle/1", headers={"X-Test-User": "1"},
+                                              data={"read_status": "true"}).status_code, 200)
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertIsNone(self.session.query(ub.ComicHistory).one().coverage)
+        self.assertEqual(self.checked(sequence=2), 409)
+        self.assertEqual(self.session.query(ub.ReadBook).one().completed_via, "manual")
+
+    def test_failed_commit_preserves_bookmark_coverage_and_later_for_retry(self):
+        ub.set_personal_membership(1, 1, "later", True)
+        self.session.commit()
+        self.assertEqual(self.checked(bookmark=6, finished=0, seen="[1,2,3,4,5,6,7]"), 201)
+        error = web.OperationalError("commit", {}, Exception("offline"))
+        with patch.object(self.session, "commit", side_effect=error), patch.object(web.log, "exception"):
+            self.assertEqual(self.checked(sequence=2), 503)
+        self.assertEqual(self.session.query(ub.Bookmark).one().bookmark_key, "6")
+        self.assertEqual(self.session.query(ub.ComicHistory).one().coverage["pages"], list(range(1, 8)))
+        self.assertIsNotNone(self.session.query(ub.PersonalShelf).one().later_at)
+        self.assertFalse(self.session.query(ub.ReadBook).count())
+        self.assertEqual(self.checked(sequence=2), 201)
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertFalse(self.session.query(ub.PersonalShelf).count())
+
+    def test_legacy_or_invalid_coverage_does_not_auto_finish(self):
+        self.assertEqual(self.checked(seen=None), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+        for invalid in ("true", "{}", "[true]", "[-1]", "[11]", "[1.0]", "[", json.dumps([1] * 4097)):
+            self.assertEqual(self.checked(sequence=2, seen=invalid), 400)
+        self.assertEqual(self.checked(sequence=2, seen="[1,2,3,4,5,6,7,8]"), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+        self.assertEqual(self.checked(sequence=3, bookmark=1, seen="[10]"), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+        self.assertEqual(self.submit(visit=101, bookmark=23), 201)
+        self.assertFalse(self.rows()[0]["finished"])
+
     @patch.object(helper, "config", SimpleNamespace(config_read_column=0))
     @patch.object(web, "_comic_archive_path", return_value="fixture")
     @patch.object(web, "archive_version", return_value="v1")
@@ -72,7 +165,8 @@ class HomeHistoryTest(TestCase):
         self.assertEqual(response.json["page"], 8)
         self.assertEqual(response.json["base"], "100:1")
         self.assertTrue(response.cache_control.no_store)
-        self.assertEqual(self.submit(visit=106, bookmark=23, **dict(params, base="100:1")), 201)
+        self.assertEqual(self.submit(visit=106, bookmark=23, finished=1, seen=json.dumps(list(range(1, 25))),
+                                     **dict(params, base="100:1")), 201)
         self.assertTrue(self.rows()[0]["finished"])
         self.assertEqual(self.session.query(ub.ReadBook).one().read_status, ub.ReadBook.STATUS_FINISHED)
 
@@ -196,13 +290,17 @@ class HomeHistoryTest(TestCase):
                                         data={"read_status": "true"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.submit(visit=visit, bookmark=2), 201)
-        self.assertEqual(self.submit(visit=visit, sequence=2, bookmark=23), 201)
+        self.assertEqual(self.submit(visit=visit, sequence=2, bookmark=23, finished=1), 201)
         self.assertEqual([row["finished"] for row in self.rows()], [True])
 
     def test_legacy_schema_migration_is_idempotent_without_estimated_dates(self):
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
         with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE comic_history (finished BOOLEAN)"))
+            conn.execute(text("INSERT INTO comic_history VALUES (1), (0)"))
+            conn.execute(text("CREATE TABLE reading_activity (segments JSON)"))
+            conn.execute(text("INSERT INTO reading_activity VALUES ('[[1,501,[1]]]')"))
             conn.execute(text("CREATE TABLE book_read_link (id INTEGER PRIMARY KEY, book_id INTEGER, "
                               "user_id INTEGER, read_status INTEGER, last_modified DATETIME, "
                               "last_time_started_reading DATETIME, times_started_reading INTEGER)"))
@@ -211,6 +309,10 @@ class HomeHistoryTest(TestCase):
         self.addCleanup(session.close)
         for _ in range(2):
             ub.migrate_readBook(engine, session)
+            self.assertEqual(session.execute(text("SELECT segments, partial_ends FROM reading_activity")).fetchall(),
+                             [('[[1,501,[1]]]', None)])
+            self.assertEqual(session.execute(text("SELECT finished, coverage FROM comic_history")).fetchall(),
+                             [(1, None), (0, None)])
             book = session.query(ub.ReadBook).one()
             self.assertIsNone(book.completed_at)
             self.assertEqual(book.read_status, ub.ReadBook.STATUS_FINISHED)

@@ -560,6 +560,7 @@ class ReadingActivity(Base):
     start_ms = Column(Integer, nullable=False)
     end_ms = Column(Integer, nullable=False)
     segments = Column(JSON, nullable=False)
+    partial_ends = Column(JSON(none_as_null=True))
     device = Column(String, nullable=False)
     mode = Column(String, nullable=False)
 
@@ -587,6 +588,7 @@ class ComicHistory(Base):
     page = Column(Integer, nullable=False)
     total = Column(Integer, nullable=False)
     finished = Column(Boolean, nullable=False)
+    coverage = Column(JSON(none_as_null=True))
     updated_at = Column(DateTime)
 
 
@@ -838,6 +840,10 @@ def migrate_shelfs(engine, _session):
 
 
 def migrate_readBook(engine, _session):
+    if "comic_history" in inspect(engine).get_table_names():
+        if "coverage" not in {col["name"] for col in inspect(engine).get_columns("comic_history")}:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE comic_history ADD COLUMN coverage JSON"))
     if "reading_activity" in inspect(engine).get_table_names():
         columns = {col["name"] for col in inspect(engine).get_columns("reading_activity")}
         with engine.begin() as conn:
@@ -845,6 +851,8 @@ def migrate_readBook(engine, _session):
                 conn.execute(text("ALTER TABLE reading_activity ADD COLUMN total INTEGER"))
             if "revision" not in columns:
                 conn.execute(text("ALTER TABLE reading_activity ADD COLUMN revision TEXT"))
+            if "partial_ends" not in columns:
+                conn.execute(text("ALTER TABLE reading_activity ADD COLUMN partial_ends JSON"))
     try:
         _session.query(exists().where(ReadBook.read_status)).scalar()
     except exc.OperationalError:

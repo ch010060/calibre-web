@@ -410,10 +410,7 @@
   </script>
   <script>
     let visitSequence = 0;
-    let visitFinished = false;
     function setBookmark() {
-      // Carry completion forward even if rapid page turns arrive out of order.
-      visitFinished = visitFinished || currentSpreadIncludesLastPage();
       // get csrf_token
       let csrf_token = $("input[name='csrf_token']").val();
       //This sends a bookmark update to calibreweb.
@@ -425,7 +422,7 @@
           visit: {{ reader_visit|default(0)|tojson }},
           sequence: ++visitSequence,
           total: totalImages,
-          finished: visitFinished ? 1 : 0
+          finished: 0
         }
       }).fail(function (xhr, status, error) {
         console.error(error);
@@ -455,11 +452,10 @@
       bookmarkUrl: "{{ url_for('web.set_bookmark', book_id=comicfile, book_format=extension.upper()) }}",
       bookmark: "{{ bookmark.bookmark_key if bookmark != None }}",
       useBookmarks: "{{ g.user.is_authenticated | tojson }}",
-      togglereadUrl: {{ url_for('web.toggle_read', book_id=comicfile, from_reader=1)|tojson }},
       archiveType: "{{ extension.lower() }}",
       bookId: "{{ comicfile }}"
     };
-    if (calibre.activityUrl) {
+    if (calibre.readerPreferences && calibre.progressRevision) {
       try { window.trackReaderActivity?.(calibre); } catch { /* Statistics are optional. */ }
     }
     currentImage = Number.isSafeInteger(Number(calibre.bookmark)) ? Number(calibre.bookmark) : 0;
@@ -483,29 +479,28 @@
       });
     </script>
   <script>
-    $(window).on('wheel', function(event){
+    let lastReaderWheel = -Infinity;
+    window.addEventListener("wheel", function(event){
       if (document.getElementById("operation-tour").open || document.getElementById("reader-pair-dialog").open ||
           (event.target.closest && event.target.closest("#reader-navigation, #reader-pair-toast, #settings-modal"))) return;
       // Only react to vertical wheel movement
-      var dy = event && event.originalEvent ? event.originalEvent.deltaY : 0;
-      if (dy === 0) return;
+      const dy = event.deltaY;
+      if (!dy || event.ctrlKey || event.metaKey) return;
 
       // In Long Strip (stripe) mode, always flip page on wheel to avoid prefetch issues
       var isStripe = (typeof settings !== 'undefined' && settings.pageDisplay === 1);
       var allowWheelFlip = isStripe || (typeof settings !== 'undefined' && settings.wheelflip);
       if (!allowWheelFlip) return;
 
-      // Prevent native scroll when we turn wheel into page flips (especially in stripe mode)
-      try { event.preventDefault(); } catch(_) {}
-
-      if (dy < 0) {
-        // wheeled up
-        if (isStripe) { showPrevPage(); } else { showLeftPage(); }
-      } else {
-        // wheeled down
-        if (isStripe) { showNextPage(); } else { showRightPage(); }
-      }
-    });
+      // Trackpads send a burst of momentum events after a single gesture.
+      const repeat = event.timeStamp - lastReaderWheel < 250;
+      lastReaderWheel = event.timeStamp;
+      const forward = isStripe || settings.direction === 0 ? dy > 0 : dy < 0;
+      if (forward && dy > 0 && currentSpreadIncludesLastPage() && !readerAtEnd()) return;
+      event.preventDefault();
+      if (forward) showNextPage(repeat);
+      else showPrevPage();
+    }, {passive: false});
   </script>
   {% set tour_kind = 'reader' %}
   {% include '_operation_tour.html' %}
