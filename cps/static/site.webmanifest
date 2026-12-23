@@ -1,22 +1,18 @@
 {
   "name": "Calibre-Web",
   "short_name": "Calibre",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
+  "background_color": "#191a1c",
   "theme_color": "#191a1c",
   "icons": [
     {
       "src": "/static/img/apple-touch-icon.png",
       "sizes": "180x180",
       "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/static/favicon.ico",
-      "sizes": "64x64 32x32 16x16",
-      "type": "image/x-icon"
+      "purpose": "any"
     }
   ]
 }
