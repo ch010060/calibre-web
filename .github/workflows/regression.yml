@@ -1,0 +1,37 @@
+name: Regression
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ${{ github.event_name == 'pull_request' && 'PR regression' || 'Quick checks' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.10'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Syntax and fast tests
+        run: python scripts/regression.py quick
+      - name: Install isolated test dependencies
+        if: github.event_name == 'pull_request'
+        run: |
+          python -m pip install -r test/requirements-ci.txt
+          python -m pip check
+          google-chrome --version
+          python -m playwright install --with-deps webkit
+      - name: Functional regression with synthetic fixtures
+        if: github.event_name == 'pull_request'
+        run: python scripts/regression.py pr
