@@ -37,7 +37,7 @@ from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
 from flask_babel import get_locale
 from flask_login import login_user, login_required, current_user
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
 from sqlalchemy.sql.expression import text, func, false, not_, and_, or_
 from sqlalchemy.sql.functions import coalesce
 
@@ -154,11 +154,36 @@ def viewer_required(f):
 # ################################### data provider functions #########################################################
 
 
-@web.route("/ajax/bookmark/<int:book_id>/<book_format>", methods=['POST'])
+def _comic_position(user_id, book_id, fmt):
+    row = home_history.latest(user_id, book_id, fmt)
+    mark = ub.session.query(ub.Bookmark.bookmark_key).filter_by(
+        user_id=user_id, book_id=book_id, format=fmt.upper()).scalar()
+    page = int(mark) + 1 if mark and mark.isdigit() else (row.page if row else 1)
+    return dict(base=home_history.version(row), page=page, visit=home_history.new_visit())
+
+
+@web.route("/ajax/bookmark/<int:book_id>/<book_format>", methods=['GET', 'POST'])
 @login_required
 def set_bookmark(book_id, book_format):
-    bookmark_key = request.form["bookmark"]
     fmt = book_format.lower()
+    checked = request.method == "GET" or "base" in request.form
+    if checked:
+        if (fmt not in home_history.FORMATS or current_user.is_anonymous or not current_user.role_viewer()
+                or request.values.get("account") != str(current_user.id)):
+            abort(403)
+        book = calibre_db.get_filtered_book(book_id)
+        if not book or not any(item.format.lower() == fmt for item in book.data):
+            abort(404)
+        revision = archive_version(_comic_archive_path(book, fmt))
+        if not revision or request.values.get("revision") != revision:
+            return jsonify(error="revision"), 412
+        if request.method == "GET":
+            response = jsonify(_comic_position(int(current_user.id), book_id, fmt))
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        if "visit" not in request.form:
+            abort(400)
+    bookmark_key = request.form["bookmark"]
     state = None
     if fmt in home_history.FORMATS and "visit" in request.form:
         if current_user.is_anonymous or not current_user.role_viewer():
@@ -166,9 +191,12 @@ def set_bookmark(book_id, book_format):
         state = home_history.position(request.form)
         if not state:
             abort(400)
-        book = calibre_db.get_filtered_book(book_id)
-        if not book or not any(item.format.lower() == fmt for item in book.data):
-            abort(404)
+        if checked:
+            state["base"] = request.form["base"]
+        else:
+            book = calibre_db.get_filtered_book(book_id)
+            if not book or not any(item.format.lower() == fmt for item in book.data):
+                abort(404)
         bookmark_key = str(state["page"] - 1)
     elif not calibre_db.get_filtered_book(book_id, allow_show_archived=True):
         # A reader tab can outlive a book removed in the desktop library.
@@ -178,6 +206,11 @@ def set_bookmark(book_id, book_format):
                                               ub.Bookmark.format == book_format)).delete()
     if state and not home_history.save(int(current_user.id), book_id, fmt, state):
         ub.session.rollback()
+        if checked:
+            remote = _comic_position(int(current_user.id), book_id, fmt)
+            if remote["base"] == f'{state["visit"]}:{state["sequence"]}':
+                return "", 201
+            return jsonify(remote), 409
         return "", 204
     if not bookmark_key:
         ub.session_commit()
@@ -188,7 +221,22 @@ def set_bookmark(book_id, book_format):
                              format=book_format,
                              bookmark_key=bookmark_key)
     ub.session.merge(l_bookmark)
-    ub.session_commit("Bookmark for user {} in book {} created".format(current_user.id, book_id))
+    if checked and state["finished"]:
+        # Do not let a rejected last-page request mark a newer visit read.
+        message = edit_book_read_status(book_id, read_status=True, from_reader=True, defer_commit=True)
+        if message:
+            ub.session.rollback()
+            return message, 400
+    if checked:
+        # session_commit logs and swallows failures. Acknowledge only durable saves.
+        try:
+            ub.session.commit()
+        except (InvalidRequestError, OperationalError, IntegrityError):
+            ub.session.rollback()
+            log.exception("Comic progress commit failed")
+            return "", 503
+    else:
+        ub.session_commit("Bookmark for user {} in book {} created".format(current_user.id, book_id))
     return "", 201
 
 
@@ -2251,8 +2299,11 @@ def read_book(book_id, book_format):
 
     book.ordered_authors = calibre_db.order_authors([book], False)
     # check if book has a bookmark
+    comic_base = None
     bookmark = None
     if current_user.is_authenticated:
+        if book_format.lower() in home_history.FORMATS and not current_user.is_anonymous:
+            comic_base = home_history.version(home_history.latest(int(current_user.id), book_id, book_format.lower()))
         bookmark = ub.session.query(ub.Bookmark).filter(and_(ub.Bookmark.user_id == int(current_user.id),
                                                              ub.Bookmark.book_id == book_id,
                                                              ub.Bookmark.format == book_format.upper())).first()
@@ -2301,10 +2352,9 @@ def read_book(book_id, book_format):
                 response = make_response(render_title_template(
                     'readcbr.html', comicfile=all_name, title=title,
                     comic_revision=archive_version(_comic_archive_path(book, fileExt)),
-                    return_to_favorites=bool(favorites and "favorite" in request.args
-                                             and request.args.get("source") == "favorites"),
+                    return_to_favorites=bool(favorites and request.args.get("source") == "favorites"),
                     page_favorites_config=favorites, reader_preferences=reader_preferences.bootstrap(),
-                    reader_visit=home_history.new_visit(), extension=fileExt, bookmark=bookmark,
+                    reader_visit=home_history.new_visit(), comic_base=comic_base, extension=fileExt, bookmark=bookmark,
                     spread_config=_reader_spread_config(book, fileExt),
                     reader_thumbs=config.config_content_thumbs_enabled))
                 response.headers["Cache-Control"] = "private, no-store"

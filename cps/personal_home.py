@@ -196,7 +196,7 @@ class _Home:
                                   c=cover_version(config, book["path"], book["modified"])),
                     gallery=url_for("web.show_book", book_id=key),
                     reader=url_for("web.read_book", book_id=key, book_format=fmt,
-                                   p=1 if finished else page) if current_user.role_viewer() else None,
+                                   p=1 if finished else None) if current_user.role_viewer() else None,
                     authorUrl=url_for("web.books_list", data="author", sort_param="stored",
                                       book_id=author[0]) if author else None,
                     page=page, total=row.get("total"), finished=finished, hidden=key in self.hidden,

@@ -77,7 +77,7 @@
   <div id="main" class="main">
     <nav id="titlebar" aria-label="{{ _('Comic Reader') }}">
       <div id="opener">
-        <a id="closeTab" href="{{ gallery_url }}" aria-label="{{ gallery_label }}" aria-keyshortcuts="Escape" title="{{ gallery_label }} (Esc)">
+        <a id="closeTab" href="{{ gallery_url }}" data-home="{{ url_for('web.index') }}" data-history="{{ url_for('web.reading_history') }}" aria-label="{{ gallery_label }}" aria-keyshortcuts="Escape" title="{{ gallery_label }} (Esc)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
           <span>{{ gallery_label }}</span>
         </a>
@@ -390,6 +390,12 @@
     </div>
   </div>
   <div class="overlay"></div>
+  <aside id="progress-sync" hidden aria-live="polite" data-zh="{{ 1 if traditional else 0 }}">
+    <span></span>
+    <button type="button" id="progress-keep">{{ '保留目前位置' if traditional else _('Keep my page') }}</button>
+    <button type="button" id="progress-remote">{{ '前往最新進度' if traditional else _('Go to latest page') }}</button>
+    <button type="button" id="progress-retry">{{ '重試' if traditional else _('Retry') }}</button>
+  </aside>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <script>
     var updateArrows = function () {
@@ -439,6 +445,8 @@
       archiveRevision: {{ comic_revision|tojson }},
       {% endif %}
       readerVisit: {{ reader_visit|default(0)|tojson }},
+      progressBase: {{ comic_base|default(none)|tojson }},
+      progressRevision: {{ comic_revision|default(none)|tojson }},
       pageFavorites: {{ page_favorites_config|default(none)|tojson }},
       filePath: "{{ url_for('static', filename='js/libs/') }}",
       cssPath: "{{ url_for('static', filename='css/') }}",
@@ -450,12 +458,7 @@
       archiveType: "{{ extension.lower() }}",
       bookId: "{{ comicfile }}"
     };
-    if (calibre.useBookmarks) {
-      currentImage = eval(calibre.bookmark);
-      if (typeof currentImage !== 'number'){
-        currentImage = 0;
-      }
-    }
+    currentImage = Number.isSafeInteger(Number(calibre.bookmark)) ? Number(calibre.bookmark) : 0;
     // Override via URL ?p=NN (1-based)
     try {
       var sp = new URLSearchParams(window.location.search);

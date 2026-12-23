@@ -206,6 +206,36 @@ body {
   to { visibility: visible; }
 }
 
+#progress-sync:not([hidden]) {
+    position: fixed;
+    z-index: 12000;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    margin: auto;
+    width: fit-content;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+    color: white;
+    background: #202126;
+    border: 1px solid #706047;
+    border-radius: 14px;
+    font: 16px/1.4 system-ui, sans-serif;
+}
+#progress-sync button {
+    min-height: 44px;
+    padding: 0 12px;
+    color: #ffcf62;
+    background: #303138;
+    border: 0;
+    border-radius: 8px;
+}
+#progress-sync #progress-remote { background: #ffcf62; color: #222; }
+#progress-sync [hidden] { display: none; }
 #reader-retry {
   position: fixed;
   z-index: 10001;
@@ -711,9 +741,7 @@ th {
   vertical-align: top;
 }
 
-/* Prevent wrapping of setting description labels (left column) */
 #settings th {
-  white-space: nowrap;
   word-break: keep-all;
 }
 
@@ -725,8 +753,8 @@ th {
 .modal {
   /* Makes the modal responsive. Note sure if this should be moved to main.css */
   margin: 0;
-  max-width: 96%;
-  max-height: 96%;
+  max-width: min(96%, 100% - 2 * max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)));
+  max-height: min(96%, 100% - 2 * max(env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px)));
   overflow: auto;
   transform: translate(-50%, -50%);
 }
@@ -776,13 +804,13 @@ th {
 .settings-column:last-child { width: 65%; padding-right: 0; }
 @media (max-width: 768px) {
   .settings-column { width: 100% !important; padding-right: 0; }
+  #settings-modal .md-content > div { padding-inline: 14px; }
 }
 
 .inputs {
   margin: -5px;
 }
 
-/* Keep options on a single line in settings table */
 #settings td { max-width: 100%; }
 #settings .inputs {
   display: flex;
@@ -793,7 +821,6 @@ th {
   max-width: 100%;
   width: 100%;
 }
-#settings .inputs label { white-space: nowrap; }
 
 .inputs input {
   vertical-align: middle;

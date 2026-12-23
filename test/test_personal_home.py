@@ -118,7 +118,7 @@ class HomeTest(TestCase):
     def test_reader_access_and_legacy_monthly_continuation(self):
         page = self.payload()
         shelves = page["shelves"]
-        self.assertEqual(shelves["reading"][0]["reader"], "/read/1/cbz?p=7")
+        self.assertEqual(shelves["reading"][0]["reader"], "/read/1/cbz")
         self.assertIsNone(shelves["reading"][0]["when"])
         self.assertFalse(page["settings"]["enabled"]["recent"])
         self.assertEqual(shelves["suggested"][0]["id"], 2)

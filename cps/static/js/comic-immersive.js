@@ -109,6 +109,14 @@
             }
         },
         bindGallery,
+        consumeJump(child) {
+            const state = history.state?.comicImmersive;
+            if (reader?.contentWindow !== child || state?.session !== session || !state.reader) return;
+            const url = new URL(state.reader);
+            url.searchParams.delete("p");
+            url.searchParams.delete("favorite");
+            history.replaceState({comicImmersive: {...state, reader: url.href}}, "", url);
+        },
         preference(account, value) {
             if (String(account) === config.account) enabled = value === 1;
         },
