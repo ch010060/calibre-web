@@ -236,13 +236,14 @@ body.book .comic-pane > .single.comic-gallery {
 }
 .comic-gallery > .row { margin: 0; }
 .comic-gallery .book-meta {
-  --inset: 28px;
+  --gutter: 28px;
+  --inset: max(var(--gutter), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
   display: grid;
   grid-template-columns: clamp(240px, 23vw, 430px) minmax(0, 1fr);
   grid-template-areas: "toolbar toolbar" "summary pages";
   align-items: start;
   gap: 24px 32px;
-  padding: 0 var(--inset) 24px;
+  padding: 0 var(--inset) max(24px, env(safe-area-inset-bottom, 0px));
   overflow-wrap: anywhere;
 }
 .comic-gallery .book-meta > #gallery-toolbar {
@@ -399,19 +400,19 @@ body.book .comic-pane > .single.comic-gallery {
 }
 .comic-gallery #thumbs-grid a:focus-visible { outline: 2px solid #ffcd49; outline-offset: 2px; }
 @media (min-width: 768px) and (max-width: 990px) {
-  .comic-gallery .book-meta { --inset: 18px; column-gap: 18px; }
+  .comic-gallery .book-meta { --gutter: 18px; column-gap: 18px; }
   .comic-gallery .page-thumbnails #thumbs-grid { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); }
 }
 
 /* On a portrait tablet the same title, details and controls sit beside the cover. */
 @media (orientation: portrait) and (pointer: coarse) and (min-width: 768px), (max-width: 767px) {
   .comic-gallery .book-meta {
-    --inset: 24px;
+    --gutter: 24px;
     grid-template-columns: clamp(200px, 27vw, 270px) minmax(0, 1fr);
     grid-template-areas: "cover title" "cover info" "cover actions" "pages pages";
     grid-template-rows: 1fr auto 1fr auto;
     gap: 12px 28px;
-    padding-top: var(--inset);
+    padding-top: var(--gutter);
   }
   .comic-gallery .gallery-summary,
   .comic-gallery .book-meta > #gallery-toolbar { display: contents; }
@@ -443,7 +444,7 @@ body.book .comic-pane > .single.comic-gallery {
 @media (max-width: 767px) {
   body.book > div.container-fluid > div.row-fluid > div.col-sm-10.comic-pane { width: 100%; }
   .comic-gallery .book-meta {
-    --inset: 12px;
+    --gutter: 12px;
     grid-template-columns: 32% minmax(0, 1fr);
     grid-template-areas: "cover title" "cover info" "actions actions" "pages pages";
     grid-template-rows: auto auto auto auto;

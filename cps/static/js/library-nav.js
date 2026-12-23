@@ -34,6 +34,25 @@
         books.removeAttribute("data-original-title");
         decorate(".plexBack a", "M4 4v16M8 4v16M12 4v16M16 4l5 16", nav.dataset.booksLabel);
     } else {
+        const back = nav.querySelector(".plexBack a");
+        const home = nav.querySelector(".home-btn a");
+        // A cold restore can have NF state but a different document.referrer.
+        const previous = history.state?.libraryPage?.previous || document.referrer;
+        const source = previous && new URL(previous);
+        back.href = source && source.origin === location.origin && source.href !== location.href &&
+            !/\/(?:login|logout|read\/.*)\/?$/.test(source.pathname) ? source.href : home.href;
+        // Prefer the original document (with its filters and scroll position)
+        // only when we can verify the immediately preceding history entry.
+        back.addEventListener("click", (event) => {
+            const stack = window.navigation;
+            if (window !== window.top || !stack?.canGoBack || event.defaultPrevented ||
+                event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            const prior = stack.entries()[stack.currentEntry.index - 1];
+            if (prior?.url === back.href) {
+                event.preventDefault();
+                history.back();
+            }
+        });
         decorate(".plexBack a", "M20 12H4m7-7-7 7 7 7", document.body.dataset.textback);
     }
     decorate("#query_submit", "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5");
@@ -56,10 +75,29 @@
             if (image.complete && !image.naturalWidth) image.classList.add("hidden");
         }
     }
-    const back = nav.querySelector(".plexBack.noBack a");
-    if (back) {
-        back.removeAttribute("href");
-        back.setAttribute("aria-disabled", "true");
+    // The theme scrolls an inner pane. A history traversal without bfcache
+    // may restore only the viewport, leaving the actual list at its top.
+    const pane = document.querySelector("#personal-home, .library-results, .comic-gallery")?.closest(".col-sm-10");
+    const account = document.querySelector("nav.navigation")?.dataset.account;
+    if (pane && account && window === window.top) {
+        const saved = history.state?.libraryScroll;
+        // Relevance filters are local only. Restore them before library.js
+        // first evaluates the rows, without sending a new search.
+        const local = pane.querySelectorAll("#library-filter[data-local] :is(input[type=search], select)");
+        if (saved?.account === account && performance.getEntriesByType("navigation")[0]?.type === "back_forward") {
+            for (const field of local) field.value = saved.filters?.[field.name] ?? field.value;
+            window.addEventListener("pageshow", () => {
+                pane.scrollTop = saved.top;
+            }, {once: true});
+        }
+        // WebKit can discard replaceState during pagehide. Save on a native
+        // link activation, after NF and immersive handlers have opted out.
+        window.addEventListener("click", (event) => {
+            if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey ||
+                event.shiftKey || event.altKey || !event.target.closest("a[href]:not([target], [download])")) return;
+            const filters = Object.fromEntries(Array.from(local, (field) => [field.name, field.value]));
+            history.replaceState({...history.state, libraryScroll: {account, top: pane.scrollTop, filters}}, "");
+        });
     }
 
     const main = nav.querySelector("#main-nav");

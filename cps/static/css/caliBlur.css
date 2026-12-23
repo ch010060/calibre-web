@@ -6041,6 +6041,19 @@ body.edituser.admin > div.container-fluid > div.row-fluid > div.col-sm-10 > div.
         line-height: 48px
     }
 
+    #library-nav:not([data-books]) .plexBack {
+        display: block;
+        width: 48px;
+    }
+
+    #library-nav:not([data-books]) .navbar-header .navbar-brand {
+        margin-left: 48px !important;
+        width: calc(100% - 196px);
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
     body > div.navbar.navbar-default.navbar-static-top > div > form {
         margin: 0;
         padding: 0;

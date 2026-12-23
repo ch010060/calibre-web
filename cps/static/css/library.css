@@ -8,7 +8,10 @@ body.blur > .container-fluid > .row-fluid > .col-sm-10:has(.library-results) {
   --library-gold: #ffcb50;
   --library-line: rgba(255,255,255,.16);
   --library-panel: #2b2d33;
-  --library-pad: clamp(14px, 2.2vw, 36px);
+  /* Size container queries against the usable width, counting the gutter only once. */
+  --library-safe: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --library-pad: max(0px, clamp(14px, 2.2vw, 36px) - var(--library-safe));
+  padding-inline: var(--library-safe);
   container: library / inline-size;
   /* Replace the theme's reserved 60px fixed heading with the in-flow toolbar. */
   top: 0;
@@ -23,7 +26,7 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 .library-
 /* The old author layout reserved 20% for a fixed Goodreads portrait even
    when there was no biography. Keep an optional portrait inside the bio. */
 body.blur.author > .container-fluid > .row-fluid > .col-sm-10:has(.library-results) {
-  padding-inline: 0;
+  padding-inline: var(--library-safe);
 }
 body.blur.author > .container-fluid > .row-fluid > .col-sm-10:has(.library-results) > .author-bio {
   margin: 0;
@@ -87,7 +90,7 @@ body.blur > .container-fluid > .row-fluid > .col-sm-10 > .discover.library-resul
 }
 .library-density { font-weight: 500; }
 .library-density span { color: #bfc4ce; }
-.library-results:has(.ph-count) { --library-pad: clamp(14px, 3.2cqw, 64px); }
+.library-results:has(.ph-count) { --library-pad: max(0px, clamp(14px, 3.2cqw, 64px) - var(--library-safe)); }
 #library-feedback { color: #d0d3dc; font-size: 16px; text-align: center; }
 #library-feedback span:not([hidden]) { display: block; padding: 20px 0; }
 .library-results[aria-busy=true] #library-filter input { border-color: var(--library-gold); }

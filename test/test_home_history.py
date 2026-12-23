@@ -35,7 +35,7 @@ class HomeHistoryTest(TestCase):
                                    role_viewer=lambda: uid != 4)
 
         app.add_url_rule("/<int:book_id>/<book_format>", "web.set_bookmark",
-                         web.set_bookmark, methods=["POST"])
+                         web.set_bookmark, methods=["GET", "POST"])
         app.add_url_rule("/toggle/<int:book_id>", "web.toggle_read", web.toggle_read, methods=["POST"])
         self.client = app.test_client()
         book = SimpleNamespace(data=[SimpleNamespace(format="CBZ"), SimpleNamespace(format="CBR")])
@@ -56,6 +56,25 @@ class HomeHistoryTest(TestCase):
 
     def rows(self, uid=1):
         return home_history.records(uid, self.visible)
+
+    @patch.object(helper, "config", SimpleNamespace(config_read_column=0))
+    @patch.object(web, "_comic_archive_path", return_value="fixture")
+    @patch.object(web, "archive_version", return_value="v1")
+    def test_checked_reader_requires_current_account_archive_and_position(self, *_):
+        params = dict(account=1, revision="v1", base="0:0")
+        self.assertEqual(self.submit(bookmark=7, **params), 201)
+        self.assertEqual(self.submit(bookmark=7, **params), 201)  # Lost acknowledgement
+        self.assertEqual(self.submit(visit=105, bookmark=23, **params), 409)
+        self.assertFalse(self.session.query(ub.ReadBook).count())
+        self.assertEqual(self.submit(uid=2, **params), 403)
+        self.assertEqual(self.submit(**dict(params, revision="v2")), 412)
+        response = self.client.get("/1/CBZ", query_string=params, headers={"X-Test-User": "1"})
+        self.assertEqual(response.json["page"], 8)
+        self.assertEqual(response.json["base"], "100:1")
+        self.assertTrue(response.cache_control.no_store)
+        self.assertEqual(self.submit(visit=106, bookmark=23, **dict(params, base="100:1")), 201)
+        self.assertTrue(self.rows()[0]["finished"])
+        self.assertEqual(self.session.query(ub.ReadBook).one().read_status, ub.ReadBook.STATUS_FINISHED)
 
     def test_stale_request_preserves_newer_position_and_bookmark(self):
         self.assertEqual(self.submit(sequence=3, bookmark=7), 201)

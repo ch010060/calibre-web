@@ -64,6 +64,7 @@ kthoom.Key = {
 var totalImages = 0;
 var currentImage = 0;
 var savedPage = -1;
+var readerProgress;
 var imageFiles = [];
 var pageQueue = null;
 var readerNavigation;
@@ -447,6 +448,9 @@ function openPages(entries) {
         document.getElementById("reader-retry").hidden = false;
         return;
     }
+    if (calibre.readerPreferences && calibre.progressBase && calibre.progressRevision) {
+        readerProgress = createReaderProgress(calibre);
+    }
     currentImage = Math.max(0, Math.min(totalImages - 1, currentImage));
     imageFiles = new Array(totalImages);
     thumbnailReady = new Array(totalImages);
@@ -591,6 +595,173 @@ function updatePage(persist = true, preserveOffset = false) {
     pageDisplayUpdate(preserveOffset);
 }
 
+// One in-flight save, plus the last committed spread. Never replay a draft
+// over another reader's changes without an explicit choice.
+function createReaderProgress(config) {
+    const account = config.readerPreferences.account;
+    const revision = config.progressRevision;
+    const key = ["comic-draft", account, config.bookId, config.archiveType, revision].join(":");
+    const node = getElem("progress-sync");
+    const zh = node.dataset.zh === "1";
+    const keep = getElem("progress-keep");
+    const remote = getElem("progress-remote");
+    const retry = getElem("progress-retry");
+    const url = new URL(location.href);
+    let base = config.progressBase;
+    let visit = config.readerVisit;
+    let sequence = 0;
+    let pending, conflict, sending;
+    let busy = false;
+    let finished = false;
+    let first = true;
+
+    function remember() {
+        try {
+            if (pending) sessionStorage.setItem(key, JSON.stringify({...pending, time: Date.now()}));
+            else sessionStorage.removeItem(key);
+        } catch {
+            // Storage may be disabled. Live sync remains available.
+        }
+    }
+
+    function notice(other) {
+        conflict = other;
+        const msg = other ?
+            (zh ? `其他視窗或裝置已讀到第 ${other.page} 頁` : `Another reader is on page ${other.page}`) :
+            (zh ? "進度尚未同步，請確認連線和登入狀態。" : "Progress not synced. Check connection and sign-in.");
+        node.querySelector("span").textContent = msg;
+        keep.hidden = remote.hidden = !other;
+        retry.hidden = !!other;
+        node.hidden = false;
+        remember();
+    }
+
+    try {
+        const draft = JSON.parse(sessionStorage.getItem(key));
+        if (draft && !url.searchParams.has("p") && !url.searchParams.has("favorite") &&
+            Date.now() - draft.time < 86400000 && draft.total === totalImages &&
+            Number.isInteger(draft.bookmark) && draft.bookmark >= 0 && draft.bookmark < totalImages) {
+            const prior = currentImage;
+            currentImage = draft.bookmark;
+            finished = draft.finished === 1;
+            if (base !== draft.base && !base.startsWith(draft.visit + ":") && prior !== currentImage) {
+                notice({base, visit, page: prior + 1});
+            }
+        }
+    } catch {
+        // Use the server bookmark if the draft is unreadable.
+    }
+
+    function post(item) {
+        const body = new URLSearchParams({...item, account, revision,
+            csrf_token: document.querySelector("input[name=csrf_token]").value});
+        return fetch(config.bookmarkUrl, {method: "POST", body, keepalive: true, redirect: "error"});
+    }
+
+    async function send() {
+        if (busy || !pending || conflict) return;
+        busy = true;
+        const item = pending;
+        sending = item;
+        try {
+            const response = await post(item);
+            if (response.status === 409) {
+                notice(await response.json());
+                return;
+            }
+            if (response.status !== 201) throw Error();
+            base = item.visit + ":" + item.sequence;
+            if (pending === item) pending = null;
+            else pending.base = base;
+            node.hidden = true;
+            remember();
+        } catch {
+            notice(null);
+        } finally {
+            sending = null;
+            busy = false;
+            if (pending && pending !== item) send();
+        }
+    }
+
+    function queue() {
+        pending = {base, visit, sequence: ++sequence, bookmark: savedPage,
+            total: totalImages, finished: finished ? 1 : 0};
+        if (conflict || document.hidden || !node.hidden) remember();
+        send();
+    }
+
+    async function resume() {
+        if (busy || document.hidden || savedPage < 0) return;
+        if (pending && !conflict) return send();
+        busy = true;
+        try {
+            const endpoint = new URL(config.bookmarkUrl, location.href);
+            endpoint.search = new URLSearchParams({account, revision});
+            const response = await fetch(endpoint, {cache: "no-store", redirect: "error"});
+            if (!response.ok) throw Error();
+            const latest = await response.json();
+            if (latest.base !== base) {
+                if (latest.page !== savedPage + 1) notice(latest);
+                else {
+                    base = latest.base;
+                    visit = latest.visit;
+                    conflict = pending = null;
+                    finished = false;
+                    remember();
+                }
+            }
+            if (!conflict) node.hidden = true;
+        } catch {
+            if (!conflict) notice(null);
+        } finally {
+            busy = false;
+            send();
+        }
+    }
+
+    keep.onclick = () => {
+        base = conflict.base;
+        visit = conflict.visit;
+        conflict = null;
+        node.hidden = true;
+        queue();
+    };
+    remote.onclick = () => {
+        pending = null;
+        remember();
+        location.reload();
+    };
+    retry.onclick = resume;
+    window.addEventListener("online", resume);
+    window.addEventListener("pagehide", () => {
+        remember();
+        // A document can disappear before a queued write gets its turn.
+        if (pending && busy && pending !== sending && !conflict) post(pending).catch(() => {});
+    });
+    document.addEventListener("visibilitychange", () => document.hidden ? remember() : resume());
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) resume();
+    });
+    return {
+        commit(last) {
+            finished = finished || last;
+            if (first && (url.searchParams.has("p") || url.searchParams.has("favorite"))) {
+                url.searchParams.delete("p");
+                url.searchParams.delete("favorite");
+                try {
+                    history.replaceState(history.state, "", url);
+                    immersiveReaderHost()?.consumeJump?.(window);
+                } catch {
+                    // Sandboxed frames may refuse history changes.
+                }
+            }
+            first = false;
+            queue();
+        }
+    };
+}
+
 // Reading state belongs to the visible page, never to a cancelled request.
 function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
@@ -601,6 +772,10 @@ function onPageCommitted(fromScroll) {
     scrollTocToActive();
     if (savedPage !== currentImage) {
         savedPage = currentImage;
+        if (readerProgress) {
+            readerProgress.commit(currentSpreadIncludesLastPage());
+            return;
+        }
         if (currentSpreadIncludesLastPage()) setRead();
         setBookmark();
     }
@@ -657,8 +832,10 @@ function closeReaderWindow() {
     // must stay open and must never send the reader to an arbitrary referrer.
     const source = document.referrer && new URL(document.referrer);
     const fromModal = history.state && history.state.comicModal === gallery.href;
+    const fromHome = [gallery.dataset.home, gallery.dataset.history].some(
+        path => path && source && new URL(path, location.href).href === source.href);
     if (window.history.length > 1 && source && source.origin === location.origin &&
-        (source.pathname === gallery.pathname || fromModal)) {
+        (source.pathname === gallery.pathname || fromModal || fromHome)) {
         window.history.back();
     } else {
         window.location.replace(gallery.href);

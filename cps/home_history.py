@@ -50,11 +50,23 @@ def completed_ids(user_id, book_id=None):
     return dict.fromkeys(key for key, in query) if column_id else dict(query.all())
 
 
+def latest(user_id, book_id, fmt):
+    return ub.session.query(ub.ComicHistory).filter_by(
+        user_id=user_id, book_id=book_id, format=fmt).order_by(ub.ComicHistory.visit.desc()).first()
+
+
+def version(row):
+    return f"{row.visit}:{row.sequence}" if row else "0:0"
+
+
 def save(user_id, book_id, fmt, state):
     """Called after the bookmark DELETE has acquired SQLite's writer lock."""
     model = ub.ComicHistory
     key = dict(user_id=user_id, book_id=book_id, format=fmt)
-    row = ub.session.query(model).filter_by(**key).order_by(model.visit.desc()).first()
+    row = latest(user_id, book_id, fmt)
+    # A delayed first paint can race a write from a different open reader.
+    if "base" in state and (not row or row.visit != state["visit"]) and state["base"] != version(row):
+        return False
     if row and (state["visit"], state["sequence"]) <= (row.visit, row.sequence):
         return False
     # A newly queued re-read can finish directly on the final spread without

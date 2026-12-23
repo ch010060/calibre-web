@@ -24,28 +24,9 @@ $("body.mailset").addClass("admin");
 $("body > div.container-fluid > div > div.col-sm-10 > div.filterheader").attr("style","margin: 40px 0 !important; padding: 0 10px 0 40px !important;");
 
 
-// Back button
-curHref = window.location.href.split("/");
-prevHref = document.referrer.split("/");
+// library-nav supplies the destination after the controls have been built.
 $(".navbar-form.navbar-left")
-    .before('<div class="plexBack"><a href="' + encodeURI(document.referrer) + '"></a></div>');
-if (history.length === 1 ||
-    curHref[0] +
-    curHref[1] +
-    curHref[2] !=
-    prevHref[0] +
-    prevHref[1] +
-    prevHref[2] ||
-    $("body.root") > length > 0) {
-    $(".plexBack").addClass("noBack");
-}
-
-//Weird missing a after pressing back from edit.
-setTimeout(function () {
-    if ($(".plexBack a").length < 1) {
-        $(".plexBack").append('<a href="' + encodeURI(document.referrer) + '"></a>');
-    }
-}, 10);
+    .before('<div class="plexBack"><a></a></div>');
 
 // Home button
 $(".plexBack").before('<div class="home-btn"></div>');

@@ -19,7 +19,8 @@ PR = (
     "personal_shelves personal_home shelf_center shelf_home smart_filters "
     "database_maintenance snapshots snapshot_restore metadata_backup meili_sync daily_snapshot task_monitor "
     "admin_health catalog_changes admin_dashboard search_breaker_admin maintenance_history "
-    "reader_preferences_ui table_settings language_preferences search_webkit interface_image_cache_static pwa"
+    "reader_preferences_ui table_settings language_preferences search_webkit interface_image_cache_static pwa "
+    "pwa_progress pwa_return pwa_insets"
 )
 
 

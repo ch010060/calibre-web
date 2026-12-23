@@ -318,7 +318,7 @@ def get_sorted_author(value):
     return value2
 
 
-def edit_book_read_status(book_id, read_status=None, *, from_reader=False):
+def edit_book_read_status(book_id, read_status=None, *, from_reader=False, defer_commit=False):
     from . import home_history
 
     if not config.config_read_column:
@@ -347,7 +347,8 @@ def edit_book_read_status(book_id, read_status=None, *, from_reader=False):
         # explicit actions (including the table editor) should supersede it.
         if not from_reader and book.read_status == ub.ReadBook.STATUS_FINISHED:
             home_history.finish(int(current_user.id), book_id)
-        ub.session_commit("Book {} readbit toggled".format(book_id))
+        if not defer_commit:
+            ub.session_commit("Book {} readbit toggled".format(book_id))
     else:
         try:
             calibre_db.update_title_sort(config)
