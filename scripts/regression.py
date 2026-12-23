@@ -1,0 +1,64 @@
+"""Run the same synthetic checks locally and on GitHub-hosted runners."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+QUICK = "halftone_wasm zipstream_static search_aliases regression"
+# Explicit suites keep optional hardware and live service probes out of CI.
+PR = (
+    "search_rerank search_recall search_visible_paging search_history search_breaker "
+    "search_breaker_integration search_cache advanced_preferences language_badges "
+    "reader_preferences page_favorites spread_storage home_history library_progress "
+    "passkeys household pin_login pin_reauth pk_access view_settings "
+    "personal_shelves personal_home shelf_center shelf_home smart_filters "
+    "database_maintenance snapshots snapshot_restore metadata_backup meili_sync daily_snapshot task_monitor "
+    "reader_preferences_ui table_settings language_preferences search_webkit interface_image_cache_static"
+)
+
+
+def run_tests(modules):
+    sys.path[:0] = [str(ROOT), str(ROOT / "test")]
+    suite = unittest.TestSuite()
+    for name in modules.split():
+        tests = unittest.defaultTestLoader.loadTestsFromName("test_" + name)
+        if not tests.countTestCases():
+            raise SystemExit(f"No tests found in test_{name}")
+        suite.addTests(tests)
+    result = unittest.TextTestRunner().run(suite)
+    for test, reason in result.skipped:
+        print(f"Required test skipped: {test} ({reason})", file=sys.stderr)
+    if not result.wasSuccessful() or result.skipped or result.unexpectedSuccesses:
+        raise SystemExit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=("quick", "pr"))
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    with TemporaryDirectory() as temp:
+        os.environ["CALIBRE_DBPATH"] = temp
+        os.environ["PYTHONPYCACHEPREFIX"] = temp
+        if args.stage == "quick":
+            subprocess.run([sys.executable, "-m", "compileall", "-q", "cps.py", "cps", "scripts", "test"], check=True)
+            for script in sorted(Path("cps/static/js").glob("*.js")):
+                subprocess.run(["node", "--check", script], check=True)
+            files = sorted(Path("test/js").glob("*.test.js"))
+            if not files:
+                raise SystemExit("No JavaScript tests found")
+            subprocess.run(["node", "--test", *files], check=True)
+            run_tests(QUICK)
+        else:
+            # This module initializes the app's argument parser and has standalone assertions.
+            subprocess.run([sys.executable, "test/test_content_thumbnail_task.py"], check=True)
+            run_tests(PR)
+
+
+if __name__ == "__main__":
+    main()
