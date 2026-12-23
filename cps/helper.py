@@ -68,6 +68,16 @@ log = logger.create()
 IMAGE_CACHE_CONTROL = 'private, max-age=2592000, immutable'
 
 
+def save_table_settings(section):
+    columns = request.get_json(silent=True)
+    if not isinstance(columns, dict) or not columns or any(
+            not key or len(key) > 128 or value not in ("true", "false") for key, value in columns.items()):
+        return "Invalid request", 400
+    if not current_user.save_view_settings({section: columns}):
+        return "Could not save settings", 503
+    return ""
+
+
 def send_cached_image_from_directory(directory, filename, cacheable=True, **kwargs):
     response = send_from_directory(directory, filename, **kwargs)
     if cacheable:

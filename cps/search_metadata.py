@@ -27,11 +27,9 @@ from flask import Blueprint, Response, request, url_for
 from flask_login import current_user
 from flask_login import login_required
 from flask_babel import get_locale
-from sqlalchemy.exc import InvalidRequestError, OperationalError
-from sqlalchemy.orm.attributes import flag_modified
 
 from cps.services.Metadata import Metadata
-from . import constants, logger, ub, web_server
+from . import constants, logger, web_server
 
 # current_milli_time = lambda: int(round(time() * 1000))
 
@@ -96,20 +94,14 @@ def metadata_provider():
 @meta.route("/metadata/provider", methods=["POST"])
 @meta.route("/metadata/provider/<prov_name>", methods=["POST"])
 @login_required
-def metadata_change_active_provider(prov_name):
-    new_state = request.get_json()
-    active = current_user.view_settings.get("metadata", {})
-    active[new_state["id"]] = new_state["value"]
-    current_user.view_settings["metadata"] = active
-    try:
-        try:
-            flag_modified(current_user, "view_settings")
-        except AttributeError:
-            pass
-        ub.session.commit()
-    except (InvalidRequestError, OperationalError):
-        log.error("Invalid request received: {}".format(request))
+def metadata_change_active_provider(prov_name=None):
+    new_state = request.get_json(silent=True)
+    if (not isinstance(new_state, dict) or not isinstance(new_state.get("value"), bool)
+            or new_state.get("id") not in [provider.__id__ for provider in cl]
+            or (prov_name and prov_name != new_state["id"])):
         return "Invalid request", 400
+    if not current_user.save_view_settings({"metadata": {new_state["id"]: new_state["value"]}}):
+        return "Could not save settings", 503
     if "initial" in new_state and prov_name:
         data = []
         provider = next((c for c in cl if c.__id__ == prov_name), None)

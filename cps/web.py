@@ -37,9 +37,8 @@ from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
 from flask_babel import get_locale
 from flask_login import login_user, login_required, current_user
-from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.sql.expression import text, func, false, not_, and_, or_
-from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.functions import coalesce
 
 from werkzeug.datastructures import Headers
@@ -54,7 +53,7 @@ from .gdriveutils import getFileFromEbooksFolder, do_gdrive_download
 from .helper import check_valid_domain, check_email, check_username, \
     get_book_cover, get_series_cover_thumbnail, get_download_link, send_mail, generate_random_password, \
     send_registration_mail, check_send_to_ereader, check_read_formats, tags_filters, reset_password, valid_email, \
-    edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL
+    edit_book_read_status, send_cached_image_from_directory, IMAGE_CACHE_CONTROL, save_table_settings
 from .pagination import Pagination
 from .library_query import LIST_FILTERS, column_order, natural_key
 from . import home_history, household
@@ -217,17 +216,28 @@ def toggle_archived(book_id):
     return ""
 
 
+_DIRECTORIES = ("author", "download", "publisher", "series", "ratings", "formats", "language", "category")
+_SORT_PAGES = _DIRECTORIES + ("newest", "all", "rated", "discover", "unread", "read", "hot", "archived",
+                              "search", "advsearch", "personal-favorite", "personal-later", "personal-reading")
+
+
 @web.route("/ajax/view", methods=["POST"])
 @login_required_if_no_ano
 def update_view():
-    to_save = request.get_json()
-    try:
-        for element in to_save:
-            for param in to_save[element]:
-                current_user.set_view_property(element, param, to_save[element][param])
-    except Exception as ex:
-        log.error("Could not save view_settings: %r %r: %e", request, to_save, ex)
+    changes = request.get_json(silent=True)
+    if not isinstance(changes, dict) or not changes:
         return "Invalid request", 400
+    for page, values in changes.items():
+        if page not in _DIRECTORIES or not isinstance(values, dict) or not values:
+            return "Invalid request", 400
+        for key, value in values.items():
+            if key == "dir" and value in ("asc", "desc"):
+                continue
+            if page == "series" and key == "series_view" and value in ("list", "grid"):
+                continue
+            return "Invalid request", 400
+    if not current_user.save_view_settings(changes):
+        return "Could not save settings", 503
     return "1", 200
 
 
@@ -840,7 +850,7 @@ _REPLAY_ORDERS = frozenset(("new", "old", "pubnew", "pubold", "abc", "zyx", "aut
 
 def get_sort_function(sort_param, data):
     order = [db.Books.timestamp.desc()]
-    stored = current_user.get_view_property(data, 'stored')
+    stored = current_user.get_view_property(data, 'stored') if data in _SORT_PAGES else None
     # Replaying a history entry must neither reinterpret "stored" after a
     # sort change nor save the previous order over the user's latest choice.
     replay = request.headers.get("X-Library-Restore-Order") if request.endpoint == "web.books_list" else None
@@ -848,7 +858,7 @@ def get_sort_function(sort_param, data):
         sort_param = replay
     elif sort_param == 'stored':
         sort_param = stored or ('abc' if data == 'author' else 'new')
-    elif sort_param != stored:
+    elif data in _SORT_PAGES and sort_param != stored:
         current_user.set_view_property(data, 'stored', sort_param)
     if sort_param == 'pubnew':
         order = [db.Books.pubdate.desc()]
@@ -1495,17 +1505,7 @@ def list_books():
 @web.route("/ajax/table_settings", methods=['POST'])
 @login_required
 def update_table_settings():
-    current_user.view_settings['table'] = json.loads(request.data)
-    try:
-        try:
-            flag_modified(current_user, "view_settings")
-        except AttributeError:
-            pass
-        ub.session.commit()
-    except (InvalidRequestError, OperationalError):
-        log.error("Invalid request received: %r ", request, )
-        return "Invalid request", 400
-    return ""
+    return save_table_settings("table")
 
 
 # The shared list template expects pairs of (item, count) and may switch between
