@@ -1,61 +1,63 @@
-/* Basic Service Worker for Calibre-Web
- * Note: Service workers require a secure context (HTTPS) or localhost.
- */
-const CACHE_NAME = 'calibre-web-v2';
-const OFFLINE_URL = '/static/offline.html';
-const CORE_ASSETS = [
-  '/',
-  OFFLINE_URL,
-  '/static/css/style.css',
-  '/static/css/upload.css',
-  '/static/css/caliBlur.css',
-  '/static/css/caliBlur_override.css',
-  '/static/js/main.js',
-  '/static/site.webmanifest'
-];
+// Bump the worker when offline.html changes so installed clients refresh the page.
+const CACHE_NAME = "calibre-web-offline-v3";
+const OFFLINE_URL = "/static/offline.html";
 
-self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS)).catch(() => Promise.resolve())
-  );
-  self.skipWaiting();
+async function installOfflinePage() {
+    const page = await fetch(OFFLINE_URL, {credentials: "omit", redirect: "error", cache: "reload"});
+    if (page.status !== 200 || !/^text\/html\b/i.test(page.headers.get("Content-Type")) ||
+            /private|no-store/i.test(page.headers.get("Cache-Control"))) {
+        throw new Error("Invalid offline page");
+    }
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(OFFLINE_URL, page);
+}
+
+self.addEventListener("install", (event) => {
+    // Retire the old cache-first worker even if storage or the fallback is unavailable.
+    event.waitUntil(installOfflinePage().catch(() => null).then(() => self.skipWaiting()));
 });
 
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
-  );
-  self.clients.claim();
+self.addEventListener("activate", (event) => {
+    event.waitUntil(Promise.all([caches.delete("calibre-web-v2").catch(() => false), self.clients.claim()]));
 });
 
-self.addEventListener('fetch', event => {
-  const req = event.request;
-  // Only cache GET requests
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  // Handle navigation requests (documents) with network-first, offline fallback
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req).then(res => {
-        return res;
-      }).catch(async () => {
-        const cache = await caches.open(CACHE_NAME);
-        const offline = await cache.match(OFFLINE_URL);
-        return offline || Response.error();
-      })
-    );
-    return;
-  }
-  // Static assets: cache-first, then network
-  event.respondWith(
-    caches.match(req).then(cached => cached || fetch(req).then(res => {
-      try {
-        if (url.origin === location.origin && url.pathname.startsWith('/static/')) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, copy));
-        }
-      } catch (e) {}
-      return res;
-    }))
-  );
+async function offlinePage() {
+    const page = await caches.match(OFFLINE_URL, {cacheName: CACHE_NAME}).catch(() => null);
+    return page || new Response("無法連線至書庫。請檢查網路後重新整理。", {
+        status: 503,
+        headers: {"Content-Type": "text/plain; charset=utf-8"}
+    });
+}
+
+// WebKit re-fetches these worker imports on every book open even with immutable HTTP headers.
+// Keep one slot per path, but serve it only when the stored response URL matches the full version.
+async function renderAsset(event, path) {
+    const request = event.request;
+    const cached = await caches.match(path, {cacheName: CACHE_NAME}).catch(() => null);
+    if (cached && cached.url === request.url) return cached;
+
+    const response = await fetch(request);
+    const policy = response.headers.get("Cache-Control") || "";
+    const type = response.headers.get("Content-Type") || "";
+    const expected = path.endsWith(".wasm") ? /^application\/wasm\b/i : /^(text|application)\/javascript\b/i;
+    if (response.status === 200 && response.url === request.url && !response.redirected &&
+            expected.test(type) && /\bpublic\b/i.test(policy) && /\bimmutable\b/i.test(policy) &&
+            !/private|no-store|no-cache/i.test(policy) && !response.headers.has("Vary")) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(path, copy)).catch(() => null));
+    }
+    return response;
+}
+
+self.addEventListener("fetch", (event) => {
+    const request = event.request;
+    if (request.method !== "GET" || request.headers.has("Range")) return;
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) return;
+    if (request.mode === "navigate" && request.destination === "document") {
+        event.respondWith(fetch(request).catch(offlinePage));
+    } else if (/^\/static\/js\/kthoom-(halftone\.js|layout\.js|halftone\.wasm)$/.test(url.pathname) &&
+            /^\?q=[a-f0-9]{7,8}$/.test(url.search) && request.cache === "default") {
+        event.respondWith(renderAsset(event, url.pathname));
+    }
 });

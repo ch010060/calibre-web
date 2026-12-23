@@ -1,0 +1,27 @@
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calibre-Web">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#191a1c">
+<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='img/apple-touch-icon.png') }}">
+<link rel="apple-touch-icon" sizes="167x167" href="{{ url_for('static', filename='img/apple-touch-icon-167.png') }}">
+<link rel="apple-touch-icon" sizes="152x152" href="{{ url_for('static', filename='img/apple-touch-icon-152.png') }}">
+<style>
+    @media (display-mode: standalone) {
+        html { background-color: #191a1c; }
+    }
+</style>
+{# The library registers the root worker. Opening a comic should not compete with the first page. #}
+{% if not pwa_reader|default(false) %}
+<link rel="manifest" href="{{ url_for('static', filename='site.webmanifest') }}">
+<script>
+    if (window.top === window && window.isSecureContext && "serviceWorker" in navigator) {
+        window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/sw.js").catch(function () {
+                // Reading still works online when the browser blocks service workers.
+                console.warn("Calibre-Web offline page unavailable");
+            });
+        }, {once: true});
+    }
+</script>
+{% endif %}
