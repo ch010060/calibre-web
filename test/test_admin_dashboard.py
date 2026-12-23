@@ -41,7 +41,7 @@ def dashboard_page(locale="zh_Hant_TW", **overrides):
     history = [dict(time=(today - timedelta(days=i)).strftime("%Y-%m-%d 04:00:00"),
                     duration=600 + i % 4 * 55, steps=steps, errors=[], rows=0, files=1, backup="sample",
                     unknown=0, index=0, uploaded=5, covers=1, pages=6, retired=0, library=2000,
-                    vector_status="ok", vector_missing=0, embedded=2000, repaired=1) for i in range(29, -1, -1)]
+                    vector_status="ok", vector_missing=0, embedded=2000, repaired=0) for i in range(29, -1, -1)]
     context = dict(instance="Calibre-Web", title="Admin", page="admin", allUser=[user], config=config,
                    g=dict(user=user, current_theme=1, meilisearch_enabled=True, shelves_access=[]),
                    feature_support=dict(scheduler=True, updater=True), request=dict(args={}),
@@ -56,6 +56,8 @@ def serve_dashboard(route, html, responses=None):
     path = urlsplit(route.request.url).path
     if responses and path in responses:
         return route.fulfill(json=responses[path])
+    if path == "/admin.service_health":
+        return route.fulfill(json=service_sample())
     if path == "/admin.snapshots_api":
         now = datetime.now().astimezone().replace(hour=4, minute=0, second=0)
         rows = [dict(id=f"sample{i}", created=(now - timedelta(days=i)).isoformat(), kind="daily",
@@ -67,6 +69,14 @@ def serve_dashboard(route, html, responses=None):
     if path in ("/admin.thumbnail_maintenance", "/admin.search_maintenance"):
         return route.fulfill(json=dict(running=None, last=None))
     return serve_library(route, html)
+
+
+def service_sample():
+    return dict(checked_at=datetime.now().astimezone().isoformat(), stale=False, pending=False,
+                services=dict(app="ok", https="ok", meili="ok", ollama="idle", worker="ok"),
+                tls=dict(days=84, expires_at="2027-03-16T00:00:00+00:00", renewal="ok", renewal_at=None),
+                disks=[dict(kind="app", name="System", state="ok", total=100 * 1024**3, free=40 * 1024**3,
+                            used_pct=60)])
 
 
 class DashboardTemplateTest(unittest.TestCase):
@@ -113,6 +123,68 @@ class AdminDashboardTest(unittest.TestCase):
     def check_width(self, page):
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assertTrue(page.locator("#admin-dashboard").evaluate("node => node.scrollWidth <= node.clientWidth"))
+
+    def test_standby_and_degraded_services_are_separate_from_scheduled_health(self):
+        sample = service_sample()
+        sample["services"]["ollama"] = "error"
+        page = self.dashboard(402, responses={"/admin.service_health": sample})
+        page.locator('#admin-dashboard[data-problem="search"]').wait_for()
+        self.assertIn("Ollama", page.locator("#ad-health").inner_text())
+        self.assertIn("無法連線", page.locator("#ad-event-list").inner_text())
+        self.assertEqual(page.locator('[data-check=auto]').get_attribute("data-state"), "ok")
+        self.assertIn("84", page.locator("#ad-tls").inner_text())
+        self.check_width(page)
+        sample["services"]["ollama"] = "idle"
+        page.locator('nav.ad-nav a[href="#maintenance"]').click()
+        page.locator('nav.ad-nav a[href="#overview"]').click()
+        page.locator('#ad-health[data-state="ok"]').wait_for()
+        self.assertIn("模型待命", page.locator(".ad-live").inner_text())
+        self.assertIn("Ollama已恢復", page.locator("#ad-event-list").inner_text())
+
+    def test_stale_probe_missing_drive_and_renewal_failure(self):
+        sample = service_sample()
+        sample.update(stale=True, disks=[dict(kind="library", state="missing", name="")])
+        sample["tls"]["renewal"] = "error"
+        page = self.dashboard(1024, responses={"/admin.service_health": sample})
+        page.locator('#ad-health[data-state="error"]').wait_for()
+        self.assertIn("資料逾期", page.locator(".ad-live").inner_text())
+        self.assertEqual(page.locator("#ad-disks meter").count(), 0)
+        self.assertIn("檢查失敗", page.locator("#ad-health").inner_text())
+        self.assertIn("磁碟", page.locator("#ad-disks").inner_text())
+
+    def test_daily_trends_and_backup_evidence(self):
+        history = [dict(time=(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d 04:00:00"),
+                        duration=20 if i else 100, steps=[dict(name="database", duration=1, start=0)],
+                        backup=None, rows=0, repaired=1, covers=0 if i else 7323,
+                        catalog_changes=dict(status="ok", since="2026-12-19", added=4, removed=2,
+                                             languages=3, tags=1, sources=5), errors=[])
+                   for i in range(3, -1, -1)]
+        history[-1].update(backup_status="verified_unchanged", backup_verified_at=history[-1]["time"])
+        page = self.dashboard(390, history=history)
+        page.locator('#ad-health[data-state="warn"]').wait_for()
+        self.assertIn("連續三次修復向量", page.locator("#ad-health").inner_text())
+        self.assertIn("7,323", page.locator("#ad-peak").inner_text())
+        self.assertIn("連續 4 天無變更", page.locator("#ad-verification").inner_text())
+        self.assertIn("完整驗證", page.locator("#ad-verification").inner_text())
+        heights = page.locator(".ad-stack").evaluate_all("nodes => nodes.map(n => n.offsetHeight)")
+        self.assertGreater(heights[-1], 90)
+        self.assertAlmostEqual(heights[-2] / heights[-1], .2, delta=.02)
+        page.select_option("#ad-metric", "languages")
+        self.assertIn("3", page.locator("#ad-week-chart button").last.inner_text())
+        page.locator("#ad-week-chart button").last.tap()
+        self.assertIn("格式、檔名或大小 5", page.locator("#ad-log details[open]").inner_text())
+        page.keyboard.press("Escape")
+        self.check_width(page)
+
+    def test_failed_backup_cannot_be_unchanged_or_verified(self):
+        run = dict(time=datetime.now().strftime("%Y-%m-%d 04:00:00"), duration=1, backup_status="failed",
+                   steps=[dict(name="database", duration=1, start=0)], errors=["database/failed"])
+        page = self.dashboard(402, history=[run])
+        page.locator('#admin-dashboard[data-problem="schedule"]').wait_for()
+        self.assertIn("備份失敗", page.locator("#ad-verification").inner_text())
+        self.assertNotIn("無變更", page.locator("#ad-verification").inner_text())
+        self.assertLess(page.locator(".ad-timeline").bounding_box()["y"], page.locator(".ad-live").bounding_box()["y"])
+
 
     def test_cache_stats_actions_and_warmup_failure(self):
         info = dict(enabled=True, warm_status="never", warm_at=None, avg_ms=12.5, hits=2, misses=6,

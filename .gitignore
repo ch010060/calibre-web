@@ -23,6 +23,7 @@ vendor/
 # calibre-web
 .household-profiles.json
 .household-origin
+.admin-health.json
 .venv-pk/
 *.db
 *.log

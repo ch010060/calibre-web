@@ -1,4 +1,7 @@
 {% set paths = {
+    'disk': 'M3 14l3-10h12l3 10v6H3zM3 14h18M6 17h1M10 17h1',
+    'bars': 'M3 3v18h18M7 17v-5m5 5V6m5 11v-7',
+    'bell': 'M5 10a7 7 0 0114 0v5l2 3H3l2-3z M10 21h4',
     'grid': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     'db': 'M3 6a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0M3 6v12a9 3.5 0 0 0 18 0V6M3 12a9 3.5 0 0 0 18 0',
     'backup': 'M3 4h18v5H3zM5 9v12h14V9M10 13h4',
@@ -21,7 +24,7 @@
 {% endmacro %}
 <div class="ad-heading">
   <h1>{{ tr('管理中心','Administration') }}</h1>
-  <small>{{ tr('最後更新','Updated') }}　{{ server_time.strftime('%m/%d %H:%M') }}</small>
+  <small>{{ tr('書庫統計','Library statistics') }}　{{ server_time.strftime('%m/%d %H:%M') }}</small>
   <a class="ad-button" href="{{ url_for('tasks.get_tasks_status') }}">{{ icon('task') }}{{ tr('查看任務','Tasks') }}</a>
 </div>
 <nav class="ad-nav" aria-label="{{ tr('管理中心','Administration') }}">
@@ -43,12 +46,60 @@
       <h2>{{ tr('正在讀取狀態','Loading status') }}</h2>
       <p></p>
     </div>
+    <svg class="ad-signal" viewBox="0 0 210 60" aria-hidden="true">
+      <path d="M0 30h39l8-8 8 14 5-6h28l6-11 9 33 10-49 8 35 5-8h26l6-7 8 14 5-7h39"/>
+    </svg>
     <div class="ad-month">
       <div>{{ tr('近 30 天維護紀錄','Last 30 days') }} <small></small></div>
       <div class="ad-days" aria-hidden="true"></div>
     </div>
   </div>
   <div class="ad-grid">
+    <section class="ad-card ad-live" data-url="{{ url_for('admin.service_health') }}">
+      <h2>{{ icon('pulse') }}{{ tr('服務健康','Live services') }}<small id="ad-checked"></small></h2>
+      <div class="ad-live-list">
+        {% for key, label in [('app','Calibre-Web'), ('https','HTTPS'), ('meili','Meilisearch'),
+                              ('ollama','Ollama'), ('worker',tr('背景任務','Worker'))] %}
+        <div>{{ label }}<b data-check="{{ key }}" data-label="{{ label }}">—</b></div>
+        {% endfor %}
+      </div>
+      <details id="ad-tls"><summary>{{ tr('憑證與續簽','Certificate') }}
+        <span data-check="tls" data-label="{{ tr('憑證與續簽','Certificate') }}">—</span></summary>
+        <p></p>
+      </details>
+      <small data-check="probe" data-label="{{ tr('服務檢查','Service check') }}"></small>
+    </section>
+    <section class="ad-card ad-storage">
+      <h2>{{ icon('disk') }}{{ tr('儲存空間','Storage') }}
+        <small data-check="disks" data-label="{{ tr('磁碟','Storage') }}">—</small>
+      </h2>
+      <div id="ad-disks"></div>
+      <small>{{ tr('依資料庫所在磁碟計算，同一磁碟僅列一次。','One entry per database volume.') }}</small>
+    </section>
+    <section class="ad-card ad-week">
+      <h2>{{ icon('bars') }}{{ tr('維護趨勢','Maintenance trends') }}
+        <select id="ad-metric" aria-label="{{ tr('趨勢指標','Trend metric') }}">
+          {% for key, label in [('duration',tr('耗時（秒）','Duration (s)')), ('covers',tr('產生封面','Covers')),
+            ('pages',tr('產生內頁','Pages')), ('uploaded',tr('索引上傳','Index uploads')),
+            ('index',tr('索引移除','Index removals')), ('repaired',tr('向量修復','Vector repairs')),
+            ('added',tr('新增書籍','Books added')), ('removed',tr('移除書籍','Books removed')),
+            ('languages',tr('語言異動','Language changes')), ('tags',tr('標籤異動','Tag changes')),
+            ('sources',tr('格式或檔案資訊異動','Format or file metadata')),
+            ('app',tr('應用磁碟剩餘 GiB','App free GiB')), ('library',tr('書庫磁碟剩餘 GiB','Library free GiB'))] %}
+          <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </h2>
+      <div id="ad-legend"></div>
+      <div id="ad-week-chart"></div>
+      <div class="ad-foot"><span id="ad-peak"></span><button type="button" data-show-runs>{{ tr('近 30 天','30 days') }} ›</button></div>
+    </section>
+    <section class="ad-card ad-events">
+      <h2>{{ icon('bell') }}{{ tr('事件紀錄','Events') }}<small id="ad-alert-count"></small></h2>
+      <div id="ad-event-list"></div>
+      <div class="ad-foot"><span>{{ tr('站內異常提醒','On-page alerts') }}</span>
+        <button type="button" data-show-runs>{{ tr('所有紀錄','History') }} ›</button></div>
+    </section>
     <section class="ad-card ad-library">
       <h2>{{ icon('pie') }}{{ tr('書庫組成','Library') }}
         {% if metrics %}<small>{{ tr('依主分類','By category') if metrics.group_by == 'category' else tr('依類型／系列','By series') }}</small>{% endif %}
@@ -78,6 +129,7 @@
         {% endfor %}
       </div>
       {% else %}<p>{{ tr('無法取得書庫統計','Library statistics unavailable') }}</p>{% endif %}
+      <div class="ad-foot"><span id="ad-changes"></span><button type="button" data-show-runs>{{ tr('書庫異動','Changes') }} ›</button></div>
     </section>
     <section class="ad-card ad-ranking">
       <h2>{{ icon('tag') }}{{ tr('標籤排行（本）','Books by tag') }}</h2>
@@ -97,7 +149,7 @@
       {% else %}<p>{{ tr('尚無標籤資料','No tag data') }}</p>{% endif %}
     </section>
     <section class="ad-card ad-services">
-      <h2>{{ icon('pulse') }}{{ tr('服務狀態','Services') }}</h2>
+      <h2>{{ icon('pulse') }}{{ tr('維護檢查','Maintenance checks') }}</h2>
       <div class="ad-checks">
         {% for key, glyph, label in [('db','db',tr('資料庫','Database')),('search','search',tr('書目索引','Catalog index')),
             ('vectors','pulse',tr('AI 向量','AI vectors')),
@@ -138,6 +190,8 @@
         <small>{{ tr('自動管理','Automatic') if automatic else tr('手動','Manual') }}</small>
       </h2>
       <div id="ad-snapshots"></div>
+      <div id="ad-verification"></div>
+      <small>{{ tr('僅備份應用程式與書庫資料庫，不含漫畫原檔。','App and catalog databases only. Book files excluded.') }}</small>
       <div class="ad-actions">
         <button class="ad-button ad-primary" data-backup disabled>{{ icon('db') }}{{ tr('完整備份','Full backup') }}</button>
         <button class="ad-button" data-open-backups>{{ icon('history') }}{{ tr('快照歷史與還原','History and restore') }}</button>
@@ -170,7 +224,7 @@
   </div>
   <dialog id="ad-runs" aria-labelledby="ad-runs-title">
     <form method="dialog"><h2 id="ad-runs-title">{{ tr('維護執行明細','Maintenance history') }}</h2><button class="ad-button">{{ tr('關閉','Close') }}</button></form>
-    <h3>{{ tr('近 30 天維護耗時','Duration over the last 30 days') }}</h3>
+    <h3>{{ tr('近 30 天','Last 30 days') }} · <span id="ad-scale"></span></h3>
     <div id="ad-trend"></div>
     <div id="ad-log"></div>
   </dialog>
