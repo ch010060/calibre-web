@@ -14,7 +14,7 @@ QUICK = "halftone_wasm zipstream_static search_aliases regression"
 PR = (
     "search_rerank search_recall search_visible_paging search_history search_breaker "
     "search_breaker_integration search_cache advanced_preferences language_badges "
-    "reader_preferences page_favorites spread_storage home_history library_progress "
+    "reader_preferences page_favorites spread_storage home_history library_progress reading_activity book_cleanup "
     "passkeys household pin_login pin_reauth pk_access view_settings "
     "personal_shelves personal_home shelf_center shelf_home smart_filters "
     "database_maintenance snapshots snapshot_restore metadata_backup meili_sync daily_snapshot task_monitor "

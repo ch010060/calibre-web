@@ -1930,6 +1930,7 @@ def _db_configuration_update_helper():
             ub.session.query(ub.Bookmark).delete()
             ub.session.query(ub.ComicSpread).delete()
             ub.session.query(ub.ComicHistory).delete()
+            ub.session.query(ub.ReadingActivity).delete()
             ub.session.query(ub.HomeSignal).delete()
             ub.session.query(ub.PersonalShelf).delete()
             for model in (ub.SearchSnapshot, ub.SearchHistory, ub.AdvancedPreferences,
@@ -2184,6 +2185,7 @@ def _delete_user(content):
             ub.session.query(ub.Bookmark).filter(content.id == ub.Bookmark.user_id).delete()
             ub.session.query(ub.ComicSpread).filter_by(user_id=content.id).delete()
             ub.session.query(ub.ComicHistory).filter_by(user_id=content.id).delete()
+            ub.session.query(ub.ReadingActivity).filter_by(user_id=content.id).delete()
             ub.session.query(ub.HomeSignal).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PersonalShelf).filter_by(user_id=content.id).delete()
             for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference, ub.AdvancedPreferences,

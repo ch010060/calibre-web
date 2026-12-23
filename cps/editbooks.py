@@ -875,6 +875,8 @@ def delete_book_from_table(book_id, book_format, json_response):
                     if book_format.lower() in ('cbz', 'cbr', 'cbt'):
                         ub.session.query(ub.ComicSpread).filter_by(book_id=book_id, format=book_format.lower()).delete()
                         ub.session.query(ub.ComicHistory).filter_by(book_id=book_id, format=book_format.lower()).delete()
+                        ub.session.query(ub.ReadingActivity).filter_by(
+                            book_id=book_id, format=book_format.lower()).delete()
                         ub.session.query(ub.PageFavorite).filter_by(book_id=book_id, format=book_format.lower()).delete()
                         ub.session_commit()
                 calibre_db.session.commit()
