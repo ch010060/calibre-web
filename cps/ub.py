@@ -531,6 +531,7 @@ class ReadBook(Base):
     user_id = Column(Integer, ForeignKey('user.id'), unique=False)
     read_status = Column(Integer, unique=False, default=STATUS_UNREAD, nullable=False)
     completed_at = Column(DateTime)
+    completed_via = Column(String)
     kobo_reading_state = relationship("KoboReadingState", uselist=False,
                                       primaryjoin="and_(ReadBook.user_id == foreign(KoboReadingState.user_id), "
                                                   "ReadBook.book_id == foreign(KoboReadingState.book_id))",
@@ -540,6 +541,24 @@ class ReadBook(Base):
     last_modified = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
     last_time_started_reading = Column(DateTime, nullable=True)
     times_started_reading = Column(Integer, default=0, nullable=False)
+
+
+class ReadingActivity(Base):
+    """Immutable, replay-safe batches. Time and pages are unions, never counters."""
+    __tablename__ = 'reading_activity'
+    __table_args__ = (Index("ix_activity_period", "user_id", "end_ms"),)
+
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    book_id = Column(Integer, primary_key=True)
+    book_uuid = Column(String, nullable=False)
+    format = Column(String, primary_key=True)
+    visit = Column(Integer, primary_key=True)
+    sequence = Column(Integer, primary_key=True)
+    start_ms = Column(Integer, nullable=False)
+    end_ms = Column(Integer, nullable=False)
+    segments = Column(JSON, nullable=False)
+    device = Column(String, nullable=False)
+    mode = Column(String, nullable=False)
 
 
 class ComicSpread(Base):
@@ -641,6 +660,7 @@ def receive_before_flush(session, flush_context, instances):
         if isinstance(change, ReadBook) and inspect(change).attrs.read_status.history.has_changes():
             if change.read_status != ReadBook.STATUS_FINISHED:
                 change.completed_at = None
+                change.completed_via = None
             elif change in session.new:
                 change.completed_at = datetime.datetime.utcnow()
             else:
@@ -648,6 +668,8 @@ def receive_before_flush(session, flush_context, instances):
                 # Preserve its date (including NULL for legacy completions).
                 change.completed_at = case({ReadBook.STATUS_FINISHED: ReadBook.completed_at},
                                            value=ReadBook.read_status, else_=datetime.datetime.utcnow())
+                change.completed_via = case({ReadBook.STATUS_FINISHED: ReadBook.completed_via},
+                                            value=ReadBook.read_status, else_=change.completed_via)
         if isinstance(change, (ReadBook, KoboStatistics, KoboBookmark)):
             if change.kobo_reading_state:
                 change.kobo_reading_state.last_modified = datetime.datetime.utcnow()
@@ -826,6 +848,9 @@ def migrate_readBook(engine, _session):
     if "completed_at" not in {col["name"] for col in inspect(engine).get_columns("book_read_link")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE book_read_link ADD COLUMN completed_at DATETIME"))
+    if "completed_via" not in {col["name"] for col in inspect(engine).get_columns("book_read_link")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE book_read_link ADD COLUMN completed_via TEXT"))
     test = _session.query(ReadBook).filter(ReadBook.last_modified == None).all()
     for book in test:
         book.last_modified = datetime.datetime.utcnow()

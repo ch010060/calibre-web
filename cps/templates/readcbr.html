@@ -445,6 +445,7 @@
       archiveRevision: {{ comic_revision|tojson }},
       {% endif %}
       readerVisit: {{ reader_visit|default(0)|tojson }},
+      activityUrl: {{ activity_url|default('')|tojson }},
       progressBase: {{ comic_base|default(none)|tojson }},
       progressRevision: {{ comic_revision|default(none)|tojson }},
       pageFavorites: {{ page_favorites_config|default(none)|tojson }},
@@ -458,6 +459,9 @@
       archiveType: "{{ extension.lower() }}",
       bookId: "{{ comicfile }}"
     };
+    if (calibre.activityUrl) {
+      try { window.trackReaderActivity?.(calibre); } catch { /* Statistics are optional. */ }
+    }
     currentImage = Number.isSafeInteger(Number(calibre.bookmark)) ? Number(calibre.bookmark) : 0;
     // Override via URL ?p=NN (1-based)
     try {

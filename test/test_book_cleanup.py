@@ -45,6 +45,10 @@ class BookCleanupTest(unittest.TestCase):
                                      dict(params, format="cbz", archive="archive", version=1))
                 self.session.execute(ub.ComicHistory.__table__.insert(),
                                      dict(params, format="cbz", visit=1, sequence=1, page=1, total=3, finished=False))
+                self.session.execute(ub.ReadingActivity.__table__.insert(),
+                                     dict(params, book_uuid=str(key), format="cbz", visit=1, sequence=1,
+                                          start_ms=1, end_ms=2001, segments=[[1, 2001, [1]]],
+                                          device="tablet", mode="single"))
                 self.session.execute(ub.PageFavorite.__table__.insert(),
                                      dict(params, format="cbz", book_uuid=str(key), name="p", page=1,
                                           revision="v", digest="d"))

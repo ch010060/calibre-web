@@ -1583,3 +1583,200 @@ async function init(filename) {
     request.onerror = () => openPages([]);
     request.send();
 }
+
+// Watch installed canvases, never the prefetch queue, strip placeholders or thumbnails.
+window.trackReaderActivity = function(config) {
+    const account = config.readerPreferences?.account;
+    const revision = config.progressRevision;
+    const visit = config.readerVisit;
+    if (!account || !revision || !visit || !window.IntersectionObserver) return;
+
+    const content = getElem("mainContent");
+    // The URL also includes the edition UUID. A reused numeric book ID must
+    // never inherit a removed book's pending activity.
+    const prefix = ["reader-activity", account, config.activityUrl, revision, ""].join(":");
+    const visible = new Map();
+    const pending = new Map();
+    const batches = [];
+    let sequence = 0;
+    let sending = false;
+    let paused = document.hidden;
+    let idleAt = 0;
+    // Anchor device clocks to the server visit. Some mobile clocks stop during sleep.
+    const start = Math.floor(visit / 1000);
+    const response = performance.getEntriesByType("navigation")[0]?.responseStart || 0;
+    const offset = start - response;
+    const wallOffset = offset + performance.now() - Date.now();
+    let slept = 0;
+    const now = () => Math.floor(offset + performance.now() + slept);
+    const mode = () => content.classList.contains("long-strip") ? "strip" :
+        content.classList.contains("two-pages") ? "double" : "single";
+
+    function remove(key) {
+        pending.delete(key);
+        try {
+            sessionStorage.removeItem(key);
+        } catch { /* Storage unavailable. */ }
+    }
+
+    // Each packet owns its storage key so a late acknowledgement after navigation
+    // cannot erase a newer visit. Never persist the CSRF token.
+    function restore() {
+        try {
+            for (const key of Object.keys(sessionStorage)) {
+                if (!key.startsWith(prefix)) continue;
+                const item = JSON.parse(sessionStorage.getItem(key));
+                if (item && key === prefix + item.visit + ":" + item.sequence) pending.set(key, item);
+            }
+        } catch { /* Live delivery still works without storage. */ }
+    }
+
+    async function send() {
+        if (sending || navigator.onLine === false) return;
+        sending = true;
+        try {
+            for (const [key, item] of pending) {
+                const body = new URLSearchParams({...item, account, revision});
+                body.set("csrf_token", document.querySelector("input[name=csrf_token]").value);
+                const result = await fetch(config.activityUrl,
+                    {method: "POST", body, priority: "low", keepalive: true, redirect: "error"});
+                if (result.status !== 201 && ![400, 403, 404, 409, 410, 412, 422].includes(result.status)) break;
+                remove(key);
+            }
+        } catch {
+            // Retry the same visit and sequence on reconnect.
+        } finally {
+            sending = false;
+        }
+    }
+
+    function record(canvas, time, reading) {
+        const end = Math.min(time, idleAt);
+        // A delayed batch timer can span several active two-minute windows.
+        while (end - reading.from > 120000) record(canvas, reading.from + 120000, reading);
+        if (end - reading.from < 1000 || reading.sent === end) return;
+        let batch = batches[batches.length - 1];
+        if (!batch || batch.mode !== reading.mode || batch.segments.length === 100) {
+            batch = {mode: reading.mode, segments: []};
+            batches.push(batch);
+        }
+        const segments = batch.segments;
+        const last = segments[segments.length - 1];
+        const page = Number(canvas.dataset.page) + 1;
+        if (last && last[0] === reading.from && last[1] === end && last[2].length < 32) {
+            last[2].push(page);
+        } else {
+            segments.push([reading.from, end, [page]]);
+        }
+        // Server unions intervals. Overlap by one second to keep short tails.
+        reading.from = end - 1000;
+        reading.sent = end;
+    }
+
+    function flush() {
+        const time = now();
+        visible.forEach((reading, canvas) => record(canvas, time, reading));
+        for (const batch of batches) {
+            const item = {visit, sequence: ++sequence, device: window.calibreDeviceType || "desktop",
+                total: totalImages, mode: batch.mode, segments: JSON.stringify(batch.segments)};
+            const key = prefix + visit + ":" + sequence;
+            pending.set(key, item);
+            while (pending.size > 128) remove(pending.keys().next().value);
+            try {
+                sessionStorage.setItem(key, JSON.stringify(item));
+            } catch { /* Retry in memory. */ }
+        }
+        batches.length = 0;
+        send();
+    }
+
+    function active() {
+        if (paused) return;
+        const time = now();
+        if (time >= idleAt) {
+            visible.forEach((reading, canvas) => {
+                record(canvas, time, reading);
+                reading.from = time;
+            });
+        }
+        idleAt = time + 120000;
+    }
+
+    function leave(canvas) {
+        const reading = visible.get(canvas);
+        if (reading) record(canvas, now(), reading);
+        visible.delete(canvas);
+    }
+
+    // A strip often exposes a sliver of the next page. Size the minimum by the
+    // shorter of page and viewport, so a very tall page can still qualify.
+    const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            const canvas = entry.target;
+            const height = Math.min(entry.boundingClientRect.height, entry.rootBounds?.height || window.innerHeight);
+            if (!paused && canvas.isConnected && canvas.width > 1 && entry.intersectionRatio > 0 &&
+                height > 0 && entry.intersectionRect.height >= height * 0.2) {
+                if (!visible.has(canvas)) {
+                    active();
+                    visible.set(canvas, {from: now(), mode: mode()});
+                }
+            } else {
+                leave(canvas);
+            }
+        }
+    }, {threshold: [0, 0.0001, 0.0005, 0.001, 0.002, 0.005,
+        ...Array.from({length: 20}, (_, i) => (i + 1) / 100)]});
+
+    function watch(canvas) {
+        if (!paused && canvas.isConnected && canvas.width > 1 && canvas.dataset?.page) {
+            observer.observe(canvas);
+        }
+    }
+
+    new MutationObserver((changes) => {
+        if (paused) return;
+        for (const change of changes) {
+            if (change.type === "attributes") {
+                const canvas = change.target;
+                if (canvas.width <= 1) {
+                    observer.unobserve(canvas);
+                    leave(canvas);
+                } else {
+                    watch(canvas);
+                }
+                continue;
+            }
+            for (const canvas of change.removedNodes) {
+                if (canvas.nodeType === 1) observer.unobserve(canvas);
+                leave(canvas);
+            }
+            change.addedNodes.forEach(watch);
+        }
+    }).observe(content, {childList: true, subtree: true, attributes: true, attributeFilter: ["width"]});
+
+    function pause() {
+        if (paused) return;
+        paused = true;
+        flush();
+        visible.clear();
+        observer.disconnect();
+    }
+
+    function resume() {
+        if (!paused || document.hidden) return;
+        paused = false;
+        slept += Math.max(0, Date.now() + wallOffset - now());
+        content.querySelectorAll("canvas[data-page]").forEach(watch);
+        send();
+    }
+
+    restore();
+    for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+        document.addEventListener(event, active, {passive: true});
+    }
+    document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume());
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", send);
+    window.setInterval(flush, 30000);
+};

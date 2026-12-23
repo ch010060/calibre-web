@@ -162,6 +162,35 @@ def _comic_position(user_id, book_id, fmt):
     return dict(base=home_history.version(row), page=page, visit=home_history.new_visit())
 
 
+@web.route("/ajax/reading-activity/<int:book_id>/<book_format>", methods=["POST"])
+@login_required
+def reading_activity_api(book_id, book_format):
+    from . import reading_activity
+    fmt = book_format.lower()
+    if (current_user.is_anonymous or not current_user.role_viewer() or fmt not in home_history.FORMATS
+            or request.form.get("account") != str(current_user.id)):
+        abort(403)
+    book = calibre_db.get_filtered_book(book_id)
+    if not book or not book.uuid or request.args.get("edition") != book.uuid or not any(
+            item.format.lower() == fmt for item in book.data):
+        abort(404)
+    revision = archive_version(_comic_archive_path(book, fmt))
+    if not revision or request.form.get("revision") != revision:
+        abort(412)
+    return reading_activity.record(int(current_user.id), book_id, book.uuid, fmt, request.form)
+
+
+@web.route("/ajax/reading-stats")
+@login_required
+def reading_stats_api():
+    from . import reading_activity
+    if current_user.is_anonymous or not current_user.role_viewer():
+        abort(403)
+    response = jsonify(reading_activity.summary(int(current_user.id), request.args))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @web.route("/ajax/bookmark/<int:book_id>/<book_format>", methods=['GET', 'POST'])
 @login_required
 def set_bookmark(book_id, book_format):
@@ -2351,6 +2380,8 @@ def read_book(book_id, book_format):
                                  _first_reader_format(book) == fileExt) if revision else None
                 response = make_response(render_title_template(
                     'readcbr.html', comicfile=all_name, title=title,
+                    activity_url=url_for("web.reading_activity_api", book_id=book_id, book_format=fileExt,
+                                         edition=book.uuid) if comic_base and getattr(book, "uuid", None) else "",
                     comic_revision=archive_version(_comic_archive_path(book, fileExt)),
                     return_to_favorites=bool(favorites and request.args.get("source") == "favorites"),
                     page_favorites_config=favorites, reader_preferences=reader_preferences.bootstrap(),
