@@ -98,7 +98,7 @@ def aggregate(rows, first, last, editions):
     # in the period, but appears on each day on which it was visible.
     lower, upper = _bounds(first, last)
     times, pages = defaultdict(list), defaultdict(set)
-    for book_id, uuid, fmt, segments in rows:
+    for book_id, uuid, fmt, revision, segments in rows:
         if (book_id, uuid, fmt) not in editions:
             continue
         for start, end, numbers in segments:
@@ -107,7 +107,7 @@ def aggregate(rows, first, last, editions):
                 day = (start - lower) // DAY_MS
                 limit = min(end, lower + (day + 1) * DAY_MS)
                 times[day].append((start, limit))
-                pages[day].update((book_id, number) for number in numbers)
+                pages[day].update((book_id, fmt, revision, number) for number in numbers)
                 start = limit
 
     daily = []
@@ -115,11 +115,11 @@ def aggregate(rows, first, last, editions):
         duration, sessions = _duration(times[day])
         daily.append(dict(date=(first + timedelta(days=day)).isoformat(), active_ms=duration,
                           sessions=sessions, unique_pages=len(pages[day]),
-                          books=len({book for book, _ in pages[day]})))
+                          books=len({page[0] for page in pages[day]})))
     unique = set().union(*pages.values())
     return dict(daily=daily, active_ms=sum(item["active_ms"] for item in daily),
                 sessions=sum(item["sessions"] for item in daily), active_days=len(daily),
-                unique_pages=len(unique), books=len({book for book, _ in unique}))
+                unique_pages=len(unique), books=len({page[0] for page in unique}))
 
 
 def summary(user_id, args, details=False):
@@ -138,7 +138,7 @@ def summary(user_id, args, details=False):
         from . import reading_insights
         result = reading_insights.report(user_id, active, first, last, editions, calibre_db)
     else:
-        rows = active.with_entities(model.book_id, model.book_uuid, model.format, model.segments)
+        rows = active.with_entities(model.book_id, model.book_uuid, model.format, model.revision, model.segments)
         result = aggregate(rows.yield_per(250), first, last, editions)
     # Status is a current snapshot. Never backfill reading days from bookmarks or manual flags.
     completed = home_history.completed_ids(user_id)

@@ -93,11 +93,11 @@ def measure(events, first, last):
         # A flush overlaps the next by 500 ms. Concurrent readers can see
         # the same page too. A return after it left the screen is a new view.
         new = set()
-        for page in numbers:
-            key = (book, page)
+        images = [(book, fmt, revision, page) for page in numbers]
+        for key in images:
             previous = page_end.get(key, 0)
             if previous < start:
-                new.add(page)
+                new.add(key[-1])
             page_end[key] = max(end, previous)
         revisit = book in last_book and start - last_book[book] >= BREAK
         last_book[book] = max(end, last_book.get(book, 0))
@@ -108,7 +108,7 @@ def measure(events, first, last):
         if total:
             lengths[book] = total
         work = works[book]
-        work.pages.update(numbers)
+        work.pages.update(images)
         # Attribute view and completion events to the day they began. A page
         # visible across midnight contributes time and coverage to both days.
         if start >= lower:
@@ -132,7 +132,7 @@ def measure(events, first, last):
             day = hour // 24
             intervals[day].append((cursor, stop))
             item = daily[day][book]
-            item.pages.update(numbers)
+            item.pages.update(images)
             part = max(0, stop - max(cursor, busy_until))
             item.active_ms += part
             hours.add("%02d" % (hour % 24), book, part, views)

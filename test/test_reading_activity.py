@@ -207,6 +207,23 @@ class ActivityTest(TestCase):
         events.append(item(3, [4, 5]))
         self.assertEqual(measure(events, day, day)[0]["completions"], 1)
 
+    def test_same_page_in_distinct_archives_shares_time_not_views(self):
+        from cps.reading_insights import measure
+        t = self.midnight
+        day = date(2025, 1, 2)
+        events = [(t + 800 * i, t + 800 * (i + 1), 1, fmt, rev, 5, "tablet", "single", [i + 1])
+                  for fmt, rev in (("cbz", "v1"), ("cbz", "v2"), ("cbr", "v2")) for i in range(5)]
+        result, _, views = measure(events + events, day, day)
+        self.assertEqual((result["books"], result["active_ms"], result["completions"]), (1, 4000, 3))
+        self.assertEqual((result["views"], result["unique_pages"]), (15, 15))
+        self.assertEqual(views[1, "cbz", "v2", 5], 1)
+        self.assertEqual(self.send(), 201)
+        with patch.object(web, "archive_version", return_value="replacement"):
+            self.assertEqual(self.send(visit=t * 1000, revision="replacement"), 201)
+        for summary in (self.stats().json, self.detailed()):
+            self.assertEqual((summary["unique_pages"], summary["daily"][0]["unique_pages"]), (2, 2))
+            self.assertEqual((summary["books"], summary["active_ms"]), (1, 10000))
+
     def test_coverage_before_period_and_flush_across_midnight(self):
         t = self.midnight
         self.assertEqual(self.send(total=4, segments=json.dumps([
