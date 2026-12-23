@@ -87,7 +87,7 @@ def measure(events, first, last):
     devices, modes, hours = Breakdown(), Breakdown(), Breakdown()
     page_views = Counter()
     busy_until = lower
-    for start, end, book, fmt, revision, total, device, mode, visit, numbers in sorted(events):
+    for start, end, book, fmt, revision, total, device, mode, visit, numbers, *partial in sorted(events):
         if start >= upper:
             break
         # A flush overlaps the next by 500 ms. Concurrent readers can see
@@ -99,6 +99,10 @@ def measure(events, first, last):
             if previous < start:
                 new.add(key[-1])
             page_end[key] = max(end, previous)
+            # Still count time and page views. Leave the finish eligible for
+            # a later, possibly overlapping flush once the bottom is reached.
+            if key[-1] == total and partial and partial[0]:
+                continue
             # A stationary tab must not hide a page turn in a different visit.
             # Within a visit, overlapping flushes describe the same dwell.
             prior = visit_end.get((visit, key), 0)
@@ -181,12 +185,12 @@ def report(user_id, active, first, last, editions, library):
     # Only fetch prior coverage for books in this window. No archive reads,
     # no write-side counters that can diverge after offline retries or removals.
     rows = (ub.session.query(model.book_id, model.book_uuid, model.format, model.revision, model.total,
-                             model.device, model.mode, model.visit, model.segments)
+                             model.device, model.mode, model.visit, model.segments, model.partial_ends)
             .filter(model.user_id == user_id, model.start_ms < upper,
                     model.book_id.in_(active.with_entities(model.book_id))).yield_per(250))
-    events = ((start, end, book, fmt, rev or "", total or 0, device, mode, visit, pages)
-              for book, uuid, fmt, rev, total, device, mode, visit, segments in rows
-              if (book, uuid, fmt) in editions for start, end, pages in segments)
+    events = ((start, end, book, fmt, rev or "", total or 0, device, mode, visit, pages, i in (partial or ()))
+              for book, uuid, fmt, rev, total, device, mode, visit, segments, partial in rows
+              if (book, uuid, fmt) in editions for i, (start, end, pages) in enumerate(segments))
     result, lengths, views = measure(events, first, last)
     saved = ub.PageFavorite
     favorites = [f for f in ub.session.query(saved).filter_by(user_id=user_id).order_by(saved.created_at.desc())

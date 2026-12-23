@@ -616,8 +616,24 @@ function createReaderProgress(config) {
     let sequence = 0;
     let pending, conflict, sending;
     let busy = false;
-    let finished = false;
+    // Positions sync immediately. Only actually observed pages qualify for completion.
+    const seen = new Set();
+    let observedLast = false;
+    let atEnd = false;
+    let exitTimer;
+    let sync;
     let first = true;
+
+    function cancelExit() {
+        clearTimeout(exitTimer);
+        exitTimer = null;
+    }
+
+    function exitWhenSaved() {
+        if (!exitTimer || busy || pending || conflict || !node.hidden) return;
+        cancelExit();
+        if (!document.hidden && settings.autoClose && readerAtEnd()) closeReaderWindow();
+    }
 
     function remember() {
         try {
@@ -629,6 +645,7 @@ function createReaderProgress(config) {
     }
 
     function notice(other) {
+        cancelExit();
         conflict = other;
         const msg = other ?
             (zh ? `其他視窗或裝置已讀到第 ${other.page} 頁` : `Another reader is on page ${other.page}`) :
@@ -647,7 +664,14 @@ function createReaderProgress(config) {
             Number.isInteger(draft.bookmark) && draft.bookmark >= 0 && draft.bookmark < totalImages) {
             const prior = currentImage;
             currentImage = draft.bookmark;
-            finished = draft.finished === 1;
+            if (draft.seen) {
+                const pages = JSON.parse(draft.seen);
+                for (const page of pages) {
+                    if (Number.isInteger(page) && page >= 1 && page <= totalImages) seen.add(page);
+                }
+                observedLast = seen.has(totalImages);
+                atEnd = draft.finished === 1;
+            }
             if (base !== draft.base && !base.startsWith(draft.visit + ":") && prior !== currentImage) {
                 notice({base, visit, page: prior + 1});
             }
@@ -656,10 +680,10 @@ function createReaderProgress(config) {
         // Use the server bookmark if the draft is unreadable.
     }
 
-    function post(item) {
+    function post(item, signal) {
         const body = new URLSearchParams({...item, account, revision,
             csrf_token: document.querySelector("input[name=csrf_token]").value});
-        return fetch(config.bookmarkUrl, {method: "POST", body, keepalive: true, redirect: "error"});
+        return fetch(config.bookmarkUrl, {method: "POST", body, signal, keepalive: true, redirect: "error"});
     }
 
     async function send() {
@@ -668,13 +692,15 @@ function createReaderProgress(config) {
         const item = pending;
         sending = item;
         try {
-            const response = await post(item);
+            sync = new AbortController();
+            const response = await post(item, sync.signal);
             if (response.status === 409) {
                 notice(await response.json());
                 return;
             }
             if (response.status !== 201) throw Error();
             base = item.visit + ":" + item.sequence;
+            for (const page of JSON.parse(item.seen)) seen.delete(page);
             if (pending === item) pending = null;
             else pending.base = base;
             node.hidden = true;
@@ -684,15 +710,16 @@ function createReaderProgress(config) {
         } finally {
             sending = null;
             busy = false;
-            if (pending && pending !== item) send();
+            if (pending && pending !== item && node.hidden) send();
+            exitWhenSaved();
         }
     }
 
     function queue() {
         pending = {base, visit, sequence: ++sequence, bookmark: savedPage,
-            total: totalImages, finished: finished ? 1 : 0};
+            total: totalImages, seen: JSON.stringify(Array.from(seen)), finished: atEnd ? 1 : 0};
         if (conflict || document.hidden || !node.hidden) remember();
-        send();
+        if (node.hidden) send();
     }
 
     async function resume() {
@@ -702,7 +729,8 @@ function createReaderProgress(config) {
         try {
             const endpoint = new URL(config.bookmarkUrl, location.href);
             endpoint.search = new URLSearchParams({account, revision});
-            const response = await fetch(endpoint, {cache: "no-store", redirect: "error"});
+            sync = new AbortController();
+            const response = await fetch(endpoint, {cache: "no-store", redirect: "error", signal: sync.signal});
             if (!response.ok) throw Error();
             const latest = await response.json();
             if (latest.base !== base) {
@@ -711,7 +739,9 @@ function createReaderProgress(config) {
                     base = latest.base;
                     visit = latest.visit;
                     conflict = pending = null;
-                    finished = false;
+                    atEnd = false;
+                    observedLast = false;
+                    seen.clear();
                     remember();
                 }
             }
@@ -721,6 +751,7 @@ function createReaderProgress(config) {
         } finally {
             busy = false;
             send();
+            exitWhenSaved();
         }
     }
 
@@ -732,24 +763,61 @@ function createReaderProgress(config) {
         queue();
     };
     remote.onclick = () => {
+        seen.clear();
         pending = null;
         remember();
         location.reload();
     };
     retry.onclick = resume;
     window.addEventListener("online", resume);
-    window.addEventListener("pagehide", () => {
+    function leaving() {
+        cancelExit();
+        if (seen.size && savedPage >= 0 &&
+            (!pending || pending.seen !== JSON.stringify(Array.from(seen)))) queue();
         remember();
+    }
+
+    window.addEventListener("pagehide", () => {
+        leaving();
         // A document can disappear before a queued write gets its turn.
-        if (pending && busy && pending !== sending && !conflict) post(pending).catch(() => {});
+        if (pending && busy && pending !== sending && !conflict && node.hidden) post(pending).catch(() => {});
     });
-    document.addEventListener("visibilitychange", () => document.hidden ? remember() : resume());
+    document.addEventListener("visibilitychange", () => document.hidden ? leaving() : resume());
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) resume();
     });
+    function checkEnd() {
+        if (document.hidden || !currentSpreadIncludesLastPage()) return;
+        if (!readerAtEnd()) {
+            cancelExit();
+            return;
+        }
+        if (!atEnd && observedLast) {
+            atEnd = true;
+            queue();
+        }
+    }
+    getElem("mainContent").addEventListener("scroll", checkEnd, {passive: true});
     return {
-        commit(last) {
-            finished = finished || last;
+        observe(page) {
+            if (seen.size < 4096) seen.add(page);
+            if (page === totalImages) observedLast = true;
+            if (atEnd && readerAtEnd()) queue();
+            else if (page === totalImages) checkEnd();
+        },
+        exit() {
+            if (exitTimer || conflict || !node.hidden) return;
+            checkEnd();
+            // Never let a delayed response dismiss a reader the user returned to.
+            exitTimer = setTimeout(() => {
+                sync?.abort();
+                notice(null);
+            }, 2500);
+            exitWhenSaved();
+        },
+        commit() {
+            cancelExit();
+            if (!currentSpreadIncludesLastPage()) atEnd = false;
             if (first && (url.searchParams.has("p") || url.searchParams.has("favorite"))) {
                 url.searchParams.delete("p");
                 url.searchParams.delete("favorite");
@@ -762,6 +830,7 @@ function createReaderProgress(config) {
             }
             first = false;
             queue();
+            checkEnd();
         }
     };
 }
@@ -773,14 +842,15 @@ function onPageCommitted(fromScroll) {
     readerNavigation.commit(currentImage);
     if (!readerTour && window.CalibreTour) mountReaderTour();
     if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);
+    // In a strip the bottom scroll event can precede the final canvas commit.
+    if (currentSpreadIncludesLastPage()) calibre.reachedEnd?.();
     scrollTocToActive();
     if (savedPage !== currentImage) {
         savedPage = currentImage;
         if (readerProgress) {
-            readerProgress.commit(currentSpreadIncludesLastPage());
+            readerProgress.commit();
             return;
         }
-        if (currentSpreadIncludesLastPage()) setRead();
         setBookmark();
     }
 }
@@ -1067,17 +1137,17 @@ function applyAutoLevels(canvas) {
     ctx.putImageData(img,0,0);
 }
 
-function showLeftPage() {
+function showLeftPage(repeat) {
     if (settings.direction === 0) {
         showPrevPage();
     } else {
-        showNextPage();
+        showNextPage(repeat);
     }
 }
 
-function showRightPage() {
+function showRightPage(repeat) {
     if (settings.direction === 0) {
-        showNextPage();
+        showNextPage(repeat);
     } else {
         showPrevPage();
     }
@@ -1091,10 +1161,26 @@ function showPrevPage() {
     pageDisplayUpdate();
 }
 
-function showNextPage() {
+function atScrollEnd(content) {
+    // scrollTop can be fractional while scrollHeight and clientHeight are rounded.
+    return content.clientHeight > 0 && content.scrollHeight - content.scrollTop - content.clientHeight <= 1;
+}
+
+function readerAtEnd() {
+    return currentSpreadIncludesLastPage() && kthoomRenderStats.committedPage === currentImage &&
+        kthoomRenderStats.displayed.includes(totalImages - 1) && atScrollEnd(getElem("mainContent"));
+}
+
+function showNextPage(repeat) {
     if (!pageQueue) return;
     if (currentSpreadIncludesLastPage()) {
-        if (settings.autoClose && savedPage === currentImage) closeReaderWindow();
+        if (kthoomRenderStats.committedPage !== currentImage) return;
+        const content = getElem("mainContent");
+        if (!atScrollEnd(content)) {
+            content.scrollTop += Math.max(1, Math.floor(content.clientHeight * 0.9));
+        } else if (settings.autoClose && !repeat && readerAtEnd()) {
+            requestReaderExit();
+        }
         return;
     }
     currentImage = getSpreadIndices(currentImage).slice(-1)[0] + 1;
@@ -1121,14 +1207,15 @@ function keyHandler(evt) {
     // Let focused controls handle Space and arrow keys natively.
     if (evt.target && evt.target.closest && evt.target.closest("button, input, select, #settings-modal")) return;
     var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
+    const repeat = evt.repeat || evt.originalEvent?.repeat;
     switch (evt.keyCode) {
         case kthoom.Key.LEFT:
             if (hasModifier) break;
-            showLeftPage();
+            showLeftPage(repeat);
             break;
         case kthoom.Key.RIGHT:
             if (hasModifier) break;
-            showRightPage();
+            showRightPage(repeat);
             break;
         case kthoom.Key.S:
             if (hasModifier) break;
@@ -1199,7 +1286,7 @@ function keyHandler(evt) {
             } else {
                 evt.preventDefault();
                 // If you're at the bottom of the page and you only pressed space
-                showNextPage();
+                showNextPage(repeat);
             }
             break;
         default:
@@ -1208,19 +1295,9 @@ function keyHandler(evt) {
     }
 }
 
-function setRead() {
-      // get csrf_token
-      let csrf_token = $("input[name='csrf_token']").val();
-      //This sends a read status update to calibreweb.
-      $.ajax(calibre.togglereadUrl, {
-        method: "post",
-        data: {
-          csrf_token: csrf_token,
-          read_status: true
-        }
-      }).fail(function (xhr, status, error) {
-        console.error(error);
-      });
+function requestReaderExit() {
+    if (readerProgress) readerProgress.exit();
+    else closeReaderWindow();
 }
 
 async function init(filename) {
@@ -1548,6 +1625,8 @@ async function init(filename) {
         let index = currentImage;
         while (index < totalImages - 1 && pageSlots[index + 1].getBoundingClientRect().top <= top) index++;
         while (index > 0 && pageSlots[index].getBoundingClientRect().top > top) index--;
+        // A short last page cannot scroll all the way up to the viewport's top.
+        if (atScrollEnd(this)) index = totalImages - 1;
         if (index !== currentImage) {
             currentImage = index;
             pageQueue.request(true);
@@ -1589,7 +1668,8 @@ window.trackReaderActivity = function(config) {
     const account = config.readerPreferences?.account;
     const revision = config.progressRevision;
     const visit = config.readerVisit;
-    if (!config.activityUrl || !account || !revision || !visit || !window.IntersectionObserver) return;
+    if ((!config.activityUrl && !config.progressBase) || !account || !revision || !visit ||
+        !window.IntersectionObserver) return;
 
     const content = getElem("mainContent");
     const minimumMs = 500;
@@ -1672,13 +1752,14 @@ window.trackReaderActivity = function(config) {
     }
 
     function record(canvas, time, reading) {
+        if (!config.activityUrl) return;
         const end = Math.min(time, idleAt);
         // A delayed batch timer can exceed the server's two-minute segment limit.
         while (end - reading.from > 120000) record(canvas, reading.from + 120000, reading);
         if (end - reading.from < minimumMs || reading.sent === end) return;
         let batch = batches[batches.length - 1];
         if (!batch || batch.mode !== reading.mode || batch.segments.length === 100) {
-            batch = {mode: reading.mode, segments: []};
+            batch = {mode: reading.mode, segments: [], partial: []};
             batches.push(batch);
         }
         const segments = batch.segments;
@@ -1689,6 +1770,7 @@ window.trackReaderActivity = function(config) {
         } else {
             segments.push([reading.from, end, [page]]);
         }
+        if (page === totalImages && !reading.reachedEnd) batch.partial.push(segments.length - 1);
         // Server unions intervals. Keep the shortest valid overlap for short tails.
         reading.from = end - minimumMs;
         reading.sent = end;
@@ -1700,6 +1782,7 @@ window.trackReaderActivity = function(config) {
         for (const batch of batches) {
             const item = {visit, sequence: ++sequence, device: window.calibreDeviceType || "desktop",
                 total: totalImages, mode: batch.mode, segments: JSON.stringify(batch.segments)};
+            if (batch.partial.length) item.partial_ends = JSON.stringify(batch.partial);
             const key = prefix + visit + ":" + sequence;
             pending.set(key, item);
             while (pending.size > 128) remove(pending.keys().next().value);
@@ -1729,6 +1812,15 @@ window.trackReaderActivity = function(config) {
         visible.delete(canvas);
     }
 
+    function reachedEnd() {
+        const last = visible.get(pageSlots[totalImages - 1]);
+        if (last && !last.reachedEnd && readerAtEnd()) last.reachedEnd = true;
+    }
+    if (config.activityUrl) {
+        config.reachedEnd = reachedEnd;
+        content.addEventListener?.("scroll", reachedEnd, {passive: true});
+    }
+
     // A strip often exposes the next page. Require half of the shorter of
     // page and viewport, so a tall page still qualifies at a small canvas ratio.
     const observer = new IntersectionObserver((entries) => {
@@ -1741,7 +1833,16 @@ window.trackReaderActivity = function(config) {
                 height > 0 && entry.intersectionRect.height >= height * minimum) {
                 if (!visible.has(canvas)) {
                     active();
-                    visible.set(canvas, {from: now(), mode: layout});
+                    const reading = {from: now(), mode: layout};
+                    visible.set(canvas, reading);
+                    if (Number(canvas.dataset.page) + 1 === totalImages && window.readerProgress) reachedEnd();
+                    // Share the visibility and dwell gates without enabling analytics for opt-outs.
+                    if (window.readerProgress) setTimeout(() => {
+                        if (!paused && !document.hidden && canvas.isConnected && canvas.width > 1 &&
+                            visible.get(canvas) === reading) {
+                            window.readerProgress.observe(Number(canvas.dataset.page) + 1);
+                        }
+                    }, minimumMs);
                 }
             } else {
                 leave(canvas);
@@ -1804,14 +1905,15 @@ window.trackReaderActivity = function(config) {
         send();
     }
 
+    document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume());
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", resume);
+    if (!config.activityUrl) return;
     restore();
     if (!paused && pending.size) send();
     for (const event of ["pointerdown", "keydown", "wheel", "touchstart"]) {
         document.addEventListener(event, active, {passive: true});
     }
-    document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume());
-    window.addEventListener("pagehide", pause);
-    window.addEventListener("pageshow", resume);
     window.addEventListener("online", send);
     window.setInterval(flush, 30000);
 };

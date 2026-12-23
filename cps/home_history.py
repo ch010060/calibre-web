@@ -1,8 +1,10 @@
 """Keep comic read-throughs in the same transaction as the reader bookmark."""
 import datetime
+import json
 import time
 
 from sqlalchemy import func
+from sqlalchemy.orm import defer
 
 from . import calibre_db, config, db, ub
 from .library_progress import _page_counts, comic_bookmark_filter
@@ -28,8 +30,22 @@ def position(form):
     if (not 0 < visit <= new_visit() or not 0 < sequence <= 2147483647
             or not 1 <= page <= total <= 2147483647 or form.get("finished") not in ("0", "1")):
         return None
-    return dict(visit=visit, sequence=sequence, page=page, total=total,
-                finished=page == total or form["finished"] == "1")
+    # Legacy unversioned readers explicitly toggle read status. Older checked
+    # readers sent finished even on a jump to the back cover, without coverage.
+    state = dict(visit=visit, sequence=sequence, page=page, total=total,
+                 finished="base" not in form and form["finished"] == "1")
+    if "seen" in form:
+        if "base" not in form or len(form["seen"]) > 49152:
+            return None
+        try:
+            pages = json.loads(form["seen"])
+        except (ValueError, RecursionError, TypeError):
+            return None
+        if not isinstance(pages, list) or len(pages) > 4096 or not all(
+                type(p) is int and 1 <= p <= total for p in pages):
+            return None
+        state.update(seen=pages, at_end=form["finished"] == "1" and page >= total - 1)
+    return state
 
 
 def completed_ids(user_id, book_id=None):
@@ -69,6 +85,21 @@ def save(user_id, book_id, fmt, state):
         return False
     if row and (state["visit"], state["sequence"]) <= (row.visit, row.sequence):
         return False
+    if row and row.finished and row.visit == state["visit"]:
+        # A later bookmark in this visit cannot clear a newly queued re-read.
+        row.sequence = state["sequence"]
+        state["finished"] = False
+        return True
+    # The SQLite writer lock also protects the union across devices. Never
+    # estimate coverage from a bookmark or from a prior completed read-through.
+    coverage = row.coverage if row and not row.finished and row.total == state["total"] else None
+    if state.get("edition"):
+        pages = set(state["seen"])
+        if coverage and coverage["edition"] == state["edition"]:
+            pages.update(coverage["pages"])
+        total = state["total"]
+        state["finished"] = state["at_end"] and total in pages and len(pages) * 5 >= total * 4
+        coverage = dict(edition=state["edition"], pages=sorted(pages))
     # A newly queued re-read can finish directly on the final spread without
     # creating another history row. Only accepted updates may clear the queue.
     if state["finished"]:
@@ -82,9 +113,8 @@ def save(user_id, book_id, fmt, state):
             ub.session.add(model(**key, visit=0, sequence=0, finished=True,
                                  updated_at=prior[book_id],
                                  page=state["total"], total=state["total"]))
-    elif row.finished and (row.visit == state["visit"] or state["finished"]):
-        # Revisiting the last spread or moving back within the same finished
-        # visit does not create a new read-through or change its finish date.
+    elif row.finished and state["finished"]:
+        # Revisiting the last spread must not move the original finish date.
         row.visit, row.sequence = state["visit"], state["sequence"]
         return True
     if row is None or row.finished:
@@ -92,6 +122,7 @@ def save(user_id, book_id, fmt, state):
         ub.session.add(row)
     row.visit, row.sequence = state["visit"], state["sequence"]
     row.finished = state["finished"]
+    row.coverage = None if row.finished else coverage
     row.total = state["total"]
     row.page = row.total if row.finished else state["page"]
     row.updated_at = datetime.datetime.utcnow()
@@ -104,7 +135,7 @@ def finish(user_id, book_id):
     model = ub.ComicHistory
     ub.session.query(model).filter_by(user_id=user_id, book_id=book_id, finished=False).update({
         model.finished: True, model.page: model.total, model.updated_at: datetime.datetime.utcnow(),
-        model.visit: new_visit(),
+        model.visit: new_visit(), model.coverage: None,
     }, synchronize_session=False)
 
 
@@ -115,7 +146,7 @@ def records(user_id, visible_books, *, resume_only=False):
     result = []
     seen = set()
     model = ub.ComicHistory
-    rows = ub.session.query(model).filter_by(user_id=user_id).order_by(
+    rows = ub.session.query(model).options(defer(model.coverage)).filter_by(user_id=user_id).order_by(
         model.updated_at.desc(), model.visit.desc(), model.book_id)
     bookmarks = ub.session.query(ub.Bookmark).filter(comic_bookmark_filter(user_id)).order_by(ub.Bookmark.id)
     if resume_only and len(visible_books) <= 800:

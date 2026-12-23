@@ -280,6 +280,9 @@ def set_bookmark(book_id, book_format):
             abort(400)
         if checked:
             state["base"] = request.form["base"]
+            # Keep bookmarks available even when the library has no stable UUID.
+            if "seen" in state and book.uuid:
+                state["edition"] = [book.uuid, revision]
         else:
             book = calibre_db.get_filtered_book(book_id)
             if not book or not any(item.format.lower() == fmt for item in book.data):

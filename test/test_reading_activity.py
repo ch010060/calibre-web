@@ -252,6 +252,19 @@ class ActivityTest(TestCase):
             self.assertEqual((summary["unique_pages"], summary["daily"][0]["unique_pages"]), (2, 2))
             self.assertEqual((summary["books"], summary["active_ms"]), (1, 10000))
 
+    def test_last_canvas_before_bottom_counts_time_but_not_completion(self):
+        t = self.midnight
+        data = json.dumps([[t, t + 900, [1, 2, 3]], [t + 900, t + 1900, [4]]])
+        for bad in ("[true]", "[0]", "[2]", "null", "x"):
+            self.assertEqual(self.send(total=4, segments=data, partial_ends=bad), 422)
+        self.assertEqual(self.send(total=4, segments=data, partial_ends="[1]"), 201)
+        self.assertEqual(self.send(total=4, segments=data), 409)
+        result = self.detailed()
+        self.assertEqual((result["completions"], result["views"], result["active_ms"]), (0, 4, 1900))
+        self.assertEqual(self.send(total=4, sequence=2, segments=json.dumps([[t + 1400, t + 2500, [4]]])), 201)
+        result = self.detailed()
+        self.assertEqual((result["completions"], result["views"], result["active_ms"]), (1, 4, 2500))
+
     def test_coverage_before_period_and_flush_across_midnight(self):
         t = self.midnight
         self.assertEqual(self.send(total=4, segments=json.dumps([
