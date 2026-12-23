@@ -547,7 +547,8 @@
     function settings() {
         if (densityControl.saving) return;
         densityControl.close(false);
-        let draft = JSON.parse(JSON.stringify(data.settings));
+        const original = JSON.stringify(data.settings);
+        let draft = JSON.parse(original);
         const custom = data.custom || {};
         const previous = draft.order.filter((key) => custom[key]);
         const name = (key) => custom[key] ? t[custom[key].kind] + " · " + custom[key].name : t[key];
@@ -568,7 +569,11 @@
                 return;
             }
             submit(event.currentTarget, async () => {
-                await post("settings", {settings: draft, previous, size: changeSize, account: densityControl.account});
+                if (JSON.stringify(draft) !== original) {
+                    await post("settings", {settings: draft, previous, size: changeSize});
+                } else if (changeSize) {
+                    await post("size", changeSize);
+                }
                 if (changeSize) densityControl.publish(changeSize.width);
                 location.reload();
             });

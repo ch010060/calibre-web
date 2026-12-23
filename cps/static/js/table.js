@@ -145,6 +145,38 @@ $(function() {
     });
     // $.fn.editable.defaults.display = comment_display;
 
+    // Several admin columns share a field, so compare their distinct preference names.
+    function trackColumns(table, key, url) {
+        if (!table.length) return;
+        function visibility() {
+            var result = Object.create(null);
+            table.bootstrapTable("getVisibleColumns").forEach(function (item) {
+                result[item[key]] = "true";
+            });
+            table.bootstrapTable("getHiddenColumns").forEach(function (item) {
+                result[item[key]] = "false";
+            });
+            return result;
+        }
+        var previous = visibility();
+        table.on("column-switch.bs.table", function () {
+            var current = visibility();
+            var changes = Object.create(null);
+            Object.keys(current).forEach(function (name) {
+                if (current[name] !== previous[name]) changes[name] = current[name];
+            });
+            previous = current;
+            if (Object.keys(changes).length) {
+                $.ajax({
+                    method: "post",
+                    contentType: "application/json; charset=utf-8",
+                    url: window.location.pathname + url,
+                    data: JSON.stringify(changes)
+                });
+            }
+        });
+    }
+
     $("#books-table").bootstrapTable({
         sidePagination: "server",
         pageList: "[10, 25, 50, 100]",
@@ -186,27 +218,8 @@ $(function() {
                 });
             }
         },
-        // eslint-disable-next-line no-unused-vars
-        onColumnSwitch: function (field, checked) {
-            var visible = $("#books-table").bootstrapTable("getVisibleColumns");
-            var hidden  = $("#books-table").bootstrapTable("getHiddenColumns");
-            var st = "";
-            visible.forEach(function(item) {
-                st += "\"" + item.field + "\":\"" + "true" + "\",";
-            });
-            hidden.forEach(function(item) {
-                st += "\"" + item.field + "\":\"" + "false" + "\",";
-            });
-            st = st.slice(0, -1);
-            $.ajax({
-                method:"post",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                url: window.location.pathname + "/../ajax/table_settings",
-                data: "{" + st + "}",
-            });
-        },
     });
+    trackColumns($("#books-table"), "field", "/../ajax/table_settings");
 
     $("#domain_allow_submit").click(function(event) {
         event.preventDefault();
@@ -488,27 +501,9 @@ $(function() {
         onLoadSuccess: function () {
             loadSuccess();
         },
-        onColumnSwitch: function () {
-            var visible = $("#user-table").bootstrapTable("getVisibleColumns");
-            var hidden  = $("#user-table").bootstrapTable("getHiddenColumns");
-            var st = "";
-            visible.forEach(function(item) {
-                st += "\"" + item.name + "\":\"" + "true" + "\",";
-            });
-            hidden.forEach(function(item) {
-                st += "\"" + item.name + "\":\"" + "false" + "\",";
-            });
-            st = st.slice(0, -1);
-            $.ajax({
-                method:"post",
-                contentType: "application/json; charset=utf-8",
-                dataType: "json",
-                url: window.location.pathname + "/../../ajax/user_table_settings",
-                data: "{" + st + "}",
-            });
-            handle_header_buttons();
-        },
+        onColumnSwitch: handle_header_buttons
     });
+    trackColumns($("#user-table"), "name", "/../../ajax/user_table_settings");
 
     $("#user-table").on("check.bs.table check-all.bs.table uncheck.bs.table uncheck-all.bs.table",
     function (e, rowsAfter, rowsBefore) {

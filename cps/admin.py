@@ -735,17 +735,7 @@ def edit_list_user(param):
 @login_required
 @admin_required
 def update_table_settings():
-    current_user.view_settings['useredit'] = json.loads(request.data)
-    try:
-        try:
-            flag_modified(current_user, "view_settings")
-        except AttributeError:
-            pass
-        ub.session.commit()
-    except (InvalidRequestError, OperationalError):
-        log.error("Invalid request received: {}".format(request))
-        return "Invalid request", 400
-    return ""
+    return helper.save_table_settings("useredit")
 
 
 @admi.route("/admin/viewconfig", methods=["POST"])

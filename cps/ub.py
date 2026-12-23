@@ -22,6 +22,7 @@ import os
 import sys
 import datetime
 import itertools
+import json
 import uuid
 from flask import session as flask_session
 from binascii import hexlify
@@ -43,7 +44,6 @@ except ImportError as e:
 from sqlalchemy import create_engine, exc, exists, event, text
 from sqlalchemy import Column, ForeignKey, Index, LargeBinary, UniqueConstraint, inspect
 from sqlalchemy import String, Integer, SmallInteger, Boolean, DateTime, Float, JSON
-from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.expression import func
 try:
     # Compatibility with sqlalchemy 2.0
@@ -196,23 +196,26 @@ class UserBase:
         return [t.strip() for t in mct.split(",")]
 
     def get_view_property(self, page, prop):
-        if not self.view_settings.get(page):
-            return None
-        return self.view_settings[page].get(prop)
+        settings = (self.view_settings or {}).get(page)
+        return settings.get(prop) if isinstance(settings, dict) else None
 
     def set_view_property(self, page, prop, value):
-        if not self.view_settings.get(page):
-            self.view_settings[page] = dict()
-        self.view_settings[page][prop] = value
+        return self.save_view_settings({page: {prop: value}})
+
+    def save_view_settings(self, changes):
+        # Merge into the row at write time. The request's User may predate another device's save.
+        table = User.__table__
+        views = func.coalesce(func.nullif(table.c.view_settings, "null"), "{}")
         try:
-            flag_modified(self, "view_settings")
-        except AttributeError:
-            pass
-        try:
+            session.execute(table.update().where(table.c.id == self.id).values(
+                view_settings=func.json_patch(views, json.dumps(changes, ensure_ascii=False))))
+            session.expire(self, ["view_settings"])
             session.commit()
-        except (exc.OperationalError, exc.InvalidRequestError) as e:
+            return True
+        except exc.SQLAlchemyError as e:
             session.rollback()
             log.error_or_exception(e)
+            return False
 
     def __repr__(self):
         return '<User %r>' % self.name
@@ -321,12 +324,13 @@ class Anonymous(AnonymousUserMixin, UserBase):
             return flask_session['view'][page].get(prop)
         return None
 
-    def set_view_property(self, page, prop, value):
-        if not 'view' in flask_session:
-            flask_session['view'] = dict()
-        if not flask_session['view'].get(page):
-            flask_session['view'][page] = dict()
-        flask_session['view'][page][prop] = value
+    def save_view_settings(self, changes):
+        view = flask_session.setdefault("view", {})
+        for page, values in changes.items():
+            view.setdefault(page, {}).update(values)
+        flask_session.modified = True
+        return True
+
 
 class SearchHistory(Base):
     """Explicit searches only. Preview references are checked against the live library."""

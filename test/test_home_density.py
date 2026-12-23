@@ -216,10 +216,14 @@ class HomeDensityTest(TestCase):
             self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             page.locator(".ph-size-actions button").nth(1).tap()
             page.locator(".ph-settings").tap()
+            layout = self.base.payload()["settings"]
+            layout["focus"] = not layout["focus"]
+            self.assertEqual(self.base.post("settings", settings=layout).status_code, 200)
             page.locator(".ph-panel .ph-range input").press("Home")
             with page.expect_navigation():
                 page.locator(".ph-footer .ph-resume").tap()
-            saved = next(p for p in reversed(self.posts) if p["action"] == "settings")
-            self.assertEqual(saved["size"]["device"], device)
+            saved = next(p for p in reversed(self.posts) if p["action"] in ("settings", "size"))
+            self.assertEqual((saved["action"], saved["device"]), ("size", device))
+            self.assertEqual(self.base.payload()["settings"], layout)
             self.assertGreater(self.base.payload()["sizes"][device], 150)
         self.assertEqual(set(self.base.payload()["sizes"]), {"tablet", "phone"})
