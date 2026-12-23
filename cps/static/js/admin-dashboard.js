@@ -235,7 +235,10 @@
         const runs = days.map((date) => history.find((r) => r.time.startsWith(date)));
         const values = runs.map((run) => {
             let value = run?.catalog_changes?.[key] ?? run?.[key];
-            if (Number.isFinite(run?.disk_free?.[key])) value = run.disk_free[key] / (1024 ** 3);
+            if (key === "library" || key === "app") {
+                const bytes = run?.disk_free?.[key];
+                value = Number.isFinite(bytes) ? bytes / (1024 ** 3) : null;
+            }
             return {value: Number.isFinite(value) ? Math.round(value * 10) / 10 : null, state: runState(run)};
         });
         get("#ad-scale").textContent = metric.selectedOptions[0].textContent;

@@ -155,11 +155,12 @@ class AdminDashboardTest(unittest.TestCase):
     def test_daily_trends_and_backup_evidence(self):
         history = [dict(time=(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d 04:00:00"),
                         duration=20 if i else 100, steps=[dict(name="database", duration=1, start=0)],
-                        backup=None, rows=0, repaired=1, covers=0 if i else 7323,
+                        backup=None, rows=0, repaired=1, covers=0 if i else 7323, library=2000,
                         catalog_changes=dict(status="ok", since="2026-12-19", added=4, removed=2,
                                              languages=3, tags=1, sources=5), errors=[])
                    for i in range(3, -1, -1)]
         history[-1].update(backup_status="verified_unchanged", backup_verified_at=history[-1]["time"])
+        history[-1]["disk_free"] = dict(library=42 * 1024 ** 3)
         page = self.dashboard(390, history=history)
         page.locator('#ad-health[data-state="warn"]').wait_for()
         self.assertIn("連續三次修復向量", page.locator("#ad-health").inner_text())
@@ -169,6 +170,9 @@ class AdminDashboardTest(unittest.TestCase):
         heights = page.locator(".ad-stack").evaluate_all("nodes => nodes.map(n => n.offsetHeight)")
         self.assertGreater(heights[-1], 90)
         self.assertAlmostEqual(heights[-2] / heights[-1], .2, delta=.02)
+        page.select_option("#ad-metric", "library")
+        self.assertIn("—", page.locator("#ad-week-chart button").nth(-2).inner_text())
+        self.assertIn("最高 42 ·", page.locator("#ad-peak").inner_text())
         page.select_option("#ad-metric", "languages")
         self.assertIn("3", page.locator("#ad-week-chart button").last.inner_text())
         page.locator("#ad-week-chart button").last.tap()
