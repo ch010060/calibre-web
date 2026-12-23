@@ -216,6 +216,19 @@ def search_maintenance():
     return search_endpoint()
 
 
+@admi.route("/admin/service-health")
+@login_required
+@admin_required
+def service_health():
+    from flask import current_app
+    from . import admin_health
+
+    response = jsonify(admin_health.status(config, ub.app_DB_path, WorkerThread.get_instance().is_alive(),
+                                           current_app.config.get("PASSKEY_ORIGIN")))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @admi.route("/admin/search-cache", methods=["POST"])
 @login_required
 @admin_required

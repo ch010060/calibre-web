@@ -5,7 +5,7 @@ from pathlib import Path
 from .. import constants, database_maintenance as dbm, household, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
-from . import maintenance_history, thumbnail_coverage
+from . import catalog_changes, maintenance_history, thumbnail_coverage
 from .database import TaskReconnectDatabase
 from .thumbnail import TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, TaskGenerateSeriesThumbnails
 
@@ -70,12 +70,15 @@ class DailyMaintenance(CalibreTask):
             self.planned = (["database"] + (["search"] if search else []) + ["cache"]
                             + [name for enabled, name, _ in jobs if enabled] + ["coverage", "retention"])
             data, _ = dbm.maintain(*paths, "daily")
+            report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
+            for key in ("backup_status", "backup_snapshot", "backup_verified_at", "backup_previous_invalid"):
+                if key in data:
+                    report[key] = data[key]
             guard()
             from .. import access, passkeys
             household.prune(paths[0])
             access.prune(paths[0])
             passkeys.prune(paths[0])
-            report.update(backup=data.get("backup"), rows=data["rows"], unknown=data.get("unknown", 0))
             if search:
                 phase = "search"
                 timing.begin(phase)
@@ -174,11 +177,17 @@ class DailyMaintenance(CalibreTask):
                 search_warmup.warm_async()
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
+            if phase == "database" and "rows" not in report:
+                report["backup_status"] = "skipped" if reason == "disabled" else "failed"
             report["errors"].append(phase + "/" + reason)
             task_progress.phase(phase, state="failed")
+        if not report["errors"]:
+            catalog_changes.record(paths[0], paths[2], catalog, report)
         DailyMaintenance.latest = report
         timing.finish()
-        self.message = ", ".join(f"{key}={value}" for key, value in report.items() if key not in ("errors", "coverage"))
+        self.message = ", ".join(f"{key}={value}" for key, value in report.items()
+                                 if key not in ("errors", "coverage", "catalog_changes", "disk_free")
+                                 and not key.startswith("backup_"))
         if report["errors"]:
             if "rows" in report:  # The database pass completed before a later failure.
                 task_progress.partial()

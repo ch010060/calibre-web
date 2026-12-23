@@ -122,7 +122,7 @@ def _contents(db, schema):
             yield repr(row)
 
 
-def _already_saved(connection, app):
+def _already_saved(connection, app, result=None):
     from . import snapshots
 
     latest = snapshots.latest_folder(app)
@@ -133,6 +133,8 @@ def _already_saved(connection, app):
         report("verify_db")
         snapshots.verify_pair(app, expected, latest.name)
     except MaintenanceError:
+        if result is not None:
+            result["backup_previous_invalid"] = True
         return False
     report("compare_db")
     for schema, name in (("main", "app.db"), ("catalog", "metadata.db")):
@@ -145,6 +147,8 @@ def _already_saved(connection, app):
                     return False
         except (sqlite3.Error, MaintenanceError):
             return False
+    if result is not None:
+        result["backup_snapshot"] = latest.name
     return True
 
 
@@ -188,9 +192,14 @@ def maintain(app_path, library_path, expected, action, approved=None):
             plan = (expected, stamp, total, frozenset(ids), counts)
             if action == "cleanup" and (not ids or approved != plan):
                 raise MaintenanceError("changed")
-        if action in ("backup", "cleanup") or (daily and (ids or not _already_saved(connection, app))):
+        if action in ("backup", "cleanup") or (daily and (ids or not _already_saved(connection, app, result))):
             kind = "cleanup" if writing and ids else "daily" if daily else "manual"
             result["backup"] = backup_pair(app, catalog, expected, kind)
+        if daily:
+            if "backup" in result:
+                result["backup_snapshot"] = result["backup"]
+            result["backup_status"] = "created" if "backup" in result else "verified_unchanged"
+            result["backup_verified_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if writing and ids:
             removed = book_cleanup.cleanup_books(connection, ids)
             if removed != counts or len(book_cleanup.missing_ids(connection)) != result.get("unknown", 0):

@@ -78,6 +78,50 @@
         Number.isFinite(run.aliases_updated) ? t("已更新別名 ", "Updated aliases ") + run.aliases_updated.toLocaleString() : "",
         pendingAliases(run)
     ].filter(Boolean).join(" · ");
+    function backupStatus(run) {
+        if (!run) return "unknown";
+        if (run.backup_status) return run.backup_status;
+        if (run.backup) return "created";
+        // Older reports stored an explicit null only after the database step succeeded.
+        if (!run.running && run.backup === null && Number.isInteger(run.rows) &&
+            !failed(run, "database") && run.steps.some((s) => s.name === "database")) return "verified_unchanged";
+        return "unknown";
+    }
+    const backupLabels = {
+        ["verified_unchanged"]: t("資料庫無變更", "Databases unchanged"),
+        created: t("已建立快照", "Snapshot created"),
+        skipped: t("未執行備份", "Backup skipped"),
+        failed: t("備份失敗", "Backup failed"),
+        unknown: t("無比對紀錄", "No comparison recorded")
+    };
+    function catalogSummary(run, detailed) {
+        const c = run?.catalog_changes;
+        if (!c || c.status === "baseline") return t("書庫異動待累積", "Awaiting comparison");
+        if (c.status !== "ok") return t("無法比對書庫", "Comparison unavailable");
+        const delta = t("新增 ", "Added ") + c.added + t(" · 移除 ", " · Removed ") + c.removed;
+        if (!detailed) return delta;
+        return [t("對照 ", "Compared with ") + c.since, delta, t("語言 ", "Languages ") + c.languages,
+            t("標籤 ", "Tags ") + c.tags, t("格式、檔名或大小 ", "Format, name or size ") + c.sources].join(" · ");
+    }
+    function backupSummary() {
+        const box = get("#ad-verification");
+        box.replaceChildren();
+        if (!local || !latest) return;
+        let count = 0;
+        const last = days.indexOf(latest.time.slice(0, 10));
+        for (const run of history.slice().reverse()) {
+            if (backupStatus(run) !== "verified_unchanged" || run.time.slice(0, 10) !== days[last - count]) break;
+            count++;
+        }
+        const title = element("b", count > 1 ? t("連續 ", "") + count + t(" 天無變更", " unchanged days") :
+            backupLabels[backupStatus(latest)]);
+        const verified = history.slice().reverse().find((run) => run.backup_verified_at);
+        box.append(title, element("small", verified ?
+            t("最近完整驗證 ", "Last verified ") + verified.backup_verified_at :
+            t("最近維護 ", "Last run ") + latest.time));
+        if (latest.backup_previous_invalid) box.append(element("p", t("前次快照驗證失敗", "Previous verification failed")));
+    }
+
     const result = (run, name) => {
         if (name === "coverage" && run.coverage) {
             return [t("封面 ", "Covers ") + thumbnailCounts(run.coverage, "covers"),
@@ -90,8 +134,8 @@
         if (failed(run, name)) return t("失敗", "Failed");
         if (run.running && run.steps[run.steps.length - 1].name === name) return t("執行中", "Running");
         const values = {
-            database: (run.backup ? t("已備份", "Saved") : t("無變更", "Unchanged")) +
-                t(" · 移除紀錄 ", " · Removed ") + run.rows,
+            database: backupLabels[backupStatus(run)] +
+                (Number.isInteger(run.rows) ? t(" · 移除紀錄 ", " · Removed ") + run.rows : ""),
             search: [t("更新 ", "Updated ") + run.uploaded + t(" · 移除 ", " · Removed ") + run.index,
                 aliasResult(run), vectorResult(run)].filter(Boolean).join(" · "),
             cache: t("移除檔案 ", "Removed ") + run.files,
@@ -104,7 +148,8 @@
         if (!run) return "idle";
         if (run.errors.length) return "error";
         if (run.running) return "busy";
-        return run.unknown || run.aliases_changed > 0 || run.aliases_recoverable ||
+        return run.unknown || run.backup_previous_invalid || run.backup_status === "failed" ||
+            run.catalog_changes?.status === "unavailable" || run.aliases_changed > 0 || run.aliases_recoverable ||
             ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
     }
     const labels = {
@@ -154,6 +199,105 @@
             host.append(row);
         }
     }
+    const metric = get("#ad-metric");
+    const groups = [
+        [t("索引", "Index"), ["search"]], [t("封面", "Covers"), ["covers", "series"]],
+        [t("內頁", "Pages"), ["pages"]], [t("其他", "Other"), []]
+    ];
+    function variations(run) {
+        if (!run || run.running || run.errors.length) return [];
+        const notes = [];
+        const prior = history.filter((r) => r.time < run.time && !r.running && !r.errors.length).slice(-7);
+        const median = (field) => {
+            const values = prior.map((r) => r[field]).filter(Number.isFinite).sort((a, b) => a - b);
+            const half = Math.floor(values.length / 2);
+            return values.length < 3 ? null : (values[half] + values[values.length - 1 - half]) / 2;
+        };
+        const typical = median("duration");
+        if (typical > 0 && run.duration > 3 * typical) {
+            notes.push(t("耗時為近期中位數的 ", "Duration vs median × ") +
+                (run.duration / typical).toFixed(1) + t(" 倍", ""));
+        }
+        for (const [key, label] of [["covers", t("產生封面", "Covers")], ["pages", t("產生內頁", "Pages")],
+            ["uploaded", t("上傳索引", "Uploads")], ["index", t("移除索引", "Removals")]]) {
+            if (run[key] >= Math.max(100, (run.library || 0) * 0.2, 3 * (median(key) || 0))) {
+                notes.push(label + " " + run[key].toLocaleString());
+            }
+        }
+        if (run.repaired && prior.slice(-2).length === 2 && prior.slice(-2).every((r) => r.repaired > 0)) {
+            notes.push(t("連續三次修復向量", "Vector repairs in three consecutive successful runs"));
+        }
+        return notes;
+    }
+    function renderTrends() {
+        const key = metric.value;
+        const seconds = key === "duration";
+        const runs = days.map((date) => history.find((r) => r.time.startsWith(date)));
+        const values = runs.map((run) => {
+            let value = run?.catalog_changes?.[key] ?? run?.[key];
+            if (key === "library" || key === "app") {
+                const bytes = run?.disk_free?.[key];
+                value = Number.isFinite(bytes) ? bytes / (1024 ** 3) : null;
+            }
+            return {value: Number.isFinite(value) ? Math.round(value * 10) / 10 : null, state: runState(run)};
+        });
+        get("#ad-scale").textContent = metric.selectedOptions[0].textContent;
+        get("#ad-trend").replaceChildren();
+        bars(get("#ad-trend"), days, values, seconds ? t(" 秒", " s") : "");
+        const host = get("#ad-week-chart");
+        const legend = get("#ad-legend");
+        host.replaceChildren();
+        legend.replaceChildren();
+        if (seconds) groups.forEach(([label]) => legend.append(element("span", label)));
+        const week = values.slice(-7);
+        const max = Math.max(1, ...week.map(({value}) => value || 0));
+        const weekDays = days.slice(-7);
+        for (const [i, {value, state}] of week.entries()) {
+            const run = runs.slice(-7)[i];
+            const button = element("button");
+            button.type = "button";
+            button.disabled = !run;
+            const track = element("span", null, "ad-column");
+            const bar = element("span", null, "ad-stack");
+            bar.style.height = (value ? Math.max(2, value * 100 / max) : 0) + "%";
+            if (seconds && run) {
+                const totals = groups.map(() => 0);
+                for (const step of run.steps) {
+                    const index = groups.findIndex(([, names]) => names.includes(step.name));
+                    totals[index < 0 ? 3 : index] += step.duration;
+                }
+                for (const total of totals) {
+                    const segment = element("i");
+                    segment.style.flexGrow = total;
+                    bar.append(segment);
+                }
+            }
+            const number = value === null ? "—" : value.toLocaleString();
+            const date = weekDays[i];
+            button.dataset.state = state;
+            button.setAttribute("aria-label", [date, metric.selectedOptions[0].textContent, number, labels[state]].join(" · "));
+            track.append(bar);
+            button.append(element("span", number), track, element("span", date.slice(5).replace("-", "/")));
+            button.onclick = () => {
+                get("[data-show-runs]").click();
+                const detail = get("#ad-log [data-date=\"" + date + "\"]");
+                if (detail) {
+                    detail.open = true;
+                    detail.querySelector("summary").focus();
+                    detail.scrollIntoView({block: "nearest"});
+                }
+            };
+            host.append(button);
+        }
+        const highest = Math.max(...week.map((item) => item.value ?? -1));
+        const peak = week.findIndex(({value}) => value === highest);
+        const note = runs.slice(-7).reverse().find((r) => variations(r).length);
+        get("#ad-peak").textContent = seconds && note ?
+            note.time.slice(5, 10) + " · " + variations(note).join(" · ") :
+            peak < 0 ? labels.idle : t("最高 ", "Peak ") + week[peak].value.toLocaleString() + " · " + weekDays[peak].slice(5);
+    }
+    metric.onchange = renderTrends;
+
     function showHistory() {
         const runs = days.map((day) => history.find((run) => run.time.startsWith(day)));
         for (const [i, run] of runs.entries()) {
@@ -163,15 +307,14 @@
             get(".ad-days").append(day);
         }
         const good = history.filter((run) => runState(run) === "ok").length;
-        const issues = history.filter((run) => ["error", "warn"].includes(runState(run))).length;
+        const issues = history.filter((run) => ["error", "warn"].includes(runState(run)) || variations(run).length).length;
         get(".ad-month small").textContent = history.length ?
             good + t(" 天完成 · ", " completed · ") + issues + t(" 天需檢查", " flagged") : labels.idle;
-        bars(get("#ad-trend"), days, runs.map((run) => ({
-            value: run && run.duration ? Math.ceil(run.duration) : null, state: runState(run)
-        })), t(" 秒", " s"));
+        renderTrends();
         if (!history.length) get("#ad-log").textContent = labels.idle;
         for (const run of history.slice().reverse()) {
             const log = element("details");
+            log.dataset.date = run.time.slice(0, 10);
             log.open = run === latest;
             log.append(element("summary", run.time + " · " + labels[runState(run)] +
                 (run.duration ? " · " + duration(run.duration) : "")));
@@ -182,15 +325,22 @@
                 log.append(row);
             }
             if (run.unknown) log.append(element("p", t("未確認，已保留 ", "Unverified, kept ") + run.unknown));
+            if (run.catalog_changes) log.append(element("p", catalogSummary(run, true)));
+            if (run.backup_previous_invalid) log.append(element("p", t("前次快照驗證失敗", "Previous verification failed")));
+            if (run.backup_verified_at) log.append(element("p", t("快照驗證 ", "Snapshot verified ") + run.backup_verified_at));
+            const anomaly = variations(run);
+            if (anomaly.length) log.append(element("p", anomaly.join(" · "), "ad-variation"));
             if (run.errors.length) log.append(element("p", run.errors.map(errorText).join(", ")));
             get("#ad-log").append(log);
         }
-        get("[data-show-runs]").onclick = () => get("#ad-runs").showModal();
+        root.querySelectorAll("[data-show-runs]").forEach((button) => {
+            button.onclick = () => get("#ad-runs").showModal();
+        });
     }
+    const health = get("#ad-health");
     timeline();
     showHistory();
-
-    const health = get("#ad-health");
+    backupSummary();
     const meters = get(".ad-meters");
     const messages = new Map();
     const nameOf = (key) => get("[data-check=\"" + key + "\"]");
@@ -200,24 +350,81 @@
     const failedState = t("需處理", "Action required");
     const complete = t("檢查完成", "Checked");
     const enabled = t("已啟用", "Enabled");
+    const incidents = new Map();
+    const resolved = [];
+    const stamp = (iso) => new Date(iso).toLocaleString([], {month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false});
+    let lastEvents;
+    function renderEvents() {
+        const alerts = [];
+        for (const [key, [state, text]] of messages) {
+            if (state === "error" || state === "warn") {
+                if (!incidents.has(key)) incidents.set(key, stamp(Date.now()));
+                alerts.push([state, text, incidents.get(key)]);
+            }
+        }
+        for (const key of incidents.keys()) {
+            const state = messages.get(key)?.[0];
+            if (!state || state === "ok") {
+                if (state === "ok" || key === "search-service") {
+                    resolved.unshift(["ok", (nameOf(key)?.dataset.label || key) + t("已恢復", " recovered"), stamp(Date.now())]);
+                    if (resolved.length > 3) resolved.pop();
+                }
+                incidents.delete(key);
+            }
+        }
+        const rows = alerts.concat(resolved);
+        for (const run of history.slice().reverse()) {
+            if (rows.length >= 3) break;
+            const notes = variations(run);
+            const state = runState(run);
+            rows.push([notes.length ? "warn" : state, notes.length ? notes.join(" · ") :
+                t("每日維護", "Maintenance ") + labels[state], run.time.slice(5, 16)]);
+        }
+        const key = JSON.stringify([alerts.length, rows]);
+        if (key === lastEvents) return;
+        lastEvents = key;
+        get("#ad-alert-count").textContent = alerts.length ? alerts.length + t(" 項待處理", " open") : t("無待處理", "None open");
+        const list = get("#ad-event-list");
+        list.replaceChildren();
+        for (const [state, text, time] of rows) {
+            const item = element("div", text);
+            item.dataset.state = state;
+            item.append(element("small", time));
+            list.append(item);
+        }
+    }
+
     function check(key, state, label, detail) {
         const item = nameOf(key);
         item.dataset.state = state;
         item.textContent = label;
         if (state === "off") messages.delete(key);
         else messages.set(key, [state, item.dataset.label + " · " + (detail || label)]);
+        summarize();
+    }
+    function summarize() {
         const priority = ["error", "warn", "busy", "idle", "ok"];
         const entries = Array.from(messages.values());
-        const level = priority.find((s) => entries.some(([status]) => s === status));
+        const level = priority.find((s) => entries.some(([status]) => s === status)) || "idle";
         health.dataset.state = level;
+        root.dataset.problem = messages.get("auto")?.[0] === "error" ? "schedule" :
+            ["search-service", "meili", "ollama"].some((k) => ["warn", "error"].includes(messages.get(k)?.[0])) ? "search" : "";
         get("#ad-health h2").textContent = {
             error: t("有異常需要處理", "Action required"), warn: t("有項目需要檢查", "Review needed"),
             busy: t("作業進行中", "In progress"), idle: t("等待檢查", "Awaiting checks"),
             ok: t("系統正常運作", "System operational")
         }[level];
+        if (level === "warn" && root.dataset.problem === "search") {
+            get("#ad-health h2").textContent = messages.has("search-service") ?
+                t("搜尋已降級", "Search degraded") : t("搜尋服務需檢查", "Check search services");
+        } else if (level === "error" && root.dataset.problem === "schedule") {
+            get("#ad-health h2").textContent = t("每日維護未完整通過", "Daily maintenance needs attention");
+        }
         get("#ad-health p").textContent = level === "ok" ?
             t("最近一次維護完成，未發現異常。", "Latest maintenance completed without issues.") :
             entries.filter(([s]) => s === level).map((entry) => entry[1]).join(" / ");
+        renderEvents();
     }
     const manual = new Map();
     const taskStates = new Map();
@@ -228,14 +435,23 @@
         check(key, "busy", text[taskStates.get(state.taskId)] || t("已受理", "Accepted"));
     }
     function checkSchedule() {
+        const notes = variations(latest);
+        if (notes.length) messages.set("variation", ["warn", t("維護波動 · ", "Maintenance spike · ") + notes.join(" · ")]);
+        else messages.delete("variation");
+        const changes = get("#ad-changes");
+        changes.textContent = catalogSummary(latest, false);
+        changes.title = catalogSummary(latest, true);
         const due = new Date(now);
         due.setHours(Number(root.dataset.start), 0, 0, 0);
         const limit = Math.min(1440, Number(root.dataset.duration)) * 60000;
         while (now - due < limit) due.setDate(due.getDate() - 1);
         const overdue = automatic && latest && !latest.running && latest.time.slice(0, 10) < dateKey(due);
         const autoState = !automatic ? "idle" : overdue ? "warn" : runState(latest);
+        const issue = latest?.errors.map(errorText).join(" / ") ||
+            (latest?.backup_previous_invalid && t("前次快照驗證失敗", "Previous verification failed")) ||
+            (latest?.catalog_changes?.status === "unavailable" && catalogSummary(latest));
         check("auto", autoState, !automatic ? off : overdue ? t("紀錄逾期", "Overdue") :
-            autoState === "ok" ? enabled : labels[autoState]);
+            autoState === "ok" ? enabled : labels[autoState], automatic && !overdue && issue);
         for (const key of ["cache", "search"]) {
             const present = get("[data-kind=\"" + key + "\"]");
             if (!present || !present.querySelector("[data-job]")) {
@@ -437,7 +653,7 @@
                 value: created.filter((date) => date === day).length, state: "snap"
             })), t(" 組", " copies"));
             snapshots.append(element("small", rows.length ?
-                t("最近備份　", "Latest  ") + new Date(rows[0].created).toLocaleString() : t("尚無備份", "No backups")));
+                t("最新快照　", "Latest snapshot  ") + new Date(rows[0].created).toLocaleString() : t("尚無備份", "No backups")));
             if (rows.some((row) => row.valid === false)) {
                 check("snap", "error", failedState);
             } else if (!rows.length) {
@@ -446,7 +662,8 @@
                 check("snap", "warn", t("最新快照未驗證", "Latest unverified"));
             } else {
                 const verified = rows.filter((row) => row.valid === true).length;
-                check("snap", "ok", verified + " / " + rows.length + t(" 組已驗證", " verified"));
+                check("snap", verified === rows.length ? "ok" : "warn",
+                    verified + " / " + rows.length + t(" 組清單相符", " manifests match"));
             }
         } catch {
             if (current !== requestNumber) return;
@@ -571,8 +788,9 @@
         const previousMinute = now.getMinutes();
         const changed = workerOffline !== (event.detail.worker_alive === false);
         workerOffline = event.detail.worker_alive === false;
-        if (workerOffline) messages.set("worker", ["error", t("背景服務未運行", "Task worker offline")]);
-        else messages.delete("worker");
+        if (changed || workerOffline) {
+            check("worker", workerOffline ? "error" : "ok", workerOffline ? t("未運行", "Offline") : t("運作中", "Running"));
+        }
         const daily = event.detail.daily;
         if (!Array.isArray(daily)) return;
         now = new Date(serverTime + (Date.now() - initialTime));
@@ -586,6 +804,8 @@
         latest = history[history.length - 1];
         get("#ad-gantt").replaceChildren();
         timeline();
+        backupSummary();
+        if (get("#ad-runs").open) renderTrends();
         function redrawHistory() {
             for (const selector of [".ad-days", "#ad-log", "#ad-trend"]) get(selector).replaceChildren();
             showHistory();
@@ -600,6 +820,101 @@
         }
         if (local && latest && !latest.running && (previousRun?.running || latest.backup)) loadSnapshots();
     });
+    const live = get(".ad-live");
+    const diskSize = (bytes) => bytes < 1024 ** 4 ? (bytes / (1024 ** 3)).toFixed(1) + " GiB" :
+        (bytes / (1024 ** 4)).toFixed(2) + " TiB";
+    function showDisks(disks) {
+        const host = get("#ad-disks");
+        host.replaceChildren();
+        const active = disks.filter((disk) => disk.state !== "disabled");
+        let severity = "ok";
+        for (const disk of active) {
+            const group = element("div");
+            const missing = disk.state === "missing";
+            const state = missing ? "error" : disk.state;
+            if (state === "error" || (state === "warn" && severity === "ok")) severity = state;
+            group.dataset.state = state;
+            const title = element("div", disk.name || (disk.kind === "app" ? t("應用程式", "App") : t("書庫", "Library")), "ad-axis");
+            group.append(title);
+            if (missing) {
+                title.append(element("b", t("無法讀取磁碟或資料庫", "Volume or database unreadable")));
+            } else {
+                title.append(element("b", disk.used_pct + "%"));
+                const meter = element("meter");
+                meter.max = 100;
+                meter.value = disk.used_pct;
+                meter.setAttribute("aria-label", disk.name + t(" 已用空間", " used"));
+                group.append(meter, element("small", t("可用 ", "Free ") + diskSize(disk.free) + " / " + diskSize(disk.total)));
+            }
+            host.append(group);
+        }
+        const label = active.some((disk) => disk.state === "missing") ? t("掛載或資料庫異常", "Storage unavailable") :
+            severity === "ok" ? t("空間充足", "Healthy") : t("剩餘空間不足", "Low free space");
+        check("disks", active.length ? severity : "idle", active.length ? label : labels.idle);
+    }
+    function displayHealth(data) {
+        const stale = data.stale;
+        const stampLabel = data.checked_at ? stamp(data.checked_at) : labels.idle;
+        get("#ad-checked").textContent = stampLabel;
+        const status = data.pending && !data.checked_at ? "busy" : stale ? "warn" : "ok";
+        check("probe", status, stale ? t("資料逾期", "Outdated checks") : status === "busy" ? labels.busy : "");
+        const names = {
+            ok: t("正常", "Online"), warn: t("需檢查", "Review"), error: t("無法連線", "Unreachable"),
+            idle: t("模型待命", "Model idle"), missing: t("找不到模型", "Model missing"),
+            disabled: off, unknown: labels.idle
+        };
+        for (const key of ["app", "worker", "https", "meili", "ollama"]) {
+            const raw = key === "worker" && workerOffline ? "error" : data.services[key];
+            const degraded = ["meili", "ollama"].includes(key) && ["error", "missing"].includes(raw);
+            const state = raw === "disabled" ? "off" : raw === "idle" ? "ok" :
+                raw === "unknown" ? "idle" : degraded ? "warn" : raw;
+            const label = key === "https" && raw === "error" ? t("連線或憑證異常", "TLS or connection error") :
+                key === "ollama" && raw === "ok" ? t("已載入", "Loaded") : names[raw];
+            check(key, state, label);
+            nameOf(key).classList.toggle("ad-standby", raw === "idle");
+        }
+        const tls = data.tls;
+        const renewal = {ok: t("檢查成功", "Check passed"), error: t("檢查失敗", "Check failed"),
+            warn: t("檢查逾期", "Check overdue"), unknown: t("無法確認", "Unknown"), disabled: t("未設定", "Not configured")};
+        const expiry = tls.expires_at ? t("到期 ", "Expires ") + stamp(tls.expires_at) : unavailable;
+        const detail = expiry + t(" · 續簽檢查 ", " · Renewal check ") + renewal[tls.renewal] +
+            (tls.renewal_at ? " " + stamp(tls.renewal_at) : "");
+        get("#ad-tls p").textContent = detail;
+        const daysLeft = tls.days === null ? unavailable : t("剩餘 ", "") + tls.days + t(" 天", " days left");
+        const renewalFault = ["error", "warn", "unknown"].includes(tls.renewal);
+        const tlsState = tls.renewal === "error" ? "error" : renewalFault ? "warn" : "off";
+        check("tls", tlsState, data.services.https === "disabled" ? off : daysLeft, detail);
+        showDisks(data.disks);
+    }
+    let timer;
+    let fetching = false;
+    async function refreshHealth() {
+        clearTimeout(timer);
+        if (document.hidden || panels[0].hidden || fetching) return;
+        fetching = true;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        let delay = 60000;
+        try {
+            const response = await fetch(live.dataset.url, {cache: "no-store", signal: controller.signal});
+            if (!response.ok || response.redirected) throw new Error();
+            const data = await response.json();
+            displayHealth(data);
+            if (data.pending) delay = 1500;
+        } catch {
+            check("probe", "warn", unavailable);
+            get("#ad-checked").textContent = t("檢查失敗", "Check failed");
+        } finally {
+            fetching = false;
+            clearTimeout(timeout);
+            if (!document.hidden && !panels[0].hidden) timer = setTimeout(refreshHealth, delay);
+        }
+    }
+    document.addEventListener("visibilitychange", refreshHealth);
+    window.addEventListener("hashchange", refreshHealth);
+    check("probe", "idle", t("等待檢查", "Awaiting checks"));
+    refreshHealth();
+
     shortcut.onclick = () => {
         location.hash = "backups";
         backup.click();
