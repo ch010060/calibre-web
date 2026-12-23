@@ -59,6 +59,17 @@
       {% endif %}
       <p id="tour-text"></p>
     </div>
+    {% if tour_kind == 'home' %}
+    <details class="ot-install" hidden>
+      <summary>{{ '加入主畫面' if tw_tour else _('Add to Home Screen') }}</summary>
+      <ol>
+        <li>{{ '在 Safari 開啟書庫，點「分享」。' if tw_tour else _('Open the library in Safari and tap Share.') }}</li>
+        <li>{{ '選「加入主畫面」。找不到時可從「編輯動作」加入。' if tw_tour else _('Choose Add to Home Screen. Look under Edit Actions if missing.') }}</li>
+        <li>{{ '若有「以網頁 App 打開」，請開啟後點「加入」。' if tw_tour else _('Enable Open as Web App if available, then tap Add.') }}</li>
+      </ol>
+      <p>{{ '從主畫面開啟後，登入同一帳號即可接續閱讀。' if tw_tour else _('Launch from the Home Screen and sign in to the same account to resume reading.') }}</p>
+    </details>
+    {% endif %}
     <div class="ot-actions">
       <div class="ot-dots" aria-hidden="true"></div>
       <button type="button" data-tour-back>{{ '上一步' if tw_tour else _('Back') }}</button>

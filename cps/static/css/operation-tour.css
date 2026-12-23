@@ -141,6 +141,17 @@ html:has(#operation-tour[open]), body:has(#operation-tour[open]) { overflow: hid
 #home-tour-help:hover, #operation-tour button:hover { background-color: #ffffff14; }
 #operation-tour [data-tour-next]:hover { background: #ffe29b; }
 #home-tour-help:focus-visible, #operation-tour button:focus-visible { outline: 3px solid #ffda86; outline-offset: 2px; }
+[data-standalone] .ot-install, .ot-card:not([data-step="1"]) .ot-install { display: none; }
+.ot-install { font: 15px/1.5 system-ui, sans-serif; color: #e3e4e8; }
+.ot-install summary {
+    padding: 12px 0;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--ot-gold);
+}
+.ot-install ol { padding-left: 1.5em; margin: 0; }
+.ot-install li + li { margin-top: 6px; }
+.ot-install p { color: #c2c8d5; }
 .ot-zones {
     position: absolute;
     display: grid;

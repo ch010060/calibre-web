@@ -126,6 +126,7 @@
                 zones.hidden = !item.zones;
                 const labels = [t("上一頁", "Previous"), t("下一頁", "Next")];
                 zones.querySelectorAll("span").forEach((el, n) => {
+                    el.previousElementSibling.textContent = (item.vertical ? ["↑", "↓"] : ["‹", "›"])[n];
                     el.textContent = labels[item.rtl ? 1 - n : n];
                 });
             }

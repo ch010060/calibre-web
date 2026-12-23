@@ -878,17 +878,15 @@ body.pseudo-fullscreen #main {
 }
 
 /* Give Home Screen WebKit a solid top edge. */
-@media (display-mode: standalone) {
-  html, body {
-    background-color: #1c1d21;
-  }
-  #main {
-    border-radius: 0;
-  }
-  #titlebar {
-    position: fixed;
-    background-color: #1c1d21;
-  }
+html[data-standalone], [data-standalone] body {
+  background-color: #1c1d21;
+}
+:where([data-standalone]) #main {
+  border-radius: 0;
+}
+:where([data-standalone]) #titlebar {
+  position: fixed;
+  background-color: #1c1d21;
 }
 
 @media (prefers-reduced-motion: reduce) {
