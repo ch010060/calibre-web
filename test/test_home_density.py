@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 from unittest import TestCase, skipUnless
 from urllib.parse import urlsplit
 
+from sqlalchemy import text
+
 if __package__:
     from . import test_personal_home as fixture
     from .test_library_controls import SITE, serve_library, sync_playwright
@@ -138,6 +140,91 @@ class HomeDensityTest(TestCase):
         self.assertIn("移除單筆", page.locator("#tour-text").inner_text())
         page.keyboard.press("Escape")
         self.assertEqual(requests, [])
+
+    def add_suggestions(self):
+        with self.base.engine.begin() as conn:
+            for key in range(34, 105):
+                conn.execute(text("INSERT INTO books(id,title,timestamp) VALUES(:k,:title,:k)"),
+                             {"k": key, "title": "Example %d journal" % key})
+                conn.execute(text("INSERT INTO data VALUES(:k,'CBZ')"), {"k": key})
+
+    def test_refresh_rotates_only_visible_suggestions(self):
+        self.add_suggestions()
+        page = self.visit(390, 844, True)
+        rail = page.locator("[data-kind=suggested] .ph-rail")
+        rail.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+        visible = []
+        for _ in range(4):
+            cards = rail.locator("article")
+            ids = cards.evaluate_all("items => items.map(el => Number(el.dataset.book))")
+            self.assertTrue(set(ids).isdisjoint(k for batch in visible[:3] for k in batch))
+            visible.insert(0, ids[:2])
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            page.locator(".ph-refresh").tap()
+            page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book !== id",
+                                   arg=str(ids[0]))
+            request = next(p for p in reversed(self.posts) if p["action"] == "refresh")
+            self.assertEqual(request["batches"], visible[:3])
+
+    def test_sync_rotates_departing_suggestions_once(self):
+        self.add_suggestions()
+        page = self.visit(390, 844, True)
+        rail = page.locator("[data-kind=suggested] .ph-rail")
+        rail.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+
+        def visible():
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            return rail.locator("article").evaluate_all("items => items.slice(0,2).map(el => Number(el.dataset.book))")
+
+        first = visible()
+        page.locator(".ph-refresh").tap()
+        page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book !== id", arg=str(first[0]))
+        second = visible()
+        shelves = self.base.post("shelves", batches=[second, first]).json
+        third = [b["id"] for b in shelves["shelves"]["suggested"][:2]]
+
+        def restore(route):
+            if route.request.post_data_json.get("action") != "shelves":
+                return route.fallback()
+            route.fulfill(json=shelves)
+
+        page.route("**/ajax/personal-home", restore)
+        for _ in range(2):
+            with page.expect_response(lambda r: r.url.endswith("/ajax/personal-home") and
+                                      r.request.post_data_json["action"] == "shelves"):
+                page.evaluate("window.dispatchEvent(new Event('calibre-comic-return'))")
+            page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book === id", arg=str(third[0]))
+            self.assertEqual(visible(), third)
+        with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home") and
+                                 req.post_data_json["action"] == "refresh") as request:
+            page.locator(".ph-refresh").tap()
+        self.assertEqual(request.value.post_data_json["batches"], [third, second, first])
+
+    def test_webkit_scroll_and_rotation_preserve_exposed_cards(self):
+        self.browser = self.webkit.launch()
+        self.addCleanup(self.browser.close)
+        self.add_suggestions()
+        page = self.visit(390, 844, True)
+        rail = page.locator("[data-kind=suggested] .ph-rail")
+        ids = rail.locator("article").evaluate_all("items => items.map(el => Number(el.dataset.book))")
+        # WebKit may have already exposed the first two on initial layout.
+        rail.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home") and
+                                 ids[5] in req.post_data_json.get("ids", [])):
+            rail.evaluate("el => el.scrollTo({left:el.scrollWidth,behavior:'instant'})")
+        page.set_viewport_size(dict(width=844, height=390))
+        page.wait_for_function("() => Number(document.querySelector('#ph-content').style.getPropertyValue('--visible')) > 2")
+        rail.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+        page.locator(".ph-refresh").tap()
+        page.wait_for_function("id => document.querySelector('[data-suggestion]').dataset.book !== id", arg=str(ids[0]))
+        batch = next(p["batches"][0] for p in self.posts if p["action"] == "refresh")
+        self.assertTrue(set(ids[:2] + ids[4:6]).issubset(batch))
+        self.assertTrue(set(batch).issubset(ids[:6]))
+        with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home") and
+                                 req.post_data_json["action"] == "shelves") as sync:
+            page.evaluate("window.dispatchEvent(new Event('calibre-comic-return'))")
+        self.assertEqual(sync.value.post_data_json["batches"], [batch])
 
     def test_preview_and_persistence(self):
         page = self.visit(1440, 900)

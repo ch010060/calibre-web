@@ -295,12 +295,18 @@
         if (target.isConnected) updateSteps(target);
     }));
     const exposed = new Set();
+    // The rail can scroll past the first row. Only rotate what this tab actually saw.
+    const seen = new Set();
+    let previousBatches = [];
     const exposures = new IntersectionObserver((entries) => {
+        if (document.hidden) return;
         const ids = [];
         for (const {target, isIntersecting, intersectionRatio} of entries) {
             const id = Number(target.dataset.suggestion);
-            if (isIntersecting && intersectionRatio >= 0.25 && target.isConnected && !exposed.has(id)) {
+            if (isIntersecting && intersectionRatio >= 0.25 && target.isConnected && !target.hidden) {
                 exposures.unobserve(target);
+                seen.add(id);
+                if (exposed.has(id)) continue;
                 ids.push(id);
                 exposed.add(id);
             }
@@ -310,6 +316,20 @@
 
     let revision = 0;
     let offset = 0;
+    function seenSuggestions() {
+        return (data.shelves.suggested || []).filter((book) => seen.has(book.id)).map((book) => book.id);
+    }
+
+    function rememberDepartures(items) {
+        // Metadata-only updates and reordering must not consume a rotation slot.
+        const retained = new Set(items.map((book) => book.id));
+        const departed = seenSuggestions().filter((id) => !retained.has(id));
+        if (departed.length) previousBatches = [departed, ...previousBatches].slice(0, 2);
+        for (const id of seen) {
+            if (!retained.has(id)) seen.delete(id);
+        }
+    }
+
     function replaceSuggestions(items) {
         revision++;
         data.shelves.suggested = items;
@@ -433,14 +453,16 @@
         if (key === "added") tools.append(link(data.booksUrl, "ph-all", t.all, icon("next")));
         if (key === "suggested") {
             tools.append(button(t.refresh, (event) => submit(event.currentTarget, async () => {
-                // Reuse the visible previews rather than re-running every smart shelf.
-                const exclude = new Set(books.slice(0, Math.max(6, columns)).map((b) => b.id));
+                const batches = [seenSuggestions(), ...previousBatches];
+                // Custom shelf exclusions must survive even when older batches are relaxed.
+                const exclude = new Set();
                 for (const key of data.settings.order) {
                     if (data.custom?.[key]) data.shelves[key].forEach((b) => exclude.add(b.id));
                 }
-                const response = await post("refresh", {offset: offset + 1, exclude: Array.from(exclude).slice(0, 60)});
+                const response = await post("refresh", {offset: offset + 1, batches, exclude: Array.from(exclude).slice(0, 60)});
                 const result = await response.json();
                 if (section.isConnected && result.books.length) {
+                    rememberDepartures(result.books);
                     offset += 1;
                     replaceSuggestions(result.books);
                 } else {
@@ -523,7 +545,8 @@
         const requested = ++revision;
         const sizeRevision = densityControl?.revision;
         try {
-            const response = await post(updateHistory ? "history" : "shelves");
+            const rotation = offset || previousBatches.length ? {offset, batches: previousBatches} : {};
+            const response = await post(updateHistory ? "history" : "shelves", rotation);
             const updated = await response.json();
             if (requested !== revision) return;
             const day = new Date().toDateString();
@@ -537,6 +560,7 @@
             }
             today = day;
             if (sizeRevision === densityControl.revision) densityControl.receive(updated.sizes?.[densityControl.device]);
+            rememberDepartures(updated.shelves.suggested || []);
             Object.assign(data, updated);
             home();
         } catch {
@@ -799,7 +823,12 @@
             if (!document.hidden) syncShelves();
         });
     }
-    document.addEventListener("visibilitychange", scheduleSync);
+    document.addEventListener("visibilitychange", () => {
+        exposures.disconnect();
+        if (document.hidden) return;
+        content.querySelectorAll("[data-suggestion]").forEach((card) => exposures.observe(card));
+        scheduleSync();
+    });
     window.addEventListener("calibre-comic-return", scheduleSync);
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) scheduleSync();

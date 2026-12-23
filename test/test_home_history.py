@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from flask import Flask
 from flask_login import LoginManager
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 import cps
@@ -139,7 +139,7 @@ class HomeHistoryTest(TestCase):
                              [(3, False), (24, True)])
 
     def test_legacy_finished_without_bookmark_and_unknown_totals(self):
-        self.session.add(ub.ReadBook(user_id=1, book_id=1, read_status=ub.ReadBook.STATUS_FINISHED))
+        self.session.execute(ub.ReadBook.__table__.insert().values(user_id=1, book_id=1, read_status=1))
         self.session.add(ub.Bookmark(user_id=1, book_id=2, format="CBZ", bookmark_key="6"))
         self.session.commit()
         rows = self.rows()
@@ -148,6 +148,81 @@ class HomeHistoryTest(TestCase):
         self.submit(bookmark=2)
         self.assertEqual([r["page"] for r in self.rows() if r["book_id"] == 1], [3, 24])
         self.assertIsNone(self.rows()[1]["when"])
+
+    def test_local_completion_date_is_per_user_and_survives_first_reread(self):
+        self.session.add(ub.Bookmark(user_id=1, book_id=2, format="CBZ", bookmark_key="4"))
+        self.session.commit()
+        with self.client.application.test_request_context(headers={"X-Test-User": "1"}), \
+                patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
+            self.assertFalse(helper.edit_book_read_status(1, True))
+            first = self.rows()[0]["when"]
+            self.assertIsNotNone(first)
+            self.assertFalse(helper.edit_book_read_status(2, True))
+            self.assertFalse(helper.edit_book_read_status(1, True))
+            self.assertEqual([row["book_id"] for row in self.rows()], [2, 1])
+            self.assertEqual(self.rows()[1]["when"], first)
+            self.assertEqual(self.rows(2), [])
+            self.assertFalse(helper.edit_book_read_status(2, False))
+            self.assertIsNone(self.session.query(ub.ReadBook).filter_by(book_id=2).one().completed_at)
+            self.assertFalse(helper.edit_book_read_status(2, True))
+            self.assertGreater(self.rows()[0]["when"], first)
+        self.assertEqual(self.submit(visit=home_history.new_visit(), bookmark=2), 201)
+        prior = [row for row in self.rows() if row["book_id"] == 1 and row["finished"]]
+        self.assertEqual([row["when"] for row in prior], [first])
+
+    def test_reader_toggle_before_first_bookmark_does_not_invent_a_reread(self):
+        visit = home_history.new_visit()
+        with patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
+            response = self.client.post("/toggle/1?from_reader=1", headers={"X-Test-User": "1"},
+                                        data={"read_status": "true"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.submit(visit=visit, bookmark=2), 201)
+        self.assertEqual(self.submit(visit=visit, sequence=2, bookmark=23), 201)
+        self.assertEqual([row["finished"] for row in self.rows()], [True])
+
+    def test_legacy_schema_migration_is_idempotent_without_estimated_dates(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE book_read_link (id INTEGER PRIMARY KEY, book_id INTEGER, "
+                              "user_id INTEGER, read_status INTEGER, last_modified DATETIME, "
+                              "last_time_started_reading DATETIME, times_started_reading INTEGER)"))
+            conn.execute(text("INSERT INTO book_read_link VALUES (1, 1, 1, 1, '2020-01-01 00:00:00', NULL, 0)"))
+        session = sessionmaker(bind=engine)()
+        self.addCleanup(session.close)
+        for _ in range(2):
+            ub.migrate_readBook(engine, session)
+            book = session.query(ub.ReadBook).one()
+            self.assertIsNone(book.completed_at)
+            self.assertEqual(book.read_status, ub.ReadBook.STATUS_FINISHED)
+            self.assertEqual(book.last_modified.year, 2020)
+
+    def test_stale_device_or_kobo_update_does_not_move_finish_date(self):
+        self.session.add(ub.ReadBook(user_id=1, book_id=1, read_status=ub.ReadBook.STATUS_IN_PROGRESS))
+        self.session.commit()
+        other = sessionmaker(bind=self.session.bind)()
+        self.addCleanup(other.close)
+        stale = other.query(ub.ReadBook).one()
+        self.session.query(ub.ReadBook).one().read_status = ub.ReadBook.STATUS_FINISHED
+        self.session.commit()
+        first = self.rows()[0]["when"]
+        self.assertIsNotNone(first)
+        stale.read_status = ub.ReadBook.STATUS_FINISHED
+        other.commit()
+        stale.times_started_reading += 1
+        other.commit()
+        self.assertEqual(stale.completed_at, first)
+        stale.read_status = ub.ReadBook.STATUS_IN_PROGRESS
+        other.commit()
+        self.assertIsNone(stale.completed_at)
+
+    def test_repeated_finish_of_legacy_book_keeps_unknown_date(self):
+        self.session.execute(ub.ReadBook.__table__.insert().values(user_id=1, book_id=1, read_status=1))
+        self.session.commit()
+        with self.client.application.test_request_context(headers={"X-Test-User": "1"}), \
+                patch.object(helper, "config", SimpleNamespace(config_read_column=0)):
+            self.assertFalse(helper.edit_book_read_status(1, True))
+        self.assertIsNone(self.rows()[0]["when"])
 
     def test_invalid_payload_leaves_progress_intact_and_epub_is_unchanged(self):
         self.submit(bookmark=3)
