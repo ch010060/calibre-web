@@ -1637,10 +1637,24 @@ window.trackReaderActivity = function(config) {
         try {
             for (const [key, item] of pending) {
                 const body = new URLSearchParams({...item, account, revision});
-                body.set("csrf_token", document.querySelector("input[name=csrf_token]").value);
-                const result = await fetch(config.activityUrl,
+                const csrf = document.querySelector("input[name=csrf_token]");
+                body.set("csrf_token", csrf.value);
+                const post = () => fetch(config.activityUrl,
                     {method: "POST", body, priority: "low", keepalive: true, redirect: "error"});
-                if (result.status !== 201 && ![400, 403, 404, 409, 410, 412, 422].includes(result.status)) break;
+                let result = await post();
+                // Flask-WTF rejects expired tokens before payload validation (422).
+                // Retry once with the same identity. Keep the batch on another 400.
+                if (result.status === 400) {
+                    const fresh = await fetch(config.activityUrl, {headers: {"X-Reader-Account": String(account)},
+                        priority: "low", cache: "no-store", redirect: "error"});
+                    if (!fresh.ok) break;
+                    const {token} = await fresh.json();
+                    if (!token) break;
+                    csrf.value = token;
+                    body.set("csrf_token", token);
+                    result = await post();
+                }
+                if (result.status !== 201 && ![403, 404, 409, 410, 412, 422].includes(result.status)) break;
                 remove(key);
             }
         } catch {

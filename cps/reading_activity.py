@@ -5,7 +5,6 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from flask import abort
-from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import calibre_db, db, home_history, library_progress, ub
@@ -26,20 +25,20 @@ def record(user_id, book_id, book_uuid, fmt, form):
             abort(400)
         segments = json.loads(raw)
     except (KeyError, ValueError, RecursionError):
-        abort(400)
+        abort(422)
     if not (device in ("desktop", "phone", "tablet") and mode in ("single", "double", "strip")
             and 0 < visit <= now * 1000 + 999 and 0 < sequence <= 2147483647
             and 0 < total <= 2147483647 and isinstance(segments, list) and 1 <= len(segments) <= 100):
-        abort(400)
+        abort(422)
     for segment in segments:
         if not isinstance(segment, list) or len(segment) != 3:
-            abort(400)
+            abort(422)
         start, end, pages = segment
         if not (type(start) is int and type(end) is int and visit // 1000 <= start
                 and 1000 <= end - start <= 120000 and end <= now + 5000
                 and isinstance(pages, list) and 1 <= len(pages) <= 32
                 and all(type(p) is int and 1 <= p <= total for p in pages)):
-            abort(400)
+            abort(422)
     known = library_progress._page_counts([book_id]).get(book_id)
     if known and total != known:
         abort(412)
@@ -48,7 +47,7 @@ def record(user_id, book_id, book_uuid, fmt, form):
     key = dict(user_id=user_id, book_id=book_id, format=fmt, visit=visit, sequence=sequence)
     model = ub.ReadingActivity
     try:
-        statement = insert(model.__table__).values(**key, **values).on_conflict_do_nothing()
+        statement = model.__table__.insert().prefix_with("OR IGNORE").values(**key, **values)
         if not ub.session.execute(statement).rowcount:
             prior = ub.session.query(model).filter_by(**key).one()
             if any(getattr(prior, k) != v for k, v in values.items()):

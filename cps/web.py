@@ -162,19 +162,25 @@ def _comic_position(user_id, book_id, fmt):
     return dict(base=home_history.version(row), page=page, visit=home_history.new_visit())
 
 
-@web.route("/ajax/reading-activity/<int:book_id>/<book_format>", methods=["POST"])
+@web.route("/ajax/reading-activity/<int:book_id>/<book_format>", methods=["GET", "POST"])
 @login_required
 def reading_activity_api(book_id, book_format):
     from . import reading_activity
     fmt = book_format.lower()
+    account = request.headers.get("X-Reader-Account") if request.method == "GET" else request.form.get("account")
     if (current_user.is_anonymous or not current_user.role_viewer() or fmt not in home_history.FORMATS
-            or request.form.get("account") != str(current_user.id)):
+            or account != str(current_user.id)):
         abort(403)
     book = calibre_db.get_filtered_book(book_id)
     if not book or not book.uuid or request.args.get("edition") != book.uuid or not any(
             item.format.lower() == fmt for item in book.data):
         abort(404)
     revision = archive_version(_comic_archive_path(book, fmt))
+    if request.method == "GET":
+        from flask_wtf.csrf import generate_csrf
+        response = jsonify(token=generate_csrf())
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if not revision or request.form.get("revision") != revision:
         abort(412)
     return reading_activity.record(int(current_user.id), book_id, book.uuid, fmt, request.form)

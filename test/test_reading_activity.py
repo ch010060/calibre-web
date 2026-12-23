@@ -26,7 +26,7 @@ class ActivityTest(TestCase):
         self.client = fixture.client
         app = self.client.application
         app.add_url_rule("/activity/<int:book_id>/<book_format>", view_func=web.reading_activity_api,
-                         methods=["POST"])
+                         methods=["GET", "POST"])
         app.add_url_rule("/stats", view_func=web.reading_stats_api)
         self.session = fixture.session
         self.session.execute(text("ATTACH ':memory:' AS calibre"))
@@ -96,11 +96,22 @@ class ActivityTest(TestCase):
         for data in ([], [None], [[t, t + 999, [1]]], [[t, t + 120001, [1]]],
                      [[t, t + 3000, [True]]], [[t, t + 3000, [25]]], [[t, t + 3000, []]],
                      [[t, t + 3000, [1]]] * 101):
-            self.assertEqual(self.send(segments=json.dumps(data)), 400)
-        self.assertEqual(self.send(visit=t * 1000 + 1000), 400)
+            self.assertEqual(self.send(segments=json.dumps(data)), 422)
+        self.assertEqual(self.send(visit=t * 1000 + 1000), 422)
         self.assertEqual(self.stats(dates="from=invalid").status_code, 400)
         self.assertEqual(self.stats(dates="from=2023-12-31&to=2025-01-01").status_code, 400)
         self.assertEqual(self.session.query(ub.ReadingActivity).count(), 0)
+
+    def test_refresh_after_csrf_rejection_is_private_and_account_bound(self):
+        from flask_wtf.csrf import CSRFProtect
+        CSRFProtect(self.client.application)
+        self.assertEqual(self.send(csrf_token="expired"), 400)
+        url = "/activity/1/CBZ?edition=synthetic"
+        self.assertEqual(self.client.get(url, headers={"X-Reader-Account": "2"}).status_code, 403)
+        fresh = self.client.get(url, headers={"X-Reader-Account": "1"})
+        self.assertTrue(fresh.cache_control.no_store)
+        self.assertEqual(self.send(csrf_token=fresh.json["token"]), 201)
+        self.assertEqual(self.session.query(ub.ReadingActivity).count(), 1)
 
     def test_visibility_edition_and_manual_status(self):
         self.session.add(ub.ReadBook(user_id=1, book_id=1, read_status=1, completed_via="manual"))

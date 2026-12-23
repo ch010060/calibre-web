@@ -173,6 +173,32 @@ test("batch boundary keeps sub-second tail without advancing idle cutoff", async
     assert.deepEqual(r.posted[1].segments, [[epoch + 29000, epoch + 30200, [8]]]);
 });
 
+test("expired CSRF retries once and preserves an unacknowledged batch", async () => {
+    const sessionStorage = storage();
+    const r = reader({sessionStorage});
+    const attempts = [];
+    r.env.fetch = async (url, options) => {
+        if (options.headers) {
+            assert.equal(options.headers["X-Reader-Account"], "7");
+            return {ok: true, json: async () => ({token: "renewed"})};
+        }
+        attempts.push(Object.fromEntries(options.body));
+        return {status: 400};
+    };
+    r.show(r.mount(2));
+    r.at(2300);
+    r.flush();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1]["csrf_token"], "renewed");
+    assert.equal(attempts[1].sequence, attempts[0].sequence);
+    assert.equal(Object.keys(sessionStorage).length, 1);
+    const reopened = reader({sessionStorage});
+    await reopened.events.online();
+    assert.equal(reopened.posted.length, 1);
+    assert.equal(Object.keys(sessionStorage).length, 0);
+});
+
 test("reconnect and same-tab replay retain identity without cross-account submission", async () => {
     const sessionStorage = storage();
     const first = reader({sessionStorage, online: false});
