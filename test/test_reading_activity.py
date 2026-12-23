@@ -29,6 +29,10 @@ class ActivityTest(TestCase):
         app.add_url_rule("/activity/<int:book_id>/<book_format>", view_func=web.reading_activity_api,
                          methods=["GET", "POST"])
         app.add_url_rule("/stats", view_func=web.reading_stats_api)
+        app.add_url_rule("/stats-settings", view_func=web.reading_stats_settings, methods=["POST"])
+        app.add_url_rule("/book/<int:book_id>", "web.show_book", web.show_book)
+        app.add_url_rule("/cover/<int:book_id>", "web.get_cover", web.get_cover)
+        app.add_url_rule("/read/<int:book_id>/<book_format>", "web.read_book", web.read_book)
         self.session = fixture.session
         self.session.execute(text("ATTACH ':memory:' AS calibre"))
         db.Base.metadata.create_all(self.session.connection())
@@ -93,7 +97,7 @@ class ActivityTest(TestCase):
         self.assertEqual(self.send(edition="old"), 404)
         self.assertEqual(self.send(revision="stale"), 412)
         self.assertEqual(self.send(total=0), 422)
-        for data in ([], [None], [[t, t + 999, [1]]], [[t, t + 120001, [1]]],
+        for data in ([], [None], [[t, t + 499, [1]]], [[t, t + 120001, [1]]],
                      [[t, t + 3000, [True]]], [[t, t + 3000, [25]]], [[t, t + 3000, []]],
                      [[t, t + 3000, [1]]] * 101):
             self.assertEqual(self.send(segments=json.dumps(data)), 422)
@@ -166,3 +170,101 @@ class ActivityTest(TestCase):
         with closing(sqlite3.connect(fixture.app)) as conn:
             self.assertEqual(conn.execute("SELECT book_id FROM reading_activity ORDER BY book_id").fetchall(),
                              [(1,), (99,)])
+
+    def detailed(self, uid=1, dates="from=2025-01-02&to=2025-01-02"):
+        return self.stats(uid, dates + "&details=1").json
+
+    def test_short_comic_and_cross_device_overlap(self):
+        t = self.midnight
+        def read(start):
+            return json.dumps([[start + i * 800, start + (i + 1) * 800, [i + 1]] for i in range(26)])
+        self.assertEqual(self.send(total=26, segments=read(t)), 201)
+        self.assertEqual(self.send(total=26, visit=t * 1000, device="desktop", segments=read(t)), 201)
+        self.assertEqual(self.send(total=26, sequence=2, segments=read(t + 3600000)), 201)
+        result = self.detailed()
+        self.assertEqual((result["views"], result["unique_pages"], result["active_ms"]), (52, 26, 41600))
+        self.assertEqual((result["completions"], result["rereads"], result["revisits"]), (2, 1, 1))
+        for field in ("devices", "types", "modes", "lengths", "hours", "works"):
+            self.assertEqual(sum(item["active_ms"] for item in result[field]), 41600)
+            self.assertEqual(sum(item["views"] for item in result[field]), 52)
+        self.assertEqual(result["lengths"][0]["name"], "17–32 頁")
+        self.assertEqual(self.detailed(2)["works"], [])
+        self.library.common_filters = lambda: False
+        self.assertEqual(self.detailed()["works"], [])
+        self.assertEqual(self.stats(2, "details=1&account=1").status_code, 409)
+
+    def test_no_finish_for_jumps_or_mixed_revisions(self):
+        from cps.reading_insights import measure
+        day = date(2025, 1, 2)
+        t = self.midnight
+        def item(index, pages, revision="v1"):
+            a = t + index * 1000
+            return (a, a + 800, 1, "cbz", revision, 5, "tablet", "double", pages)
+        events = [item(0, [1, 2]), item(1, [5])]
+        self.assertEqual(measure(events, day, day)[0]["completions"], 0)
+        events.append(item(2, [4, 5], "v2"))
+        self.assertEqual(measure(events, day, day)[0]["completions"], 0)
+        events.append(item(3, [4, 5]))
+        self.assertEqual(measure(events, day, day)[0]["completions"], 1)
+
+    def test_coverage_before_period_and_flush_across_midnight(self):
+        t = self.midnight
+        self.assertEqual(self.send(total=4, segments=json.dumps([
+            [t - 3000, t - 1000, [1, 2]], [t - 1000, t + 500, [3]]])), 201)
+        self.assertEqual(self.send(total=4, sequence=2, segments=json.dumps([
+            [t, t + 700, [3]], [t + 700, t + 1200, [4]]])), 201)
+        result = self.detailed()
+        self.assertEqual((result["views"], result["unique_pages"], result["active_ms"]), (1, 2, 1200))
+        self.assertEqual(result["completions"], 1)
+        self.assertEqual(self.detailed(dates="from=2025-01-01&to=2025-01-02")["views"], 4)
+
+    def test_disjoint_tags_and_rankings(self):
+        book = self.session.query(db.Books).one()
+        book.tags = [db.Tags("分類:同人誌"), db.Tags("其他:畫集")]
+        book.languages = [db.Languages("jpn")]
+        book.authors = [db.Authors("Demo", "Demo", "")]
+        self.session.commit()
+        self.assertEqual(self.send(), 201)
+        result = self.detailed()
+        self.assertEqual([x["name"] for x in result["types"]], ["同人畫集"])
+        self.assertEqual(result["languages"][0]["name"], "日文")
+        self.assertEqual(result["authors"][0]["name"], "Demo")
+        self.assertEqual(len(result["tags"]), 2)
+
+    def test_saved_page_views_require_current_account_and_revision(self):
+        from cps import page_favorites
+        book = self.session.query(db.Books).one()
+        book.path = ""
+        with self.client.application.test_request_context(headers={"X-Account": "1"}):
+            revision = page_favorites.revision(book, "cbz")
+        self.assertTrue(revision)
+        saved = ub.PageFavorite(user_id=1, book_id=1, book_uuid=book.uuid, format="cbz",
+                                page=1, name="01.jpg", revision=revision, digest="fixture")
+        self.session.add(saved)
+        self.session.commit()
+        self.assertEqual(self.send(), 201)
+        self.assertEqual(self.detailed()["favorites"][0]["views"], 1)
+        self.assertEqual(self.detailed(2)["favorites"], [])
+        saved.revision = "stale"
+        self.session.commit()
+        self.assertEqual(self.detailed()["favorites"], [])
+
+    def test_pause_resume_does_not_replay_paused_intervals(self):
+        user = ub.User()
+        user.id, user.role = 1, 1
+        user.view_settings = {"other": {"still": True}}
+        self.session.add(user)
+        self.session.commit()
+        user.role_viewer = lambda: True
+        with patch.object(web, "current_user", user):
+            def save(**data):
+                return self.client.post("/stats-settings", data=dict({"account": 1}, **data))
+            self.assertEqual(save(account=2, enabled="0").status_code, 409)
+            self.assertEqual(save(enabled="0", guided="0").status_code, 400)
+            self.assertFalse(save(enabled="0").json["enabled"])
+            self.assertEqual(self.send(), 410)
+            self.assertTrue(save(guided="1").json["guided"])
+            self.assertTrue(save(enabled="1").json["enabled"])
+            self.assertEqual(self.send(), 410)
+            self.assertTrue(user.view_settings["other"]["still"])
+            self.assertEqual(self.session.query(ub.ReadingActivity).count(), 0)

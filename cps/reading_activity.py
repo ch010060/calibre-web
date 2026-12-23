@@ -14,6 +14,11 @@ TAIPEI = timezone(timedelta(hours=8))
 DAY_MS = 86_400_000
 
 
+def preferences(user):
+    saved = (getattr(user, "view_settings", None) or {}).get("reading_stats") or {}
+    return dict(enabled=saved.get("enabled", True), guided=saved.get("guided", False))
+
+
 def record(user_id, book_id, book_uuid, fmt, form):
     """Accept immutable batches out of order, including retries after a lost ACK."""
     now = time.time_ns() // 1_000_000
@@ -35,13 +40,14 @@ def record(user_id, book_id, book_uuid, fmt, form):
             abort(422)
         start, end, pages = segment
         if not (type(start) is int and type(end) is int and visit // 1000 <= start
-                and 1000 <= end - start <= 120000 and end <= now + 5000
+                and 500 <= end - start <= 120000 and end <= now + 5000
                 and isinstance(pages, list) and 1 <= len(pages) <= 32
                 and all(type(p) is int and 1 <= p <= total for p in pages)):
             abort(422)
     # The route verifies the current archive revision. Bound observed pages
     # by the reader's image list, never an editable or stale Calibre column.
     values = dict(book_uuid=book_uuid, device=device, mode=mode, segments=segments,
+                  total=total, revision=form["revision"],
                   start_ms=min(s[0] for s in segments), end_ms=max(s[1] for s in segments))
     key = dict(user_id=user_id, book_id=book_id, format=fmt, visit=visit, sequence=sequence)
     model = ub.ReadingActivity
@@ -116,7 +122,7 @@ def aggregate(rows, first, last, editions):
                 unique_pages=len(unique), books=len({book for book, _ in unique}))
 
 
-def summary(user_id, args):
+def summary(user_id, args, details=False):
     """Scope before aggregation, so a removed, archived or restricted book leaves no totals."""
     first, last = _period(args)
     formats = [f.upper() for f in home_history.FORMATS]
@@ -127,10 +133,13 @@ def summary(user_id, args):
     visible = {key for key, _, _ in editions}
     lower, upper = _bounds(first, last)
     model = ub.ReadingActivity
-    rows = (ub.session.query(model.book_id, model.book_uuid, model.format, model.segments)
-            .filter(model.user_id == user_id)
-            .filter(model.end_ms > lower, model.start_ms < upper).yield_per(250))
-    result = aggregate(rows, first, last, editions)
+    active = ub.session.query(model).filter(model.user_id == user_id, model.end_ms > lower, model.start_ms < upper)
+    if details:
+        from . import reading_insights
+        result = reading_insights.report(user_id, active, first, last, editions, calibre_db)
+    else:
+        rows = active.with_entities(model.book_id, model.book_uuid, model.format, model.segments)
+        result = aggregate(rows.yield_per(250), first, last, editions)
     # Status is a current snapshot. Never backfill reading days from bookmarks or manual flags.
     completed = home_history.completed_ids(user_id)
     marked = visible.intersection(completed)

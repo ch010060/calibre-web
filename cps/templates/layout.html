@@ -174,6 +174,9 @@
                 {% endif %}
                 <span class="glyphicon glyphicon-user{% if avatar_url and not library_nav %} hidden{% endif %}"></span> <span class="hidden-sm">{{g.user.name}}</span>
               </a></li>
+              {% if not g.user.is_anonymous and g.user.role_viewer is defined and g.user.role_viewer() %}
+              <li><a id="top_reading_stats" href="{{ url_for('web.reading_stats') }}"><span class="glyphicon glyphicon-stats"></span> {{ '我的閱讀統計' if nav_tw else _('Reading statistics') }}</a></li>
+              {% endif %}
               {% if not g.user.is_anonymous %}
               <li><a id="logout" href="{{url_for('web.logout')}}"><span class="glyphicon glyphicon-log-out"></span> <span class="hidden-sm">{{_('Logout')}}</span></a></li>
               {% endif %}

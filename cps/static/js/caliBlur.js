@@ -420,6 +420,7 @@ $("#nav_createshelf").prependTo(".your-shelves");
 $("#main-nav")
     .prepend('<li class="dropdown"><a href="#" class="dropdown-toggle profileDrop" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false"><span class="glyphicon glyphicon-user"></span></a><ul class="dropdown-menu profileDropli"></ul></li>');
 $("#top_user").parent().addClass("dropdown").appendTo(".profileDropli");
+$("#top_reading_stats").parent().addClass("dropdown").appendTo(".profileDropli");
 $("#nav_about").addClass("dropdown").appendTo(".profileDropli");
 $("#register").parent().addClass("dropdown").appendTo(".profileDropli");
 $("#logout").parent().addClass("dropdown").appendTo(".profileDropli");
