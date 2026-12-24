@@ -17,7 +17,7 @@
         "book_shelf_link": "書架成員", "book_read_link": "已讀狀態", bookmark: "書籤",
         "archived_book": "封存標記", downloads: "下載紀錄", "comic_spread": "跨頁校正",
         "comic_history": "漫畫閱讀歷史", "home_signal": "首頁偏好", "personal_shelf": "最愛與想讀",
-        "personal_page_favorite": "收藏頁面", "kobo_synced_books": "Kobo 同步",
+        "personal_page_favorite": "收藏頁面", "ai_tag": "AI 辨識標籤", "kobo_synced_books": "Kobo 同步",
         "kobo_reading_state": "Kobo 閱讀狀態", "kobo_bookmark": "Kobo 書籤", "kobo_statistics": "Kobo 統計"
     };
     const errors = {

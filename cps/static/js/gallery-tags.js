@@ -4,17 +4,14 @@ window.initGalleryTags = function () {
     const root = document.getElementById("gallery-tags");
     const csrf = document.querySelector("meta[name=personal-shelves-url]")?.dataset.csrf;
     if (!root || root.childElementCount || !csrf || !root.dataset.tags || !window.HTMLDialogElement) return;
-    const data = JSON.parse(root.dataset.tags);
+    let data = JSON.parse(root.dataset.tags);
     if (!data?.tags?.length) return;
     const links = new Map(Array.from(document.querySelectorAll(".tags a[data-tag-id]"),
         (a) => [a.dataset.tagId, a.href]));
-    const tags = data.tags.filter((tag) => links.has(tag.id));
-    if (!tags.length) return;
     const tw = document.documentElement.lang.startsWith("zh");
     const t = (zh, en) => tw ? zh : en;
     const selected = new Map();
-    const visible = tags.filter((tag) => !tag.hidden);
-    const hidden = tags.length - visible.length;
+    let tags, visible, hidden;
     const combine = t("組合搜尋", "Combine tags");
     let combining, exclude, revealed, request, debounce, counts, initial, saving = false;
 
@@ -34,7 +31,23 @@ window.initGalleryTags = function () {
 
     function link(tag, compact) {
         const collision = compact && visible.some((other) => other !== tag && tag.label === other.label);
-        const a = el("a", "tag", collision ? tag.group + ":" + tag.label : tag.label);
+        const label = collision ? tag.group + ":" + tag.label : tag.label;
+        // Dialog counts include accepted matches even for a manual chip.
+        if (tag.ai || (!compact && data.ai_url)) {
+            const pending = tag.ai === "pending";
+            const chip = button(label, () => {
+                if (pending) change(tag, "accept");
+                else postSearch({"include_tag": [tag.id], "ai_tags": "1"});
+            }, "tag");
+            chip.dataset.tag = tag.id;
+            if (tag.ai) chip.classList.add("gt-ai");
+            if (pending) chip.classList.add("gt-pending");
+            const action = pending ? t("採用標籤", "Accept tag") : t("搜尋標籤", "Search tag");
+            chip.title = action + " · " + tag.group + " · " + tag.label;
+            chip.setAttribute("aria-label", chip.title);
+            return chip;
+        }
+        const a = el("a", "tag", label);
         a.href = links.get(tag.id);
         if (window.frameElement) a.target = "_top";
         a.title = tag.group + " · " + tag.label;
@@ -84,7 +97,7 @@ window.initGalleryTags = function () {
     document.body.append(dialog);
 
     function values() {
-        const filters = {};
+        const filters = data.ai_url ? {"ai_tags": "1"} : {};
         selected.forEach((negative, id) => {
             const key = negative ? "exclude_tag" : "include_tag";
             if (!filters[key]) filters[key] = [];
@@ -114,7 +127,7 @@ window.initGalleryTags = function () {
         initial = new AbortController();
         const {signal} = initial;
         try {
-            const result = await api({action: "counts", values: {}}, signal);
+            const result = await api({action: "counts", values: values()}, signal);
             if (signal.aborted) return;
             counts = result.counts;
             groups.querySelectorAll("[data-count]").forEach((node) => {
@@ -156,13 +169,16 @@ window.initGalleryTags = function () {
 
     function submitSearch() {
         if (!selected.size || saving || submit.disabled) return;
+        postSearch(values());
+    }
+
+    function postSearch(fields) {
         const form = el("form");
         form.method = "POST";
         form.action = root.dataset.search;
         if (window.frameElement) form.target = "_top";
-        const fields = values();
         fields["csrf_token"] = [csrf];
-        Object.keys(fields).forEach((key) => fields[key].forEach((value) => {
+        Object.keys(fields).forEach((key) => [].concat(fields[key]).forEach((value) => {
             const input = el("input");
             input.type = "hidden";
             input.name = key;
@@ -226,6 +242,7 @@ window.initGalleryTags = function () {
             cell.dataset.tag = tag.id;
             if (tag.pinned) cell.classList.add("gt-pin");
             if (combining) {
+                if (tag.ai) cell.classList.add("gt-ai");
                 cell.setAttribute("aria-pressed", String(selected.has(tag.id)));
                 if (selected.has(tag.id)) {
                     const negative = selected.get(tag.id);
@@ -292,7 +309,79 @@ window.initGalleryTags = function () {
         revealed = false;
         counts = null;
     });
-    const chips = el("div", "chips", ...visible.slice(0, 3).map((tag) => link(tag, true)));
-    const all = button(t("全部 ", "All ") + visible.length + " ›", () => open(false), "all");
-    root.append(chips, all, button(combine, () => open(true), "combine"));
+    const feedback = el("div", "feedback");
+    feedback.setAttribute("role", "alert");
+    const undo = new Map();
+
+    async function change(tag, action) {
+        if (!data.can_edit || !data.ai_url || root.hasAttribute("aria-busy")) return;
+        root.setAttribute("aria-busy", "true");
+        feedback.textContent = "";
+        const controls = root.querySelectorAll("button:enabled");
+        for (const b of controls) b.disabled = true;
+        try {
+            const response = await fetch(data.ai_url, {
+                method: "POST", credentials: "same-origin",
+                headers: {"Content-Type": "application/json", "X-CSRFToken": csrf},
+                body: JSON.stringify({id: tag.id, version: tag.version, action})
+            });
+            const result = await response.json();
+            if ((!response.ok && response.status !== 409) || !Array.isArray(result.tags)) throw new Error();
+            data = result;
+            if (response.status === 409) {
+                feedback.textContent = t("標籤已變更，請重新確認。", "Tags changed. Please check again.");
+            } else if (action === "accept") {
+                const current = data.tags.find((item) => item.id === tag.id && item.ai === "accepted");
+                if (current) undo.set(tag.id, current.version);
+            }
+            render();
+        } catch {
+            feedback.textContent = t("無法更新標籤，請重試。", "Unable to update tags. Please retry.");
+        } finally {
+            root.removeAttribute("aria-busy");
+            for (const b of controls) b.disabled = false;
+            if (document.activeElement === document.body) {
+                const target = Array.from(root.querySelectorAll("[data-tag]")).find((b) => b.dataset.tag === tag.id);
+                target?.focus({preventScroll: true});
+            }
+        }
+    }
+
+    function render() {
+        // Only accepted tags participate in the dialog, totals, presets and search.
+        const rows = data.tags.filter((tag) => tag.ai ? tag.ai === "accepted" ||
+            (tag.ai === "pending" && data.can_edit) : links.has(tag.id));
+        tags = rows.filter((tag) => tag.ai !== "pending");
+        hidden = tags.filter((tag) => tag.hidden).length;
+        visible = rows.filter((tag) => !tag.hidden);
+        const manual = visible.filter((tag) => !tag.ai);
+        const ai = visible.filter((tag) => tag.ai);
+        const chips = el("div", "chips", ...manual.slice(0, 3).map((tag) => link(tag, true)));
+        root.replaceChildren();
+        if (tags.length || ai.length) {
+            const all = button(t("全部 ", "All ") + (tags.length - hidden) + " ›", () => open(false), "all");
+            const search = button(combine, () => open(true), "combine");
+            // Keep the same two rows even when adopting the first tag on an untagged book.
+            all.disabled = search.disabled = !tags.length;
+            root.append(chips, all, search);
+        }
+        if (ai.length) {
+            const row = el("div", "suggestions", ...ai.map((tag) => link(tag, true)));
+            let last;
+            for (const [id, version] of undo) {
+                const accepted = ai.find((tag) => tag.id === id && tag.ai === "accepted" && tag.version === version);
+                if (accepted) last = accepted;
+                else undo.delete(id);
+            }
+            if (last && data.can_edit) {
+                const revert = button(t("復原", "Undo"), () => change(last, "undo"), "undo");
+                revert.setAttribute("aria-label", revert.textContent + " " + last.label);
+                row.append(revert);
+            }
+            root.append(row);
+        }
+        if (root.childElementCount || feedback.textContent) root.append(feedback);
+    }
+
+    render();
 };

@@ -95,6 +95,68 @@ class GalleryTagsTest(unittest.TestCase):
             </script></body></html>"""
 
     @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+    def test_pending_only_gallery_accept_undo_and_search(self):
+        self.rows = []
+        item = dict(id="2", label="夏日", group="場景", hidden=False, pinned=False, ai="pending", version="p1")
+        state = dict(revision="0", tags=[item], ai_url="/change?account=7", can_edit=True)
+        with patch.object(self, "configured", return_value=state):
+            markup = self.markup()
+        actions, posts = [], []
+
+        def route_request(route):
+            req = route.request
+            path = urlsplit(req.url).path
+            if path == "/book":
+                return route.fulfill(content_type="text/html", body=markup)
+            if path == "/change":
+                self.assertEqual(req.headers["x-csrftoken"], "test-token")
+                body = req.post_data_json
+                self.assertEqual((body["id"], body["version"]), (item["id"], item["version"]))
+                actions.append(body["action"])
+                if len(actions) == 1:
+                    return route.fulfill(status=503, json={})
+                if len(actions) == 2:
+                    item.update(version="p2")
+                    return route.fulfill(status=409, json=state)
+                item.update(ai="accepted" if actions[-1] == "accept" else "pending", version=str(len(actions)))
+                return route.fulfill(json=state)
+            if path == "/search.advanced_search":
+                posts.append(parse_qs(req.post_data))
+                return route.fulfill(content_type="text/html", body="Submitted")
+            return route.fulfill(path=ROOT / "static" / path.lstrip("/"))
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(has_touch=True, viewport=dict(width=320, height=680))
+            page.set_default_timeout(3500)
+            page.route("**/*", route_request)
+            page.goto("https://gallery.test/book")
+            chip = page.locator("#gallery-tags .gt-ai")
+            expect(chip).to_have_text("夏日")
+            expect(chip).to_have_css("border-top-style", "dashed")
+            expect(page.locator(".gt-all")).to_be_disabled()
+            before = chip.bounding_box()
+            chip.tap()
+            expect(page.locator(".gt-feedback")).to_contain_text("無法更新")
+            chip.tap()
+            expect(page.locator(".gt-feedback")).to_contain_text("已變更")
+            chip.press("Enter")
+            expect(chip).to_have_css("background-color", "rgb(121, 231, 179)")
+            self.assertEqual(chip.bounding_box(), before)
+            expect(page.locator(".gt-all")).to_be_enabled()
+            expect(page.locator(".gt-all")).to_contain_text("1")
+            page.locator(".gt-undo").tap()
+            expect(chip).to_have_css("border-top-style", "dashed")
+            chip.tap()
+            expect(chip).to_have_css("border-top-style", "solid")
+            self.assertFalse(posts)
+            chip.tap()
+            page.wait_for_url("**/search.advanced_search?account=7")
+            self.assertEqual(actions, ["accept", "accept", "accept", "undo", "accept"])
+            self.assertEqual(posts, [dict(include_tag=["2"], ai_tags=["1"], csrf_token=["test-token"])])
+            browser.close()
+
+    @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
     def test_touch_dialog_and_immersive_submission(self):
         markup = self.markup()
         actions, posts, errors = [], [], []
@@ -153,5 +215,17 @@ class GalleryTagsTest(unittest.TestCase):
             submit.tap()
             page.wait_for_url("**/search.advanced_search?account=7")
             self.assertEqual(posts, [dict(include_tag=["1"], exclude_tag=["4"], csrf_token=["test-token"])])
+            state = prefs.gallery_tags(self.rows)
+            state.update(ai_url="/change?account=7", can_edit=True)
+            with patch.object(self, "configured", return_value=state):
+                markup = self.markup()
+            page.goto("https://gallery.test/")
+            frame.locator(".gt-all").tap()
+            manual = frame.locator('.gt-groups [data-tag="1"]')
+            expect(manual.locator("small")).to_have_text("2")
+            expect(frame.locator(".gt-groups .gt-ai")).to_have_count(0)
+            manual.tap()
+            page.wait_for_url("**/search.advanced_search?account=7")
+            self.assertEqual(posts[-1], dict(include_tag=["1"], ai_tags=["1"], csrf_token=["test-token"]))
             self.assertFalse(errors)
             browser.close()

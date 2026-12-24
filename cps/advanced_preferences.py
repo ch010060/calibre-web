@@ -35,14 +35,16 @@ def _tag(code, name, count):
 
 
 def catalog():
-    link = db.books_tags_link
-    rows = (calibre_db.session.query(db.Tags.id, db.Tags.name, func.count(func.distinct(db.Books.id)))
-            .join(link, link.c.tag == db.Tags.id).join(db.Books, link.c.book == db.Books.id)
+    link = smart_filters.tag_links(True)
+    manual = link.c.get("manual_book", link.c.book)
+    rows = (calibre_db.session.query(db.Tags.id, db.Tags.name, func.count(func.distinct(db.Books.id)),
+                                     func.count(func.distinct(manual)))
+            .select_from(db.Tags).join(link, link.c.tag == db.Tags.id).join(db.Books, link.c.book == db.Books.id)
             .filter(calibre_db.common_filters()).group_by(db.Tags.id).order_by(db.Tags.name))
-    return [_tag(*row) for row in rows]
+    return [dict(_tag(code, name, count), manualCount=original) for code, name, count, original in rows]
 
 
-def _counts(term):
+def _counts(term, include_ai=False):
     """One query for all possible next tags, with no query per tag or selected step."""
     from .search import advanced_query
 
@@ -50,7 +52,7 @@ def _counts(term):
     include = filters.pop("include_tag", [])
     exclude = filters.pop("exclude_tag", [])
     base = advanced_query(filters).with_entities(db.Books.id.label("book_id")).distinct().subquery()
-    link = db.books_tags_link
+    link = smart_filters.tag_links(include_ai)
     rows = (calibre_db.session.query(base.c.book_id, link.c.tag)
             .select_from(base).outerjoin(link, link.c.book == base.c.book_id))
     visible = set()
@@ -242,7 +244,10 @@ def _write(revision, settings):
 def dispatch(data):
     action = data.get("action")
     if action == "counts":
-        return _counts(smart_filters.advanced_values(data.get("values"))[0])
+        values = data.get("values")
+        term = smart_filters.advanced_values(values)[0]
+        # The initial picker also needs source-aware counts before any tag is selected.
+        return _counts(term, values.get("ai_tags") == "1")
     if action == "describe":
         query, summary = smart_filters.preview_query({"advanced": data.get("values")})
         return dict(summary=summary, total=query.with_entities(db.Books.id).distinct().count())

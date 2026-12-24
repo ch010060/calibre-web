@@ -2584,6 +2584,18 @@ def _gallery_book(book_id):
     return book, fmt
 
 
+@web.route("/ajax/gallery/<int:book_id>/ai-tags", methods=["POST"])
+@login_required
+@viewer_required
+def gallery_ai_tags(book_id):
+    from . import ai_tags
+    book, _fmt = _gallery_book(book_id)
+    changed = ai_tags.review(book, request.get_json(silent=True))
+    response = jsonify(ai_tags.gallery(book))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response, 200 if changed else 409
+
+
 @web.route("/ajax/gallery/<int:book_id>/status")
 @login_required
 @viewer_required
@@ -2650,10 +2662,9 @@ def show_book(book_id):
         is_xhr = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
         summary, tags = None, []
         if favorites_url and not is_xhr and g.current_theme == 1 and config.config_content_thumbs_enabled:
-            from . import advanced_preferences, gallery_context
+            from . import ai_tags, gallery_context
             summary = gallery_context.summary(entry, fmt)
-            if entry.tags:
-                tags = advanced_preferences.gallery_tags(entry.tags)
+            tags = ai_tags.gallery(entry)
         result = render_title_template('detail.html',
                                      gallery_summary=summary, gallery_tags=tags,
                                      gallery_prefetch=warm,

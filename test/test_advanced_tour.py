@@ -93,6 +93,46 @@ class AdvancedTourTest(unittest.TestCase):
         html = render_search(None)
         self.assertNotIn("as-tour-help", html)
         self.assertNotIn("operation-tour", html)
+        self.assertNotIn('id="as-ai"', html)
+
+    @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+    def test_ai_scope_and_legacy_search(self):
+        html = render_search(dict(pins=["1"], hidden=[], presets=[]))
+
+        def handle(route):
+            if urlsplit(route.request.url).path == "/options":
+                values = route.request.post_data_json["values"]
+                total = 8 if values["ai_tags"] == "1" else 5
+                return route.fulfill(json={"total": total, "counts": {"1": total}, "steps": [10, total]})
+            return serve_library(route, html)
+
+        with sync_playwright() as pw:
+            browser = pw.webkit.launch()
+            page = browser.new_page(viewport=dict(width=390, height=844), has_touch=True)
+            page.set_default_timeout(5000)
+            page.route("**/*", handle)
+            page.goto(SITE)
+            switch = page.get_by_role("switch", name="納入 AI 辨識標籤")
+            page.locator("#adv_submit", has_text="8").wait_for()
+            self.assertTrue(switch.is_checked())
+            self.assertEqual(page.evaluate("window.advancedSearch.values()"), {})
+            self.assertEqual(page.locator(".as-grid small, #as-help").count(), 0)
+            page.locator("#as-pin-grid [data-tag='1']").tap()
+            saved = page.evaluate("window.advancedSearch.values()")
+            self.assertEqual(saved, dict(include_tag=["1"], ai_tags="1"))
+            switch.tap()
+            page.locator("#adv_submit", has_text="5").wait_for()
+            self.assertEqual(page.evaluate("window.advancedSearch.values().ai_tags"), "0")
+            page.evaluate("window.advancedSearch.load({})")
+            self.assertTrue(switch.is_checked())
+            page.evaluate("window.advancedSearch.load({include_tag:['1']})")
+            self.assertFalse(switch.is_checked())
+            page.evaluate("term => window.advancedSearch.load(term)", saved)
+            self.assertTrue(switch.is_checked())
+            with page.expect_request("**/search.advanced_search_form") as submitted:
+                page.locator("#adv_submit").tap()
+            self.assertIn("ai_tags=1", submitted.value.post_data)
+            browser.close()
 
     @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
     def test_webkit_can_submit_on_first_tap_after_tour(self):
@@ -152,7 +192,7 @@ class AdvancedTourTest(unittest.TestCase):
                     page.locator("#book_title").fill("Blue")
                     page.locator(".as-tag[data-tag='1']").click()
                     before = page.evaluate("window.advancedSearch.values()")
-                    self.assertEqual(before, dict(book_title="Blue", include_tag=["1"]))
+                    self.assertEqual(before, dict(book_title="Blue", include_tag=["1"], ai_tags="1"))
                     self.assertEqual(saves, [])
                     if not touch:
                         page.locator("#as-tour-dismiss").click()

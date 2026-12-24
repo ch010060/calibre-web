@@ -4,7 +4,7 @@ import math
 from datetime import datetime, timedelta
 
 from flask_login import current_user
-from sqlalchemy import false, func, or_
+from sqlalchemy import false, func, null, or_
 
 from . import calibre_db, config, db, isoLanguages, ub
 from .library_query import LIST_FILTERS, apply_list_filters
@@ -76,6 +76,10 @@ def _advanced(raw, labels):
     result = {}
     columns = None
     for key, value in raw.items():
+        if key == "ai_tags":
+            if value not in ("0", "1"):
+                raise ValueError("標籤來源無效")
+            continue
         if key in ("csrf_token", "shelf_uuids") or value == "":
             continue
         if key in MULTI:
@@ -114,11 +118,28 @@ def _advanced(raw, labels):
             cast = float if low == "ratinghigh" else str
             if cast(result[low]) > cast(result[high]):
                 raise ValueError("條件上下限顛倒")
+    # A source toggle alone is not a search. Missing keys preserve older manual-only presets.
+    if "ai_tags" in raw and ("include_tag" in result or "exclude_tag" in result):
+        result["ai_tags"] = raw["ai_tags"]
     if "shelf_uuids" in raw:
         if not isinstance(raw["shelf_uuids"], dict):
             raise ValueError("書架識別碼無效")
         result["shelf_uuids"] = raw["shelf_uuids"]
     return result
+
+
+def tag_links(include_ai):
+    """Advanced facets only. Keep book access checks on the original calibre relations."""
+    link = db.books_tags_link
+    if not include_ai or current_user.is_anonymous or not current_user.is_authenticated:
+        return link
+    from .ai_tags import accepted_links
+
+    session = calibre_db.session
+    ai = accepted_links().alias("accepted_tags")
+    manual = session.query(link.c.book.label("book"), link.c.tag.label("tag"), link.c.book.label("manual_book"))
+    # Consumers count distinct books/tags or use sets, including when a book has both sources.
+    return manual.union_all(session.query(ai.c.book, ai.c.tag, null())).subquery()
 
 
 def _references(term, source, labels):
@@ -152,6 +173,14 @@ def _references(term, source, labels):
                 name = model.lang_code if field == "language" else model.name
                 rows = session.query(model.id, name).join(link).join(db.Books).filter(model.id.in_(ids), visible)
                 names = {str(code): label for code, label in rows.distinct()}
+                if field == "tag" and "ai_tags" in term and ids != names.keys():
+                    # An AI-only facet may remain selected when switching back to manual mode.
+                    # Validate its visibility, then let the selected source determine matches.
+                    links = tag_links(True)
+                    extra = (session.query(db.Tags.id, db.Tags.name)
+                             .join(links, links.c.tag == db.Tags.id).join(db.Books, links.c.book == db.Books.id)
+                             .filter(db.Tags.id.in_(ids - names.keys()), visible))
+                    names.update((str(code), label) for code, label in extra.distinct())
                 if field == "language":
                     translated = isoLanguages.get_language_names(getattr(current_user, "locale", "en")) or {}
                     names = {code: translated.get(label, label) for code, label in names.items()}
@@ -333,6 +362,9 @@ def _summary(rules, selected, labels):
             prefix, field = key.split("_", 1)
             parts.append(("排除" if prefix == "exclude" else "") + _FIELDS[field] + " " +
                          "、".join(row["name"] for row in selected[key]))
+        elif key == "ai_tags":
+            if value == "1":
+                parts.append("納入 AI 辨識標籤")
         elif key == "read_status":
             parts.append("已讀" if value == "True" else "未讀")
         elif key != "shelf_uuids":

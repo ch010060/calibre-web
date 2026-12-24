@@ -37,6 +37,8 @@ class BookCleanupTest(unittest.TestCase):
             self.session.execute(ub.ShelfPreference.__table__.insert(),
                                  {"user_id": uid, "kind": "manual", "reference": str(uid)})
             for key in (1, 2):
+                self.session.execute(ub.AITag.__table__.insert(),
+                                     dict(book_id=key, book_uuid=str(key), tag_id=uid, tag_name="label" + str(uid)))
                 params = dict(user_id=uid, book_id=key)
                 for model in (ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads, ub.KoboSyncedBooks,
                               ub.PersonalShelf, ub.HomeSignal):

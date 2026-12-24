@@ -1,6 +1,7 @@
 /* Standalone comic gallery only. The original category links remain the no-script fallback. */
 #gallery-tags, dialog.gt-dialog {
     --gt-accent: #ffcf63;
+    --gt-mint: #79e7b3;
     --gt-text: #f5f5f7;
     --gt-muted: #bdc0cc;
     --gt-edge: #393c44;
@@ -10,7 +11,7 @@
     font-variant-numeric: tabular-nums;
     min-width: 0;
 }
-#gallery-tags:not(:empty), .gt-chips, .gt-heading, .gt-foot, .gt-modes,
+#gallery-tags:not(:empty), .gt-chips, .gt-suggestions, .gt-heading, .gt-foot, .gt-modes,
 .gt-editor:not([hidden]), .gt-cells {
     display: flex;
     align-items: center;
@@ -56,7 +57,25 @@
 #gallery-tags .gt-all { padding: 4px; }
 #gallery-tags .gt-combine { margin-inline-start: auto; border-color: var(--gt-edge); }
 #gallery-tags .gt-chips:empty { display: none; }
-#gallery-tags { container-type: inline-size; }
+#gallery-tags { container-type: inline-size; flex-wrap: wrap; }
+#gallery-tags .gt-chips { flex: 1; }
+#gallery-tags .gt-suggestions { flex: 1 0 100%; min-width: 0; flex-wrap: wrap; }
+#gallery-tags button.gt-ai, dialog.gt-dialog .gt-tag.gt-ai:not(.gt-yes,.gt-no) {
+    color: #082e22;
+    background: var(--gt-mint);
+    border: 2px solid var(--gt-mint);
+    max-width: 100%;
+}
+#gallery-tags button.gt-pending {
+    color: var(--gt-mint);
+    background: #192623;
+    border-style: dashed;
+}
+#gallery-tags .gt-undo { text-decoration: underline; text-underline-offset: 4px; }
+#gallery-tags button:disabled { cursor: default; opacity: .55; }
+#gallery-tags[aria-busy] button { cursor: progress; }
+#gallery-tags .gt-feedback { flex-basis: 100%; color: #ffb399; }
+#gallery-tags .gt-feedback:empty { display: none; }
 @container (max-width: 330px) {
     #gallery-tags a.gt-tag:nth-child(3) { display: none; }
 }
@@ -131,7 +150,7 @@ dialog.gt-dialog button:disabled { opacity: .55; cursor: default; }
     #gallery-tags :is(a,button):hover, dialog.gt-dialog :is(a,button:enabled):hover { border-color: var(--gt-accent); }
 }
 @media (max-width: 740px) {
-    #gallery-tags:not(:empty), .gt-chips { gap: 4px; }
+    #gallery-tags:not(:empty), .gt-chips, .gt-suggestions { gap: 4px; }
     #gallery-tags :is(a,button) { font-size: 13px; padding-inline: 6px; }
     dialog.gt-dialog {
         margin: auto 0 0;
