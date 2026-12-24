@@ -32,14 +32,15 @@ window.initGalleryTags = function () {
     function link(tag, compact) {
         const collision = compact && visible.some((other) => other !== tag && tag.label === other.label);
         const label = collision ? tag.group + ":" + tag.label : tag.label;
-        if (tag.ai) {
+        // Dialog counts include accepted matches even for a manual chip.
+        if (tag.ai || (!compact && data.ai_url)) {
             const pending = tag.ai === "pending";
             const chip = button(label, () => {
                 if (pending) change(tag, "accept");
                 else postSearch({"include_tag": [tag.id], "ai_tags": "1"});
             }, "tag");
             chip.dataset.tag = tag.id;
-            chip.classList.add("gt-ai");
+            if (tag.ai) chip.classList.add("gt-ai");
             if (pending) chip.classList.add("gt-pending");
             const action = pending ? t("採用標籤", "Accept tag") : t("搜尋標籤", "Search tag");
             chip.title = action + " · " + tag.group + " · " + tag.label;

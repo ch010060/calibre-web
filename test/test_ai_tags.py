@@ -90,6 +90,18 @@ class GalleryReviewTest(unittest.TestCase):
         self.assertEqual(self.rows(), [])
         self.post(tag, status=409)
         self.assertEqual(self.sql.execute(ai_tags.accepted_links()).all(), [])
+        self.assertTrue(self.stage(name="New name"))
+        renamed, = self.rows()
+        self.assertNotEqual(tag["version"], renamed["version"])
+        self.post(tag, status=409)
+        self.post(renamed)
+        self.sql.execute(db.Tags.__table__.update().where(db.Tags.id == 1).values(name="Another name"))
+        self.sql.execute(db.Tags.__table__.insert(), dict(id=8, name="New name"))
+        self.sql.commit()
+        self.assertTrue(self.stage(8, "New name"))
+        replacement, = self.rows()
+        self.assertEqual((replacement["id"], replacement["ai"]), ("8", "pending"))
+        self.assertFalse(self.stage(8, "New name", accepted=True))
 
     def test_width_variants_cannot_create_a_second_ai_or_shadow_a_manual_tag(self):
         self.sql.execute(db.Tags.__table__.insert(), dict(id=8, name="Ｂｌｕｅ"))

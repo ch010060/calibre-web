@@ -42,14 +42,28 @@ def stage(library, connection, book_id, book_uuid, tag_id, tag_name, *, accepted
     """Offline batch only. Refuse stale or manual labels; retries preserve reviews."""
     if not book_uuid or not tag_name or type(accepted) is not bool:
         raise ValueError("Missing or invalid annotation identity")
-    match = library.query(db.Books.id).join(db.Tags, db.Tags.id == tag_id).filter(
+    match = library.query(db.Books.id, func.trim(func.cw_fold(db.Tags.name))).join(db.Tags, db.Tags.id == tag_id).filter(
         db.Books.id == book_id, db.Books.uuid == book_uuid,
         db.Tags.name.collate("BINARY") == tag_name, ~_manual(book_id, func.trim(func.cw_fold(tag_name))))
-    if not match.first():
+    identity = match.first()
+    if not identity:
         return False
     row = ub.AITag.__table__
     statement = row.insert().values(book_id=book_id, book_uuid=book_uuid, tag_id=tag_id, tag_name=tag_name,
                                     state="accepted" if accepted else "pending").prefix_with("OR IGNORE")
+    if connection.execute(statement).rowcount == 1:
+        return True
+    # A rename can reclaim the ID, and re-creating a tag can reclaim the key.
+    c = row.c
+    conflicts = connection.execute(select([c.tag_id, c.tag_name, c.version]).where(and_(
+        c.book_id == book_id, c.book_uuid == book_uuid, (c.tag_id == tag_id) | (c.tag_key == identity[1])))).fetchall()
+    for old in conflicts:
+        if library.query(db.Tags.id).filter(db.Tags.id == old.tag_id,
+                                            db.Tags.name.collate("BINARY") == old.tag_name).first():
+            return False
+    for old in conflicts:
+        connection.execute(row.delete().where(and_(c.book_id == book_id, c.book_uuid == book_uuid,
+                                                   c.tag_id == old.tag_id, c.version == old.version)))
     return connection.execute(statement).rowcount == 1
 
 
