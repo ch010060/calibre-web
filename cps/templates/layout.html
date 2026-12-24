@@ -16,7 +16,7 @@
     {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
     {% set avatar_url = profile_avatar_url() if search_account and profile_avatar_url is defined else none %}
     {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
-    {% if personal_nav and (cover_enabled or page in ('book', 'reading_history', 'page_favorites')) and g.user.role_viewer is defined and g.user.role_viewer() %}
+    {% if personal_nav and (cover_enabled or page in ('book', 'reading_history', 'page_favorites', 'collections')) and g.user.role_viewer is defined and g.user.role_viewer() %}
       {% set reader_settings = g.user.view_settings.get('comic_reader') if g.user.view_settings is mapping else none %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/comic-immersive.css') }}">
       <script defer fetchpriority="low" src="{{ url_for('static', filename='js/reading-source.js') }}"

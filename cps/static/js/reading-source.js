@@ -44,6 +44,14 @@
     }
 
     function capture(link, id) {
+        const collection = link.closest("[data-reading-order]");
+        if (collection) {
+            const ids = collection.dataset.readingOrder.split(",").map(Number);
+            if (!ids.includes(id) || ids.length > 1000) return;
+            const next = collection.querySelector("a[rel=next]");
+            return {ids, label: collection.dataset.sourceLabel, paginated: !!collection.querySelector("[data-pager]"),
+                next: next?.origin === location.origin ? next.href : null, entry: window.navigation?.currentEntry?.key};
+        }
         const shelf = link.closest(".ph-shelf, .ph-timeline");
         if (!shelf && !link.closest("#row-grid, #row-list, #library-preview, #bookDetailsModal")) return;
         const root = shelf || document.getElementById("row-grid");

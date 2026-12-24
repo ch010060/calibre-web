@@ -92,6 +92,9 @@
         const pinned = renderPins(state);
         const counts = {pages: state.page_count || 0};
         for (const kind of ["favorite", "later", "reading"]) counts[kind] = state[kind].length;
+        for (const badge of document.querySelectorAll("[data-collection-count]")) {
+            badge.textContent = counts[badge.dataset.collectionCount] || "";
+        }
         for (const entry of state.custom) counts["custom-" + entry.id] = entry.count;
         for (const badge of sidebar.querySelectorAll("[data-count]")) {
             badge.textContent = counts[badge.dataset.count] || "";

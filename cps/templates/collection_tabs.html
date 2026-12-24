@@ -1,0 +1,19 @@
+{% if collection_nav is defined %}
+{% set tw = (g.user.locale|string).startswith('zh') %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/collection-tabs.css') }}">
+<nav class="collection-tabs" aria-label="{{ '我的書架' if tw else _('My Shelves') }}">
+  {% for key, label, path in [
+    ('favorite', '我的最愛' if tw else _('Favorites'), 'M12 21C-8 8 7-3 12 6 17-3 32 8 12 21Z'),
+    ('later', '想讀' if tw else _('Want to read'), 'M5 3h14v18l-7-5-7 5Z'),
+    ('pages', '收藏頁面' if tw else _('Favorite pages'), 'M12 2l3 6.5 7 .9-5 5 1 7-6-3.3-6 3.3 1-7-5-5 7-.9Z'),
+    ('custom', '自訂書架' if tw else _('Custom shelves'), 'M3 4v16M7 4v16M11 6v14M15 5l6 15M2 20h20')] %}
+    {% if key != 'pages' or g.user.role_viewer() %}
+    <a href="{{ url_for('web.favorite_gallery', by='book') if key == 'pages' else url_for('web.shelf_center', tab=key if key != 'custom' else none) }}"
+       {% if collection_nav == key %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+      <span>{{ label }}</span><small data-collection-count="{{ key }}"></small>
+    </a>
+    {% endif %}
+  {% endfor %}
+</nav>
+{% endif %}

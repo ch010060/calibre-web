@@ -1,0 +1,155 @@
+{% extends "layout.html" %}
+{% from 'library_pager.html' import zh with context %}
+{% set t = {
+  'favorite':'我的最愛' if zh else _('Favorites'), 'later':'想讀' if zh else _('Want to read'),
+  'custom':'自訂順序' if zh else _('Custom order'), 'recent':'最近加入' if zh else _('Newest first'),
+  'old':'最早加入' if zh else _('Oldest first'), 'short':'短篇' if zh else _('Short'),
+  'long':'長篇' if zh else _('Long'), 'new':'未讀' if zh else _('Unread'),
+  'done':'已讀' if zh else _('Read'), 'reading':'閱讀中' if zh else _('Reading'),
+  'again':'想重讀' if zh else _('Read again'), 'rereading':'重讀中' if zh else _('Rereading'),
+  'move':'移動' if zh else _('Move'), 'up':'上移' if zh else _('Move up'), 'down':'下移' if zh else _('Move down'),
+  'pin':'釘選到最前方' if zh else _('Pin to top'), 'unpin':'取消釘選' if zh else _('Unpin'),
+  'select':'選取' if zh else _('Select'), 'finish':'完成' if zh else _('Done'),
+  'add':'加入書架' if zh else _('Add to shelf'), 'remove':'移除' if zh else _('Remove'),
+  'cancel':'取消' if zh else _('Cancel'), 'save':'儲存分組' if zh else _('Save'),
+  'undo':'復原' if zh else _('Undo'), 'close':'關閉' if zh else _('Close'),
+  'error':'無法更新，請重新整理後再試。' if zh else _('Update failed. Refresh and try again.'),
+  'conflict':'清單已變更，請確認最新順序後再試。' if zh else _('List changed. Check the new order and retry.'),
+  'duplicate':'請換個書架名稱。' if zh else _('Choose a different shelf name.'),
+  'saved':'已儲存分組' if zh else _('Saved'), 'changed':'已更新想讀順序' if zh else _('Queue updated'),
+  'removed':'已從清單移除' if zh else _('Removed from list'), 'restored':'已復原' if zh else _('Restored'),
+  'all':'全部' if zh else _('All'), 'books':'本' if zh else _('books'), 'pages':'頁' if zh else _('pages')
+} %}
+{% macro icon(n) -%}
+{% set paths = {
+ 'heart':'M12 21C-8 8 7-3 12 6 17-3 32 8 12 21Z','pin':'M8 3h8l-1 6 4 4v2H5v-2l4-4-1-6ZM12 15v7',
+ 'up':'M5 15l7-7 7 7','down':'M5 9l7 7 7-7','more':'M4 12h.1M12 12h.1M20 12h.1',
+ 'check':'M3 3h18v18H3ZM7 12l4 4 6-8','book':'M12 6Q7 3 2 5v14q6-2 10 1 5-3 10-1V5q-6-2-10 1v14',
+ 'star':'M12 2l3 6.5 7 .9-5 5 1 7-6-3.3-6 3.3 1-7-5-5 7-.9Z','clock':'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+ 'list':'M4 5h16M4 12h16M4 19h16','grid':'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
+ 'drag':'M9 5h.2M15 5h.2M9 12h.2M15 12h.2M9 19h.2M15 19h.2','close':'M5 5l14 14M5 19L19 5'} %}
+<svg viewBox="0 0 24 24" class="co-{{ n }}" aria-hidden="true"><path d="{{ paths[n] }}"/></svg>
+{%- endmacro %}
+{% macro link(f=mode, sort=order, p=1, display=compact, start=none) -%}
+{{ url_for('web.shelf_center', tab=collection_nav, filter=f or none, order=sort or none,
+           view='list' if display and not queue else none, page=p if p > 1 else none, start=start) }}
+{%- endmacro %}
+{% macro cover(b) -%}
+<img loading="lazy" decoding="async" alt="" src="{{ b.cover }}" width="140" height="210" draggable="false">
+{%- endmacro %}
+{% macro info(b) -%}
+<span class="co-info"><strong>{{ b.title }}</strong><small>{{ b.author }}{% if b.total %} · {{ b.total }} {{ t.pages }}{% endif %}</small></span>
+{%- endmacro %}
+{% macro hero(b) -%}
+<section class="co-hero" data-reading-order="{{ sequence|join(',') }}" data-source-label="{{ t[collection_nav] }}">
+  {{ cover(b) }}
+  <div><small>{{ icon('clock') }} {{ '接著讀' if zh else _('Continue reading') }}</small>
+    <strong>{{ b.title }}</strong>
+    <div>{{ b.author }}{% if b.total %} · {{ b.page }} / {{ b.total }} {{ t.pages }}{% endif %}</div>
+    {% if b.total %}<progress value="{{ b.page }}" max="{{ b.total }}"></progress>{% endif %}
+  </div>
+  <a class="co-primary" href="{{ b.reader }}">{{ icon('book') }} {{ ('繼續第 %s 頁'|format(b.page)) if zh else _('Resume') }}</a>
+  {% if more_id %}<a rel="next" hidden href="{{ link(start=more_id) }}">{{ _('Next') }}</a>{% endif %}
+</section>
+{%- endmacro %}
+{% block header %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}">
+<script defer src="{{ url_for('static', filename='js/collections.js') }}"></script>
+{% endblock %}
+{% block body %}
+<main id="collections" data-account="{{ g.user.id }}" data-csrf="{{ csrf_token() }}" data-tab="{{ collection_nav }}"
+      data-version="{{ version }}" data-api="{{ url_for('web.collection_queue') }}" data-groups="{{ url_for('web.collection_groups') }}">
+  <div class="co-wrap">
+    <div class="co-row co-top"><h1>{{ '我的書架' if zh else _('My Shelves') }}</h1>
+      <button data-op="batch" aria-pressed="false">{{ icon('check') }}<span>{{ t.select }}</span></button></div>
+    {% include 'collection_tabs.html' %}
+    <div class="co-body">
+      <section class="co-content" data-reading-order="{{ sequence|join(',') }}" data-source-label="{{ t[collection_nav] }}">
+        {% if resume and not queue %}<div class="co-compact">{{ hero(resume) }}</div>{% endif %}
+        <div class="co-row co-tools">
+          {% if queue %}<h2>{{ '想讀順序' if zh else _('Reading order') }} <small>{{ total }}</small></h2>{% endif %}
+          <div class="co-row">
+            <select aria-label="{{ '排序' if zh else _('Sort') }}" data-sort>
+              {% for value, label in [('', t.custom if queue else t.recent), ('short','短篇優先' if zh else _('Shortest first')), ('remaining','剩餘頁數少' if zh else _('Fewest pages left')), ('recent',t.recent), ('old',t.old)] if queue or value != 'recent' %}
+              <option value="{{ link(sort=value) }}" {% if order == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            {% if queue and first %}<a class="co-primary" href="{{ first.reader }}">{{ icon('book') }} {{ '依序閱讀' if zh else _('Read in order') }}</a>
+            {% elif not queue %}<a class="co-button" href="{{ link(display=not compact) }}" aria-label="{{ '切換檢視' if zh else _('Switch view') }}">{{ icon('grid' if compact else 'list') }}</a>{% endif %}
+          </div>
+          <div class="co-filters">
+            {% for value in ['', 'new','reading','done','again','rereading','short','long'] %}
+            <a href="{{ link(f=value) }}" {% if mode == value %}aria-current="true"{% endif %}>{{ t[value or 'all'] }}</a>
+            {% endfor %}
+          </div>
+        </div>
+        {% if queue %}<p class="co-hint">
+          {% if custom %}{{ icon('pin') }} {{ '釘選優先，可拖曳或用箭頭調整順序。' if zh else _('Pinned first. Drag or use the arrows to reorder.') }}
+          {% else %}<a href="{{ link(f='',sort='') }}">{{ '回到完整清單調整順序' if zh else _('Reorder the full list') }}</a>{% endif %}
+        </p>{% endif %}
+        <div class="{{ 'co-lines' if compact else 'co-cards' }}">
+          {% for b in cards %}
+          <article data-id="{{ b.id }}" {% if custom %}draggable="true"{% endif %} class="{{ 'co-pinned' if queue and b.pinned else '' }}">
+            <input type="checkbox" aria-label="{{ t.select }} {{ b.title }}" data-pick hidden>
+            {% if queue %}<span class="co-number">{% if custom %}{{ icon('drag') }}{% endif %}{{ offset + loop.index }}</span>{% endif %}
+            <div class="co-poster">
+              <a href="{{ b.gallery }}" aria-label="{{ b.title }}" {% if b.reader %}data-comic-gallery{% endif %}>{{ cover(b) }}</a>
+              {% if b.language %}<span class="book-language-flag" data-language="{{ b.language }}">{{ '中' if b.language == 'zh' else '日' }}</span>{% endif %}
+              {% if not queue %}<button data-op="remove" aria-label="{{ t.remove }} · {{ b.title }}">{{ icon('heart') }}</button>{% endif %}
+              {% if b.stars %}<a class="co-stars" href="{{ url_for('web.favorite_gallery', by='book', book=b.id) }}" aria-label="{{ b.stars }} {{ t.pages }}">{{ icon('star') }} {{ b.stars }}</a>{% endif %}
+              {% if b.total and b.page > 1 %}<progress value="{{ b.page }}" max="{{ b.total }}"></progress>{% endif %}
+            </div>
+            <div class="co-details"><a href="{{ b.reader or b.gallery }}">{{ info(b) }}</a>
+              <small class="co-state" data-status="{{ b.status }}">{{ t[b.status] }}{% if b.page > 1 and b.total %} · {{ b.page }} / {{ b.total }}{% endif %}</small></div>
+            {% if queue %}
+            <div class="co-move">
+              <button data-op="pin" aria-pressed="{{ 'true' if b.pinned else 'false' }}" aria-label="{{ t.unpin if b.pinned else t.pin }}">{{ icon('pin') }}</button>
+              {% if custom %}{% for dir in ['up','down'] %}
+              <button data-op="move" data-target="{{ b[dir]|default('') }}" {% if not b[dir] %}disabled{% endif %} aria-label="{{ t[dir] }} {{ b.title }}">{{ icon(dir) }}</button>
+              {% endfor %}{% endif %}
+            </div>
+            {% endif %}
+            <button data-op="group" aria-haspopup="dialog" aria-label="{{ t.add }} · {{ b.title }}">{{ icon('more') }}</button>
+          </article>
+          {% else %}<p>{{ '目前沒有符合的書籍。' if zh else _('No matching books.') }}</p>{% endfor %}
+        </div>
+        {% if pages > 1 %}<div class="co-row co-pager">
+          {% if page_number > 1 %}<a href="{{ link(p=page_number-1, start=anchor) }}">{{ '上一頁' if zh else _('Previous') }}</a>{% endif %}
+          <span>{{ page_number }} / {{ pages }}</span>
+          {% if page_number < pages %}<a href="{{ link(p=page_number+1, start=anchor) }}">{{ '下一頁' if zh else _('Next') }}</a>{% endif %}
+        </div>{% endif %}
+        {% if more_id %}<a rel="next" hidden href="{{ link(start=more_id) }}">{{ _('Next') }}</a>{% endif %}
+      </section>
+      {% if not queue and (upcoming or resume or samples) %}
+      <aside>
+        {% if resume %}{{ hero(resume) }}{% endif %}
+        {% if upcoming %}
+        <section class="co-side" data-reading-order="{{ later_sequence|join(',') }}" data-source-label="{{ t.later }}">
+          <h2><a href="{{ url_for('web.shelf_center', tab='later') }}">{{ '想讀順序' if zh else _('Reading order') }}　›</a></h2>
+          {% if later_more %}<a rel="next" hidden href="{{ url_for('web.shelf_center', tab='later', start=later_more) }}">{{ _('Next') }}</a>{% endif %}
+          {% for book in upcoming %}<a href="{{ book.reader or book.gallery }}"><small>0{{ loop.index }}</small>{{ cover(book) }}{{ info(book) }}{% if book.pinned %}{{ icon('pin') }}{% endif %}</a>{% endfor %}
+        </section>
+        {% endif %}
+        {% if samples %}<section class="co-side">
+          <h2><a href="{{ url_for('web.favorite_gallery', by='book') }}">{{ '收藏頁面' if zh else _('Favorite pages') }}　›</a></h2>
+          <div class="co-samples">{% for sample in samples %}<a href="{{ sample.url }}" aria-label="{{ sample.title }}"><img src="{{ sample.thumb }}" loading="lazy" fetchpriority="low" alt=""></a>{% endfor %}</div>
+        </section>{% endif %}
+      </aside>
+      {% endif %}
+    </div>
+    <div class="co-batch co-row" hidden><span></span><button data-op="group" class="co-primary">{{ t.add }}</button><button data-op="remove">{{ t.remove }}</button></div>
+    <dialog aria-labelledby="co-heading">
+      <div class="co-row"><h2 id="co-heading">{{ t.add }}</h2><button data-op="close" aria-label="{{ t.close }}">{{ icon('close') }}</button></div>
+      <div class="co-selected"></div>
+      <label class="co-later"><input type="checkbox"> {{ t.later }}</label>
+      <h3>{{ '收藏分組 · 可複選' if zh else _('Private shelves · multiple choices') }}</h3>
+      <div class="co-groups"></div>
+      <form class="co-row"><input required maxlength="100" aria-label="{{ _('Shelf name') }}" placeholder="{{ '輸入新書架名稱' if zh else _('Shelf name') }}"><button>{{ '建立' if zh else _('Create') }}</button></form>
+      <p role="alert"></p>
+      <div class="co-row co-buttons"><button data-op="close">{{ t.cancel }}</button><button data-op="save" class="co-primary">{{ t.save }}</button></div>
+    </dialog>
+  </div>
+</main>
+<div id="co-toast" role="status" hidden></div>
+<script id="co-words" type="application/json">{{ t|tojson }}</script>
+{% endblock %}

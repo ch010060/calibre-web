@@ -51,6 +51,7 @@
         <h1>{{ '我的書架' if zh else _('My Shelves') }}</h1>
         <button type="button" class="sc-primary" id="sc-create">{{ symbol('create') }}{{ create }}</button>
       </div>
+      {% include "collection_tabs.html" %}
       <div class="sc-tabs" role="group" aria-label="{{ '書架類型' if zh else _('Shelf type') }}">
         {% for key, label in [('all', '全部' if zh else _('All')), ('manual', manual), ('smart', smart)] %}
         <button type="button" data-show="{{ key }}" aria-pressed="{{ 'true' if key == 'all' else 'false' }}">

@@ -11,6 +11,7 @@
     'count': '{pages} 頁 · {books} 部作品' if zh else _('{pages} pages · {books} books'),
     'pages': '共 {n} 頁' if zh else _('{n} saved pages'),
     'page': '第 {n} 頁' if zh else _('Page {n}'),
+    'resume': '繼續第 {n} 頁' if zh else _('Continue on page {n}'),
     'gallery': '本書畫廊' if zh else _('Book details'),
     'missing': '無法定位，請回本書畫廊查看。' if zh else _('Page unavailable. Check the book for changes.'),
     'noThumb': '暫無縮圖' if zh else _('No thumbnail'),
@@ -20,6 +21,7 @@
   } %}
   <main id="favorite-gallery" data-owner="{{ g.user.id }}" data-csrf="{{ csrf_token() }}">
     <div class="fg-content">
+      {% include 'collection_tabs.html' %}
       <div class="fg-heading">
         <h1>{{ '收藏頁面' if zh else _('Favorite pages') }}</h1>
         <span id="fg-count" role="status"></span>
@@ -85,9 +87,11 @@
     <template id="fg-work">
       <section>
         <div class="fg-description">
-          <img alt="" loading="lazy">
-          <div><h2></h2><small></small></div>
-          <a>{{ words.gallery }} {{ icon('next') }}</a>
+          <a class="fg-book-link" title="{{ words.gallery }}">
+            <img alt="" loading="lazy">
+            <div><h2></h2><small></small></div>
+          </a>
+          <a class="fg-resume" hidden></a>
         </div>
         <div class="fg-grid"></div>
       </section>

@@ -85,10 +85,11 @@
         {% for key, label in [('favorite','我的最愛' if nav_tw else _('Favorites')),
                               ('later','想讀' if nav_tw else _('Want to read')),
                               ('reading','繼續閱讀' if nav_tw else _('Continue reading'))] %}
-          {{ item(key, label, url_for('web.books_list', data='personal-' ~ key, sort_param='stored'), page == 'personal-' ~ key, key) }}
+          {% set collection = key != 'reading' and not library_controls %}
+          {{ item(key, label, url_for('web.shelf_center', tab=key) if collection else url_for('web.books_list', data='personal-' ~ key, sort_param='stored'), page == 'personal-' ~ key or collection_nav == key, key) }}
         {% endfor %}
         {% if g.user.role_viewer is defined and g.user.role_viewer() %}
-          {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery'), page == 'page_favorites', 'pages') }}
+          {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery', by='book'), page == 'page_favorites', 'pages') }}
         {% endif %}
       </ul>
       <ul class="ls-custom" data-selected="{% if page == 'smart' %}smart-{{ smart_shelf_id }}{% elif page == 'shelf' and shelf is defined %}manual-{{ shelf.id }}{% endif %}" hidden>

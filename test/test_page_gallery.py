@@ -76,6 +76,25 @@ class PageGalleryTest(TestCase):
         self.assertEqual(result["items"], [])
         self.assertEqual(result["count"], 0)
 
+    def test_resume_uses_only_current_account_and_visible_format(self):
+        def bookmark(key="1", user=1, fmt="CBZ"):
+            return ub.Bookmark(user_id=user, book_id=1, format=fmt, bookmark_key=key)
+
+        self.session.add_all([bookmark("0"), bookmark("1", user=2), bookmark("1", fmt="CBR"),
+                              bookmark("string"), bookmark("-3")])
+        self.session.commit()
+        self.assertEqual(self.gallery().json["resume"], {})
+        self.session.add(bookmark())
+        self.session.commit()
+        with patch.object(web, "_open_comic_archive", side_effect=AssertionError):
+            data = self.gallery().json
+        self.assertEqual(data["resume"], {"1:cbz": {"page": 2, "url": "/read/1/cbz?source=favorites"}})
+        self.assertEqual(data["items"][0]["format"], "cbz")
+        self.assertIn("favorite=", data["items"][0]["reader"])
+        self.assertEqual(self.gallery(2).json["resume"], {})
+        self.fixture.pack({"02.png": b"replacement"})
+        self.assertEqual(self.gallery().json["resume"], {})
+
     def test_private_thumbnail_and_unresolved_page(self):
         thumb = self.gallery().json["items"][0]["thumb"]
         response = self.client.get(thumb)

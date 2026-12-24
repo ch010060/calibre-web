@@ -227,6 +227,10 @@
         find(".fp-source small").textContent = item.author;
         find("#fp-reader").href = item.reader;
         find("#fp-gallery").href = item.gallery;
+        const resume = find("#fp-resume");
+        resume.dataset.resumeKey = item.book + ":" + item.format;
+        resume.dataset.currentPage = item.page;
+        window.PageFavoriteGallery.updateResume(resume);
         centerFilm();
         display(item);
     }

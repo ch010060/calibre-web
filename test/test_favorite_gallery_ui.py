@@ -10,7 +10,7 @@ else:
     from test_library_controls import ROOT, SITE, serve_library, sync_playwright
 
 
-def gallery_page(items):
+def gallery_page(items, resume=None):
     def url_for(endpoint, **kwargs):
         return "/static/" + kwargs["filename"] if endpoint == "static" else "/" + endpoint
 
@@ -21,9 +21,9 @@ def gallery_page(items):
     user = dict(id=1, is_authenticated=True, is_anonymous=False, locale="zh_Hant_TW", role_upload=lambda: False,
                 role_admin=lambda: False, role_viewer=lambda: True, check_visibility=lambda _: True, name="Reader")
     return env.get_template("page_favorites.html").render(
-        instance="Calibre-Web", title="Gallery", sidebar=[], page="page_favorites",
+        instance="Calibre-Web", title="Gallery", sidebar=[], page="page_favorites", collection_nav="pages",
         g=dict(user=user, current_theme=1, shelves_access=[], constants=dict(EXTENSIONS_AUDIO=[])),
-        payload={"items": items, "remove": "/remove", "undo": "/undo"}
+        payload={"items": items, "resume": resume or {}, "remove": "/remove", "undo": "/undo"}
     )
 
 
@@ -46,18 +46,19 @@ class FavoriteGalleryUITest(unittest.TestCase):
             }""")
         items = [
             dict(id=i, title="Title " + ("10" if i % 2 else "2"), author="Writer " + str(i % 2),
-                 book=1 + i % 2, page=count - i + 1, wide=i == 2, unresolved=i == 3,
+                 book=1 + i % 2, format="cbz", page=count - i + 1, wide=i == 2, unresolved=i == 3,
                  gallery="/book/" + str(1 + i % 2), cover="/cover/1", thumb="/cover/" + str(i),
                  reader="/reader?favorite=" + str(i))
             for i in range(1, count + 1)
         ]
         self.changes = []
+        self.resume = {"2:cbz": {"page": 150, "url": "/read/2/cbz?source=favorites"}}
         removed = []
 
         def serve(route):
             path = urlsplit(route.request.url).path
             if path == "/":
-                return route.fulfill(body=gallery_page(items), content_type="text/html")
+                return route.fulfill(body=gallery_page(items, self.resume), content_type="text/html")
             if path in ("/remove", "/undo"):
                 self.changes.append(route.request.post_data_json)
                 if path == "/remove":
@@ -66,7 +67,7 @@ class FavoriteGalleryUITest(unittest.TestCase):
                 items.append(dict(removed.pop(), id=100))
                 return route.fulfill(json={"id": 100})
             if path == "/web.personal_shelves_api":
-                return route.fulfill(json=dict(favorite=[], later=[], reading=[], custom=[]))
+                return route.fulfill(json=dict(favorite=[], later=[], reading=[], custom=[], page_count=len(items)))
             return serve_library(route, "")
 
         page.route("**/*", serve)
@@ -114,6 +115,7 @@ class FavoriteGalleryUITest(unittest.TestCase):
 
     def test_tablet_and_phone_layout(self):
         page = self.open_gallery(touch=True)
+        self.assertEqual(page.locator(".collection-tabs [aria-current] small").text_content(), "6")
         for width in (1194, 834, 390, 320):
             page.set_viewport_size({"width": width, "height": 1024})
             for mode in ("book", "time"):
@@ -122,6 +124,19 @@ class FavoriteGalleryUITest(unittest.TestCase):
                 self.assertGreaterEqual(page.locator(".fg-remove").first.bounding_box()["width"], 44)
         self.assertEqual(page.locator(".fg-picture").first.get_attribute("href"), "/reader?favorite=1")
         self.assertTrue(page.locator("#fg-preview").is_hidden())
+
+    def test_reader_return_updates_bookmark_without_reloading_thumbnails(self):
+        page = self.open_gallery()
+        page.locator('[data-view="book"]').click()
+        link = page.locator(".fg-resume:visible")
+        self.assertEqual(link.text_content(), "繼續第 150 頁")
+        self.assertEqual(link.get_attribute("href"), "/read/2/cbz?source=favorites")
+        page.evaluate("window.savedThumb = document.querySelector('.fg-picture img')")
+        self.resume["2:cbz"]["page"] = 151
+        page.evaluate("window.dispatchEvent(new Event('calibre-comic-return'))")
+        page.locator('.fg-resume:text("151")').wait_for()
+        self.assertTrue(page.evaluate("window.savedThumb === document.querySelector('.fg-picture img')"))
+        self.assertEqual(self.changes, [])
 
     def test_return_from_reader_preserves_group_page_and_scroll(self):
         page = self.open_gallery(count=90)

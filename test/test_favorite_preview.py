@@ -41,13 +41,15 @@ class FavoritePreviewUITest(unittest.TestCase):
         page.on("pageerror", lambda error: errors.append(str(error)))
         self.addCleanup(self.assertEqual, errors, [])
         items = [
-            dict(id=i, book=i, page=i, wide=i % 2 == 0, title=f"Title {i}", author="Writer",
+            dict(id=i, book=i, format="cbz", page=i, wide=i % 2 == 0, title=f"Title {i}", author="Writer",
                  cover="/cover/1", gallery=f"/book/{i}", thumb=f"/cover/{i}",
                  original=f"/original/{i}", reader=f"/reader?favorite={i}")
             for i in range(1, 101)
         ]
         self.requests = []
         self.changes = []
+        resume = {"1:cbz": {"page": 150, "url": "/read/1/cbz?source=favorites"},
+                  "2:cbz": {"page": 2, "url": "/read/2/cbz?source=favorites"}}
         policy = gallery_policy()
         if fallback:
             page.add_init_script("window.Worker = undefined")
@@ -55,7 +57,7 @@ class FavoritePreviewUITest(unittest.TestCase):
         def serve(route):
             path = urlsplit(route.request.url).path
             if path == "/":
-                return route.fulfill(body=gallery_page(items), content_type="text/html",
+                return route.fulfill(body=gallery_page(items, resume), content_type="text/html",
                                      headers={"Content-Security-Policy": policy})
             if route.request.method == "POST":
                 self.changes.append((path, route.request.post_data_json))
@@ -105,12 +107,17 @@ class FavoritePreviewUITest(unittest.TestCase):
         self.assertEqual(image.evaluate("el => getComputedStyle(el).objectFit"), "contain")
         self.assertTrue(image.evaluate("el => el.clientWidth === el.parentElement.clientWidth"))
         self.assertLess(page.locator("#fp-film button").count(), 24)
+        self.assertEqual(page.locator("#fp-resume").text_content(), "繼續第 150 頁")
+        self.assertEqual(page.locator("#fp-resume").get_attribute("href"), "/read/1/cbz?source=favorites")
+        self.assertEqual(page.locator("#fp-reader").get_attribute("href"), "/reader?favorite=1")
         page.keyboard.press("ArrowRight")
         page.locator('#fp-original img[alt^="Title 2 "]').wait_for()
         self.assertTrue({1, 2}.issubset(self.requests))
         self.assertLessEqual(set(self.requests), {1, 2, 3})
         self.assertEqual(page.locator("#fp-reader").get_attribute("href"), "/reader?favorite=2")
         self.assertEqual(page.locator("#fp-gallery").get_attribute("href"), "/book/2")
+        self.assertTrue(page.locator("#fp-resume").is_hidden())
+        self.assertIsNone(page.locator("#fp-resume").get_attribute("href"))
         page.keyboard.press("End")
         page.locator("#fp-retry").click()
         page.locator('#fp-original img[alt^="Title 100 "]').wait_for()
