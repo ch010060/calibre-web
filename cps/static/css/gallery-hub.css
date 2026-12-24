@@ -153,6 +153,39 @@
 .gh-active #thumbs-nav button:disabled { opacity: .35; }
 .gh-active #thumbs-range { color: #c9cbd4; }
 .gh-active #thumbs-grid [aria-current=page] .thumb-card { outline: 3px solid #ffcf63; }
+.gh-continuous #thumbs-grid { overflow-anchor: none; }
+.gh-continuous #favorite-pages:not([hidden]) {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    width: 100%;
+    background: #212127;
+    justify-content: flex-start;
+}
+.gh-continuous .thumb-col { scroll-margin-top: 64px; }
+.gh-continuous .thumb-col:empty::before {
+    content: "";
+    display: block;
+    padding-top: 143.75%;
+    background: #222;
+    border-radius: 4px;
+}
+.gh-continuous .wide-page:empty::before { padding-top: 70%; }
+.gh-continuous .gh-end {
+    order: 2;
+    width: 100%;
+    color: #bfc1cc;
+    text-align: center;
+    padding: 12px 0;
+}
+.gh-continuous .gh-retry {
+    position: absolute;
+    inset: 35% 0 auto;
+    min-height: 44px;
+    color: #ffda82;
+    background: #242429;
+    border: 0;
+}
 @container (max-width: 900px) {
     #gallery-hub {
         grid-template-columns: 22% minmax(0, 1fr);

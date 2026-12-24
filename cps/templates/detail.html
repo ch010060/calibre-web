@@ -331,6 +331,7 @@
 
           // Keep the position on this history entry, including caliBlur's scroll pane.
           function rememberPosition(e) {
+            if (grid.galleryPages && grid.galleryPages.render) return;
             if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0 ||
                 !grid.isConnected || !e.target.closest('a[data-comic-reader], #thumbs-grid a')) return;
             cancelBatch();
@@ -389,13 +390,14 @@
               }
             }
             // The first batch can be parsed before caliBlur finishes the layout.
+            if (grid.galleryPages && grid.galleryPages.render) return grid.galleryPages.render();
             var eagerCount = 8;
             showBatch(start, buildCards(start, eagerCount));
           }
 
-          function buildCards(first, eagerCount) {
+          function buildCards(first, eagerCount, limit) {
             var cards = document.createDocumentFragment();
-            var end = Math.min(listLength(), first + perPage - 1);
+            var end = Math.min(listLength(), first + (limit || perPage) - 1);
             var tmpl = '{{ url_for('web.page_thumb', book_id=0, page=1) }}';
             var original = '{{ url_for('web.page_original', book_id=0, page=1) }}';
             var revision = 'c={{ comic_revision or entry|last_modified }}-{{ page_order_version }}';
@@ -406,6 +408,7 @@
               var a = document.createElement('a');
               a.href = baseUrl + '?p=' + p;
               a.dataset.page = p;
+              if (String(p) === grid.dataset.position) a.setAttribute('aria-current', 'page');
               var pageUrl = tmpl.replace('/0/1', '/' + bookId + '/' + p);
               a.setAttribute('data-preview-src', pageUrl + '?w=512&' + revision);
               a.setAttribute('data-original-src', original.replace('/0/1', '/' + bookId + '/' + p) + '?' + revision);
@@ -413,7 +416,7 @@
               img.loading = i < first + eagerCount ? 'eager' : 'lazy';
               img.alt = 'Page ' + p;
               img.decoding = 'async';
-              if (i === first) img.fetchPriority = 'high';
+              if (eagerCount && i === first) img.fetchPriority = 'high';
               var thumbnailUrl = pageUrl + '?w=160&' + revision;
               {% if page_stars %}
               if (favorites && favorites.filtered) {
@@ -535,6 +538,7 @@
           if (gallery && document.getElementById('gallery-hub')) {
             grid.addEventListener('gallery-position', markProgress);
             grid.addEventListener('gallery-locate', function() {
+              if (grid.galleryPages.render) return;
               var page = Number(grid.dataset.position);
               if (!page || page > total) return;
               if (favorites && favorites.filtered) bar.querySelector('button').click();
@@ -547,6 +551,9 @@
               }
             });
             grid.galleryPages = {
+              length: listLength,
+              build: buildCards,
+              batch: perPage,
               count: function() { return total; },
               favorites: favorites,
               preview: function(page) {
@@ -564,6 +571,7 @@
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
       <script defer src="{{ url_for('static', filename='js/gallery-tags.js') }}"></script>
+      <script defer src="{{ url_for('static', filename='js/gallery-scroll.js') }}"></script>
       <script defer src="{{ url_for('static', filename='js/gallery-hub.js') }}"></script>
       {% endif %}
       {% endif %}
