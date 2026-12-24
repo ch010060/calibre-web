@@ -21,6 +21,8 @@
     dialog.setAttribute("aria-label", label);
     let enabled = config.auto === "1";
     let gallery, reader;
+    const anchors = new Map();
+    let entry = 0;
     let owned = false;
     let fallback = false;
     let pending = false;
@@ -133,7 +135,7 @@
                 back();
             } else {
                 child.CalibreReadingSource?.rememberGallery(false);
-                const updated = {session, gallery: detail.href, reader: null};
+                const updated = {session, entry: state.entry, gallery: detail.href, reader: null};
                 history.replaceState({comicImmersive: updated}, "", detail.href);
                 render(updated);
             }
@@ -214,6 +216,12 @@
             reader = null;
         }
         if (gallery && gallery.src !== state?.gallery) {
+            // Back/Escape has already changed history.state. Snapshot the
+            // outgoing frame by its own entry, without retaining its document.
+            if (gallery.capturePosition) {
+                anchors.set(gallery.entry, gallery.capturePosition());
+                if (anchors.size > 50) anchors.delete(anchors.keys().next().value);
+            }
             gallery.remove();
             gallery = null;
         }
@@ -228,7 +236,14 @@
             document.body.append(dialog);
             dialog.showModal();
         }
-        if (state.gallery && !gallery && !state.reader) gallery = create("gallery", state.gallery);
+        if (state.gallery && !gallery && !state.reader) {
+            gallery = create("gallery", state.gallery);
+            gallery.entry = state.entry;
+            if (anchors.has(state.entry)) {
+                gallery.savedPosition = JSON.parse(anchors.get(state.entry));
+                anchors.delete(state.entry);
+            }
+        }
         if (gallery) gallery.hidden = !!state.reader;
         if (state.reader && !reader) {
             reader = create("reader", state.reader);
@@ -269,7 +284,7 @@
             showTitle = false;
             enter();
         }
-        const state = {session, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
+        const state = {session, entry: ++entry, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
         history.pushState({comicImmersive: state}, "", url.href);
         render(state);
     }

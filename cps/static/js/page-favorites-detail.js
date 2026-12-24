@@ -13,9 +13,9 @@ window.createDetailFavorites = function(bar, grid, render) {
     let timer;
     bar.hidden = false;
 
-    function decorate() {
+    function decorate(root = grid) {
         if (!revision) return;
-        grid.querySelectorAll("a[data-page]").forEach((link) => {
+        root.querySelectorAll("a[data-page]").forEach((link) => {
             const page = Number(link.dataset.page);
             const item = byPage.get(page);
             const col = link.parentElement;

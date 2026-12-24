@@ -1,0 +1,197 @@
+"""Continuous thumbnail navigation in the actual standalone gallery."""
+import unittest
+from urllib.parse import urlsplit
+
+if __package__:
+    from .test_gallery_toolbar import ROOT, book_page, sync_playwright
+else:
+    from test_gallery_toolbar import ROOT, book_page, sync_playwright
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class GalleryScrollTest(unittest.TestCase):
+    def test_long_gallery(self):
+        with sync_playwright() as pw:
+            for engine in (pw.chromium, pw.webkit):
+                with self.subTest(engine=engine.name):
+                    browser = engine.launch(**({"channel": "chrome"} if engine.name == "chromium" else {}))
+                    try:
+                        self.exercise(browser)
+                    finally:
+                        browser.close()
+
+    def exercise(self, browser):
+        page = browser.new_page(viewport=dict(width=1024, height=1366), has_touch=True)
+        page.set_default_timeout(5000)
+        state = dict(status="reading", page=680, total=806, when=None)
+        html = book_page(["cbz"], title="Long", pages=806, thumbnails=True, hub=state)
+        errors, requests, counts = [], [], []
+        stars = [dict(id=1000 + n, page=n, name=str(n), wide=n == 145) for n in range(3, 601, 2)]
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def serve(route):
+            path = urlsplit(route.request.url).path
+            if path == "/shelf":
+                return route.fulfill(content_type="text/html", body="""<!doctype html>
+                    <link rel="stylesheet" href="/static/css/comic-immersive.css">
+                    <script defer src="/static/js/comic-immersive.js" data-auto="1"></script>
+                    <a href="/book/7" data-comic-gallery>Open</a>""")
+            if path in ("/book/7", "/book/8"):
+                return route.fulfill(content_type="text/html", body=html.replace(
+                    'data-book-id="7"', f'data-book-id="{path[-1]}"'))
+            if path == "/short":
+                return route.fulfill(content_type="text/html", body=html.replace(
+                    'data-page-count="806"', 'data-page-count="0"'))
+            if path == "/web.page_count":
+                counts.append(route)
+                return
+            if path.startswith("/static/"):
+                return route.fulfill(path=ROOT / path.lstrip("/"))
+            if path == "/favorites":
+                if route.request.method == "POST":
+                    stars.remove(next(s for s in stars if s["page"] == route.request.post_data_json["pages"][0]["page"]))
+                return route.fulfill(json=dict(items=stars, revision="1"))
+            if path == "/web.gallery_status":
+                return route.fulfill(json=state)
+            if path == "/web.gallery_related":
+                return route.fulfill(json=dict(authors=[], similar=[]))
+            if path.startswith("/read/"):
+                return route.fulfill(content_type="text/html", body="<p>Reader</p>")
+            if path.startswith("/web.page_thumb/"):
+                number = int(path.split("/")[-1])
+                requests.append(number)
+                if number == 679 and requests.count(679) == 1:
+                    return route.fulfill(status=503)
+            return route.fulfill(content_type="image/svg+xml", body=(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="230"/>'))
+
+        page.route("**/*", serve)
+        page.goto("http://gallery.test/book/7")
+        page.wait_for_selector(".gh-continuous")
+        grid = page.locator("#thumbs-grid")
+        pane = page.locator(".comic-pane")
+        current = grid.locator("[data-page='680']")
+        self.assertEqual(page.locator("#thumbs-nav").count(), 0)
+        self.assertIn("806", page.inner_text("#favorite-pages [aria-pressed=true]"))
+        self.assertEqual(grid.locator("img[loading=eager]").count(), 8)
+        page.evaluate("window.first = document.querySelector('#thumbs-grid img')")
+        # A tall pane may have no scroll range until the initial observer
+        # fills the viewport. Keep scrolling to the current end as rows arrive.
+        page.wait_for_function("""() => {
+            const e = document.querySelector('.comic-pane');
+            if (document.querySelectorAll('.thumb-col').length > 49) return true;
+            e.scrollTop = e.scrollHeight;
+            return false;
+        }""")
+        page.tap(".gh-locate")
+        page.wait_for_selector(".gh-retry")
+        page.tap(".gh-retry")
+        page.wait_for_function("document.querySelector('[data-page=\"679\"] img').naturalWidth > 0")
+        self.assertEqual(current.get_attribute("aria-current"), "page")
+        self.assertTrue(current.evaluate("a=>a.getBoundingClientRect().top > 0 && a.getBoundingClientRect().bottom < innerHeight"))
+        self.assertFalse([n for n in requests if 200 < n < 500])
+        self.assertTrue(page.evaluate("window.first === document.querySelector('#thumbs-grid img')"))
+        self.assertLess(grid.locator("img").count(), 340)
+
+        # Returning from another page preserves browsing, even if progress changed.
+        current.tap()
+        before = current.bounding_box()["y"]
+        state["page"] = 782
+        page.tap(".gh-controls a")
+        page.wait_for_url("**/read/7/cbz?p=680")
+        page.go_back()
+        page.wait_for_selector(".gh-continuous")
+        page.wait_for_function("y=>Math.abs((document.querySelector('[data-page=\"680\"]')"
+                               "?.getBoundingClientRect().top ?? -1) - y) < 3", arg=before)
+        page.set_viewport_size(dict(width=390, height=844))
+        page.wait_for_function("""() => Array.from(document.querySelectorAll('#thumbs-grid a')).some(a => {
+            const box = a.getBoundingClientRect();
+            return +a.dataset.page > 610 && +a.dataset.page < 710 && box.top >= 0 && box.top < innerHeight;
+        })""")
+        page.wait_for_function("""() => Array.from(document.querySelectorAll('#thumbs-grid img')).every(img =>
+            img.getBoundingClientRect().bottom < 0 || img.getBoundingClientRect().top > innerHeight || img.complete)""")
+        pos = pane.evaluate("e=>e.scrollTop")
+        group = page.locator("#favorite-pages [role=group] button")
+        # Hit the sticky controls at their actual viewport coordinates. A
+        # locator tap may scroll the pane toward their original flow position.
+        def tap_tab(button):
+            page.wait_for_function("""b => {
+                const r = b.getBoundingClientRect();
+                return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
+            }""", arg=button.element_handle())
+            box = button.bounding_box()
+            page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+        tap_tab(group.last)
+        page.wait_for_selector("#thumbs-grid a[href*='favorite=1003']")
+        self.assertTrue(grid.locator("a").first.get_attribute("href").endswith("?favorite=1003"))
+        pane.evaluate("e=>e.scrollTop=e.scrollHeight")
+        page.wait_for_selector("#thumbs-grid [data-page='61']")
+        saved_pos = pane.evaluate("e=>e.scrollTop")
+        page.evaluate("""() => document.querySelector('[data-page="35"] + .page-star').click()""")
+        page.wait_for_function("document.querySelector('#thumbs-grid').galleryPages.favorites.pages.length === 298")
+        self.assertFalse(grid.locator("[data-page='35']").count())
+        self.assertTrue(grid.locator("[data-page='37']").get_attribute("href").endswith("?favorite=1037"))
+        tap_tab(group.first)
+        page.wait_for_function("y=>Math.abs(document.querySelector('.comic-pane').scrollTop-y)<3", arg=pos)
+        tap_tab(group.last)
+        page.wait_for_function("y=>Math.abs(document.querySelector('.comic-pane').scrollTop-y)<3", arg=saved_pos)
+        tap_tab(group.first)
+
+        for _ in range(14):
+            count = grid.locator(".thumb-col").count()
+            if count == 806:
+                break
+            pane.evaluate("e=>e.scrollTop=e.scrollHeight")
+            page.wait_for_function("n=>document.querySelectorAll('.thumb-col').length>n", arg=count)
+        pane.evaluate("e=>e.scrollTop=e.scrollHeight")
+        page.wait_for_selector("#thumbs-grid [data-page='806']")
+        self.assertTrue(page.is_visible(".gh-end"))
+        self.assertLess(grid.locator("img").count(), 120)
+        grid.locator(".thumb-col").nth(305).focus()
+        page.wait_for_function("document.activeElement.dataset.page === '306'")
+        self.assertTrue(grid.locator("[data-page='306']").get_attribute("href").endswith("?p=306"))
+        pane.evaluate("e=>e.scrollTop=0")
+        page.wait_for_function("!document.querySelector('[data-page=\"806\"]')")
+
+        # Fullscreen book navigation destroys the old frame. Back must
+        # recover its anchor from the parent entry, not the new book.
+        page.goto("http://gallery.test/shelf")
+        page.click("[data-comic-gallery]")
+        frame = page.frame_locator('iframe[data-view="gallery"]')
+        frame.locator(".gh-locate").click()
+        anchored = frame.locator("#thumbs-grid [aria-current=page]")
+        anchor_y = anchored.bounding_box()["y"]
+        frame.locator(".gh-order").evaluate("""nav=>{
+            const link=nav.querySelector('[data-hub-book=next]');
+            link.href='/book/8';
+            setTimeout(() => link.click(), 0);
+        }""")
+        frame.locator("#thumbs-grid[data-book-id='8']").wait_for()
+        page.go_back()
+        frame.locator("#thumbs-grid[data-book-id='7']").wait_for()
+        self.assertAlmostEqual(anchored.bounding_box()["y"], anchor_y, delta=3)
+        for escape in (False, True):
+            # Leave without a link activation or an iframe pagehide.
+            old_top = frame.locator(".comic-pane").evaluate("e=>e.scrollTop")
+            expected = frame.locator(".comic-pane").evaluate("e=>e.scrollTop -= 400")
+            self.assertLess(expected, old_top)
+            if escape:
+                frame.locator("body").press("Escape")
+            else:
+                page.go_back()
+            page.wait_for_url("**/shelf")
+            page.go_forward()
+            frame.locator(".gh-continuous").wait_for()
+            self.assertAlmostEqual(frame.locator(".comic-pane").evaluate("e=>e.scrollTop"), expected, delta=3)
+
+        # No cached archive count. The initial script completes before the
+        # count request, and the full short book must appear in one go.
+        page.goto("http://gallery.test/short")
+        page.wait_for_selector(".gh-continuous")
+        self.assertEqual(grid.locator("a").count(), 0)
+        counts.pop().fulfill(json={"count": 18})
+        page.wait_for_selector("#thumbs-grid [data-page='18']")
+        self.assertEqual(grid.locator("a").count(), 18)
+        self.assertFalse(page.is_visible(".gh-end"))
+        self.assertFalse(errors)

@@ -57,7 +57,6 @@
         options.setAttribute("aria-expanded", String(meta.classList.toggle("gh-expanded")));
     };
     const locate = one(".gh-locate");
-    locate.textContent = t("定位進度", "Locate page");
     locate.onclick = () => grid.dispatchEvent(new Event("gallery-locate"));
     bar.querySelector("[role=group]").after(locate);
     for (const id of ["thumbs-prev", "thumbs-next"]) {
@@ -83,6 +82,7 @@
         grid.dataset.position = page ? String(page) : "";
         grid.dispatchEvent(new Event("gallery-position"));
         locate.hidden = !page;
+        locate.textContent = t("定位第 " + page + " 頁", "Locate p. " + page);
         one(".gh-status strong").textContent = labels[status] + (total ?
             "　" + (page || 0) + " / " + total + t(" 頁", " pp.") : page ? " · " + page : "");
         const time = one("time");
@@ -97,6 +97,7 @@
     meta.classList.add("gh-active");
     hub.hidden = false;
     window.initGalleryTags?.();
+    window.initGalleryScroll?.(grid, meta, bar, t);
 
     const dialog = one(".gh-dialog");
     const body = one(".gh-body");

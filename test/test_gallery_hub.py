@@ -109,6 +109,9 @@ class GalleryHubTest(unittest.TestCase):
         gallery.locator(".gh-order a[data-hub-book=previous]").wait_for()
         page.go_back()
         page.wait_for_url("**/book/7")
+        # The server-rendered links exist before the new iframe has finished
+        # binding preview and immersive navigation after history traversal.
+        gallery.locator(".gh-continuous .gh-order a[data-hub-book=next]").wait_for()
         gallery.locator("#thumbs-grid a[data-page='1']").tap()
         gallery.locator(".gh-controls a").tap()
         reader = page.frame_locator('iframe[data-view="reader"]')
