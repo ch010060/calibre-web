@@ -39,6 +39,7 @@ function createPageQueue(entries, slots) {
     const sidebar = document.getElementById("sidebar");
     const cache = new Map();
     const ipad = isIPadReader();
+    const phone = !ipad && isLikelyIOSWebKit();
     // ZIP image bytes can fit when an additional decoded canvas cannot.
     // This map is private to this open archive and charged to the same budget.
     const originals = new Map();
@@ -64,6 +65,8 @@ function createPageQueue(entries, slots) {
     let scheduled = false;
     let thumbnailScheduled = false;
     let bandwidth = 0;
+    let slowReads = false;
+    let streak = 0;
     let direction = 1;
     let lastTurn = null;
     let interval = 0;
@@ -333,6 +336,15 @@ function createPageQueue(entries, slots) {
                 }
                 try {
                     const ms = performance.now() - started;
+                    if (phone && !job.thumb && entry._raw && data.byteLength === entry.size_uncompressed) {
+                        // Include background reads so a recovered connection can turn buffering off.
+                        const switchMode = slowReads ? ms <= 18 : ms >= 30;
+                        streak = switchMode ? streak + 1 : 0;
+                        if (streak === 2) {
+                            slowReads = !slowReads;
+                            streak = 0;
+                        }
+                    }
                     if (entry.size_compressed && ms >= 20) {
                         const mbps = entry.size_compressed * 8 / (ms * 1000);
                         bandwidth = bandwidth ? (bandwidth * 0.7) + (mbps * 0.3) : mbps;
@@ -645,10 +657,12 @@ function createPageQueue(entries, slots) {
                 return;
             }
         }
-        if (ipad && !seeking && !reserved && !document.hidden) {
+        const bufferAdjacent = phone && slowReads && !preference && budget === 64 * 1048576 &&
+            layout.pageDisplay === 0 && !originals.size;
+        if ((ipad || bufferAdjacent) && !seeking && !reserved && !document.hidden) {
             // Only stream bounded ZIP entries. Never start a full-archive fallback
             // or evict a visible canvas just to fill the remaining page window.
-            const i = next.find((index) => {
+            const i = (ipad ? next : next.slice(0, 1)).find((index) => {
                 const entry = entries[index];
                 return needed(index) && !originals.has(index) && !skippedOriginals.has(index) &&
                     entry._raw && !imageFiles[index]?.blob && entry.size_uncompressed > 0 &&
