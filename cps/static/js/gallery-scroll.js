@@ -21,7 +21,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     const account = document.querySelector("nav.navigation")?.dataset.account;
     // Immersive navigation recreates the gallery frame when going back a book.
     const owner = window.frameElement && window.parent.CalibreImmersive?.owns(window) ? window.parent : window;
-    const previous = owner.history.state?.galleryScroll;
+    const previous = window.frameElement?.savedPosition || owner.history.state?.galleryScroll;
     const positions = previous?.book === book && previous.account === account ? previous : {book, account};
     const mode = () => saved.filtered ? "saved" : "all";
     let tab = mode();
@@ -208,9 +208,25 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     document.addEventListener("click", (event) => {
         if (event.target.closest("a[href]") && !grid.contains(event.target)) persist();
     }, true);
-    if (owner === window) window.addEventListener("pagehide", persist);
+    if (owner === window) {
+        window.addEventListener("pagehide", persist);
+    } else {
+        window.frameElement.capturePosition = () => {
+            remember();
+            return JSON.stringify({...positions, tab});
+        };
+    }
     window.addEventListener("pageshow", () => requestAnimationFrame(restore));
     render(true);
+    if (positions.tab && positions.tab !== tab) {
+        const buttons = bar.querySelectorAll("[role=group] button");
+        const button = buttons[positions.tab === "saved" ? 1 : 0];
+        if (button.disabled) {
+            grid.addEventListener("gallery-saved-pages", () => button.click(), {once: true});
+        } else {
+            button.click();
+        }
+    }
     const resize = new ResizeObserver(() => {
         if (!grid.clientWidth || !height()) return;
         if (width !== grid.clientWidth || height() !== paneHeight) watch();

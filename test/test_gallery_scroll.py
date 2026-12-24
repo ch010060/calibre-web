@@ -75,8 +75,14 @@ class GalleryScrollTest(unittest.TestCase):
         self.assertIn("806", page.inner_text("#favorite-pages [aria-pressed=true]"))
         self.assertEqual(grid.locator("img[loading=eager]").count(), 8)
         page.evaluate("window.first = document.querySelector('#thumbs-grid img')")
-        pane.evaluate("e=>e.scrollTop=e.scrollHeight")
-        page.wait_for_function("document.querySelectorAll('.thumb-col').length > 49")
+        # A tall pane may have no scroll range until the initial observer
+        # fills the viewport. Keep scrolling to the current end as rows arrive.
+        page.wait_for_function("""() => {
+            const e = document.querySelector('.comic-pane');
+            if (document.querySelectorAll('.thumb-col').length > 49) return true;
+            e.scrollTop = e.scrollHeight;
+            return false;
+        }""")
         page.tap(".gh-locate")
         page.wait_for_selector(".gh-retry")
         page.tap(".gh-retry")
@@ -165,6 +171,19 @@ class GalleryScrollTest(unittest.TestCase):
         page.go_back()
         frame.locator("#thumbs-grid[data-book-id='7']").wait_for()
         self.assertAlmostEqual(anchored.bounding_box()["y"], anchor_y, delta=3)
+        for escape in (False, True):
+            # Leave without a link activation or an iframe pagehide.
+            old_top = frame.locator(".comic-pane").evaluate("e=>e.scrollTop")
+            expected = frame.locator(".comic-pane").evaluate("e=>e.scrollTop -= 400")
+            self.assertLess(expected, old_top)
+            if escape:
+                frame.locator("body").press("Escape")
+            else:
+                page.go_back()
+            page.wait_for_url("**/shelf")
+            page.go_forward()
+            frame.locator(".gh-continuous").wait_for()
+            self.assertAlmostEqual(frame.locator(".comic-pane").evaluate("e=>e.scrollTop"), expected, delta=3)
 
         # No cached archive count. The initial script completes before the
         # count request, and the full short book must appear in one go.
