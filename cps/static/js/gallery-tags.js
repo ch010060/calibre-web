@@ -11,7 +11,9 @@ window.initGalleryTags = function () {
     const tw = document.documentElement.lang.startsWith("zh");
     const t = (zh, en) => tw ? zh : en;
     const selected = new Map();
-    let tags, visible, hidden;
+    let tags;
+    const collisions = new Set();
+    const grouped = t("標籤分組", "Group tags");
     const combine = t("組合搜尋", "Combine tags");
     let combining, exclude, revealed, request, debounce, counts, initial, saving = false;
 
@@ -30,7 +32,7 @@ window.initGalleryTags = function () {
     }
 
     function link(tag, compact) {
-        const collision = compact && visible.some((other) => other !== tag && tag.label === other.label);
+        const collision = compact && collisions.has(tag.label);
         const label = collision ? tag.group + ":" + tag.label : tag.label;
         // Dialog counts include accepted matches even for a manual chip.
         if (tag.ai || (!compact && data.ai_url)) {
@@ -62,6 +64,7 @@ window.initGalleryTags = function () {
     close.setAttribute("aria-label", t("關閉", "Close"));
     const body = el("div", "body");
     const groups = el("div", "groups");
+    const instructions = el("small");
     const warning = el("p", "error");
     warning.setAttribute("role", "alert");
     const foot = el("div", "foot");
@@ -93,6 +96,22 @@ window.initGalleryTags = function () {
         paint();
     }, "show");
     const enter = button(combine, () => open(true), "primary");
+    const all = button(grouped, () => open(false), "all");
+    const searchButton = button(combine, () => open(true), "combine");
+    const tools = el("div", "tools", all, searchButton);
+    for (const [tool, path] of [
+        [all, "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"],
+        [searchButton, "M14 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0M22 14a6 6 0 1 1-12 0 6 6 0 1 1 12 0"]
+    ]) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        const line = document.createElementNS(svg.namespaceURI, "path");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        line.setAttribute("d", path);
+        svg.append(line);
+        tool.prepend(svg);
+        tool.setAttribute("aria-haspopup", "dialog");
+    }
     dialog.append(el("div", "heading", heading, close), body, warning, status, editor, foot);
     document.body.append(dialog);
 
@@ -124,6 +143,8 @@ window.initGalleryTags = function () {
 
     // Group totals describe each tag on its own. A quick selection must not cancel this request.
     async function loadTotals() {
+        initial?.abort();
+        if (searchButton.disabled) return;
         initial = new AbortController();
         const {signal} = initial;
         try {
@@ -230,7 +251,11 @@ window.initGalleryTags = function () {
         const y = body.scrollTop;
         groups.replaceChildren();
         const rows = new Map();
+        let hidden = 0;
         for (const tag of tags) {
+            // Suggestions are actionable in the browser but never search criteria.
+            if (combining && tag.ai === "pending") continue;
+            if (tag.hidden) hidden++;
             if (tag.hidden && !revealed && !selected.has(tag.id)) continue;
             if (!rows.has(tag.group)) {
                 const cells = el("div", "cells");
@@ -252,28 +277,37 @@ window.initGalleryTags = function () {
                         t("包含 ", "Include ")) + tag.group + " " + tag.label);
                 }
             }
-            const count = el("small", "", counts ? counts[tag.id] || 0 : "");
-            count.dataset.count = tag.id;
-            cell.append(count);
+            if (tag.ai !== "pending") {
+                const count = el("small", "", counts ? counts[tag.id] || 0 : "");
+                count.dataset.count = tag.id;
+                cell.append(count);
+            }
             rows.get(tag.group).append(cell);
         }
         if (!rows.size) groups.append(t("此書標籤已全部隱藏。", "All tags are hidden."));
         reveal.textContent = revealed ? t("收合已隱藏標籤", "Collapse hidden tags") :
             t("顯示已隱藏的 " + hidden + " 個標籤", "Show hidden tags (" + hidden + ")");
+        reveal.hidden = !hidden;
+        if (!combining) {
+            instructions.textContent = groups.querySelector(".gt-pending") ?
+                t("點虛線框可採用，其餘可查看相關書籍。", "Accept a dashed tag or select another to browse books.") :
+                t("點標籤查看相關書籍，數字為符合的本數。", "Select a tag to see its books. Counts are per tag.");
+            foot.replaceChildren(enter);
+            appendUndo(foot, revealed);
+        }
         if (active) groups.querySelector(`[data-tag="${active}"]`)?.focus({preventScroll: true});
         body.scrollTop = y;
     }
 
     function open(search) {
+        if (root.hasAttribute("aria-busy")) return;
         combining = search;
-        heading.textContent = search ? combine : t("標籤分組", "Tags");
+        heading.textContent = search ? combine : grouped;
         body.replaceChildren();
         const title = document.getElementById("title")?.textContent.trim();
         const details = el("div", "book");
         if (title) details.append(el("strong", "", title));
-        details.append(el("small", "", search ?
-            t("選取標籤，再點一次可取消。", "Select a tag again to remove it.") :
-            t("點標籤查看相關書籍，數字為符合的本數。", "Select a tag to see its books. Counts are per tag.")));
+        details.append(instructions);
         const intro = el("div", "intro", details);
         const source = document.getElementById("detailcover");
         if (source?.naturalWidth) {
@@ -284,14 +318,12 @@ window.initGalleryTags = function () {
         }
         body.append(intro);
         if (search) {
+            instructions.textContent = t("選取標籤，再點一次可取消。", "Select a tag again to remove it.");
             switchMode(false);
             body.append(modes);
             foot.replaceChildren(clear, save, submit);
-        } else {
-            foot.replaceChildren(enter);
         }
-        body.append(groups);
-        if (hidden) body.append(reveal);
+        body.append(groups, reveal);
         paint();
         update();
         if (!dialog.open) {
@@ -304,6 +336,7 @@ window.initGalleryTags = function () {
     dialog.addEventListener("close", () => {
         cancelCounts();
         initial?.abort();
+        foot.replaceChildren();
         selected.clear();
         name.value = "";
         revealed = false;
@@ -313,11 +346,27 @@ window.initGalleryTags = function () {
     feedback.setAttribute("role", "alert");
     const undo = new Map();
 
+    function appendUndo(container, showHidden = false) {
+        if (!data.can_edit) return;
+        let last;
+        for (const [id, version] of undo) {
+            const accepted = tags.find((tag) => tag.id === id && tag.ai === "accepted" && tag.version === version);
+            if (!accepted) undo.delete(id);
+            else if (!accepted.hidden || showHidden) last = accepted;
+        }
+        if (last) {
+            const revert = button(t("復原", "Undo"), () => change(last, "undo"), "undo");
+            revert.setAttribute("aria-label", revert.textContent + " " + last.label);
+            container.append(revert);
+        }
+    }
+
     async function change(tag, action) {
         if (!data.can_edit || !data.ai_url || root.hasAttribute("aria-busy")) return;
         root.setAttribute("aria-busy", "true");
-        feedback.textContent = "";
-        const controls = root.querySelectorAll("button:enabled");
+        warning.textContent = feedback.textContent = "";
+        const controls = [...root.querySelectorAll("button:enabled"),
+            ...dialog.querySelectorAll("button:enabled:not(.gt-close)")];
         for (const b of controls) b.disabled = true;
         try {
             const response = await fetch(data.ai_url, {
@@ -329,55 +378,55 @@ window.initGalleryTags = function () {
             if ((!response.ok && response.status !== 409) || !Array.isArray(result.tags)) throw new Error();
             data = result;
             if (response.status === 409) {
-                feedback.textContent = t("標籤已變更，請重新確認。", "Tags changed. Please check again.");
+                (dialog.open ? warning : feedback).textContent = t("標籤已變更，請重新確認。", "Tags changed. Please check again.");
             } else if (action === "accept") {
                 const current = data.tags.find((item) => item.id === tag.id && item.ai === "accepted");
                 if (current) undo.set(tag.id, current.version);
             }
             render();
+            if (dialog.open) {
+                counts = null;
+                paint();
+                loadTotals();
+            }
         } catch {
-            feedback.textContent = t("無法更新標籤，請重試。", "Unable to update tags. Please retry.");
+            (dialog.open ? warning : feedback).textContent = t("無法更新標籤，請重試。", "Unable to update tags. Please retry.");
         } finally {
             root.removeAttribute("aria-busy");
             for (const b of controls) b.disabled = false;
-            if (document.activeElement === document.body) {
-                const target = Array.from(root.querySelectorAll("[data-tag]")).find((b) => b.dataset.tag === tag.id);
+            syncSearchButtons();
+            if (document.activeElement === document.body || dialog.open) {
+                const scope = dialog.open ? groups : root;
+                const target = Array.from(scope.querySelectorAll("[data-tag]")).find((b) => b.dataset.tag === tag.id);
                 target?.focus({preventScroll: true});
             }
         }
     }
 
+    function syncSearchButtons() {
+        enter.disabled = searchButton.disabled = !tags.some((tag) => tag.ai !== "pending");
+    }
+
     function render() {
-        // Only accepted tags participate in the dialog, totals, presets and search.
-        const rows = data.tags.filter((tag) => tag.ai ? tag.ai === "accepted" ||
+        tags = data.tags.filter((tag) => tag.ai ? tag.ai === "accepted" ||
             (tag.ai === "pending" && data.can_edit) : links.has(tag.id));
-        tags = rows.filter((tag) => tag.ai !== "pending");
-        hidden = tags.filter((tag) => tag.hidden).length;
-        visible = rows.filter((tag) => !tag.hidden);
-        const manual = visible.filter((tag) => !tag.ai);
-        const ai = visible.filter((tag) => tag.ai);
-        const chips = el("div", "chips", ...manual.slice(0, 3).map((tag) => link(tag, true)));
-        root.replaceChildren();
-        if (tags.length || ai.length) {
-            const all = button(t("全部 ", "All ") + (tags.length - hidden) + " ›", () => open(false), "all");
-            const search = button(combine, () => open(true), "combine");
-            // Keep the same two rows even when adopting the first tag on an untagged book.
-            all.disabled = search.disabled = !tags.length;
-            root.append(chips, all, search);
+        const visible = tags.filter((tag) => !tag.hidden);
+        const labels = new Set();
+        collisions.clear();
+        for (const {label} of visible) {
+            if (labels.has(label)) collisions.add(label);
+            labels.add(label);
         }
-        if (ai.length) {
-            const row = el("div", "suggestions", ...ai.map((tag) => link(tag, true)));
-            let last;
-            for (const [id, version] of undo) {
-                const accepted = ai.find((tag) => tag.id === id && tag.ai === "accepted" && tag.version === version);
-                if (accepted) last = accepted;
-                else undo.delete(id);
-            }
-            if (last && data.can_edit) {
-                const revert = button(t("復原", "Undo"), () => change(last, "undo"), "undo");
-                revert.setAttribute("aria-label", revert.textContent + " " + last.label);
-                row.append(revert);
-            }
+        root.replaceChildren();
+        syncSearchButtons();
+        if (tags.length) root.append(tools);
+        for (const ai of [false, true]) {
+            const source = visible.filter((tag) => !!tag.ai === ai);
+            if (!source.length) continue;
+            const row = el("div", ai ? "suggestions" : "chips", ...source.map((tag) => link(tag, true)));
+            row.setAttribute("role", "group");
+            row.setAttribute("aria-label", ai ? t("AI 辨識標籤", "AI tags") : t("自訂標籤", "Custom tags"));
+            if (ai) appendUndo(row);
             root.append(row);
         }
         if (root.childElementCount || feedback.textContent) root.append(feedback);

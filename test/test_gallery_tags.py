@@ -108,6 +108,9 @@ class GalleryTagsTest(unittest.TestCase):
             path = urlsplit(req.url).path
             if path == "/book":
                 return route.fulfill(content_type="text/html", body=markup)
+            if path == "/search.advanced_options":
+                self.assertEqual(req.post_data_json, {"action": "counts", "values": {"ai_tags": "1"}})
+                return route.fulfill(json={"counts": {"2": 7}})
             if path == "/change":
                 self.assertEqual(req.headers["x-csrftoken"], "test-token")
                 body = req.post_data_json
@@ -134,7 +137,8 @@ class GalleryTagsTest(unittest.TestCase):
             chip = page.locator("#gallery-tags .gt-ai")
             expect(chip).to_have_text("夏日")
             expect(chip).to_have_css("border-top-style", "dashed")
-            expect(page.locator(".gt-all")).to_be_disabled()
+            expect(page.locator(".gt-all")).to_have_text("標籤分組")
+            expect(page.locator(".gt-combine")).to_be_disabled()
             before = chip.bounding_box()
             chip.tap()
             expect(page.locator(".gt-feedback")).to_contain_text("無法更新")
@@ -143,17 +147,81 @@ class GalleryTagsTest(unittest.TestCase):
             chip.press("Enter")
             expect(chip).to_have_css("background-color", "rgb(121, 231, 179)")
             self.assertEqual(chip.bounding_box(), before)
-            expect(page.locator(".gt-all")).to_be_enabled()
-            expect(page.locator(".gt-all")).to_contain_text("1")
+            expect(page.locator(".gt-combine")).to_be_enabled()
             page.locator(".gt-undo").tap()
             expect(chip).to_have_css("border-top-style", "dashed")
-            chip.tap()
+            page.locator(".gt-all").tap()
+            grouped = page.locator(".gt-groups .gt-ai")
+            expect(grouped).to_have_css("border-top-style", "dashed")
+            expect(grouped.locator("small")).to_have_count(0)
+            expect(page.locator(".gt-foot .gt-primary")).to_be_disabled()
+            grouped.tap()
+            expect(grouped.locator("small")).to_have_text("7")
+            expect(chip).to_have_css("border-top-style", "solid")
+            page.locator(".gt-foot .gt-undo").tap()
+            expect(grouped).to_have_css("border-top-style", "dashed")
+            expect(chip).to_have_css("border-top-style", "dashed")
+            grouped.press("Enter")
+            expect(grouped.locator("small")).to_have_text("7")
+            page.locator(".gt-foot .gt-primary").tap()
+            expect(grouped).to_have_attribute("aria-pressed", "false")
+            page.locator(".gt-close").tap()
+            expect(page.locator(".gt-all")).to_be_focused()
             expect(chip).to_have_css("border-top-style", "solid")
             self.assertFalse(posts)
             chip.tap()
             page.wait_for_url("**/search.advanced_search?account=7")
-            self.assertEqual(actions, ["accept", "accept", "accept", "undo", "accept"])
+            self.assertEqual(actions, ["accept", "accept", "accept", "undo", "accept", "undo", "accept"])
             self.assertEqual(posts, [dict(include_tag=["2"], ai_tags=["1"], csrf_token=["test-token"])])
+            browser.close()
+
+    @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+    def test_mixed_rows_and_pending_permissions(self):
+        state = self.configured()
+        state.update(ai_url="/change?account=7", can_edit=True)
+        long_label = "Cloud" * 24
+        state["tags"].extend([
+            dict(id="8", label="Bluebird", group="場景", ai="accepted", version="v1"),
+            dict(id="9", label=long_label, group="場景", ai="pending", version="v2"),
+            dict(id="10", label="Hidden", group="場景", ai="pending", hidden=True, version="v3"),
+        ])
+        requests = []
+
+        def route_request(route):
+            path = urlsplit(route.request.url).path
+            if path == "/book":
+                return route.fulfill(content_type="text/html", body=markup)
+            if path == "/search.advanced_options":
+                requests.append(route.request.post_data_json)
+                return route.fulfill(json={"counts": {"8": 6}, "total": 6})
+            return route.fulfill(path=ROOT / "static" / path.lstrip("/"))
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(has_touch=True, viewport=dict(width=320, height=680))
+            page.route("**/*", route_request)
+            for editable in (True, False):
+                state["can_edit"] = editable
+                with patch.object(self, "configured", return_value=state):
+                    markup = self.markup()
+                requests.clear()
+                page.goto("https://gallery.test/book")
+                root = page.locator("#gallery-tags")
+                expect(root.locator(".gt-chips a")).to_have_count(4)
+                expect(root.locator(".gt-suggestions button")).to_have_text(
+                    ["場景:Bluebird", long_label] if editable else ["場景:Bluebird"])
+                self.assertTrue(root.evaluate("node => node.scrollWidth <= node.clientWidth"))
+                self.assertFalse(requests)
+                root.locator(".gt-all").tap()
+                expect(page.locator(".gt-groups .gt-pending")).to_have_count(int(editable))
+                page.locator(".gt-show").tap()
+                expect(page.locator(".gt-groups .gt-pending")).to_have_count(2 if editable else 0)
+                expect(page.locator(".gt-groups .gt-ai small")).to_have_text("6")
+                page.locator(".gt-foot .gt-primary").tap()
+                expect(page.locator(".gt-groups .gt-pending")).to_have_count(0)
+                page.locator(".gt-groups .gt-ai").tap()
+                expect(page.locator(".gt-foot .gt-primary")).to_have_text("查看 6 本結果")
+                self.assertEqual(requests[-1]["values"], dict(ai_tags="1", include_tag=["8"]))
             browser.close()
 
     @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
@@ -190,7 +258,9 @@ class GalleryTagsTest(unittest.TestCase):
             page.goto("https://gallery.test/")
             frame = page.frame_locator("iframe")
             self.assertEqual(frame.locator(".gt-chips a").all_text_contents(),
-                             ["角色:Blue", "Bluebird", "未分組:Blue"])
+                             ["角色:Blue", "Bluebird", "未分組:Blue", "Work:Name"])
+            self.assertTrue(frame.locator(".gt-chips a").evaluate_all("""chips => chips.every(c =>
+                c.offsetWidth && c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth)"""))
             self.assertFalse(actions or posts)
             frame.locator(".gt-all").tap()
             expect(frame.locator('[data-tag="1"] small')).to_have_text("2")
@@ -200,6 +270,9 @@ class GalleryTagsTest(unittest.TestCase):
             frame.locator(".gt-foot .gt-primary").tap()
             frame.locator('[data-tag="1"]').press("Space")
             expect(frame.locator('[data-tag="1"]')).to_be_focused()
+            frame.locator(".gt-clear").tap()
+            expect(frame.locator('[data-tag="1"]')).to_have_attribute("aria-pressed", "false")
+            frame.locator('[data-tag="1"]').press("Space")
             frame.locator('[data-tag="4"]').tap()
             frame.locator(".gt-modes button:last-child").tap()
             frame.locator('[data-tag="4"]').tap()

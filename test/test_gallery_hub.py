@@ -27,7 +27,10 @@ class GalleryHubTest(unittest.TestCase):
         page.on("pageerror", lambda error: errors.append(str(error)))
         state = dict(status="reading", page=31, total=32, when="2026-01-01T00:00:00Z")
         scripts = '<script src="/static/js/reading-source.js" data-account="1"></script>'
-        html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer")
+        html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer",
+                         languages=[dict(lang_code="zho", language_name="中文"), dict(lang_code="jpn", language_name="日文")],
+                         series=[dict(id=12, name="Coast")])
+        html = html.replace("<body", '<meta name="personal-shelves-url" data-csrf="test"><body')
         related = dict(title="Winter", id=9, url="/book/9", status="new", cover="/web.get_cover")
 
         def serve(route):
@@ -44,7 +47,7 @@ class GalleryHubTest(unittest.TestCase):
             if path == "/web.gallery_status":
                 return route.fulfill(json=state)
             if path == "/web.gallery_related":
-                return route.fulfill(json=dict(authors=[dict(name="Writer", count=1, books=[related])], similar=[]))
+                return route.fulfill(json=dict(authors=[dict(id=2, name="Writer", count=2, books=[related])], similar=[]))
             if path == "/web.reader_next":
                 return route.fulfill(json=dict(items=[dict(id=i, title=str(i), gallery=f"/book/{i}",
                                                            cover="/web.get_cover") for i in [7, 8]]))
@@ -76,9 +79,27 @@ class GalleryHubTest(unittest.TestCase):
             page.wait_for_function("n => getComputedStyle(document.querySelector('#thumbs-grid'))"
                                    ".gridTemplateColumns.split(' ').length === n", arg=columns)
             self.assertLessEqual(page.locator("#gallery-hub").evaluate("e=>e.scrollWidth-e.clientWidth"), 1)
-        page.tap(".gh-options")
-        self.assertTrue(page.is_visible(".gallery-facts"))
-        page.tap(".gh-options")
+            for button in ("#add-to-shelf", "#have_read_cb", ".gallery-download", "#edit_book", "#archived_cb"):
+                self.assertTrue(page.is_visible(button), button)
+            tools = page.locator(".gt-tools").bounding_box()
+            cover = page.locator("#detailcover").bounding_box()
+            badges = page.locator(".gh-line").bounding_box()
+            if width >= 1024:
+                self.assertGreaterEqual(badges["y"], cover["y"] + cover["height"])
+                self.assertAlmostEqual(badges["x"], cover["x"], delta=1)
+                self.assertAlmostEqual(page.locator("#title").bounding_box()["y"], cover["y"], delta=1)
+                self.assertAlmostEqual(tools["y"], page.locator("#archived_cb").bounding_box()["y"], delta=1)
+            if width <= 390:
+                self.assertGreaterEqual(badges["x"], cover["x"] + cover["width"])
+                self.assertAlmostEqual(tools["width"], page.locator("#gallery-hub").bounding_box()["width"], delta=1)
+                self.assertAlmostEqual(page.locator(".gt-all").bounding_box()["width"],
+                                       page.locator(".gt-combine").bounding_box()["width"], delta=1)
+        self.assertEqual(page.locator(".gh-options, #gallery-more, .gallery-facts:visible").count(), 0)
+        self.assertEqual(page.locator(".gh-badge").all_inner_texts(), ["中文", "日文", "CBZ"])
+        self.assertEqual(page.inner_text(".gh-series a"), "Coast")
+        self.assertIn("第 3 卷", page.inner_text(".gh-series"))
+        self.assertEqual(page.inner_text(".gh-publisher a"), "Publisher")
+        self.assertEqual(page.inner_text(".gh-author a"), "Writer")
         page.tap(".gh-locate")
         page.tap("#thumbs-grid a[aria-current=page]")
         page.keyboard.press("ArrowLeft")
@@ -89,6 +110,7 @@ class GalleryHubTest(unittest.TestCase):
         page.tap("#favorite-pages [role=group] button:last-child")
         self.assertEqual(page.get_attribute("#thumbs-grid a", "data-page"), "30")
         page.tap(".gh-more")
+        self.assertEqual(page.get_attribute(".gh-dialog h3 a", "href"), "http://gallery.test/web.books_list/2")
         self.assertEqual(page.inner_text(".gh-dialog .gh-cards span"), "Winter")
         page.keyboard.press("Escape")
         self.assertFalse(reads)

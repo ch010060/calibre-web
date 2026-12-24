@@ -85,7 +85,8 @@
             fallback = dialog.open;
         } finally {
             pending = false;
-            if (!dialog.open) exit();
+            // Back can finish before the browser grants the reader's request.
+            if (!reader) exit();
             changed();
         }
     }
@@ -232,6 +233,7 @@
             refresh(window);
             return;
         }
+        if (!state.reader && closedReader) exit();
         if (!dialog.open) {
             document.body.append(dialog);
             dialog.showModal();
@@ -282,8 +284,8 @@
         if (!child) {
             opener = location.href;
             showTitle = false;
-            enter();
         }
+        if (read && enabled) enter();
         const state = {session, entry: ++entry, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
         history.pushState({comicImmersive: state}, "", url.href);
         render(state);
