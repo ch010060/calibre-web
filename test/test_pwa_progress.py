@@ -102,3 +102,24 @@ class ResumeTest(unittest.TestCase):
             b.locator("#progress-remote").click()
         self.assertEqual(b.evaluate("savedPage+1"), 11)
         self.assertEqual(state["page"], 11)
+
+        # The departing tab's final save lands after the reload template read its base.
+        b.wait_for_load_state("networkidle")
+        version = state["base"]
+        state["base"] = "0:0"
+        reload_page = browser.new_page()
+        reload_page.set_default_timeout(6000)
+        reload_page.route("**/web.set_bookmark*", bookmark)
+        reload_page.add_init_script("""{
+            const [visit, sequence] = "%s".split(":").map(Number);
+            sessionStorage.setItem("comic-draft:1:1:cbz:v1", JSON.stringify({
+                visit, sequence, base: "0:0", bookmark: 10, total: 12, time: Date.now()
+            }));
+        }""" % version)
+        with reload_page.expect_response("**/web.set_bookmark") as first:
+            reload_page.goto(url)
+        self.assertEqual(first.value.status, 409)
+        reload_page.wait_for_load_state("networkidle")
+        self.assertTrue(reload_page.locator("#progress-sync").is_hidden())
+        self.assertNotEqual(state["base"], version)
+        self.assertEqual(state["page"], 11)
