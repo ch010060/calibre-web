@@ -82,9 +82,15 @@ class GalleryHubTest(unittest.TestCase):
             for button in ("#add-to-shelf", "#have_read_cb", ".gallery-download", "#edit_book", "#archived_cb"):
                 self.assertTrue(page.is_visible(button), button)
             tools = page.locator(".gt-tools").bounding_box()
-            if width == 1440:
+            cover = page.locator("#detailcover").bounding_box()
+            badges = page.locator(".gh-line").bounding_box()
+            if width >= 1024:
+                self.assertGreaterEqual(badges["y"], cover["y"] + cover["height"])
+                self.assertAlmostEqual(badges["x"], cover["x"], delta=1)
+                self.assertAlmostEqual(page.locator("#title").bounding_box()["y"], cover["y"], delta=1)
                 self.assertAlmostEqual(tools["y"], page.locator("#archived_cb").bounding_box()["y"], delta=1)
             if width <= 390:
+                self.assertGreaterEqual(badges["x"], cover["x"] + cover["width"])
                 self.assertAlmostEqual(tools["width"], page.locator("#gallery-hub").bounding_box()["width"], delta=1)
                 self.assertAlmostEqual(page.locator(".gt-all").bounding_box()["width"],
                                        page.locator(".gt-combine").bounding_box()["width"], delta=1)

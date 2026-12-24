@@ -125,7 +125,14 @@
     max-height: 28vh;
     overflow: auto;
 }
-.gh-line { order: -1; }
+.gh-jacket { grid-area: cover; align-self: start; }
+.gh-line { grid-area: badges; }
+@container (width > 900px) {
+    #gallery-hub .gh-line { margin-top: 12px; justify-content: center; gap: 7px; }
+    .gh-size { width: 100%; text-align: center; }
+    .gh-badge { max-width: 100%; padding-inline: 7px; }
+    .gh-title, .gh-tools { align-self: start; }
+}
 .gh-title a, .gh-more, .gh-dialog h3 a, .gh-order :is(a,button) { color: var(--gold); }
 .gh-line, .gh-status time, .gh-cards small, .gh-order span { color: var(--muted); font-size: 13px; }
 .gh-status { grid-area: status; }
@@ -253,9 +260,10 @@
     border: 0;
 }
 @container (max-width: 900px) {
+    .gh-jacket { display: contents; }
     #gallery-hub {
         grid-template-columns: 22% minmax(0, 1fr);
-        grid-template-areas: "order order" "cover title" "cover status" "cover actions" "tools tools" "discover discover";
+        grid-template-areas: "order order" "cover badges" "cover title" "cover status" "cover actions" "tools tools" "discover discover";
         column-gap: 16px;
     }
     .gh-discover { display: flex; align-items: center; gap: 14px; }
@@ -267,7 +275,7 @@
 @container (max-width: 620px) {
     #gallery-hub {
         grid-template-columns: 30% minmax(0, 1fr);
-        grid-template-areas: "order order" "cover title" "status status" "actions actions" "tools tools" "discover discover";
+        grid-template-areas: "order order" "cover badges" "cover title" "status status" "actions actions" "tools tools" "discover discover";
         gap: 5px 10px;
         font-size: 14px;
     }

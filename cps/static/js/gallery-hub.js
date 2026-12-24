@@ -57,7 +57,9 @@
         byline.append(item);
     }
     title.append(byline);
-    hub.insertBefore(features.querySelector(".cover"), title);
+    const jacket = el("div", "gh-jacket");
+    jacket.append(features.querySelector(".cover"), one(".gh-line"));
+    title.before(jacket);
     const actions = el("div", "gh-buttons");
     const icon = toolbar.querySelector(".gallery-read svg")?.cloneNode(true);
     const primary = toolbar.querySelector("#readbtn") || el("a");
