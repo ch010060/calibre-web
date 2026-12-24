@@ -112,11 +112,21 @@ class GalleryHubTest(unittest.TestCase):
         # The server-rendered links exist before the new iframe has finished
         # binding preview and immersive navigation after history traversal.
         gallery.locator(".gh-continuous .gh-order a[data-hub-book=next]").wait_for()
-        # After iframe history traversal the thumbnail can be clipped by the
-        # sticky bar. Bring it into the viewport before a real, hit-tested tap.
-        first = gallery.locator("#thumbs-grid a[data-page='1']")
-        first.evaluate("link => link.scrollIntoView({block: 'center', behavior: 'instant'})")
-        first.tap()
+        # Wait for the parent to bind the replacement iframe. Check both hit
+        # targets in their own viewport before tapping through the outer page.
+        first = gallery.locator(".comic-embedded #thumbs-grid a[data-page='1']")
+        point = first.evaluate("""async link => {
+            link.scrollIntoView({block: 'center', behavior: 'instant'});
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            const box = link.getBoundingClientRect();
+            const frame = window.frameElement.getBoundingClientRect();
+            const x = box.left + box.width / 2, y = box.top + box.height / 2;
+            return {x: frame.left + x, y: frame.top + y,
+                hit: document.elementFromPoint(x, y)?.closest('a')?.dataset.page,
+                outer: parent.document.elementFromPoint(frame.left + x, frame.top + y)?.dataset.view};
+        }""")
+        self.assertEqual((point.get("hit"), point.get("outer")), ("1", "gallery"), point)
+        page.touchscreen.tap(point["x"], point["y"])
         self.assertTrue(gallery.locator(".gh-controls a").get_attribute("href").endswith("?p=1"))
         gallery.locator(".gh-controls a").tap()
         reader = page.frame_locator('iframe[data-view="reader"]')
