@@ -1,5 +1,54 @@
 /* Keep the timeline on its own row. The reader canvas never reserves space
    for these controls, and a preview must not move the active range input. */
+#reader-books {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  max-width: calc(100% - 20px);
+  padding: 3px;
+  border: 1px solid #ffffff30;
+  border-radius: 14px;
+  background: #191a1ffa;
+  white-space: nowrap;
+}
+#reader-navigation #reader-books button {
+  border: 0;
+  background: transparent;
+  padding: 0 clamp(6px, 2vw, 16px);
+  font-size: clamp(12px, 3.4vw, 15px);
+}
+#reader-navigation #reader-books #reader-end-open, #reader-navigation #reader-books button:hover {
+  color: var(--gold);
+  background: #ffffff0c;
+}
+#reader-preview:not([hidden]) ~ #reader-books, #reader-menu:not([hidden]) ~ #reader-books {
+  visibility: hidden;
+}
+#settings #reader-end-actions {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  margin: 0;
+}
+#reader-end-actions label {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+#reader-end-actions label:has(:checked) {
+  background: #483a22;
+  color: #ffdc84;
+}
+#reader-end-actions small {
+  margin: 4px 8px;
+}
 #reader-navigation {
   flex-wrap: wrap;
   row-gap: 6px;

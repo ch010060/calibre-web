@@ -85,7 +85,7 @@ var settings = {
     scrollbar: 1, // 0 = Hide Scrollbar, 1 = Show Scrollbar
     arrow: 1, // 0 = Hide Arrow, 1 = Show Arrow
     wheelflip: 0, // 0 = Disable wheel flip, 1 = Enable wheel flip
-    autoClose: 0, // 0 = Disable auto close, 1 = Enable auto close
+    autoClose: 0, // 0 stay, 1 return, 2 panel, 3 next book
     autoFullscreen: 0, // 0 = Disabled, 1 = Enabled (attempt fullscreen on open)
     pageDisplay: 0, // 0 = Single Page, 1 = Long Strip, 2 = Two Pages
     descreen: true,
@@ -621,18 +621,22 @@ function createReaderProgress(config) {
     let observedLast = false;
     let atEnd = false;
     let exitTimer;
+    let afterSave;
+    let finished = false;
     let sync;
     let first = true;
 
     function cancelExit() {
         clearTimeout(exitTimer);
         exitTimer = null;
+        afterSave = null;
     }
 
     function exitWhenSaved() {
         if (!exitTimer || busy || pending || conflict || !node.hidden) return;
+        const action = afterSave;
         cancelExit();
-        if (!document.hidden && settings.autoClose && readerAtEnd()) closeReaderWindow();
+        if (!document.hidden && readerAtEnd()) action(finished);
     }
 
     function remember() {
@@ -699,6 +703,7 @@ function createReaderProgress(config) {
                 return;
             }
             if (response.status !== 201) throw Error();
+            if (response.headers.get("X-Comic-Finished") === "1") finished = true;
             base = item.visit + ":" + item.sequence;
             for (const page of JSON.parse(item.seen)) seen.delete(page);
             if (pending === item) pending = null;
@@ -738,6 +743,7 @@ function createReaderProgress(config) {
                 else {
                     base = latest.base;
                     visit = latest.visit;
+                    finished = false;
                     conflict = pending = null;
                     atEnd = false;
                     observedLast = false;
@@ -805,9 +811,10 @@ function createReaderProgress(config) {
             if (atEnd && readerAtEnd()) queue();
             else if (page === totalImages) checkEnd();
         },
-        exit() {
+        exit(action) {
             if (exitTimer || conflict || !node.hidden) return;
             checkEnd();
+            afterSave = action;
             // Never let a delayed response dismiss a reader the user returned to.
             exitTimer = setTimeout(() => {
                 sync?.abort();
@@ -840,6 +847,7 @@ function onPageCommitted(fromScroll) {
     if (!fromScroll) scrollCurrentImageIntoView();
     updateProgress(100);
     readerNavigation.commit(currentImage);
+    window.readerContinuity?.commit();
     if (!readerTour && window.CalibreTour) mountReaderTour();
     if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);
     // In a strip the bottom scroll event can precede the final canvas commit.
@@ -912,6 +920,7 @@ function closeReaderWindow() {
         (source.pathname === gallery.pathname || fromModal || fromHome)) {
         window.history.back();
     } else {
+        window.CalibreReadingSource?.rememberGallery(false);
         window.location.replace(gallery.href);
     }
 }
@@ -1195,6 +1204,7 @@ function scrollCurrentImageIntoView() {
 }
 
 function keyHandler(evt) {
+    if (window.readerEnd?.isOpen()) return;
     if (readerTour?.active() || evt.target.closest?.("#operation-tour")) return;
     if (pageFavorites && pageFavorites.handleKey(evt)) return;
     if (readerSpreads.handleKey(evt)) return;
@@ -1295,9 +1305,14 @@ function keyHandler(evt) {
     }
 }
 
-function requestReaderExit() {
-    if (readerProgress) readerProgress.exit();
-    else closeReaderWindow();
+function requestReaderExit(mode = settings.autoClose) {
+    if (!readerAtEnd() || window.readerEnd?.isOpen()) return;
+    function proceed() {
+        if (mode === 1) closeReaderWindow();
+        else window.readerContinuity?.open(mode);
+    }
+    if (readerProgress) readerProgress.exit(proceed);
+    else proceed();
 }
 
 async function init(filename) {
@@ -1344,6 +1359,7 @@ async function init(filename) {
         }
         return true;
     }
+    if (calibre.readerPreferences && window.readerContinuity) settings.autoClose = 2;
     kthoom.loadSettings();
     setTheme();
     readerNavigation = createReaderNavigation();
@@ -1410,6 +1426,10 @@ async function init(filename) {
     $("#settings input, #cacheMiB").on("change", function() {
         const value = this.type === "checkbox" ? this.checked : this.value;
         settings[this.name] = /^\d+$/.test(value) ? Number(value) : value;
+        if (this.name === "autoClose") {
+            kthoom.saveSettings();
+            return;
+        }
         if (this.name === "prefetch") {
             settings.prefetch = Math.max(0, Math.min(20, Math.round(Number(value) || 0)));
         }
@@ -1898,7 +1918,7 @@ window.trackReaderActivity = function(config) {
     }
 
     function resume() {
-        if (!paused || document.hidden) return;
+        if (!paused || document.hidden || window.readerEnd?.isOpen()) return;
         paused = false;
         slept += Math.max(0, Date.now() + wallOffset - now());
         content.querySelectorAll("canvas[data-page]").forEach(watch);
@@ -1908,6 +1928,7 @@ window.trackReaderActivity = function(config) {
     document.addEventListener("visibilitychange", () => document.hidden ? pause() : resume());
     window.addEventListener("pagehide", pause);
     window.addEventListener("pageshow", resume);
+    config.endPanelActivity = (open) => open ? pause() : resume();
     if (!config.activityUrl) return;
     restore();
     if (!paused && pending.size) send();
