@@ -112,7 +112,12 @@ class GalleryHubTest(unittest.TestCase):
         # The server-rendered links exist before the new iframe has finished
         # binding preview and immersive navigation after history traversal.
         gallery.locator(".gh-continuous .gh-order a[data-hub-book=next]").wait_for()
-        gallery.locator("#thumbs-grid a[data-page='1']").tap()
+        # After iframe history traversal the thumbnail can be clipped by the
+        # sticky bar. Bring it into the viewport before a real, hit-tested tap.
+        first = gallery.locator("#thumbs-grid a[data-page='1']")
+        first.evaluate("link => link.scrollIntoView({block: 'center', behavior: 'instant'})")
+        first.tap()
+        self.assertTrue(gallery.locator(".gh-controls a").get_attribute("href").endswith("?p=1"))
         gallery.locator(".gh-controls a").tap()
         reader = page.frame_locator('iframe[data-view="reader"]')
         reader.locator("p").wait_for()
