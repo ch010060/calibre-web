@@ -179,7 +179,8 @@ class FavoritePreviewUITest(unittest.TestCase):
         page.locator('#fp-original img[alt^="Title 2 "]').wait_for()
         swipe(90, 305)
         page.locator('#fp-original img[alt^="Title 1 "]').wait_for()
-        page.locator("#fp-remove").tap()
+        with page.expect_response("**/remove"):
+            page.locator("#fp-remove").tap()
         self.assertTrue(page.locator("#favorite-preview").is_hidden())
         with page.expect_navigation():
             page.locator("#fg-notice button").tap()

@@ -146,8 +146,12 @@ class ReaderCompletionTest(unittest.TestCase):
         p.locator("#progress-retry").wait_for()
         self.assertEqual(p.evaluate("window.exits"), 0)
         failure = None
-        p.locator("#progress-retry").click()
+        with p.expect_response("**/web.set_bookmark") as retried:
+            p.locator("#progress-retry").click()
+        self.assertEqual(retried.value.status, 201)
         p.locator("#progress-sync").wait_for(state="hidden")
+        # WebKit can still target the retry button until the next layout.
+        p.wait_for_function("readerAtEnd() && !document.activeElement.closest('#progress-sync')")
         self.assertEqual(p.evaluate("window.exits"), 0)
         p.keyboard.press("ArrowRight")
         p.wait_for_function("window.exits === 1")
