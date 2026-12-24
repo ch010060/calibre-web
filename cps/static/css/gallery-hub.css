@@ -187,6 +187,18 @@
 .gh-queue button { width: 100%; font-size: 16px; }
 .gh-order a { padding: 10px 4px; }
 .gh-discover { grid-area: discover; align-self: start; }
+@container (width > 900px) {
+    /* Reserve the heading, one of three covers and two caption lines before the delayed request. */
+    .gh-discover { display: grid; grid-template-rows: 40px auto; }
+    .gh-discover::before, .gh-discover .gh-cards { grid-area: 2 / 1; }
+    .gh-discover::before {
+        content: "";
+        width: calc((100% - 24px) / 3);
+        aspect-ratio: 7/10;
+        margin-bottom: 3em;
+    }
+    .gh-discover img { display: block; }
+}
 .gh-more { font-weight: 600; }
 .gh-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .gh-cards a { min-width: 0; display: block; color: inherit; }
@@ -266,7 +278,7 @@
         grid-template-areas: "order order" "cover badges" "cover title" "cover status" "cover actions" "tools tools" "discover discover";
         column-gap: 16px;
     }
-    .gh-discover { display: flex; align-items: center; gap: 14px; }
+    .gh-discover { display: flex; align-items: center; gap: 14px; min-height: 60px; }
     .gh-discover .gh-cards { display: flex; flex: 1; min-width: 0; }
     .gh-discover .gh-cards a { flex: 1; }
     .gh-discover img { float: left; width: 42px; margin-right: 8px; }
@@ -281,7 +293,7 @@
     }
     .gh-status time, .gh-discover .gh-cards, .gh-buttons .ps-label { display: none; }
     .gh-buttons button.ps-toggle { padding: 0; }
-    .gh-discover { grid-column: 1 / -1; justify-self: start; }
+    .gh-discover { grid-column: 1 / -1; justify-self: start; min-height: 40px; }
     .gh-byline { flex-direction: column; align-items: start; }
     #gallery-hub #gallery-toolbar { width: 100%; }
     #gallery-hub #gallery-toolbar .gallery-actions > * { flex: 1 0 52px; }
