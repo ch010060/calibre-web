@@ -109,6 +109,36 @@
             }
         },
         bindGallery,
+        continueReading(child, url, galleryUrl) {
+            const state = history.state?.comicImmersive;
+            if (state?.session !== session || reader?.contentWindow !== child) return false;
+            const next = new URL(url, location.href);
+            const detail = new URL(galleryUrl, location.href);
+            const id = next.pathname.match(/\/read\/(\d+)\/cb[zrt]\/?$/i)?.[1];
+            if (!id || next.origin !== location.origin || detail.origin !== location.origin ||
+                detail.pathname.match(/\/book\/(\d+)\/?$/)?.[1] !== id) return false;
+            // Replace only the reader; avoid loading a hidden gallery (and
+            // starting its prefetch) for every book we pass through.
+            const updated = {...state, reader: next.href, detail: detail.href};
+            history.replaceState({comicImmersive: updated}, "", next.href);
+            render(updated);
+            return true;
+        },
+        openGallery(child, url) {
+            const state = history.state?.comicImmersive;
+            if (state?.session !== session || reader?.contentWindow !== child) return false;
+            const detail = new URL(url, location.href);
+            if (detail.origin !== location.origin || !/\/book\/\d+\/?$/.test(detail.pathname)) return false;
+            if (state.gallery) {
+                back();
+            } else {
+                child.CalibreReadingSource?.rememberGallery(false);
+                const updated = {session, gallery: detail.href, reader: null};
+                history.replaceState({comicImmersive: updated}, "", detail.href);
+                render(updated);
+            }
+            return true;
+        },
         consumeJump(child) {
             const state = history.state?.comicImmersive;
             if (reader?.contentWindow !== child || state?.session !== session || !state.reader) return;
@@ -198,11 +228,14 @@
             document.body.append(dialog);
             dialog.showModal();
         }
-        if (state.gallery && !gallery) gallery = create("gallery", state.gallery);
+        if (state.gallery && !gallery && !state.reader) gallery = create("gallery", state.gallery);
         if (gallery) gallery.hidden = !!state.reader;
-        if (state.reader && !reader) reader = create("reader", state.reader);
+        if (state.reader && !reader) {
+            reader = create("reader", state.reader);
+            if (state.detail) reader.dataset.detail = state.detail;
+        }
         (reader || gallery).focus({preventScroll: true});
-        if (closedReader && gallery?.contentDocument) refresh(gallery.contentWindow);
+        if (closedReader && !reader && gallery?.contentDocument) refresh(gallery.contentWindow);
     }
 
     function click(event) {
@@ -248,7 +281,14 @@
     }, true);
     document.addEventListener("click", click);
     window.addEventListener("popstate", (event) => {
-        const state = event.state?.comicImmersive;
+        let state = event.state?.comicImmersive;
+        if (state?.session === session && !state.reader && reader?.dataset.detail) {
+            // The gallery entry predates a book switch. Reuse its history
+            // slot so Back from the new gallery still reaches the list.
+            state = {...state, gallery: reader.dataset.detail};
+            reader.contentWindow.CalibreReadingSource?.rememberGallery(true);
+            history.replaceState({comicImmersive: state}, "", state.gallery);
+        }
         if (state?.session === session) render(state);
         else if (dialog.open) render(null);
     });

@@ -1,0 +1,58 @@
+<dialog id="reader-end" aria-labelledby="end-heading" data-zh="{{ 1 if traditional else 0 }}">
+  <div class="end-head">
+    <div class="end-info">
+      <h1 id="end-heading"><span id="end-title" dir="auto"></span><span id="end-state"></span></h1>
+      <div class="end-meta">
+        <span id="end-position"></span>
+        <span id="end-sync" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17a5 5 0 0 1-.5-9.7 7 7 0 0 1 13 .9A4.5 4.5 0 0 1 19 17M8 16l3 3 5-6"/></svg>
+          {{ '進度已同步' if traditional else 'Progress synced' }}
+        </span>
+      </div>
+    </div>
+    <span id="end-favorite"></span>
+    <button id="end-settings" type="button" aria-label="{{ '閱讀設定' if traditional else 'Reader settings' }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+    </button>
+    <button id="end-close" type="button" autofocus aria-label="{{ '返回閱讀' if traditional else 'Resume reading' }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+    </button>
+  </div>
+  <div class="end-body">
+    <div id="end-feature">
+      <img id="end-cover" alt="" hidden>
+      <div class="end-info">
+        <span class="end-accent">{{ '下一本' if traditional else 'Up next' }}</span>
+        <h2 id="end-next-title" dir="auto"></h2>
+        <div class="end-meta" id="end-details"></div>
+        <div id="end-warm" role="status"></div>
+      </div>
+      <button type="button" id="end-next" class="end-primary">
+        {{ '閱讀下一本' if traditional else 'Read next' }}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+      </button>
+    </div>
+    <div id="end-empty"></div>
+    <button type="button" id="end-more" class="end-primary" hidden>{{ '前往清單下一頁' if traditional else 'Next results page' }}</button>
+    <div id="end-source">
+      <button type="button" id="end-list-toggle" aria-expanded="false" aria-controls="end-books">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13"/></svg>
+        <span id="end-origin"></span><span id="end-index"></span>
+        <span id="end-toggle-text" class="end-accent"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+      <div class="end-track" aria-hidden="true"><div></div></div>
+      <div id="end-books" hidden></div>
+    </div>
+  </div>
+  <div class="end-actions">
+    <button type="button" id="end-back">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-6 6 6 6M3 11h12a5 5 0 0 1 0 10h-3"/></svg>
+      <span></span>
+    </button>
+    <button type="button" id="end-gallery">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>
+      {{ '返回畫廊' if traditional else 'Back to gallery' }}
+    </button>
+  </div>
+</dialog>

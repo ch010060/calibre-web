@@ -1,4 +1,4 @@
-/* Short-lived, single-batch transfer from the gallery to the CBZ reader. */
+/* Short-lived, single-batch transfer from a gallery or finish panel to the CBZ reader. */
 (function () {
     "use strict";
     const key = "comic-warm-v1";
@@ -105,23 +105,76 @@
             };
         }
     }
-    window.ComicPrefetch = {attach};
+    async function warm({account, count, original, revision, book}, signal, cards) {
+        const connection = navigator.connection;
+        const ipad = /iPad/.test(navigator.userAgent) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const rate = connection?.downlink || Infinity;
+        const limit = Math.min(count, ipad ? 20 : rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
+        if (!limit || connection?.saveData || (!ipad && /^(slow-2g|2g|3g)$/.test(connection?.effectiveType)) ||
+            signal.aborted || !navigator.onLine || document.hidden) return false;
+        // The iPad window is stored one original at a time, not as decoded canvases.
+        let remaining = (ipad ? limit * 8 : 16) * mib;
+        const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
+        const receipt = {token, account, book, revision, expires: Date.now() + lifetime, pages: []};
+        // Do not spend bandwidth when a private browser blocks tab storage.
+        sessionStorage.setItem(key, JSON.stringify(receipt));
+        await batch(token, "begin");
+        expire(receipt);
+        for (let page = 1; page <= limit; page++) {
+            if (signal.aborted || connection?.saveData || document.hidden || !navigator.onLine ||
+                (cards && (!cards[page - 1]?.isConnected || cards[page - 1].dataset.page !== String(page))) ||
+                Date.now() >= receipt.expires || !remaining) return false;
+            const url = pageUrl(original, page, account, revision);
+            url.searchParams.set("remaining", remaining);
+            const response = await fetch(url, {
+                priority: "low", signal, redirect: "error", mode: "same-origin"
+            });
+            if (response.status === 204 && ipad) continue;
+            if (response.status !== 200 || !response.headers.has("X-Comic-CRC32")) return false;
+            const bytes = await response.arrayBuffer();
+            const crc = Number(response.headers.get("X-Comic-CRC32"));
+            const offset = response.headers.has("X-Comic-Offset") ? Number(response.headers.get("X-Comic-Offset")) : null;
+            if (!bytes.byteLength || bytes.byteLength > remaining || signal.aborted ||
+                !await batch(token, "save", page, {bytes, crc}) || signal.aborted) return false;
+            remaining -= bytes.byteLength;
+            receipt.pages.push({page, bytes: bytes.byteLength, crc, offset});
+            sessionStorage.setItem(key, JSON.stringify(receipt));
+        }
+        return receipt.pages.length === limit;
+    }
+
+    async function next(plan, signal) {
+        if (!plan || !signal || signal.aborted || document.hidden ||
+            plan.account !== window.calibre?.readerPreferences?.account) return false;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        const hidden = () => { if (document.hidden) cancel(); };
+        signal.addEventListener("abort", cancel);
+        window.addEventListener("pagehide", cancel);
+        document.addEventListener("visibilitychange", hidden);
+        try {
+            // Give the finish panel and its cover priority. A quick tap just opens the reader.
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return await warm(plan, controller.signal);
+        } catch {
+            return false;
+        } finally {
+            signal.removeEventListener("abort", cancel);
+            window.removeEventListener("pagehide", cancel);
+            document.removeEventListener("visibilitychange", hidden);
+        }
+    }
+    window.ComicPrefetch = {attach, next};
 
     const script = document.currentScript;
     if (!script?.dataset.gallery) return;
     const grid = document.getElementById("thumbs-grid");
     if (!grid || !document.body.matches("body.book.blur") || grid.closest("#bookDetailsModal")) return;
     const {account, count} = JSON.parse(script.dataset.gallery);
+    if (!count) return;
     const {original, revision} = script.dataset;
     const book = grid.dataset.bookId;
-    const connection = navigator.connection;
-    const ipad = /iPad/.test(navigator.userAgent) ||
-        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const rate = connection?.downlink || Infinity;
-    const limit = Math.min(count, ipad ? 20 : rate < 1 ? 1 : rate < 5 ? 2 : rate < 20 ? 3 : 20);
-    if (!limit || connection?.saveData || (!ipad && /^(slow-2g|2g|3g)$/.test(connection?.effectiveType))) return;
-    // The iPad window is stored one original at a time, not as decoded canvases.
-    let remaining = (ipad ? limit * 8 : 16) * mib;
     const controller = new AbortController();
     const signal = controller.signal;
     const cancel = () => controller.abort();
@@ -132,38 +185,6 @@
     document.addEventListener("click", (event) => {
         if (event.target.closest("a[href], #thumbs-prev, #thumbs-next, #favorite-pages")) cancel();
     }, true);
-
-    async function warm() {
-        if (signal.aborted || !navigator.onLine || document.hidden || grid.getAttribute("aria-busy")) return;
-        const cards = grid.querySelectorAll("a[data-page]");
-        if (!cards.length || cards[0].dataset.page !== "1") return;
-        const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
-        const receipt = {token, account, book, revision, expires: Date.now() + lifetime, pages: []};
-        // Do not spend bandwidth when a private browser blocks tab storage.
-        sessionStorage.setItem(key, JSON.stringify(receipt));
-        await batch(token, "begin");
-        expire(receipt);
-        for (let page = 1; page <= Math.min(limit, cards.length); page++) {
-            if (signal.aborted || connection?.saveData || document.hidden || !navigator.onLine ||
-                !cards[page - 1].isConnected || cards[page - 1].dataset.page !== String(page) ||
-                Date.now() >= receipt.expires || !remaining) return;
-            const url = pageUrl(original, page, account, revision);
-            url.searchParams.set("remaining", remaining);
-            const response = await fetch(url, {
-                priority: "low", signal, redirect: "error", mode: "same-origin"
-            });
-            if (response.status === 204 && ipad) continue;
-            if (response.status !== 200 || !response.headers.has("X-Comic-CRC32")) return;
-            const bytes = await response.arrayBuffer();
-            const crc = Number(response.headers.get("X-Comic-CRC32"));
-            const offset = response.headers.has("X-Comic-Offset") ? Number(response.headers.get("X-Comic-Offset")) : null;
-            if (!bytes.byteLength || bytes.byteLength > remaining || signal.aborted ||
-                !await batch(token, "save", page, {bytes, crc})) return;
-            remaining -= bytes.byteLength;
-            receipt.pages.push({page, bytes: bytes.byteLength, crc, offset});
-            sessionStorage.setItem(key, JSON.stringify(receipt));
-        }
-    }
 
     // Wait for the gallery itself, including lazy first-screen thumbnails.
     // If the count is pending or an image is unusually slow, skip this visit.
@@ -180,7 +201,12 @@
                 setTimeout(ready, 100);
                 return;
             }
-            const start = () => warm().catch(() => { /* Optional, always allow normal reading. */ });
+            const start = () => {
+                if (grid.getAttribute("aria-busy")) return;
+                const cards = grid.querySelectorAll("a[data-page]");
+                if (cards[0]?.dataset.page !== "1") return;
+                warm({account, count, original, revision, book}, signal, cards).catch(() => {});
+            };
             if (window.requestIdleCallback) window.requestIdleCallback(start);
             else setTimeout(start, 120);
         }

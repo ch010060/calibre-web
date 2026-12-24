@@ -38,6 +38,7 @@ from flask_babel import lazy_gettext as N_
 from flask_babel import get_locale
 from flask_login import login_user, login_required, current_user
 from sqlalchemy.exc import IntegrityError, InvalidRequestError, OperationalError
+from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.expression import text, func, false, not_, and_, or_
 from sqlalchemy.sql.functions import coalesce
 
@@ -325,6 +326,7 @@ def set_bookmark(book_id, book_format):
             ub.session.rollback()
             log.exception("Comic progress commit failed")
             return "", 503
+        return "", 201, {"X-Comic-Finished": "1" if state["finished"] else "0"}
     else:
         ub.session_commit("Bookmark for user {} in book {} created".format(current_user.id, book_id))
     return "", 201
@@ -2373,6 +2375,62 @@ def profile():
 
 
 # ###################################Show single book ##################################################################
+
+
+@web.route("/ajax/reader-next")
+@login_required
+@viewer_required
+def reader_next():
+    """Resolve a tab's reading order without invoking read_book or starting a read."""
+    from .library_progress import _page_counts, comic_bookmark_filter
+
+    if current_user.is_anonymous or request.args.get("account") != str(current_user.id):
+        abort(403)
+    raw = request.args.get("ids", "").split(",", 150)
+    if len(raw) > 150 or any(not (0 < len(s) <= 18 and s.isascii() and s.isdecimal()) for s in raw):
+        abort(400)
+    ids = list(dict.fromkeys(map(int, raw)))
+    if 0 in ids:
+        abort(400)
+    target = request.args.get("next", type=int)
+    query = (calibre_db.session.query(db.Books)
+             .filter(calibre_db.common_filters(), db.Books.id.in_(ids))
+             .options(selectinload(db.Books.authors), selectinload(db.Books.languages), selectinload(db.Books.data)))
+    visible = {book.id: book for book in query}
+    totals = _page_counts(list(visible))
+    items = []
+    for key in ids:
+        book = visible.get(key)
+        if book is None:
+            continue
+        formats = check_read_formats(book)
+        fmt = next((f for f in home_history.FORMATS if f in formats), None)
+        if not fmt:
+            continue
+        warm = None
+        if (key == target and fmt == "cbz" and config.config_content_thumbs_enabled
+                and not config.config_use_google_drive):
+            from . import reader_preferences
+            count = reader_preferences.bootstrap()["settings"].get("prefetch", 5)
+            # Gallery warming starts on the cover. Don't fetch it for a later bookmark.
+            if count and not ub.session.query(ub.Bookmark.id).filter(
+                    comic_bookmark_filter(current_user.id), ub.Bookmark.book_id == key,
+                    ub.Bookmark.format == "CBZ").first():
+                revision = archive_version(_comic_archive_path(book, fmt))
+                if revision:
+                    warm = dict(book=str(key), account=current_user.id, revision=revision,
+                                count=min(count, totals.get(key, count)),
+                                original=url_for("web.page_original", book_id=key, page=1))
+        items.append(dict(
+            id=key, title=book.title, pages=totals.get(key), warm=warm,
+            author=", ".join(a.name.replace("|", ",") for a in calibre_db.order_authors([book])),
+            language=", ".join(isoLanguages.get_language_name(get_locale(), lang.lang_code) for lang in book.languages),
+            cover=url_for("web.get_cover", book_id=key, resolution="sm"),
+            read=url_for("web.read_book", book_id=key, book_format=fmt),
+            gallery=url_for("web.show_book", book_id=key)))
+    response = jsonify(items=items)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @web.route("/read/<int:book_id>/<book_format>")

@@ -74,6 +74,13 @@ class ReaderPreferencesTest(TestCase):
         self.assertEqual(self.post().json, saved.json)
         self.assertEqual(self.post(uid=2).json, {"account": 2, "settings": {}})
 
+    def test_end_action_preserves_old_modes_and_rejects_unknown_actions(self):
+        for action in (0, 1, 2, 3):
+            result = self.post(action="save", settings={"autoClose": action}, sequence=action + 1)
+            self.assertEqual(result.json["settings"]["autoClose"], action)
+        for invalid in (-1, 4, "3", False):
+            self.assertEqual(self.post(action="save", settings={"autoClose": invalid}).status_code, 400)
+
     def test_all_reader_fields_round_trip(self):
         settings = dict(hflip=True, vflip=False, rotateTimes=3, fitMode=78, theme="dark", direction=1,
                         scrollbar=0, arrow=0, wheelflip=1, autoClose=1, autoFullscreen=1, pageDisplay=2,

@@ -45,6 +45,10 @@
   <script src="{{ url_for('static', filename='js/kthoom-spreads.js') }}"></script>
   {% if reader_preferences %}
     <script src="{{ url_for('static', filename='js/kthoom-preferences.js') }}"></script>
+    <link rel="stylesheet" fetchpriority="low" href="{{ url_for('static', filename='css/reader-end.css') }}">
+    <script defer fetchpriority="low" src="{{ url_for('static', filename='js/reading-source.js') }}" data-account="{{ reader_preferences.account }}"></script>
+    <script defer fetchpriority="low" src="{{ url_for('static', filename='js/reader-end.js') }}"></script>
+    <script defer fetchpriority="low" src="{{ url_for('static', filename='js/reader-continuity.js') }}"></script>
   {% endif %}
   <script defer src="{{ url_for('static', filename='js/device-type.js') }}"></script>
   <script defer src="{{ url_for('static', filename='js/operation-tour.js') }}"></script>
@@ -157,6 +161,13 @@
         </form>
       </div>
       {% include 'reader_toolbar.html' %}
+      {% if reader_preferences %}
+      <div id="reader-books" hidden>
+        <button type="button" id="reader-previous-book">{{ '上一本' if traditional else _('Previous book') }}</button>
+        <button type="button" id="reader-end-open" aria-haspopup="dialog" aria-controls="reader-end">{{ '閱讀結束' if traditional else _('End of book') }}</button>
+        <button type="button" id="reader-next-book">{{ '下一本' if traditional else _('Next book') }}</button>
+      </div>
+      {% endif %}
     </nav>
     <button type="button" id="reader-retry" hidden>{{ _('Page unavailable. Retry') }}</button>
     <span id="reader-loading" role="status">{{ '載入中…' if traditional else _('Loading…') }}</span>
@@ -165,6 +176,7 @@
   </div>
 
   {% include 'reader_spreads.html' %}
+  {% if reader_preferences %}{% include 'reader_end.html' %}{% endif %}
   {% if page_favorites_config %}
   {% set saved_pages_link %}{% if page_favorites_config.detail %}<a class="saved-pages-link" href="{{ url_for('web.show_book', book_id=comicfile) }}#favorite-pages">{{ '本書收藏' if traditional else _('Saved pages') }}</a>{% endif %}{% endset %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
@@ -353,11 +365,18 @@
                 </td>
               </tr>
               <tr>
-                <th>{{_('Auto Close')}}:</th>
+                <th>{{ '閱讀結束' if traditional else _('End of book') }}:</th>
                 <td>
-                  <div class="inputs">
-                <label for="yAutoClose"><input type="radio" id="yAutoClose" name="autoClose" value="1" /> {{_('Yes')}}</label>
-                <label for="nAutoClose"><input type="radio" id="nAutoClose" name="autoClose" value="0" /> {{_('No')}}</label>
+                  <div class="inputs" id="reader-end-actions">
+                    <label><input type="radio" id="nAutoClose" name="autoClose" value="0" /> {{ '停留在最後一頁' if traditional else _('Stay on the last page') }}</label>
+                    {% if reader_preferences %}
+                    <label><input type="radio" name="autoClose" value="2" /> {{ '顯示閱讀結束面板' if traditional else _('Show end panel') }}</label>
+                    {% endif %}
+                    <label><input type="radio" id="yAutoClose" name="autoClose" value="1" /> {{ '自動返回' if traditional else _('Return automatically') }}</label>
+                    {% if reader_preferences %}
+                    <label><input type="radio" name="autoClose" value="3" /> {{ '直接閱讀下一本' if traditional else _('Read next book') }}</label>
+                    {% endif %}
+                    <small>{{ '到達末頁底部後，再向前翻一次才會觸發。' if traditional else _('Triggered by turning forward again at the bottom of the last page.') }}</small>
                   </div>
                 </td>
               </tr>
@@ -438,6 +457,10 @@
       readerThumbsUrl: {{ (url_for('web.reader_thumbnails', book_id=comicfile, book_format=extension.lower()) if reader_thumbs else none) | tojson }},
       spreadConfig: {{ spread_config|default(none)|tojson }},
       readerPreferences: {{ reader_preferences|default(none)|tojson }},
+      {% if reader_preferences %}
+      readingListUrl: {{ url_for('web.reader_next')|tojson }},
+      bookTitle: {{ title|tojson }},
+      {% endif %}
       {% if reader_preferences and comic_revision and extension|lower == 'cbz' %}
       archiveRevision: {{ comic_revision|tojson }},
       {% endif %}
@@ -481,7 +504,7 @@
   <script>
     let lastReaderWheel = -Infinity;
     window.addEventListener("wheel", function(event){
-      if (document.getElementById("operation-tour").open || document.getElementById("reader-pair-dialog").open ||
+      if (window.readerEnd?.isOpen() || document.getElementById("operation-tour").open || document.getElementById("reader-pair-dialog").open ||
           (event.target.closest && event.target.closest("#reader-navigation, #reader-pair-toast, #settings-modal"))) return;
       // Only react to vertical wheel movement
       const dy = event.deltaY;

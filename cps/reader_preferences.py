@@ -18,7 +18,7 @@ _CHOICES = {
     "scrollbar": (0, 1),
     "arrow": (0, 1),
     "wheelflip": (0, 1),
-    "autoClose": (0, 1),
+    "autoClose": (0, 1, 2, 3),  # stay, return, end panel, next book
     "autoFullscreen": (0, 1),
     "pageDisplay": range(3),
     "descreen": (False, True),

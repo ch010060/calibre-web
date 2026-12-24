@@ -19,6 +19,8 @@
     {% if personal_nav and (cover_enabled or page in ('book', 'reading_history', 'page_favorites')) and g.user.role_viewer is defined and g.user.role_viewer() %}
       {% set reader_settings = g.user.view_settings.get('comic_reader') if g.user.view_settings is mapping else none %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/comic-immersive.css') }}">
+      <script defer fetchpriority="low" src="{{ url_for('static', filename='js/reading-source.js') }}"
+              data-account="{{ g.user.id }}"></script>
       <script defer src="{{ url_for('static', filename='js/comic-immersive.js') }}"
               data-account="{{ g.user.id }}" data-auto="{{ 1 if reader_settings is mapping and reader_settings.get('autoFullscreen') == 1 else 0 }}"
               data-label="{{ '漫畫閱讀' if nav_tw else _('Comic Reader') }}"></script>
