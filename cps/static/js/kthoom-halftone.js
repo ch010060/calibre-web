@@ -281,6 +281,10 @@
         const stepX = 2048;
         const stepY = 768;
         const ctx = scratch.getContext("2d", {willReadFrequently: true});
+        // Only worker jobs carry limits. Cropping before readback avoids repeated
+        // full-image work on iOS WebKit, but adds a copy on desktop Chromium.
+        let cropTiles = job.limits && job.limits.source === "ios-conservative" &&
+            typeof self.createImageBitmap === "function";
         let tiles = 0;
         let lastYield = performance.now();
         try {
@@ -296,7 +300,20 @@
                     if (scratch.width !== w) scratch.width = w;
                     if (scratch.height !== h) scratch.height = h;
                     ctx.clearRect(0, 0, w, h);
-                    ctx.drawImage(bitmap, left, top, w, h, 0, 0, w, h);
+                    if (cropTiles) {
+                        let fragment;
+                        try {
+                            fragment = await self.createImageBitmap(bitmap, left, top, w, h);
+                            if (!job.cancelled) ctx.drawImage(fragment, 0, 0);
+                        } catch (error) {
+                            // Avoid retrying a failed allocation on every tile of this page.
+                            cropTiles = false;
+                        } finally {
+                            if (fragment) fragment.close();
+                        }
+                        if (job.cancelled) throw new Error("Cancelled");
+                    }
+                    if (!cropTiles) ctx.drawImage(bitmap, left, top, w, h, 0, 0, w, h);
                     const pixels = ctx.getImageData(0, 0, w, h);
                     const hits = descreenTiles(pixels, 0, h, Math.min(sx, sy));
                     if (hits) ctx.putImageData(pixels, 0, 0);

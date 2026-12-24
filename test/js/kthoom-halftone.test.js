@@ -116,7 +116,7 @@ test("adapt to scale and screen density without touching the feather boundary", 
     const checker = (x, y) => (x + y) % 2 ? 255 : 0;
     assert.ok(sample(0.4, dots) > sample(0.95, dots));
     assert.ok(sample(0.95, checker) > sample(0.95, dots));
-    assert.equal(sample(1.08, checker), sample(undefined, checker));
+    assert.equal(sample(1.08, checker), sample(void 0, checker));
 });
 
 test("banded worker reads match a single pass, including odd sizes and seams", () => {
@@ -139,7 +139,7 @@ test("banded worker reads match a single pass, including odd sizes and seams", (
 test("a rejected diagonal still supplies the original corner to both filter passes", () => {
     const page = fixture(64, 64, (x, y) => x < 16 && y < 16 ? 255 : dots(x, y));
     assert.equal(descreen(page), 15);
-    const corner = (16 * 64 + 16) * 4;
+    const corner = ((16 * 64) + 16) * 4;
     assert.deepEqual(Array.from(page.data.subarray(corner, corner + 4)), [84, 84, 84, 255]);
 });
 
@@ -161,7 +161,7 @@ test("repeated tiles match the scalar path, including a single late colour or al
 test("a cancellation at the last tile yield releases scratch and discards the result", async () => {
     const context = {
         clearRect() {}, drawImage() {}, save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
-        getImageData() { return fixture(32, 32); }, putImageData() {}
+        getImageData: () => fixture(32, 32), putImageData() {}
     };
     let time = 0;
     const worker = {};
@@ -175,4 +175,48 @@ test("a cancellation at the last tile yield releases scratch and discards the re
         job.cancelled = true;
     }), /Cancelled/);
     assert.equal(scratch.width, 0);
+});
+
+test("only iOS workers crop tiles, release each crop and fall back once per page", async () => {
+    const bitmap = {width: 32, height: 1600};
+    for (const mode of ["local", "desktop", "crop", "reject", "drawError", "cancel"]) {
+        const job = {algorithm: "native"};
+        if (mode !== "local") job.limits = {source: mode === "desktop" ? "default-conservative" : "ios-conservative"};
+        const crops = [];
+        const draws = [];
+        let closed = 0;
+        const worker = {
+            async createImageBitmap(source, ...rect) {
+                crops.push([source, ...rect]);
+                if (mode === "reject") throw new Error("Unsupported crop");
+                if (mode === "cancel") job.cancelled = true;
+                return {close: () => closed++};
+            }
+        };
+        vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/kthoom-halftone.js"), "utf8"),
+            {self: worker, performance: {now: () => 0}});
+        const context = {
+            clearRect() {}, save() {}, beginPath() {}, rect() {}, clip() {}, restore() {},
+            getImageData: () => fixture(32, 32), putImageData() {},
+            drawImage(source, ...rect) {
+                if (source !== bitmap && mode === "drawError") throw new Error("Invalid crop");
+                draws.push(source === bitmap ? rect.slice(0, 4) : rect);
+            }
+        };
+        const scratch = {getContext: () => context};
+        const output = {width: 16, height: 800, getContext: () => ({...context, drawImage() {}})};
+        const result = worker.kthoomHalftone.drawTiled(bitmap, output, scratch, job);
+        const rects = [[0, 0, 32, 832], [0, 704, 32, 896], [0, 1472, 32, 128]];
+        if (mode === "cancel") {
+            await assert.rejects(result, /Cancelled/);
+            assert.deepEqual(draws, []);
+        } else {
+            await result;
+            assert.deepEqual(draws, mode === "crop" ? [[0, 0], [0, 0], [0, 0]] : rects);
+        }
+        const attempts = {local: 0, desktop: 0, crop: 3, reject: 1, drawError: 1, cancel: 1};
+        assert.deepEqual(crops, rects.slice(0, attempts[mode]).map((rect) => [bitmap, ...rect]));
+        assert.equal(closed, mode === "reject" ? 0 : attempts[mode]);
+        assert.equal(scratch.width, 0);
+    }
 });
