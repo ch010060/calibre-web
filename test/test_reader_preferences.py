@@ -122,3 +122,23 @@ class ReaderPreferencesTest(TestCase):
                 self.assertTrue(response.cache_control.no_store)
                 self.assertEqual(response.json, {"account": 1, "url": self.url, "settings": {"pageDisplay": 2}})
             self.assertEqual(self.client.get("/read/1/cbz", headers={"X-Account": "2"}).json["settings"], {})
+
+    def test_collection_reread_uses_live_completion_without_erasing_bookmark(self):
+        book = SimpleNamespace(id=1, title="Demo", series=[])
+        library = SimpleNamespace(get_filtered_book=lambda key: book, order_authors=lambda books, flag: [])
+        row = ub.ComicHistory(user_id=1, book_id=1, format="cbz", visit=1, sequence=1, page=12, total=12, finished=True)
+        mark = ub.Bookmark(user_id=1, book_id=1, format="CBZ", bookmark_key="11")
+        self.session.add_all([mark, row])
+        self.session.commit()
+        with patch.object(web, "calibre_db", library), patch.object(web, "_spread_archive", return_value=None), \
+                patch.object(cps.config, "config_anonbrowse", 0, create=True), \
+                patch.object(web, "config", SimpleNamespace(config_content_thumbs_enabled=False)), \
+                patch.object(web.WorkerThread, "add"), patch.object(web, "N_", return_value="Reading"), \
+                patch.object(web, "render_title_template", side_effect=lambda _, **kw: dict(
+                    page=int(kw["bookmark"].bookmark_key) + 1 if kw["bookmark"] else 1)):
+            url = "/read/1/cbz?source=collection"
+            self.assertEqual(self.client.get(url).json["page"], 1)
+            self.assertEqual(self.client.get("/read/1/cbz").json["page"], 12)
+            row.finished, row.page, mark.bookmark_key = False, 4, "3"
+            self.session.commit()
+            self.assertEqual(self.client.get(url).json["page"], 4)

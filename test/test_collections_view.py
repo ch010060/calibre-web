@@ -167,7 +167,7 @@ class CollectionsViewTest(unittest.TestCase):
         self.sql.commit()
         card = self.browse(filter="again")["cards"][0]
         self.assertEqual((card["id"], card["page"]), (1, 1))
-        self.assertIn("p=1", card["reader"])
+        self.assertIn("source=collection", card["reader"])
         self.post("pin", [1])
         state = dict(visit=2, sequence=1, page=96, total=100, finished=False)
         self.assertTrue(home_history.save(1, 1, "cbz", state))

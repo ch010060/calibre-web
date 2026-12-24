@@ -49,7 +49,7 @@
             const ids = collection.dataset.readingOrder.split(",").map(Number);
             if (!ids.includes(id) || ids.length > 1000) return;
             const next = collection.querySelector("a[rel=next]");
-            return {ids, label: collection.dataset.sourceLabel, paginated: !!collection.querySelector("[data-pager]"),
+            return {ids, label: collection.dataset.sourceLabel, collection: true, paginated: !!next,
                 next: next?.origin === location.origin ? next.href : null, entry: window.navigation?.currentEntry?.key};
         }
         const shelf = link.closest(".ph-shelf, .ph-timeline");
@@ -104,7 +104,9 @@
         current(bookId) {
             if (!source || source.id !== Number(bookId)) return null;
             const {ids, label, paginated, next} = source;
-            return {ids, index: ids.indexOf(source.id), label, paginated, hasMore: !!next};
+            const order = {ids, index: ids.indexOf(source.id), label, paginated, hasMore: !!next};
+            if (source.collection) order.collection = true;
+            return order;
         },
         select(bookId) {
             if (source?.ids.includes(Number(bookId))) send(source, "read", Number(bookId), source.depth);

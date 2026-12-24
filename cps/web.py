@@ -2467,12 +2467,18 @@ def read_book(book_id, book_format):
     # check if book has a bookmark
     comic_base = None
     bookmark = None
+    latest = None
     if current_user.is_authenticated:
         if book_format.lower() in home_history.FORMATS and not current_user.is_anonymous:
-            comic_base = home_history.version(home_history.latest(int(current_user.id), book_id, book_format.lower()))
+            latest = home_history.latest(int(current_user.id), book_id, book_format.lower())
+            comic_base = home_history.version(latest)
         bookmark = ub.session.query(ub.Bookmark).filter(and_(ub.Bookmark.user_id == int(current_user.id),
                                                              ub.Bookmark.book_id == book_id,
                                                              ub.Bookmark.format == book_format.upper())).first()
+        # A queued reread should not reopen the last spread. A newer visit wins.
+        if (bookmark and comic_base and request.args.get("source") == "collection"
+                and (latest.finished if latest else book_id in home_history.completed_ids(current_user.id, book_id))):
+            bookmark = None
 
 
     link = '<a href="{}">{}</a>'.format(url_for('web.show_book', book_id=book.id), escape(book.title))

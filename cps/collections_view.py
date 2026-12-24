@@ -81,7 +81,7 @@ def _decorate(items, ids):
         reader = None
         if card["format"] and current_user.role_viewer():
             reader = url_for("web.read_book", book_id=book.id, book_format=card["format"],
-                             p=1 if card["status"] in ("again", "done") else None)
+                             source="collection" if card["status"] in ("again", "done") else None)
         card.update(title=book.title, author="、".join(a.name.replace("|", ",") for a in book.authors),
                     language=badges.get(book.id), stars=stars.get((book.id, book.uuid), 0),
                     gallery=url_for("web.show_book", book_id=book.id), reader=reader,
