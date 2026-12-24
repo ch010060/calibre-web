@@ -92,7 +92,9 @@ window.bookStream = function (options) {
         if (!url || request || failed || document.hidden || !navigator.onLine ||
             document.querySelector("#comic-immersive[open]") || new URL(url, location.href).origin !== location.origin) return;
         const candidate = before ? pages.at(-1) : pages[0];
-        if (pages.length >= limit && (candidate === active || candidate.cards.some((c) => c.contains(document.activeElement)))) return;
+        const blocked = () => pages.length >= limit && ((candidate === active && pane.scrollHeight > pane.clientHeight) ||
+            candidate.cards.some((c) => c.contains(document.activeElement)));
+        if (blocked()) return;
         const controller = new AbortController();
         request = controller;
         status?.classList.add("stream-busy");
@@ -104,7 +106,7 @@ window.bookStream = function (options) {
                 page.size !== initial.size || !page.cards.length ||
                 page.cards.some((c) => !c.dataset.bookId || ids.has(c.dataset.bookId))) throw new Error("Book list changed");
             select();
-            if (pages.length >= limit && (candidate === active || candidate.cards.some((c) => c.contains(document.activeElement)))) return;
+            if (blocked()) return;
             const saved = anchor();
             retry.remove();
             if (pages.length >= limit) {
@@ -120,7 +122,8 @@ window.bookStream = function (options) {
                 grid.append(...page.cards);
             }
             stamp(page);
-            restore(saved);
+            if (!active.cards) select();
+            else restore(saved);
             lastAnchor = anchor();
         } catch {
             if (controller.signal.aborted) return;
@@ -171,16 +174,24 @@ window.bookStream = function (options) {
     on(pane, "scroll", () => {
         if (!frame) frame = requestAnimationFrame(scroll);
     });
-    // At a deep link the pane may already be at its upper scroll limit.
+    // A deep link or a short page can already be at either scroll limit.
+    function atEdge(delta) {
+        if (delta < 0 && pane.scrollTop <= 0) extend(true);
+        if (delta > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1) extend(false);
+    }
     on(pane, "wheel", (e) => {
-        if (e.deltaY < 0 && pane.scrollTop <= 0) extend(true);
+        if (!e.ctrlKey) atEdge(e.deltaY);
     });
     let touch;
     on(pane, "touchstart", (e) => {
         touch = e.touches[0].clientY;
     });
     on(pane, "touchmove", (e) => {
-        if (e.touches[0].clientY > touch + 24 && pane.scrollTop <= 0) extend(true);
+        const delta = touch - e.touches[0].clientY;
+        if (e.touches.length === 1 && Math.abs(delta) > 24) {
+            touch = NaN;
+            atEdge(delta);
+        }
     });
     on(window, "pagehide", cancel);
     on(document, "visibilitychange", () => {

@@ -14,7 +14,7 @@ class BookStreamTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_grid(self, phone=False):
+    def open_grid(self, phone=False, short=False):
         options = dict(viewport={"width": 1440, "height": 900})
         if phone:
             options.update(viewport={"width": 390, "height": 844}, user_agent="iPhone", has_touch=True)
@@ -42,7 +42,7 @@ class BookStreamTest(unittest.TestCase):
             self.calls.append((n, bg))
             body = library_page(current=n, total=3118, endpoint="web.books_list", metadata=True,
                                 account=2 if self.invalid else 1, offset=(n-1)*60,
-                                books=[(f"Book {i}", "Writer") for i in range(60)])
+                                books=[(f"Book {i}", "Writer") for i in range(1 if short else 60)])
             route.fulfill(content_type="text/html", body=body)
         page.route("**/*", handle)
         page.goto(SITE + "/newest/new/7/1")
@@ -84,6 +84,26 @@ class BookStreamTest(unittest.TestCase):
         page.wait_for_selector('#row-grid [data-book-id="2100"]', state="attached")
         self.assertEqual(self.calls[-1], (35, "page"))
         self.assertEqual(page.evaluate("history.length"), baseline + 2)
+
+    def test_downward_gesture_without_overflow(self):
+        page = self.open_grid(short=True)
+        self.assertTrue(self.pane.evaluate("p => p.scrollHeight <= p.clientHeight"))
+        self.assertEqual(self.calls, [(1, None)])
+        self.pane.evaluate("p => p.dispatchEvent(new WheelEvent('wheel',{deltaY:50}))")
+        page.wait_for_selector('#row-grid [data-book-id="61"]')
+        self.pane.evaluate("""p => {
+            for (const [type, clientY] of [['touchstart',150],['touchmove',90]]) {
+                const e = new Event(type);
+                e.touches = [{clientY}];
+                p.dispatchEvent(e);
+            }
+        }""")
+        page.wait_for_selector('#row-grid [data-book-id="121"]')
+        self.assertEqual(self.calls[-2:], [(2, "page"), (3, "page")])
+        for n in range(4, 8):
+            self.pane.evaluate("p => p.dispatchEvent(new WheelEvent('wheel',{deltaY:50}))")
+            page.wait_for_selector(f'#row-grid [data-book-id="{(n-1)*60+1}"]')
+        self.assertEqual(page.locator("#row-grid .book").count(), 5)
 
     def test_phone_limit_and_view_change(self):
         page = self.open_grid(phone=True)
