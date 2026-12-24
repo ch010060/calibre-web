@@ -8,7 +8,7 @@
     const all = (sel) => Array.from(root.querySelectorAll(sel));
     const account = Number(root.dataset.account);
     const kind = root.dataset.tab;
-    const listUrl = location.href;
+    let stream;
     const selected = () => all("[data-pick]:checked").map((box) => Number(box.closest("article").dataset.id));
     let pending = false;
     let drag;
@@ -41,8 +41,59 @@
         return response.json();
     }
 
+    function startStream() {
+        const grid = find(".co-cards, .co-lines");
+        const pane = root.closest(".col-sm-10");
+        const pager = find(".co-pager");
+        if (!pager || !pane || !window.bookStream || root.classList.contains("co-selecting")) return;
+        const content = find(".co-content");
+        function describe(section, nav, url) {
+            return {number: Number(nav.dataset.page), size: Number(nav.dataset.size), total: Number(nav.dataset.total),
+                url, prev: nav.querySelector("[data-prev]")?.getAttribute("href"),
+                next: nav.querySelector("[data-next]")?.getAttribute("href"), nav: nav.cloneNode(true),
+                order: section.dataset.readingOrder, more: section.querySelector(":scope > a[rel=next]")?.cloneNode(true),
+                primary: section.querySelector(".co-tools .co-primary")?.getAttribute("href")};
+        }
+        async function load(url, signal) {
+            const response = await fetch(url, {signal, priority: "low", cache: "no-store", redirect: "error",
+                headers: {"X-Library-Prefetch": "page"}});
+            if (!response.ok) return;
+            const template = document.createElement("template");
+            template.innerHTML = await response.text();
+            const next = template.content.getElementById("collections");
+            const nav = next?.querySelector(".co-pager");
+            if (!nav || next.dataset.account !== root.dataset.account || next.dataset.tab !== kind ||
+                next.dataset.version !== root.dataset.version) return;
+            const page = describe(next.querySelector(".co-content"), nav, url);
+            page.cards = Array.from(next.querySelector(".co-cards, .co-lines").children);
+            return page;
+        }
+        function activate(page) {
+            content.dataset.readingOrder = page.order;
+            content.querySelector(":scope > a[rel=next]")?.remove();
+            if (page.more) content.append(page.more);
+            const primary = find(".co-tools .co-primary");
+            if (primary) {
+                primary.hidden = !page.primary;
+                if (page.primary) primary.href = page.primary;
+            }
+            pager.dataset.page = page.number;
+            pager.replaceChildren(...page.nav.cloneNode(true).childNodes);
+        }
+        stream = window.bookStream({grid, pane, account, initial: describe(content, pager, location.href), load, activate});
+    }
+    startStream();
+    window.addEventListener("library-continuous", () => {
+        stream?.dispose(true);
+        stream = null;
+        startStream();
+    });
+
     async function refresh(syncSidebar = true) {
-        const response = await fetch(listUrl, {cache: "no-store", redirect: "error"});
+        const saved = stream?.anchor();
+        stream?.dispose(true);
+        stream = null;
+        const response = await fetch(location.href, {cache: "no-store", redirect: "error"});
         if (!response.ok) throw Error();
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
         const updated = doc.getElementById("collections");
@@ -54,6 +105,8 @@
         root.dataset.csrf = updated.dataset.csrf;
         root.classList.remove("co-selecting");
         root.replaceChildren(...updated.children);
+        startStream();
+        stream?.restore(saved);
         window.PersonalShelves?.refreshTokens(doc);
         if (syncSidebar) await window.PersonalShelves?.refresh();
     }
@@ -95,6 +148,12 @@
         button.querySelector("span").textContent = active ? text.finish : text.select;
         find(".co-batch").hidden = !active;
         root.classList.toggle("co-selecting", active);
+        if (active) {
+            stream?.dispose(true);
+            stream = null;
+        } else {
+            startStream();
+        }
         for (const box of all("[data-pick]")) {
             box.hidden = !active;
             box.checked = false;

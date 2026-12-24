@@ -89,7 +89,7 @@
         </p>{% endif %}
         <div class="{{ 'co-lines' if compact else 'co-cards' }}">
           {% for b in cards %}
-          <article data-id="{{ b.id }}" {% if custom %}draggable="true"{% endif %} class="{{ 'co-pinned' if queue and b.pinned else '' }}">
+          <article data-id="{{ b.id }}" data-book-id="{{ b.id }}" {% if custom %}draggable="true"{% endif %} class="{{ 'co-pinned' if queue and b.pinned else '' }}">
             <input type="checkbox" aria-label="{{ t.select }} {{ b.title }}" data-pick hidden>
             {% if queue %}<span class="co-number">{% if custom %}{{ icon('drag') }}{% endif %}{{ offset + loop.index }}</span>{% endif %}
             <div class="co-poster">
@@ -113,10 +113,10 @@
           </article>
           {% else %}<p>{{ '目前沒有符合的書籍。' if zh else _('No matching books.') }}</p>{% endfor %}
         </div>
-        {% if pages > 1 %}<div class="co-row co-pager">
-          {% if page_number > 1 %}<a href="{{ link(p=page_number-1, start=anchor) }}">{{ '上一頁' if zh else _('Previous') }}</a>{% endif %}
+        {% if pages > 1 %}<div class="co-row co-pager" data-page="{{ page_number }}" data-size="{{ page_size }}" data-total="{{ total }}">
+          {% if page_number > 1 %}<a data-prev href="{{ link(p=page_number-1, start=anchor) }}">{{ '上一頁' if zh else _('Previous') }}</a>{% endif %}
           <span>{{ page_number }} / {{ pages }}</span>
-          {% if page_number < pages %}<a href="{{ link(p=page_number+1, start=anchor) }}">{{ '下一頁' if zh else _('Next') }}</a>{% endif %}
+          {% if page_number < pages %}<a data-next href="{{ link(p=page_number+1, start=anchor) }}">{{ '下一頁' if zh else _('Next') }}</a>{% endif %}
         </div>{% endif %}
         {% if more_id %}<a rel="next" hidden href="{{ link(start=more_id) }}">{{ _('Next') }}</a>{% endif %}
       </section>

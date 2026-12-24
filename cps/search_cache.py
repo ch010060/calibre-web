@@ -1,7 +1,8 @@
-"""Bounded, process-local cache for exact AI queries before account filtering."""
+"""Bounded, process-local AI candidates and separate account-bound paging snapshots."""
 from array import array
 from collections import OrderedDict
 from hashlib import sha256
+from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic, perf_counter
 
@@ -11,6 +12,7 @@ _CAPACITY = 256
 _lock = Lock()
 _candidates = OrderedDict()
 _vectors = OrderedDict()
+_rankings = OrderedDict()
 _generation = 0
 _counts = dict(hits=0, misses=0, vector_hits=0, vector_misses=0)
 _elapsed = 0.0
@@ -39,6 +41,7 @@ def clear():
         _generation += 1
         _candidates.clear()
         _vectors.clear()
+        _rankings.clear()
         _counts.update(dict.fromkeys(_counts, 0))
         _elapsed = _samples = 0
 
@@ -54,7 +57,7 @@ def stats():
                    and getattr(config, "ai_search_enabled", False))
     with _lock:
         now = monotonic()
-        for store in (_candidates, _vectors):
+        for store in (_candidates, _vectors, _rankings):
             for key in [k for k, (end, _) in store.items() if end <= now]:
                 del store[key]
         info = dict(_counts, enabled=enabled, size=len(_candidates), capacity=_CAPACITY,
@@ -62,6 +65,24 @@ def stats():
                     avg_ms=round(_elapsed * 1000 / _samples, 1) if _samples else None)
     info.update(search_warmup.stats())
     return info
+
+
+def save_ranking(scope, ids):
+    # Each tab gets its own opaque handle. Bound memory even for unusually broad keywords.
+    if not ids or len(ids) > 8192:
+        return None
+    token = token_urlsafe(18)
+    with _lock:
+        _put(_rankings, (token, sha256(repr(scope).encode()).digest()), array("q", ids), 1800)
+    return token
+
+
+def ranking(scope, token):
+    if not token or len(token) != 24:
+        return None
+    with _lock:
+        ids = _get(_rankings, (token, sha256(repr(scope).encode()).digest()))
+    return ids.tolist() if ids else None
 
 
 class Lookup:

@@ -23,12 +23,16 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True, degraded=False, offset=0):
+                 ai_enabled=True, degraded=False, offset=0, rank=None):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
         if endpoint == "web.get_cover":
             return f"/cover/{values['book_id']}"
+        if endpoint == "shelf.show_shelf" and "page" in values:
+            return f"/shelf/order/7/{values['page']}"
+        if endpoint == "shelf.search_to_shelf" and "rank" in values:
+            return "/add?" + urlencode(values)
         if endpoint == "web.show_book":
             return f"/book/{values['book_id']}"
         if endpoint == "web.toggle_read":
@@ -47,6 +51,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                        get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
                        formatseriesindex=str,
                        url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1" +
+                       ("&rank=" + rank if rank else "") +
                        ("&" + urlencode({"book_lang": params["book_lang"]}) if params and params.get("book_lang") else ""))
     labels = {"Home": "首頁", "Back": "返回", "Browse": "瀏覽", "Shelves": "書架",
               "Advanced Search": "進階搜尋", "Account": "帳號",
@@ -92,7 +97,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     return env.get_template(template).render(
         data=directory, charlist=["A", "B"] if directory else [],
         instance="Calibre-Web", title=title, entries=entries, sidebar=sidebar, simple=False,
-        query=query, adv_searchterm=query, author=None, relevance_order=relevance, result_count=total,
+        query=query, adv_searchterm=query, author=None, relevance_order=relevance, result_count=total, rank=rank,
         request=dict(args=params or {}, endpoint=endpoint), library_progress=progress,
         g=dict(user=user, current_theme=theme, meilisearch_enabled=True, ai_search_enabled=ai_enabled,
                config_authors_max=0,

@@ -500,8 +500,12 @@
         if (pending) pending.abort();
         feedback.lastElementChild.hidden = true;
         updateShelf(true);
-        if (filter.hasAttribute("data-local")) filterPage();
-        else timer = setTimeout(refresh, delay);
+        if (filter.hasAttribute("data-local")) {
+            filterPage();
+            startStream();
+        } else {
+            timer = setTimeout(refresh, delay);
+        }
     }
     fields.quick.addEventListener("input", (e) => {
         if (!e.isComposing) schedule(260);
@@ -528,8 +532,13 @@
         stream = null;
         const pager = toolbar.querySelector(".library-pager");
         const order = grid.dataset.streamOrder;
-        if (!pager || !account || !order || directory || view !== "grid" || new URL(location.href).searchParams.has("no_partial") ||
-            !["newest", "all", "author", "category", "publisher", "series", "read", "unread"].includes(collection)) return;
+        const current = new URL(location.href);
+        if (grid.dataset.rank && current.searchParams.get("rank") !== grid.dataset.rank) {
+            current.searchParams.set("rank", grid.dataset.rank);
+            history.replaceState(history.state, "", current);
+        }
+        if (!pager || !account || !order || directory || view !== "grid" || current.searchParams.has("no_partial") ||
+            (filter.hasAttribute("data-local") && criteria.some((field) => field.value))) return;
         function describe(nav, rows, url) {
             const link = (rel) => {
                 const path = nav.querySelector("a[rel=" + rel + "]")?.getAttribute("href");
@@ -552,9 +561,12 @@
             const nav = doc.querySelector(".library-toolbar .library-pager");
             const rows = doc.querySelector("#row-list");
             if (signal.aborted || !nav || !rows || nextGrid?.dataset.streamOrder !== order ||
+                nextGrid.dataset.rank !== grid.dataset.rank || nextGrid.dataset.snapshot !== grid.dataset.snapshot ||
                 doc.querySelector(".library-toolbar")?.dataset.collection !== collection ||
                 doc.getElementById("cover-editor")?.dataset.account !== account) return;
             const page = describe(nav, rows, url);
+            page.actions = doc.getElementById("shelf-actions");
+            page.actions?.remove();
             rows.remove();
             window.PersonalShelves?.mount(nextGrid);
             for (const img of nextGrid.querySelectorAll(".library-cover img[data-src]")) {
@@ -573,11 +585,16 @@
                 target.dataset.page = page.number;
             }
             end.querySelector("#library-page-number").defaultValue = page.number;
+            if (grid.dataset.rank) {
+                document.getElementById("shelf-actions")?.remove();
+                if (page.actions) grid.before(page.actions);
+            }
             list.replaceWith(page.rows);
             list = page.rows;
         }
-        stream = window.bookStream?.({pane, grid, account, initial: describe(pager, list, location.href),
-            load, activate, status: pager});
+        const initial = describe(pager, list, location.href);
+        initial.actions = document.getElementById("shelf-actions");
+        stream = window.bookStream?.({pane, grid, account, initial, load, activate, status: pager});
     }
 
     // A list stays text-only until the reader asks to preview a particular cover.

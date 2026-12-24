@@ -36,8 +36,9 @@ class FavoriteGalleryUITest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_gallery(self, count=6, touch=False, preview=False):
-        page = self.browser.new_page(viewport={"width": 834 if touch else 1440, "height": 960}, has_touch=touch)
+    def open_gallery(self, count=6, touch=False, preview=False, phone=False):
+        page = self.browser.new_page(viewport={"width": 393 if phone else 834 if touch else 1440, "height": 960},
+                                     has_touch=touch or phone, user_agent="Mozilla/5.0 (iPhone)" if phone else None)
         self.addCleanup(page.close)
         page.set_default_timeout(4000)
         if preview:
@@ -62,7 +63,8 @@ class FavoriteGalleryUITest(unittest.TestCase):
             if path in ("/remove", "/undo"):
                 self.changes.append(route.request.post_data_json)
                 if path == "/remove":
-                    removed.append(items.pop())
+                    index = next(i for i, item in enumerate(items) if item["id"] == self.changes[-1]["id"])
+                    removed.append(items.pop(index))
                     return route.fulfill(json={"undo": "once"})
                 items.append(dict(removed.pop(), id=100))
                 return route.fulfill(json={"id": 100})
@@ -158,3 +160,69 @@ class FavoriteGalleryUITest(unittest.TestCase):
         page = self.open_gallery(count=0)
         self.assertTrue(page.locator("#fg-first-use").is_visible())
         self.assertTrue(page.locator(".fg-filters").is_hidden())
+
+    def test_continuous_window_and_preferences(self):
+        for phone, limit in ((False, 5), (True, 3)):
+            with self.subTest(phone=phone):
+                page = self.open_gallery(count=336, phone=phone)
+                articles = page.locator("#fg-results article")
+                self.assertEqual(articles.count(), 48)
+                pane = page.locator("#favorite-gallery")
+                for number in range(2, 8):
+                    pane.evaluate("el => { const p = el.closest('.col-sm-10'); p.scrollTop = p.scrollHeight; }")
+                    page.locator('article[data-stream-id="%s"]' % (48 * number)).wait_for(state="attached")
+                    self.assertEqual(articles.count(), min(limit, number) * 48)
+                pane.evaluate("el => el.closest('.col-sm-10').scrollTop = 0")
+                page.locator('article[data-stream-id="%s"]' % ((6 - limit) * 48 + 1)).wait_for(state="attached")
+                self.assertEqual(articles.count(), limit * 48)
+                page.evaluate("""() => {
+                    document.documentElement.dataset.continuous = "0";
+                    window.dispatchEvent(new CustomEvent("library-continuous", {detail: false}));
+                }""")
+                self.assertEqual(articles.count(), 48)
+                page.click("#fg-prev")
+                self.assertEqual(articles.count(), 48)
+                page.close()
+
+    def test_grouped_stream_returns_to_favorite_and_resets_on_filter(self):
+        page = self.open_gallery(count=288, touch=True)
+        page.route("**/reader?*", lambda route: route.fulfill(body="Reader", content_type="text/html"))
+        page.click('[data-view="book"]')
+        page.locator("#favorite-gallery").evaluate("""el => {
+            const p = el.closest('.col-sm-10');
+            p.scrollTop = p.scrollHeight;
+        }""")
+        target = page.locator('article[data-stream-id="161"] .fg-picture')
+        target.evaluate("el => el.scrollIntoView({block: 'center'})")
+        page.wait_for_function("location.search.includes('page=2')")
+        offset = target.bounding_box()["y"]
+        target.click()
+        page.go_back()
+        target.wait_for()
+        self.assertAlmostEqual(target.bounding_box()["y"], offset, delta=2)
+        page.fill("#fg-search", "Writer")
+        page.select_option("#fg-book", "1")
+        self.assertEqual(page.locator(".fg-pager span").text_content(), "1 / 3")
+        self.assertEqual(page.locator("#fg-results article").count(), 48)
+        self.assertNotIn("Writer", page.url)
+
+    def test_removing_anchor_in_appended_page_keeps_next_favorite_visible(self):
+        page = self.open_gallery(count=192, touch=True)
+        page.locator("#favorite-gallery").evaluate("""el => {
+            const p = el.closest('.col-sm-10');
+            p.scrollTop = p.scrollHeight;
+        }""")
+        page.locator('article[data-stream-id="72"]').evaluate("el => el.scrollIntoView({block: 'center'})")
+        page.wait_for_function("location.search.includes('page=2')")
+        key, offset = page.locator("#fg-results").evaluate("""grid => {
+            const pane = grid.closest('.col-sm-10');
+            const line = pane.getBoundingClientRect().top + pane.clientHeight * .3;
+            const card = Array.from(grid.children).find(c => c.getBoundingClientRect().bottom > line);
+            const y = card.getBoundingClientRect().top;
+            card.querySelector('.fg-remove').click();
+            return [Number(card.dataset.streamId), y];
+        }""")
+        page.locator("#fg-notice button").wait_for()
+        self.assertEqual(self.changes, [{"id": key}])
+        replacement = page.locator('article[data-stream-id="%s"]' % (key + 1))
+        self.assertAlmostEqual(replacement.bounding_box()["y"], offset, delta=2)

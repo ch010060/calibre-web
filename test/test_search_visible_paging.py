@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from sqlalchemy import event
 
 import test_library_query as fixture
+from cps import jinjia, search_cache
 
 
 def response(ids):
@@ -44,6 +45,54 @@ class VisibleSearchTest(unittest.TestCase):
             self.assertEqual(self.page(read_state="read"), ([1], 1))
             self.assertEqual(self.page(quick="南川 1.5"), ([3], 1))
             self.assertEqual(request.call_count, 6)
+
+    def test_deep_links_replay_only_the_original_visible_ranking(self):
+        self.library.config.config_books_per_page = 2
+        self.app.testing = True
+        self.app.add_url_rule("/<data>/<sort_param>/<book_id>/<int:page>", endpoint="web.books_list",
+                              view_func=fixture.web.books_list.__wrapped__)
+        self.app.before_request(lambda: setattr(fixture.web.g, "user", fixture.web.current_user))
+        client = self.app.test_client()
+        headers = {"X-Library-Prefetch": "page", "X-Library-Restore-Order": "new"}
+        self.addCleanup(search_cache.clear)
+
+        def render(template, **context):
+            return dict(ids=[row.Books.id for row in context["entries"]],
+                        jump=jinjia.url_for_other_page(3), rank=context.get("rank"))
+
+        keys = [8, 4, 3, 2, 1, 6]
+        with patch.object(fixture.search, "render_title_template", render), \
+                patch.object(self.engine, "search", return_value=response(keys)) as keyword, \
+                patch.object(self.engine, "ai_hybrid_search", return_value=(keys, len(keys))) as hybrid, \
+                patch.object(fixture.search, "_ai_rerank_ids", side_effect=lambda term, ids: ids[::-1]) as rank, \
+                patch.object(fixture.search, "_apply_external_rerank", side_effect=lambda term, ids: ids), \
+                patch.object(fixture.search.search_history, "consume", return_value=False) as consume:
+            url = "/search/stored/1/1?query=sea"
+            first = client.get(url).json
+            ai = client.get(url + "&ai=1").json
+            self.assertEqual((first["ids"], ai["ids"]), ([4, 3], [6, 1]))
+            self.assertNotEqual(first["rank"], ai["rank"])
+            self.assertIn("rank=" + ai["rank"], ai["jump"])
+            self.assertEqual(client.get(ai["jump"]).json["ids"], [4])
+            consume.reset_mock()
+            self.assertEqual(client.get(first["jump"], headers=headers).json["ids"], [6])
+            self.assertEqual(client.get(ai["jump"], headers=headers).json["ids"], [4])
+            for stale in (url, first["jump"] + "&ai=1", ai["jump"] + "&quick=sea",
+                          ai["jump"].replace("query=sea", "query=land")):
+                self.assertEqual(client.get(stale, headers=headers).status_code, 409)
+            for changed in ({"id": 8}, {"list_denied_tags": lambda: ["Hidden", "水_%"]}):
+                with patch.multiple(fixture.web.current_user, **changed):
+                    self.assertEqual(client.get(ai["jump"], headers=headers).status_code, 409)
+            search_cache.clear()
+            self.assertEqual(client.get(ai["jump"], headers=headers).status_code, 409)
+            consume.assert_not_called()
+            fixture.ub.store_combo_ids.assert_not_called()
+            for operation in (keyword, hybrid, rank):
+                operation.assert_called_once()
+            refreshed = client.get(ai["jump"]).json
+            self.assertEqual(refreshed["ids"], [4])
+            self.assertNotEqual(refreshed["rank"], ai["rank"])
+            self.assertIn("rank=" + refreshed["rank"], refreshed["jump"])
 
     def test_keyword_finds_visible_books_beyond_first_batch(self):
         ids = list(range(101, 1601)) + [4, 2, 1]

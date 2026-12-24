@@ -29,7 +29,7 @@ import os
 from uuid import uuid4
 
 # from babel.dates import format_date
-from flask import Blueprint, request, url_for
+from flask import Blueprint, g, request, url_for
 from flask_babel import format_date
 from flask_login import current_user
 
@@ -48,6 +48,9 @@ def url_for_other_page(page):
     args['page'] = page
     for get, val in request.args.items():
         args[get] = val
+    if request.endpoint == "web.books_list" and request.view_args.get("data") == "search":
+        # Refresh expired handles in deep links, including the jump dialog's last-page URL.
+        args["rank"] = g.get("search_rank")
     return url_for(request.endpoint, **args)
 
 

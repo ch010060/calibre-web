@@ -27,8 +27,11 @@
               data-account="{{ g.user.id }}" data-auto="{{ 1 if reader_settings is mapping and reader_settings.get('autoFullscreen') == 1 else 0 }}"
               data-label="{{ '漫畫閱讀' if nav_tw else _('Comic Reader') }}"></script>
     {% endif %}
-    {% if cover_enabled or page == 'personal_home' %}
+    {% if cover_enabled or page in ('personal_home', 'page_favorites', 'collections') %}
       <script defer src="{{ url_for('static', filename='js/device-type.js') }}"></script>
+    {% endif %}
+    {% if personal_nav and (library_controls or page in ('shelf', 'collections', 'page_favorites')) %}
+      <script defer src="{{ url_for('static', filename='js/book-stream.js') }}"></script>
     {% endif %}
     {% if cover_enabled %}
       <script defer src="{{ url_for('static', filename='js/cover-density.js') }}"></script>
@@ -51,7 +54,6 @@
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
     {% if library_controls %}
       <link href="{{ url_for('static', filename='css/library.css') }}" rel="stylesheet" media="screen">
-      {% if personal_nav %}<script defer src="{{ url_for('static', filename='js/book-stream.js') }}"></script>{% endif %}
       <script defer src="{{ url_for('static', filename='js/library.js') }}"></script>
       {% if personal_nav %}
         <script defer src="{{ url_for('static', filename='js/filter_list.js') }}"></script>
@@ -268,7 +270,12 @@
               {% endif %}
             </div>
           {% elif pagination and (pagination.has_next or pagination.has_prev) %}
-            <div class="pagination">
+            <div class="pagination"{% if page == 'shelf' and personal_nav %}
+                 data-page="{{ pagination.page }}" data-size="{{ pagination.per_page }}" data-total="{{ pagination.total_count }}"
+                 data-shelf="{{ shelf.id }}"
+                 {% if pagination.has_next %}data-next="{{ url_for('shelf.show_shelf', shelf_id=shelf.id, sort_param='order', page=pagination.page+1) }}"{% endif %}
+                 {% if pagination.has_prev %}data-prev="{{ url_for('shelf.show_shelf', shelf_id=shelf.id, sort_param='order', page=pagination.page-1) }}"{% endif %}
+                 {% endif %}>
                 <form class="navbar-left" role="search" onsubmit="return gotoPage(this.toPageNum.value);">
                     <input class="query" id="toPageNum" type="number" step="1" min="1" max="{{ pagination.pages }}" placeholder="{{_('Goto')}}" value="{{searchterm}}">
                 </form>

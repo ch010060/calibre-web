@@ -77,6 +77,26 @@ class CollectionUITest(unittest.TestCase):
               <button onclick="CalibreReadingSource.back()">Back</button>""")
         return serve_library(route, "")
 
+    def test_stream_suspends_while_picking_books(self):
+        browser = self.pw.chromium.launch(channel="chrome", headless=True)
+        self.addCleanup(browser.close)
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        page.route("**/*", self.serve)
+        with patch.object(collections_view.config, "config_books_per_page", 2):
+            page.goto(SITE + "/shelves?tab=later")
+            page.wait_for_selector(".co-lines[data-stream-next]")
+            page.locator(".col-sm-10:has(#collections)").evaluate("""p => {
+                p.scrollTop = p.scrollHeight;
+                p.dispatchEvent(new WheelEvent('wheel', {deltaY: 50}));
+            }""")
+            page.wait_for_selector(".co-lines article:nth-child(3)")
+            page.click("[data-op=batch]")
+            self.assertEqual(page.locator(".co-lines[data-stream-next]").count(), 0)
+            self.assertEqual(page.locator(".co-lines article").count(), 2)
+            page.click("[data-op=batch]")
+            page.wait_for_selector(".co-lines[data-stream-next]")
+
     def run_flow(self, browser):
         self.addCleanup(browser.close)
         page = browser.new_page()

@@ -22,6 +22,7 @@ window.bookStream = function (options) {
     retry.className = "stream-retry";
     retry.textContent = zh ? "載入失敗，重試" : "Retry loading books";
     const cards = () => Array.from(grid.children);
+    const key = (node) => node.dataset.streamId || node.dataset.bookId;
     const top = (node) => node.getBoundingClientRect().top;
     const on = (target, type, callback) => target.addEventListener(type, callback, {signal: events.signal, passive: true});
 
@@ -29,7 +30,7 @@ window.bookStream = function (options) {
         const first = page.cards[0];
         const start = ((page.number - 1) * page.size) + 1;
         first.dataset.boundary = (zh ? "第 " + page.number + " 頁" : "Page " + page.number) +
-            " · " + start + "–" + (start + page.cards.length - 1);
+            " · " + start + "–" + (start + (page.anchors || page.cards).length - 1);
         grid.dataset.streamNext = pages.at(-1).next || "";
     }
     initial.cards = cards();
@@ -38,18 +39,19 @@ window.bookStream = function (options) {
     function anchor() {
         const line = top(pane) + (pane.clientHeight * 0.3);
         let low = 0;
-        let high = active.cards.length - 1;
+        const items = active.anchors || active.cards;
+        let high = items.length - 1;
         while (low < high) {
             const mid = Math.floor((low + high) / 2);
-            if (active.cards[mid].getBoundingClientRect().bottom > line) high = mid;
+            if (items[mid].getBoundingClientRect().bottom > line) high = mid;
             else low = mid + 1;
         }
-        const book = active.cards[low];
-        return {account, id: book.dataset.bookId, offset: top(book) - top(pane), page: active.number};
+        const book = items[low];
+        return {account, id: key(book), offset: top(book) - top(pane), page: active.number};
     }
     function restore(saved) {
         if (!saved || saved.account !== account || saved.page !== active.number) return;
-        const book = active.cards.find((card) => card.dataset.bookId === saved.id);
+        const book = (active.anchors || active.cards).find((card) => key(card) === saved.id);
         if (book) pane.scrollTop += top(book) - top(pane) - saved.offset;
         previous = pane.scrollTop;
     }
@@ -101,10 +103,10 @@ window.bookStream = function (options) {
         try {
             const page = await load(url, controller.signal);
             if (controller.signal.aborted || !grid.isConnected || grid.hidden) return;
-            const ids = new Set(cards().map((c) => c.dataset.bookId));
+            const ids = new Set(cards().map(key));
             if (!page || page.number !== edge.number + (before ? -1 : 1) || page.total !== initial.total ||
                 page.size !== initial.size || !page.cards.length ||
-                page.cards.some((c) => !c.dataset.bookId || ids.has(c.dataset.bookId))) throw new Error("Book list changed");
+                page.cards.some((c) => !key(c) || ids.has(key(c)))) throw new Error("Book list changed");
             select();
             if (blocked()) return;
             const saved = anchor();
@@ -112,7 +114,7 @@ window.bookStream = function (options) {
             if (pages.length >= limit) {
                 const removed = before ? pages.pop() : pages.shift();
                 removed.cards.forEach((c) => c.remove());
-                removed.cards = removed.rows = null;
+                removed.cards = removed.rows = removed.anchors = null;
             }
             if (before) {
                 pages.unshift(page);
@@ -143,11 +145,15 @@ window.bookStream = function (options) {
     }
     function scroll() {
         frame = null;
-        if (!grid.isConnected || grid.hidden || !grid.offsetWidth) return;
+        if (!grid.isConnected || grid.hidden || !grid.offsetWidth || document.querySelector("#comic-immersive[open]")) return;
+        // A narrower layout can clamp scrollTop before ResizeObserver restores the book.
+        if (lastAnchor && width !== grid.clientWidth) return;
         const delta = pane.scrollTop - previous;
         previous = pane.scrollTop;
-        select();
-        lastAnchor = anchor();
+        if (delta || !lastAnchor) {
+            select();
+            lastAnchor = anchor();
+        }
         const height = pane.clientHeight;
         const bounds = grid.getBoundingClientRect();
         const start = top(pane);
@@ -163,12 +169,11 @@ window.bookStream = function (options) {
     }
     observer = new ResizeObserver(() => {
         if (!grid.offsetWidth || width === grid.clientWidth) return;
-        width = grid.clientWidth;
-        if (lastAnchor) {
-            requestAnimationFrame(() => {
-                if (!events.signal.aborted) restore(lastAnchor);
-            });
-        }
+        requestAnimationFrame(() => {
+            if (events.signal.aborted || !grid.clientWidth) return;
+            width = grid.clientWidth;
+            restore(lastAnchor);
+        });
     });
     observer.observe(grid);
     on(pane, "scroll", () => {

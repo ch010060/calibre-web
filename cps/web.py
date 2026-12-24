@@ -1007,6 +1007,7 @@ _REPLAY_ORDERS = frozenset(("new", "old", "pubnew", "pubold", "abc", "zyx", "aut
 _PAGED_LIBRARY = frozenset(("newest", "all", "category", "author", "publisher", "series",
                             "personal-favorite", "personal-later", "personal-reading", "smart",
                             "read", "unread"))
+_STREAM_LISTS = frozenset(("rated", "ratings", "formats", "language", "archived", "download", "hot"))
 
 
 def get_sort_function(sort_param, data):
@@ -1015,7 +1016,7 @@ def get_sort_function(sort_param, data):
     # Replaying a history entry must neither reinterpret "stored" after a
     # sort change nor save the previous order over the user's latest choice.
     replay = request.headers.get("X-Library-Restore-Order") if request.endpoint == "web.books_list" else None
-    if replay in _REPLAY_ORDERS:
+    if replay in _REPLAY_ORDERS or (data == "hot" and replay in ("hotasc", "hotdesc")):
         sort_param = replay
     elif sort_param == 'stored':
         sort_param = stored or ('abc' if data == 'author' else 'new')
@@ -1036,7 +1037,7 @@ def get_sort_function(sort_param, data):
         order = [func.random()]
     if sort_param is None:
         sort_param = "new"
-    if data in _PAGED_LIBRARY and sort_param in ("new", "old", "pubnew", "pubold"):
+    if (data in _PAGED_LIBRARY or data in _STREAM_LISTS) and sort_param in ("new", "old", "pubnew", "pubold"):
         # Stable boundaries when many books share the same import or publication date.
         order.append(db.Books.id)
     return order, sort_param
@@ -1584,11 +1585,14 @@ def books_list(data, sort_param, book_id, page):
     if prefetch in ("covers", "page"):
         # Reject unsupported requests before sorting, searching or rendering
         # the layout. Even a GET can persist an order or consume flash messages.
+        extra_page = prefetch == "page" and (data in _STREAM_LISTS or data in ("search", "advsearch"))
+        replay = request.headers.get("X-Library-Restore-Order")
+        valid_order = replay in ("hotasc", "hotdesc") if data == "hot" else replay in _REPLAY_ORDERS
         if (not current_user.is_authenticated or current_user.is_anonymous
-                or request.headers.get("X-Library-Restore-Order") not in _REPLAY_ORDERS
+                or not valid_order
                 or (data in ("read", "unread") and config.config_read_column
                     and not hasattr(db.cc_classes.get(config.config_read_column), "value"))
-                or data not in _PAGED_LIBRARY):
+                or (data not in _PAGED_LIBRARY and not extra_page)):
             return "", 204, {"Cache-Control": "private, no-store"}
         g.prefetch_covers = prefetch == "covers"
         g.prefetch_page = prefetch == "page"

@@ -23,7 +23,7 @@
 import sys
 from datetime import datetime
 
-from flask import Blueprint, flash, redirect, request, url_for, abort
+from flask import Blueprint, flash, g, redirect, request, url_for, abort
 from flask_babel import gettext as _
 from flask_login import current_user, login_required
 from sqlalchemy.exc import InvalidRequestError, OperationalError
@@ -111,7 +111,16 @@ def search_to_shelf(shelf_id):
         flash(_(u"You are not allowed to add a book to the shelf"), category="error")
         return redirect(url_for('web.index'))
 
-    if "query" in request.args:
+    if "rank" in request.args:
+        from .search import ranked_ids
+
+        ranked = ranked_ids(request.args.get("query", ""))
+        page = request.args.get("page", type=int)
+        size = config.config_books_per_page
+        if not ranked or not page or page < 1 or (page - 1) * size >= len(ranked):
+            abort(409)
+        ids = ranked[(page - 1) * size:page * size]
+    elif "query" in request.args:
         # Resolve this tab's search with current visibility, independent of
         # other searches subsequently run by the same account.
         from . import smart_filters
@@ -264,6 +273,10 @@ def show_simpleshelf(shelf_id):
 @shelf.route("/shelf/<int:shelf_id>/<sort_param>/<int:page>")
 @login_required_if_no_ano
 def show_shelf(shelf_id, sort_param, page):
+    if request.headers.get("X-Library-Prefetch") == "page":
+        if current_user.is_anonymous or sort_param != "order":
+            abort(403)
+        g.prefetch_page = True
     return render_show_shelf(1, shelf_id, page, sort_param)
 
 
@@ -461,7 +474,7 @@ def render_show_shelf(shelf_type, shelf_id, page_no, sort_param):
         result, __, pagination = calibre_db.fill_indexpage(page_no, pagesize,
                                                            db.Books,
                                                            ub.BookShelf.shelf == shelf_id,
-                                                           [ub.BookShelf.order.asc()],
+                                                           [ub.BookShelf.order.asc(), db.Books.id],
                                                            True, config.config_read_column,
                                                            ub.BookShelf, ub.BookShelf.book_id == db.Books.id)
         return render_title_template(page,
@@ -471,5 +484,7 @@ def render_show_shelf(shelf_type, shelf_id, page_no, sort_param):
                                      shelf=shelf,
                                      page="shelf")
     else:
+        if g.get("prefetch_page"):
+            abort(403)
         flash(_(u"Error opening shelf. Shelf does not exist or is not accessible"), category="error")
         return redirect(url_for("web.index"))

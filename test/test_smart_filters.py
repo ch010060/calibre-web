@@ -6,10 +6,10 @@ from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from flask import Flask, session
+from flask import Flask, g, session
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
-from werkzeug.exceptions import NotFound
+from werkzeug.exceptions import Conflict, NotFound
 
 import cps
 
@@ -173,6 +173,30 @@ class SmartFiltersTest(unittest.TestCase):
             self.assertEqual(result.location, "/advanced")
             self.assertEqual(session["_flashes"][0][0], "warning")
             query.assert_not_called()
+
+    def test_stale_background_search_keeps_pending_session_and_notifications(self):
+        with self.app.test_request_context("/?query=example"):
+            g.prefetch_page = True
+            session["search_submission"] = ["pending", 0]
+            self.assertEqual(search.render_adv_search_results({"exclude_tag": ["999"]}), ("", 409))
+            self.assertEqual(session["search_submission"], ["pending", 0])
+            self.assertNotIn("_flashes", session)
+
+    def test_ranked_bulk_action_uses_the_active_page_not_the_latest_tab(self):
+        self.addCleanup(search.search_cache.clear)
+        search.config.config_books_per_page = 1
+        with self.app.test_request_context("/?query=book&ai=1"):
+            g.user = self.user
+            rank = search.search_cache.save_ranking(search._rank_scope("book"), [3, 2])
+        with self.app.test_request_context("/?query=book&ai=1&page=2&rank=" + rank, method="POST"), \
+                patch.object(shelf, "config", search.config), patch.object(ub, "searched_ids", {7: [3]}), \
+                patch.object(shelf, "_", lambda s, **kw: s % kw):
+            g.user = self.user
+            shelf.search_to_shelf.__wrapped__(1)
+            self.assertEqual(sorted(row.book_id for row in self.sql.query(ub.BookShelf).filter_by(shelf=1)), [1, 2])
+            search.search_cache.clear()
+            with self.assertRaises(Conflict):
+                shelf.search_to_shelf.__wrapped__(2)
 
     def test_snapshot_bulk_action(self):
         with self.app.test_request_context("/", method="POST", data={"include_tag": ["1"]}):

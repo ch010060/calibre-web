@@ -32,6 +32,9 @@
                 {% for shelf in g.shelves_access %}
                   {% if not shelf.is_public or g.user.role_edit_shelfs() %}
                     {% set args = {'query': query, 'order': order} if page == 'advsearch' else {} %}
+                    {% if rank %}
+                      {% set args = {'query': query, 'rank': rank, 'page': pagination.page, 'ai': 1 if active_ai else 0} %}
+                    {% endif %}
                     <li><a class="postAction" role="button" data-action="{{ url_for('shelf.search_to_shelf', shelf_id=shelf.id, **args) }}"> {{shelf.name}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %}</a></li>
                   {% endif %}
                 {%endfor%}

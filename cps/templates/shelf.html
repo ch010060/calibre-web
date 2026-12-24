@@ -1,5 +1,10 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
+{% block header %}
+  {% if personal_nav and pagination and pagination.pages > 1 %}
+    <script defer src="{{ url_for('static', filename='js/shelf-stream.js') }}"></script>
+  {% endif %}
+{% endblock %}
 {% block body %}
 {% set adjustable = personal_nav and g.user.id %}
 <div class="discover{% if adjustable %} manual-shelf{% endif %}">
