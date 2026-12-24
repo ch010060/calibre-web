@@ -168,19 +168,36 @@ class FavoritePreviewUITest(unittest.TestCase):
         page.locator("#fp-original img").wait_for()
         self.assertTrue(page.locator("#favorite-preview").evaluate("el => el.scrollWidth <= el.clientWidth"))
         client = page.context.new_cdp_session(page)
+        page.evaluate("""() => {
+            window.gestures = [];
+            for (const event of ['pointerdown', 'pointerup', 'pointercancel', 'click']) {
+                document.addEventListener(event, e => gestures.push([
+                    e.type, e.target.closest('button')?.id, e.clientX, e.clientY, Math.round(e.timeStamp)
+                ]), true);
+            }
+        }""")
 
         def swipe(x1, x2):
-            for kind, x in (("touchStart", x1), ("touchMove", x2), ("touchEnd", None)):
+            # Give each gesture a duration. Instant CDP flings can consume the next tap.
+            for kind, x in (("touchStart", x1), ("touchMove", (x1 + x2) / 2), ("touchMove", x2), ("touchEnd", None)):
                 client.send("Input.dispatchTouchEvent", {
                     "type": kind, "touchPoints": [] if x is None else [{"x": x, "y": 300}]
                 })
+                if x is not None:
+                    page.wait_for_timeout(80 if x != x2 else 180)
 
         swipe(305, 90)
         page.locator('#fp-original img[alt^="Title 2 "]').wait_for()
         swipe(90, 305)
         page.locator('#fp-original img[alt^="Title 1 "]').wait_for()
-        with page.expect_response("**/remove"):
-            page.locator("#fp-remove").tap()
+        client.detach()
+        page.wait_for_timeout(400)
+        try:
+            with page.expect_response("**/remove"):
+                page.locator("#fp-remove").tap()
+        except Exception:
+            print("Preview gestures", page.evaluate("window.gestures"))
+            raise
         self.assertTrue(page.locator("#favorite-preview").is_hidden())
         with page.expect_navigation():
             page.locator("#fg-notice button").tap()
