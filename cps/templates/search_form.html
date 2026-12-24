@@ -111,8 +111,18 @@
         </section>
 
         <section class="as-panel as-chooser">
-          {# The smart shelf editor imports these two selects from this form. #}
+          {# The smart shelf editor also imports these controls. #}
           <div id="as-native">
+            {% if as_personal is not none %}
+              <div class="form-group">
+                <label for="ai_tags">{{ '納入 AI 辨識標籤' if tw else _('Include AI tags') }}</label>
+                <select id="ai_tags" name="ai_tags" class="form-control">
+                  <option value="" disabled hidden>{{ '否' if tw else _('No') }}</option>
+                  <option value="0">{{ '否' if tw else _('No') }}</option>
+                  <option value="1" selected>{{ '是' if tw else _('Yes') }}</option>
+                </select>
+              </div>
+            {% endif %}
             {% for key in ('include_tag', 'exclude_tag') %}
               <label for="{{ key }}">{{ _('Tags') if key == 'include_tag' else _('Exclude Tags') }}</label>
               <select multiple id="{{ key }}" name="{{ key }}" class="form-control">
@@ -128,10 +138,16 @@
                 <button type="button" class="as-btn" data-mode="exclude" aria-pressed="false">− {{ '排除' if tw else _('Exclude') }}</button>
               </div>
             </div>
-            <div id="as-mobile-steps" class="as-steps"></div>
+            {% if as_personal is not none %}
+              <label class="as-ai">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m10 2 2.6 7.1L20 12l-7.4 2.8L10 22l-2.8-7.2L0 12l7.2-2.9zM20 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/></svg>
+                {{ '納入 AI 辨識標籤' if tw else _('Include AI tags') }}
+                <input type="checkbox" role="switch" switch id="as-ai" checked>
+              </label>
+            {% endif %}
             <div id="as-pins" hidden>
               <div class="as-line">
-                <h3><span aria-hidden="true">☆</span> {{ '常用標籤' if tw else _('Pinned tags') }} <span id="as-pin-count"></span></h3>
+                <h3><span aria-hidden="true">☆</span> {{ '常用標籤' if tw else _('Pinned tags') }}</h3>
                 <button type="button" class="as-btn as-minor" id="as-expand"></button>
               </div>
               <div class="as-grid" id="as-pin-grid"></div>
@@ -147,7 +163,6 @@
             <div id="as-groups" role="group" aria-label="{{ _('Categories') }}"></div>
             <div class="as-line as-browse-title">
               <h3 id="as-category"></h3>
-              <span class="as-caption" id="as-help"></span>
             </div>
             <div class="as-grid" id="as-results"></div>
             <p class="as-caption" id="as-empty" hidden>{{ '找不到標籤，請試試其他關鍵字或分類。' if tw else _('No matching tags') }}</p>

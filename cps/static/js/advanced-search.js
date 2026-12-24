@@ -19,6 +19,8 @@
         labels.set(key, (labels.get(key) || 0) + 1);
     }
     const keys = ["include_tag", "exclude_tag"];
+    const ai = get("as-ai");
+    const scope = get("ai_tags");
     const selected = keys.map((key) => Array.from(get(key).selectedOptions, (option) => option.value));
     const narrow = window.matchMedia("(max-width: 1440px)");
     let exclude = false;
@@ -65,6 +67,10 @@
     }
 
     function syncTags() {
+        if (ai) {
+            scope.disabled = !selected.some((list) => list.length);
+            scope.value = ai.checked ? "1" : "0";
+        }
         keys.forEach((key, index) => {
             const active = new Set(selected[index]);
             for (const option of get(key).options) {
@@ -76,6 +82,7 @@
     // A saved combination may have been changed on another device since this page loaded.
     // Validate the entire set before changing any control or initiating a direct search.
     function canLoad(key, value) {
+        if (key === "ai_tags") return ai && (value === "1" || value === "0");
         const field = form.elements.namedItem(key);
         if (!field || !field.name || key === "csrf_token" || field.disabled) return false;
         if (field.options) {
@@ -107,6 +114,8 @@
             keys.forEach((key, index) => {
                 selected[index] = (term[key] || []).map(String);
             });
+            // Saved searches from before AI tags matched only library tags.
+            if (ai) ai.checked = term.ai_tags === "1" || !selected.some((list) => list.length);
         } finally {
             loading = false;
         }
@@ -142,10 +151,8 @@
         return item;
     }
 
-    function setNumber(item) {
-        const n = counts ? counts.counts[item.dataset.tag] || 0 : null;
-        item.disabled = n === 0;
-        item.querySelector("small").textContent = n === null ? "…" : (exclude && n ? "−" : "") + fmt(n);
+    function setAvailability(item) {
+        item.disabled = Boolean(counts && !counts.counts[item.dataset.tag]);
     }
 
     function tagButton(tag, pinned) {
@@ -162,28 +169,25 @@
         const ambiguous = labels.get(normalize(tag.label)) > 1;
         const label = ambiguous && (pinned || !group) ? tag.name : tag.label;
         item.append(element("span", label));
-        if (!included && !excluded) {
-            item.append(element("small", null));
-            setNumber(item);
-        }
+        if (!included && !excluded) setAvailability(item);
         return item;
     }
 
     function renderChooser() {
         const personal = app.personal || {};
-        const pins = (personal.pins || []).map((id) => byId.get(id)).filter(Boolean);
+        const inScope = (tag) => ai?.checked || tag.manualCount !== 0;
+        const pins = (personal.pins || []).map((id) => byId.get(id)).filter((tag) => tag && inScope(tag));
         const hidden = new Set(personal.hidden || []);
         const pinLimit = narrow.matches ? 8 : 10;
         const shownPins = pins.slice(0, expanded ? pins.length : pinLimit);
         const pinned = new Set(shownPins.map((tag) => tag.id));
-        const available = tags.filter(({id}) => showHidden || !hidden.has(id) || pinned.has(id)
-            || selected.some((list) => list.includes(id)));
+        const available = tags.filter((tag) => inScope(tag) && (showHidden || !hidden.has(tag.id) || pinned.has(tag.id)
+            || selected.some((list) => list.includes(tag.id))));
         const groups = Array.from(new Set(available.map((tag) => tag.group)));
         const search = normalize(get("as-find").value);
         if (!groups.includes(group)) group = "";
         get("as-expand").hidden = pins.length <= pinLimit;
         get("as-expand").textContent = expanded ? t("收合 ⌃", "Less") : t("展開全部 ⌄", "Show all");
-        get("as-pin-count").textContent = fmt(pins.length);
         get("as-pins").hidden = !pins.length || Boolean(search);
         get("as-pin-grid").replaceChildren(...shownPins.map((tag) => tagButton(tag, true)));
         if (get("as-show")) {
@@ -201,12 +205,10 @@
             return item;
         }));
         get("as-category").textContent = search ? t("搜尋結果", "Results") : group || t("瀏覽標籤", "Browse tags");
-        get("as-help").textContent = exclude ? t("負數為會移除的本數", "Number removed if excluded")
-            : t("數字為加入後符合的本數", "Matching books if added");
         const sort = get("as-sort").value;
         // Freeze ordering while counts change so the next tap stays on the intended tag.
         if (!ordering && counts) ordering = counts.counts;
-        const rank = (tag) => ordering ? ordering[tag.id] || 0 : tag.count;
+        const rank = (tag) => ordering ? ordering[tag.id] || 0 : ai?.checked ? tag.count : tag.manualCount ?? tag.count;
         const list = available.filter((tag) => (!group || group === tag.group)
             && (search || group || !pinned.has(tag.id))
             && (!search || normalize(tag.name).includes(search)));
@@ -263,7 +265,6 @@
                 steps.append(row);
             });
         }
-        get("as-mobile-steps").replaceChildren(...Array.from(steps.children, (row) => row.cloneNode(true)));
     }
 
     function render() {
@@ -280,7 +281,7 @@
 
     function updateNumbers() {
         // Keep buttons under the pointer intact until the next intentional list change.
-        page.querySelectorAll("[data-tag][aria-pressed=false]").forEach(setNumber);
+        page.querySelectorAll("[data-tag][aria-pressed=false]").forEach(setAvailability);
         renderTotals();
     }
 
@@ -307,7 +308,8 @@
             get("as-extra-count").textContent = extra.length ? "(" + extra.length + ")" : "";
             request = new AbortController();
             try {
-                const result = await api({action: "counts", values: term}, request.signal);
+                const filters = ai ? {...term, [scope.name]: scope.value} : term;
+                const result = await api({action: "counts", values: filters}, request.signal);
                 if (ticket !== sequence) return;
                 counts = result;
                 if (!Object.keys(term).length) libraryTotal = result.total;
@@ -381,7 +383,14 @@
         lastInput = null;
     });
     narrow.addEventListener("change", render);
-    get("as-mobile-steps").dataset.hint = t("點選標籤加入條件，再點一次移除。", "Tap a tag to add it and tap again to remove it.");
+    if (ai) {
+        syncTags();
+        ai.addEventListener("change", () => {
+            ordering = null;
+            syncTags();
+            update();
+        });
+    }
     get("as-native").hidden = true;
     get("as-chooser").hidden = false;
     update();

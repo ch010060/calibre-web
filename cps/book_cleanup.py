@@ -9,7 +9,7 @@ from .task_progress import report
 BOOK_TABLES = (
     "book_shelf_link", "book_read_link", "bookmark", "archived_book", "downloads",
     "comic_spread", "comic_history", "reading_activity", "home_signal", "personal_shelf",
-    "personal_page_favorite", "kobo_synced_books", "kobo_reading_state",
+    "personal_page_favorite", "ai_tag", "kobo_synced_books", "kobo_reading_state",
 )
 KOBO_CHILDREN = ("kobo_bookmark", "kobo_statistics")
 _BATCH_SIZE = 500

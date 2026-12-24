@@ -14,7 +14,7 @@ from werkzeug.exceptions import Conflict, NotFound
 import cps
 
 with NamedTemporaryFile() as mapping, patch.object(cps.cli_param, "gd_path", mapping.name, create=True):
-    from cps import db, library_query, search, search_history, shelf, smart_filters, ub, web
+    from cps import ai_tags, db, library_query, search, search_history, shelf, smart_filters, ub, web
 
 
 class SmartFiltersTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class SmartFiltersTest(unittest.TestCase):
             con.execute(text("ATTACH ':memory:' AS calibre"))
             db.Base.metadata.create_all(con)
             for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Shelf, ub.BookShelf,
-                          ub.PersonalShelf, ub.PageFavorite, ub.SearchSnapshot):
+                          ub.PersonalShelf, ub.PageFavorite, ub.SearchSnapshot, ub.AITag):
                 model.__table__.create(con)
             con.execute(db.Books.__table__.insert(), [
                 dict(id=i, title="Book {}".format(i), uuid=str(i), sort="B", author_sort="A",
@@ -71,7 +71,7 @@ class SmartFiltersTest(unittest.TestCase):
         self.user = SimpleNamespace(id=7, is_authenticated=True, is_anonymous=False, role_viewer=lambda: True,
                                     filter_language=lambda: "all", list_allowed_tags=lambda: [""],
                                     list_denied_tags=lambda: ["Hidden"])
-        for module in (db, library_query, search, search_history, shelf, smart_filters):
+        for module in (ai_tags, db, library_query, search, search_history, shelf, smart_filters):
             user = patch.object(module, "current_user", self.user)
             user.start()
             self.addCleanup(user.stop)

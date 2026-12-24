@@ -266,8 +266,8 @@ def adv_search_extension(q, include_extension_inputs, exclude_extension_inputs):
     return _filter_related(q, db.Data.book, db.Data.format, include_extension_inputs, exclude_extension_inputs)
 
 
-def adv_search_tag(q, include_tag_inputs, exclude_tag_inputs):
-    link = db.books_tags_link.c
+def adv_search_tag(q, include_tag_inputs, exclude_tag_inputs, include_ai=False):
+    link = smart_filters.tag_links(include_ai).c
     return _filter_related(q, link.book, link.tag, include_tag_inputs, exclude_tag_inputs)
 
 
@@ -297,6 +297,9 @@ def extend_search_term(term, selected, labels):
     for key, options in selected.items():
         prefix = "− " if key.startswith("exclude_") else ""
         parts.extend(prefix + entry["name"] for entry in options)
+    if term.get("ai_tags") == "1":
+        parts.append("納入 AI 辨識標籤" if str(getattr(current_user, "locale", "")).startswith("zh")
+                     else "Include AI tags")
     if "ratinglow" in term:
         parts.append(_("Rating <= %(rating)s", rating=term["ratinglow"]))
     if "ratinghigh" in term:
@@ -328,7 +331,9 @@ def advanced_query(term):
             "%" + term["publisher"].lower() + "%")))
     if term.get("comment"):
         q = q.filter(db.Books.comments.any(func.lower(db.Comments.text).ilike("%" + term["comment"] + "%")))
-    for key, predicate in (("tag", adv_search_tag), ("serie", adv_search_serie), ("shelf", adv_search_shelf),
+    if term.get("include_tag") or term.get("exclude_tag"):
+        q = adv_search_tag(q, term.get("include_tag", []), term.get("exclude_tag", []), term.get("ai_tags") == "1")
+    for key, predicate in (("serie", adv_search_serie), ("shelf", adv_search_shelf),
                            ("extension", adv_search_extension), ("language", adv_search_language)):
         q = predicate(q, term.get("include_" + key, []), term.get("exclude_" + key, []))
     q = adv_search_ratings(q, term.get("ratinglow"), term.get("ratinghigh"))

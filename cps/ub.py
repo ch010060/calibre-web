@@ -23,6 +23,7 @@ import sys
 import datetime
 import itertools
 import json
+import unicodedata
 import uuid
 from flask import session as flask_session
 from binascii import hexlify
@@ -350,6 +351,25 @@ class SearchPreference(Base):
     user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
     enabled = Column(Boolean, nullable=False, default=True)
     previews = Column(Boolean, nullable=False, default=True)
+
+
+def _ai_tag_key(context):
+    name = context.get_current_parameters()["tag_name"]
+    return unicodedata.normalize("NFKC", name).strip().casefold()
+
+
+class AITag(Base):
+    """Library-wide recognition results. Never modify calibre's tag links."""
+    __tablename__ = 'ai_tag'
+    __table_args__ = (UniqueConstraint("book_id", "book_uuid", "tag_key"),)
+    book_id = Column(Integer, primary_key=True)
+    book_uuid = Column(String, primary_key=True)
+    tag_id = Column(Integer, primary_key=True)
+    tag_name = Column(String, nullable=False)
+    tag_key = Column(String, nullable=False, default=_ai_tag_key)
+    state = Column(String, nullable=False, default="pending")
+    version = Column(String, nullable=False, default=lambda: uuid.uuid4().hex)
+    promoted_by = Column(Integer)
 
 
 class AdvancedPreferences(Base):
