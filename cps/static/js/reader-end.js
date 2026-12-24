@@ -41,7 +41,6 @@
         function act(handler) {
             return () => {
                 if (!panel.open) return;
-                panel.onclose = null;
                 panel.close();
                 handler();
             };
@@ -91,7 +90,13 @@
         }
         get("settings").hidden = !settings;
         get("settings").onclick = act(settings);
-        get("close").onclick = () => panel.close();
+        // A queued close event can arrive after the next book action has started.
+        const dismiss = act(() => options.close?.());
+        get("close").onclick = dismiss;
+        panel.oncancel = event => {
+            event.preventDefault();
+            dismiss();
+        };
         get("feature").hidden = !next;
         get("empty").hidden = !!next;
         let empty = label("沒有接續的書籍。", "No more books to read.");
@@ -119,7 +124,6 @@
         get("back").querySelector("span").textContent = options.backLabel || label("返回搜尋結果", "Back to results");
         get("back").onclick = act(back);
         get("gallery").onclick = act(gallery);
-        panel.onclose = options.close || null;
         panel.onwheel = (event) => event.stopPropagation();
         panel.onkeydown = (event) => {
             event.stopPropagation();

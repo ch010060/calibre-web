@@ -30,8 +30,16 @@ class ReaderContinuityTest(unittest.TestCase):
         def comic(bid):
             return app.view_functions["reader"]()
 
+        @app.get("/book/<int:bid>")
+        def gallery(bid):
+            return (f'<script defer src="/static/js/reading-source.js" data-account="7"></script>'
+                    f'<a href="/read/{bid}/cbz">Resume</a>')
+
         @before_render_template.connect_via(app)
         def signed_in(sender, template, context, **extra):
+            url = context["url_for"]
+            context["url_for"] = lambda name, **kw: (
+                f"/book/{kw['book_id']}" if name == "web.show_book" else url(name, **kw))
             context["g"]["user"].update(id=7, is_authenticated=True, is_anonymous=False)
             context.update(comicfile=str(request.view_args["bid"]), reader_visit=123, comic_revision="v1",
                            comic_base="0:0", reader_preferences=dict(account=7, url="/prefs", settings=prefs))
@@ -75,17 +83,16 @@ class ReaderContinuityTest(unittest.TestCase):
             page.locator("article a").first.click()
         page.wait_for_function("savedPage === 11 && readerAtEnd()")
         self.assertEqual(page.evaluate("settings.autoClose"), 2)
+        # Control the observer's timing independently of the runner's frame rate.
+        page.evaluate("calibre.endPanelActivity(true)")
         page.keyboard.press("ArrowRight")
         page.wait_for_timeout(100)
         self.assertFalse(page.is_visible("#reader-end"))
         self.assertEqual(lists, [])
         with page.expect_request("**/web.reader_next*"):
             held[0].fulfill(status=201, headers={"X-Comic-Finished": "0"}, body="")
-        # A second save is triggered by the dwell timer while the list is loading.
-        for _ in range(40):
-            if len(held) == 2:
-                break
-            page.wait_for_timeout(50)
+        with page.expect_request("**/web.set_bookmark"):
+            page.evaluate("readerProgress.observe(12)")
         reply(lists[0])
         page.wait_for_timeout(100)
         self.assertFalse(page.is_visible("#reader-end"))
@@ -98,6 +105,17 @@ class ReaderContinuityTest(unittest.TestCase):
         page.wait_for_selector("#reader-end", state="hidden")
         page.evaluate("settings.autoClose = 3")
         page.keyboard.press("ArrowRight")
+        page.wait_for_url(url + "/read/8/cbz")
+        page.wait_for_function("savedPage === 0")
+        self.assertEqual(page.evaluate("CalibreReadingSource.current(8).index"), 1)
+        if page.context.browser.browser_type.name == "webkit":
+            page.evaluate("toggleReaderControls(true)")
+            page.click("#closeTab")
+        else:
+            page.keyboard.press("Escape")
+        page.wait_for_url(url + "/book/8")
+        self.assertEqual(page.evaluate("CalibreReadingSource.current(8)?.index"), 1)
+        page.click("a")
         page.wait_for_url(url + "/read/8/cbz")
         page.wait_for_function("savedPage === 0")
         self.assertEqual(page.evaluate("CalibreReadingSource.current(8).index"), 1)

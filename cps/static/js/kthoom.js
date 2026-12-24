@@ -920,6 +920,7 @@ function closeReaderWindow() {
         (source.pathname === gallery.pathname || fromModal || fromHome)) {
         window.history.back();
     } else {
+        window.CalibreReadingSource?.rememberGallery(false);
         window.location.replace(gallery.href);
     }
 }
