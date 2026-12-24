@@ -35,6 +35,7 @@ class ViewSettingsTest(TestCase):
                               ("useredit", admin.update_table_settings),
                               ("metadata", search_metadata.metadata_change_active_provider)):
             app.add_url_rule("/" + path, path, handler, methods=["POST"])
+        app.add_url_rule("/continuous", "continuous", web.library_continuous, methods=["GET", "POST"])
         self.client = app.test_client()
         self._patch(usermanagement, "config", SimpleNamespace(config_anonbrowse=1))
         self._patch(search_metadata, "cl", [SimpleNamespace(__id__="google")])
@@ -46,6 +47,7 @@ class ViewSettingsTest(TestCase):
 
     def test_device_order_does_not_matter(self):
         edits = [("table", {"title": "false"}), ("table", {"authors": "true"}),
+                 ("continuous?account=1", {"enabled": False}),
                  ("view", {"series": {"dir": "desc", "series_view": "grid"}})]
         for order in permutations(edits):
             with self.subTest(order=order), self.Session() as db:
@@ -64,9 +66,24 @@ class ViewSettingsTest(TestCase):
                         self.assertEqual(self.account.view_settings["comic_reader"], newer["comic_reader"])
                 db.expire_all()
                 self.assertEqual(db.get(ub.User, 1).view_settings, {
-                    **newer, "table": {"title": "false", "authors": "true"},
+                    **newer, "table": {"title": "false", "authors": "true"}, "library": {"continuous": False},
                     "series": {"stored": "new", "dir": "desc", "series_view": "grid"}})
                 self.assertEqual(db.get(ub.User, 2).view_settings, {})
+
+    def test_continuous_scope_default_and_validation(self):
+        with self.Session() as db, patch.object(ub, "session", db):
+            self.account = db.get(ub.User, 2)
+            url = "/continuous?account=2"
+            self.assertTrue(self.client.get(url).json["enabled"])
+            for body in (None, {}, {"enabled": None}, {"enabled": 1}, {"enabled": "false"}):
+                self.assertEqual(self.client.post(url, json=body).status_code, 400)
+            self.assertEqual(self.client.post("/continuous?account=1", json={"enabled": False}).status_code, 409)
+            self.assertEqual(self.account.view_settings, {})
+            for value in (False, True):
+                self.assertEqual(self.client.post(url, json={"enabled": value}).json["enabled"], value)
+                response = self.client.get(url)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertEqual(response.json["enabled"], value)
 
     def test_sort_metadata_and_admin_preserve_siblings(self):
         with self.Session() as db, patch.object(ub, "session", db):

@@ -94,6 +94,48 @@ class LanguagePreferencesTest(unittest.TestCase):
 
 @unittest.skipUnless(sync_playwright, "Requires Playwright")
 class LanguagePreferencesUI(unittest.TestCase):
+    def test_continuous_books_account_setting(self):
+        self.assertNotIn('id="library-continuous"', profile_html(profile=False))
+        html = profile_html()
+        posts = []
+        reads = []
+
+        def route(handler):
+            req = handler.request
+            if urlsplit(req.url).path != "/web.library_continuous":
+                return serve_library(handler, html)
+            if req.method == "POST":
+                posts.append((req.headers.get("x-csrftoken"), req.post_data_json))
+                if req.post_data_json["enabled"]:
+                    return handler.fulfill(status=503)
+                return handler.fulfill(json={"enabled": False})
+            reads.append(req.method)
+            return handler.fulfill(json={"enabled": True})
+
+        with sync_playwright() as p:
+            for engine, kwargs in ((p.chromium, {"channel": "chrome"}), (p.webkit, {})):
+                browser = engine.launch(**kwargs)
+                page = browser.new_page(viewport=dict(width=393, height=852), has_touch=True)
+                page.set_default_timeout(3500)
+                page.route("**/*", route)
+                page.goto(SITE)
+                toggle = page.locator("#library-continuous")
+                self.assertEqual(reads, [])
+                self.assertTrue(toggle.is_checked())
+                page.evaluate("""() => window.addEventListener('library-continuous', e => window.enabled = e.detail)""")
+                page.tap("label[for=library-continuous]")
+                page.wait_for_function("window.enabled === false && document.documentElement.dataset.continuous === '0'")
+                self.assertEqual(posts.pop(), ("csrf", {"enabled": False}))
+                toggle.press("Space")
+                page.wait_for_function("document.getElementById('library-continuous-status').textContent.includes('無法')")
+                self.assertFalse(toggle.is_checked())
+                self.assertEqual(posts.pop(), ("csrf", {"enabled": True}))
+                page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+                page.wait_for_function("window.enabled === true && document.documentElement.dataset.continuous === '1'")
+                self.assertTrue(toggle.is_checked())
+                self.assertEqual(reads.pop(), "GET")
+                browser.close()
+
     def test_switches_preview_and_save(self):
         html = profile_html()
         posts = []

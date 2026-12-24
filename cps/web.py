@@ -381,6 +381,24 @@ def update_view():
     return "1", 200
 
 
+@web.route("/ajax/library-continuous", methods=["GET", "POST"])
+@login_required
+def library_continuous():
+    if current_user.is_anonymous:
+        abort(403)
+    if request.args.get("account") != str(current_user.id):
+        abort(409)
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or type(data.get("enabled")) is not bool:
+            abort(400)
+        if not current_user.set_view_property("library", "continuous", data["enabled"]):
+            abort(503)
+    response = jsonify(enabled=current_user.get_view_property("library", "continuous") is not False)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @web.route("/ajax/getcomic/<int:book_id>/<book_format>/<int:page>")
 @login_required_if_no_ano
 @viewer_required
@@ -986,6 +1004,9 @@ def query_char_list(data_colum, db_link):
 _REPLAY_ORDERS = frozenset(("new", "old", "pubnew", "pubold", "abc", "zyx", "authaz", "authza",
                             "circleasc", "circledesc", "seriesasc", "seriesdesc", "ratingasc",
                             "ratingdesc", "readasc", "readdesc"))
+_PAGED_LIBRARY = frozenset(("newest", "all", "category", "author", "publisher", "series",
+                            "personal-favorite", "personal-later", "personal-reading", "smart",
+                            "read", "unread"))
 
 
 def get_sort_function(sort_param, data):
@@ -1015,6 +1036,9 @@ def get_sort_function(sort_param, data):
         order = [func.random()]
     if sort_param is None:
         sort_param = "new"
+    if data in _PAGED_LIBRARY and sort_param in ("new", "old", "pubnew", "pubold"):
+        # Stable boundaries when many books share the same import or publication date.
+        order.append(db.Books.id)
     return order, sort_param
 
 
@@ -1188,9 +1212,11 @@ def render_author_books(page, author_id, order):
                                                         db.Books.authors.any(db.Authors.id == author_id),
                                                         order[0],
                                                         True, config.config_read_column)
-    # A speculative page only needs covers. Don't flash, redirect or call Goodreads.
-    if request and request.headers.get("X-Library-Prefetch") == "covers" and request.endpoint == "web.books_list":
+    # A background request must not flash, redirect or call Goodreads.
+    if g.get("prefetch_covers"):
         return render_title_template("author.html", entries=entries, page="author", order=order[1])
+    if g.get("prefetch_page") and not entries:
+        return "", 204
     if not entries and not (calibre_db.session.query(db.Books.id)
                             .filter(calibre_db.common_filters(), db.Books.authors.any(db.Authors.id == author_id))
                             .first()):
@@ -1205,7 +1231,7 @@ def render_author_books(page, author_id, order):
 
     author_info = None
     other_books = []
-    if services.goodreads_support and config.config_use_goodreads:
+    if not g.get("prefetch_page") and services.goodreads_support and config.config_use_goodreads:
         author_info = services.goodreads_support.get_author_info(author_name)
         book_entries = [entry.Books for entry in entries]
         other_books = services.goodreads_support.get_other_books(author_info, book_entries)
@@ -1554,19 +1580,23 @@ def home_action():
 @web.route('/<data>/<sort_param>/<book_id>/<int:page>')
 @login_required_if_no_ano
 def books_list(data, sort_param, book_id, page):
-    if request.headers.get("X-Library-Prefetch") == "covers":
+    prefetch = request.headers.get("X-Library-Prefetch")
+    if prefetch in ("covers", "page"):
         # Reject unsupported requests before sorting, searching or rendering
         # the layout. Even a GET can persist an order or consume flash messages.
         if (not current_user.is_authenticated or current_user.is_anonymous
                 or request.headers.get("X-Library-Restore-Order") not in _REPLAY_ORDERS
                 or (data in ("read", "unread") and config.config_read_column
                     and not hasattr(db.cc_classes.get(config.config_read_column), "value"))
-                or data not in ("newest", "all", "category", "author", "publisher", "series",
-                                "personal-favorite", "personal-later", "personal-reading", "smart",
-                                "read", "unread")):
+                or data not in _PAGED_LIBRARY):
             return "", 204, {"Cache-Control": "private, no-store"}
-        from flask import g
-        g.prefetch_covers = True
+        g.prefetch_covers = prefetch == "covers"
+        g.prefetch_page = prefetch == "page"
+        # Smart shelves bypass get_sort_function and otherwise re-read their saved order.
+        sort_param = request.headers["X-Library-Restore-Order"]
+        response = make_response(render_books_list(data, sort_param, book_id, page))
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     return render_books_list(data, sort_param, book_id, page)
 
 

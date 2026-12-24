@@ -73,9 +73,9 @@
      {% if cover_enabled and request is defined and request.endpoint == 'web.books_list'
            and page in ('newest','all','author','category','publisher','series','personal-favorite',
                         'personal-later','personal-reading','smart','read','unread')
-           and order and order != 'random' and not g.user.show_detail_random()
-           and not author and not other_books and not (smart_item is defined and smart_item.invalid) %}
-       data-page-order="{{ order }}"
+           and order and order != 'random' and not (smart_item is defined and smart_item.invalid) %}
+       data-stream-order="{{ order }}"
+       {% if not g.user.show_detail_random() and not author and not other_books %}data-page-order="{{ order }}"{% endif %}
      {% endif %}>
 {% for entry in entries %}
   {% set book = entry.Books %}

@@ -1,7 +1,18 @@
-#language-badges {
+#language-badges, .library-continuous-setting {
     margin: 0 15px 24px;
     font: 500 15px/1.5 system-ui, sans-serif;
 }
+.library-continuous-setting label {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    gap: 10px;
+    margin: 0;
+    cursor: pointer;
+}
+.library-continuous-setting input[type=checkbox] { margin: 0; accent-color: #ffce60; }
+.library-continuous-setting input:focus-visible { outline: 3px solid #85bdff; outline-offset: 2px; }
+.library-continuous-setting small, #library-continuous-status { display: block; font-size: 14px; }
 #language-badges [data-language=zh] { --tone: var(--book-lang-zh); color: #161203; }
 #language-badges [data-language=ja] { --tone: var(--book-lang-ja); color: #062236; }
 #language-badges [hidden] { display: none !important; }
