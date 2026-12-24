@@ -113,6 +113,13 @@ class LibraryQueryTest(unittest.TestCase):
             self.assertEqual(self.results(section, page=2), ([4, 1], 6))
             self.assertEqual(self.results(section, "zyx", page=2), ([1, 4], 6))
 
+    def test_date_ties_use_book_id_for_stable_library_pages_only(self):
+        with self.app.test_request_context("/"):
+            for key in ("new", "old", "pubnew", "pubold"):
+                fields, _ = web.get_sort_function(key, "newest")
+                self.assertIs(fields[-1], db.Books.id)
+                self.assertEqual(len(web.get_sort_function(key, "search")[0]), 1)
+
     def test_personal_shelf_scope_filters_and_order_before_pagination(self):
         self.library.config.config_books_per_page = 2
         with patch.object(web, "render_title_template", lambda template, **kw: {

@@ -23,7 +23,7 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True, degraded=False):
+                 ai_enabled=True, degraded=False, offset=0):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -64,7 +64,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                                         ("author", "作者", "user"), ("category", "分類", "tags"))]
     if books is None:
         books = [(f"Book {i}", "Writer") for i in range(min(total, 16))]
-    entries = [dict(Books=dict(id=i, title=name, has_cover=True, authors=[dict(id=i, name=author)],
+    entries = [dict(Books=dict(id=i + offset, title=name, has_cover=True, authors=[dict(id=i, name=author)],
                                data=[], series=[], ratings=[])) for i, (name, author) in enumerate(books, 1)]
     progress = {}
     if metadata:

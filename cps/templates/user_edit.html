@@ -58,6 +58,18 @@
   {% endif %}
   {% if badge_editor %}
     {% include 'language_preferences.html' %}
+    {% set tw = g.user.locale in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
+    <div class="library-continuous-setting">
+      <label for="library-continuous">
+        <input id="library-continuous" type="checkbox" switch disabled autocomplete="off" aria-describedby="library-continuous-note"
+               data-token="{{ csrf_token() }}" {% if continuous_books %}checked{% endif %}
+               data-saved="{{ '已儲存設定。' if tw else _('Settings saved.') }}"
+               data-error="{{ '無法儲存設定，請重新整理後再試。' if tw else _('Could not save. Refresh and try again.') }}">
+        {{ '連續載入書籍' if tw else _('Load books continuously') }}
+      </label>
+      <small id="library-continuous-note">{{ '捲動時自動載入相鄰頁，仍可跳頁。所有裝置共用這項設定。' if tw else _('Load adjacent pages as you scroll. Page jumps remain available. Applies across your devices.') }}</small>
+      <span role="status" id="library-continuous-status"></span>
+    </div>
   {% endif %}
   <form role="form" method="POST" autocomplete="off"{% if pk_enabled and not new_user %} data-pk-password{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

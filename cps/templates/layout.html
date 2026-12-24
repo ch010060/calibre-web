@@ -1,7 +1,9 @@
 {% from 'modal_dialogs.html' import restrict_modal, delete_book, filechooser_modal, delete_confirm_modal, change_confirm_modal %}
 {% import 'image.html' as image %}
 <!DOCTYPE html>
-<html lang="{{ g.user.locale }}">
+{% set continuous_books = not (g.user.view_settings is mapping and g.user.view_settings.library is mapping
+                               and g.user.view_settings.library.continuous is false) %}
+<html lang="{{ g.user.locale }}" data-continuous="{{ 1 if continuous_books else 0 }}">
   <head>
     <title>{{instance}} | {{title}}</title>
     <meta charset="utf-8">
@@ -49,6 +51,7 @@
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
     {% if library_controls %}
       <link href="{{ url_for('static', filename='css/library.css') }}" rel="stylesheet" media="screen">
+      {% if personal_nav %}<script defer src="{{ url_for('static', filename='js/book-stream.js') }}"></script>{% endif %}
       <script defer src="{{ url_for('static', filename='js/library.js') }}"></script>
       {% if personal_nav %}
         <script defer src="{{ url_for('static', filename='js/filter_list.js') }}"></script>
@@ -191,7 +194,7 @@
         </div><!--/.nav-collapse -->
       </div>
     </div>
-    {% for message in get_flashed_messages(with_categories=True) %}
+    {% for message in ([] if g.prefetch_page else get_flashed_messages(with_categories=True)) %}
       {%if message[0] == "error" %}
       <div class="row-fluid text-center" >
         <div id="flash_danger" class="alert alert-danger">{{ message[1] }}</div>
@@ -340,6 +343,10 @@
       {% include 'household_access.html' %}
     {% endif %}
     {% block js %}{% endblock %}
+    {% if search_account and (library_controls or page in ('me', 'shelf', 'collections', 'page_favorites')) %}
+      <script async fetchpriority="low" src="{{ url_for('static', filename='js/library-preferences.js') }}"
+              data-url="{{ url_for('web.library_continuous', account=g.user.id) }}" data-account="{{ g.user.id }}"></script>
+    {% endif %}
   </body>
 <script>
     function hydrateDeferredImages(scope){

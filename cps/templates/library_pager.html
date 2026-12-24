@@ -31,7 +31,8 @@
 {% macro pager(bottom=false) %}
   {% set current = pagination.page %}
   {% set last = pagination.pages %}
-  <nav class="library-pager{% if bottom %} library-bottom{% endif %}" aria-label="{{ '書庫分頁' if zh else _('Pagination') }}">
+  <nav class="library-pager{% if bottom %} library-bottom{% endif %}" aria-label="{{ '書庫分頁' if zh else _('Pagination') }}"
+       data-page="{{ current }}" data-size="{{ pagination.per_page }}" data-total="{{ pagination.total_count }}">
     {{ step('first', 1, '第一頁' if zh else _('First'), pagination.has_prev) }}
     {{ step('prev', current-1, '上一頁' if zh else _('Previous'), pagination.has_prev) }}
     <div class="library-numbers">

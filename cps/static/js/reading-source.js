@@ -69,7 +69,9 @@
         const ids = [...books];
         const start = Math.max(0, Math.min(ids.indexOf(id) - 499, ids.length - 1000));
         const pager = !shelf && document.querySelector(".library-pager, .pagination");
-        const next = pager && pager.querySelector("a[rel=next], .page-list:not(.disabled) a.next");
+        const next = root.hasAttribute("data-stream-next") ?
+            (root.dataset.streamNext && new URL(root.dataset.streamNext, location.href)) :
+            pager && pager.querySelector("a[rel=next], .page-list:not(.disabled) a.next");
         const label = shelf ? shelf.getAttribute("aria-label") || document.querySelector(".ph-top h1")?.textContent :
             document.querySelector(".library-title h2, .manual-shelf > h2, .filterheader h2")?.textContent;
         return {
