@@ -12,7 +12,8 @@ const script = fs.readFileSync(path.resolve(__dirname, "../../cps/static/js/ktho
 // Drive the actual queue with a controlled clock and a renderer with no native
 // image allocations. Simulated canvas dimensions can exceed a device's budget.
 function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 600, ipad = false, rawSize = 1024,
-    pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false, hardwareConcurrency} = {}) {
+    pageDisplay = 0, ms = 10, blocked = -1, manualFrames = false, hardwareConcurrency,
+    phone = false, zip = ipad || phone, readMs = [], hidden = false} = {}) {
     const reads = [];
     const priorities = [];
     const commits = [];
@@ -39,19 +40,25 @@ function reader({prefetch, deviceMemory = 8, connection, source = 1000, size = 6
         addEventListener() {}, getBoundingClientRect: () => ({width: 1400, left: 0, top: 0})
     });
     const entries = Array.from({length: 50}, (_, i) => ({
-        server: !ipad, _raw: ipad ? {} : undefined, name: String(i),
-        size_compressed: ipad ? rawSize / 2 : 0, size_uncompressed: ipad ? rawSize : 0,
+        server: !zip, _raw: zip ? {} : null, name: String(i),
+        size_compressed: zip ? rawSize / 2 : 0, size_uncompressed: zip ? rawSize : 0,
         readData(done, signal, priority) {
             reads.push(i);
             priorities.push(priority);
-            done(ipad ? new ArrayBuffer(rawSize) : {filename: String(i)});
+            now += readMs[i] || 0;
+            done(zip ? new ArrayBuffer(rawSize) : {filename: String(i)});
         }
     }));
     const env = {
-        document: {getElementById: node}, window: {devicePixelRatio: 1, IntersectionObserver},
+        document: {getElementById: node, hidden}, window: {devicePixelRatio: 1, IntersectionObserver},
+        isLikelyIOSWebKit: () => ipad || phone,
         IntersectionObserver, innerHeight: size,
         settings, navigator: {connection, deviceMemory, hardwareConcurrency, userAgent: ipad ? "iPad" : "Desktop"},
-        kthoom: {ImageFile: class { constructor(file) { Object.assign(this, file); } }},
+        kthoom: {ImageFile: class {
+            constructor(file) {
+                Object.assign(this, file);
+            }
+        }},
         kthoomRenderStats: stats,
         imageFiles: [], thumbnailReady: [], totalImages: entries.length,
         getSpreadIndices: (i) => pageDisplay === 2 ? [i - (i % 2), i - (i % 2) + 1] : [i],
@@ -266,6 +273,46 @@ test("iPad keeps its full window under slow decoding, rapid turns and low bandwi
     const saver = reader({ipad: true, prefetch: 20, connection: {saveData: true}});
     await saver.turn(0);
     assert.deepEqual(saver.reads, [0]);
+});
+
+test("iPhone buffers only the adjacent ZIP page after two slow reads and stops after two fast reads", async () => {
+    const r = reader({phone: true, deviceMemory: 2, source: 4500, size: 1800, prefetch: 5,
+        rawSize: 1048576, readMs: [30, 29, 30, 30, 18, 19, 18, 18]});
+    for (let i = 0; i < 8; i++) {
+        await r.turn(i);
+        const buffered = i >= 3 && i < 7 ? 1 : 0;
+        assert.equal(r.stats.prefetchBuffered, buffered);
+        assert.equal(r.reads.length, i + 1 + buffered);
+        assert.ok(r.stats.cacheBytes <= r.stats.cacheBudget);
+    }
+    assert.deepEqual(r.reads, [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(r.priorities, ["auto", "auto", "auto", "auto", "low", "low", "low", "low"]);
+});
+
+test("slow ZIP reads respect phone, layout, network, visibility and memory limits", async () => {
+    for (const options of [{phone: false, zip: true}, {prefetch: 0}, {connection: {saveData: true}},
+        {hidden: true}, {pageDisplay: 1}, {pageDisplay: 2}, {rawSize: 9 * 1048576}, {deviceMemory: 4}]) {
+        const r = reader(Object.assign({phone: true, deviceMemory: 2, source: 4500, size: 1800,
+            prefetch: 5, readMs: [50, 50, 50, 50]}, options));
+        await r.turn(0);
+        await r.turn(1);
+        assert.equal(r.stats.prefetchBuffered, 0, JSON.stringify(options));
+    }
+});
+
+test("iPhone drops a speculative page on reversal and honors a changed window", async () => {
+    const r = reader({phone: true, deviceMemory: 2, source: 4500, size: 1800,
+        prefetch: 5, readMs: [45, 45, 45, 45, 45]});
+    await r.turn(2);
+    await r.turn(3);
+    assert.deepEqual(r.reads, [2, 3, 4]);
+    await r.turn(2);
+    assert.deepEqual(r.reads, [2, 3, 4, 1]);
+    assert.equal(r.stats.prefetchBuffered, 1);
+    r.settings.prefetch = 0;
+    await r.turn(1);
+    assert.deepEqual(r.reads, [2, 3, 4, 1]);
+    assert.equal(r.stats.prefetchBuffered, 0);
 });
 
 test("iPad buffers ZIP originals when a decoded page cannot fit, then consumes them once", async () => {
