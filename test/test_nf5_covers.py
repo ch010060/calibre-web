@@ -97,6 +97,15 @@ class CoverPrefetchTest(TestCase):
         # Seven visible books. The archived item and the seventh match stay out.
         self.assertEqual(result.json["covers"], [f"/cover/{i}/sm?c=rev{i}" for i in (8, 6, 5, 1, 4, 2)])
 
+    def test_secondary_lists_only_allow_read_only_page_fetches(self):
+        with patch.object(web, "render_books_list", return_value="OK") as render:
+            for data in ("rated", "ratings", "formats", "language", "archived", "download", "hot"):
+                order = "hotdesc" if data == "hot" else "new"
+                self.assertEqual(self.prefetch(data, order=order, kind="page").status_code, 200)
+                render.assert_called_with(data, order, "1", 1)
+                self.assertEqual(self.prefetch(data, order=order).status_code, 204)
+            self.assertEqual(self.prefetch("hot", order="random", kind="page").status_code, 204)
+
     def test_reject_before_running_unsupported_queries(self):
         with patch.object(web, "render_books_list") as render:
             with patch.object(web.config, "config_read_column", 1234567):

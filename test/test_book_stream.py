@@ -14,10 +14,12 @@ class BookStreamTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_grid(self, phone=False, short=False):
+    def open_grid(self, phone=False, short=False, section="newest", tablet=False):
         options = dict(viewport={"width": 1440, "height": 900})
         if phone:
             options.update(viewport={"width": 390, "height": 844}, user_agent="iPhone", has_touch=True)
+        elif tablet:
+            options.update(viewport={"width": 834, "height": 1194}, user_agent="iPad", has_touch=True)
         page = self.browser.new_page(**options)
         self.addCleanup(page.close)
         page.set_default_timeout(4500)
@@ -33,21 +35,22 @@ class BookStreamTest(unittest.TestCase):
             if path.startswith("/book/"):
                 return route.fulfill(content_type="text/html", body=(
                     "<!doctype html><style>@view-transition { navigation: auto; }</style><p>Gallery</p>"))
-            if not path.startswith("/newest/"):
+            if not path.startswith("/" + section + "/"):
                 return serve_library(route, "")
             n = int(path.split("/")[-1])
             bg = req.headers.get("x-library-prefetch")
             if bg == "covers":
                 return route.fulfill(json={})
             self.calls.append((n, bg))
-            body = library_page(current=n, total=3118, endpoint="web.books_list", metadata=True,
+            body = library_page(current=n, total=3118, endpoint="web.books_list", metadata=True, section=section,
+                                rank="saved" if section == "search" else None, relevance=section == "search",
                                 account=2 if self.invalid else 1, offset=(n-1)*60,
                                 books=[(f"Book {i}", "Writer") for i in range(1 if short else 60)])
             route.fulfill(content_type="text/html", body=body)
         page.route("**/*", handle)
-        page.goto(SITE + "/newest/new/7/1")
+        page.goto(SITE + "/" + section + "/new/7/1")
         self.page = page
-        self.pane = page.locator(".col-sm-10:has(.library-results)")
+        self.pane = page.locator(".col-sm-10:has(#row-grid)")
         page.wait_for_selector("#row-grid[data-stream-next]")
         return page
 
@@ -84,6 +87,23 @@ class BookStreamTest(unittest.TestCase):
         page.wait_for_selector('#row-grid [data-book-id="2100"]', state="attached")
         self.assertEqual(self.calls[-1], (35, "page"))
         self.assertEqual(page.evaluate("history.length"), baseline + 2)
+
+    def test_tablet_resize_keeps_deep_book(self):
+        page = self.open_grid(tablet=True)
+        portrait = dict(width=834, height=1194)
+        self.jump(30)
+        for n in range(31, 37):
+            self.advance(n)
+        book = page.locator('#row-grid [data-book-id="2120"]')
+        book.evaluate("b => b.scrollIntoView({block:'center'})")
+        page.wait_for_url("**/36?*")
+        y = book.bounding_box()["y"]
+        for viewport in (dict(width=1194, height=834), portrait):
+            page.set_viewport_size(viewport)
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            page.wait_for_function("""y => Math.abs(document.querySelector('#row-grid [data-book-id="2120"]')
+                .getBoundingClientRect().top - y) <= 2""", arg=y)
+            self.assertIn("/36?", page.url)
 
     def test_downward_gesture_without_overflow(self):
         page = self.open_grid(short=True)
@@ -150,3 +170,27 @@ class BookStreamTest(unittest.TestCase):
         page.go_back()
         card.wait_for()
         self.assertAlmostEqual(card.bounding_box()["y"], y, delta=2)
+
+    def test_ranked_page_local_filter_preserves_current_batch(self):
+        page = self.open_grid(section="search")
+        self.advance(2)
+        page.locator('[data-book-id="90"]').first.evaluate("c => c.scrollIntoView({block:'center'})")
+        page.wait_for_url("**/2?*rank=saved")
+        self.assertIn("page=2", page.get_attribute("#shelf-actions .postAction", "data-action"))
+        page.fill("[name=quick]", "Writer")
+        self.assertEqual(page.locator("#row-grid .book").count(), 60)
+        self.assertEqual(page.locator("#row-grid .book").first.get_attribute("data-book-id"), "61")
+        self.assertTrue(page.locator("#shelf-actions").is_hidden())
+        page.fill("[name=quick]", "")
+        self.advance(3)
+        self.assertEqual(self.calls, [(1, None), (2, "page"), (3, "page")])
+
+    def test_shelf_stream_uses_manual_order_and_switches_rows(self):
+        page = self.open_grid(section="shelf")
+        self.advance(2)
+        page.locator('#row-grid [data-book-id="90"]').evaluate("c => c.scrollIntoView({block:'center'})")
+        page.wait_for_url("**/shelf/order/7/2")
+        page.locator("#list-button").evaluate("b => b.click()")
+        self.assertEqual(page.locator("#row-grid .book").count(), 60)
+        self.assertTrue(page.locator("#row-list table").is_visible())
+        self.assertEqual(self.calls, [(1, None), (2, "page")])

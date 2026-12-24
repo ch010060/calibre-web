@@ -28,6 +28,7 @@
     let busy = false;
     let timer;
     let undo;
+    let stream;
 
     function updateBooks() {
         const books = new Map();
@@ -40,19 +41,24 @@
         if (select.selectedIndex < 0) select.selectedIndex = 0;
     }
 
-    function remember() {
-        if (document.getElementById("comic-immersive")?.open) return;
-        // Keep free text out of request logs. Scope restoration to this history entry.
+    function pageUrl(number) {
         const url = new URL(location.href);
         url.searchParams.set("by", grouped ? "book" : "time");
-        url.searchParams.set("page", page);
+        url.searchParams.set("page", number);
         for (const [key, field] of Object.entries(controls)) {
             if (field.value) url.searchParams.set(key, field.value);
             else url.searchParams.delete(key);
         }
-        const gallery = {owner: root.dataset.owner, search: search.value, y: panel.scrollTop, windowY: window.scrollY};
+        return url.href;
+    }
+
+    function remember() {
+        if (document.getElementById("comic-immersive")?.open) return;
+        // Keep free text out of request logs. Scope restoration to this history entry.
+        const gallery = {owner: root.dataset.owner, search: search.value, y: panel.scrollTop,
+            windowY: window.scrollY, anchor: stream?.anchor()};
         try {
-            history.replaceState({...history.state, gallery}, "", url);
+            history.replaceState({...history.state, gallery}, "", pageUrl(page));
         } catch {
             // A browser may throttle history writes during rapid input or navigation.
         }
@@ -85,6 +91,7 @@
 
     function makeCard(item, first) {
         const card = root.querySelector("#fg-card").content.firstElementChild.cloneNode(true);
+        card.dataset.streamId = item.id;
         card.classList.toggle("fg-wide", item.wide);
         const picture = card.querySelector(".fg-picture");
         const img = picture.querySelector("img");
@@ -147,9 +154,13 @@
         return group;
     }
 
-    function render() {
+    function render(anchor) {
+        stream?.dispose();
+        stream = null;
         const {rows, books} = selectItems();
         const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+        const index = anchor ? rows.findIndex((row) => String(row.id) === anchor.id) : -1;
+        if (index >= 0) page = Math.floor(index / pageSize) + 1;
         page = Math.min(page, pages);
         playable = rows.filter((item) => !item.unresolved);
         preview.hidden = !window.FavoritePreview;
@@ -164,33 +175,53 @@
         root.querySelector("#fg-first-use").hidden = !!items.length;
         root.querySelector("#fg-no-match").hidden = !items.length;
         root.querySelector(".fg-filters").hidden = !items.length;
-        const visible = rows.slice((page - 1) * pageSize, page * pageSize);
         results.classList.toggle("fg-grid", !grouped);
-        results.replaceChildren();
-        let grid = results;
-        visible.forEach((item, index) => {
-            if (grouped && (!index || item.book !== visible[index - 1].book)) {
-                const group = makeGroup(item, books.get(item.book));
-                results.append(group);
-                grid = group.querySelector(".fg-grid");
-            }
-            grid.append(makeCard(item, !index));
-            if (grouped && (index === visible.length - 1 || visible[index + 1].book !== item.book)) {
-                const slots = grid.childElementCount + grid.querySelectorAll(".fg-wide").length;
-                grid.classList.toggle("fg-fit-five", slots === 5);
-            }
-        });
         pager.hidden = pages === 1;
-        pager.querySelector("span").textContent = page + " / " + pages;
-        pager.querySelector("#fg-prev").disabled = page === 1;
-        pager.querySelector("#fg-next").disabled = page === pages;
+        function activate({number}) {
+            page = number;
+            pager.querySelector("span").textContent = page + " / " + pages;
+            pager.querySelector("#fg-prev").disabled = page === 1;
+            pager.querySelector("#fg-next").disabled = page === pages;
+        }
+        // The payload already contains ordered favorites. Only create nearby thumbnails.
+        function batch(number, first = false) {
+            const visible = rows.slice((number - 1) * pageSize, number * pageSize);
+            const anchors = visible.map((item, i) => makeCard(item, first && !i));
+            const cards = grouped ? [] : anchors;
+            if (grouped) {
+                let grid;
+                visible.forEach((item, i) => {
+                    if (!i || item.book !== visible[i - 1].book) {
+                        const group = makeGroup(item, books.get(item.book));
+                        group.dataset.streamId = item.id;
+                        cards.push(group);
+                        grid = group.querySelector(".fg-grid");
+                    }
+                    grid.append(anchors[i]);
+                    if (visible[i + 1]?.book !== item.book) {
+                        const slots = grid.childElementCount + grid.querySelectorAll(".fg-wide").length;
+                        grid.classList.toggle("fg-fit-five", slots === 5);
+                    }
+                });
+            }
+            return {number, size: pageSize, total: rows.length, url: pageUrl(number), cards, anchors,
+                prev: number > 1 && pageUrl(number - 1), next: number < pages && pageUrl(number + 1)};
+        }
+        const initial = batch(page, true);
+        results.replaceChildren(...initial.cards);
+        activate(initial);
+        if (pages > 1) {
+            stream = window.bookStream?.({pane: panel, grid: results, initial, activate, status: pager,
+                account: root.dataset.owner, load: (url) => batch(Number(new URL(url).searchParams.get("page")))});
+        }
+        if (index >= 0) stream?.restore({...anchor, page});
     }
 
     function selectPage(number) {
         page = number;
-        render();
         panel.scrollTop = 0;
         window.scrollTo(0, 0);
+        render();
         remember();
     }
 
@@ -220,9 +251,15 @@
         busy = true;
         try {
             const {undo: token} = await post(payload.remove, {id: item.id});
+            const anchor = stream?.anchor();
+            if (anchor?.id === String(item.id)) {
+                const cards = Array.from(results.querySelectorAll("article"));
+                const index = cards.findIndex((card) => card.dataset.streamId === anchor.id);
+                anchor.id = (cards[index + 1] || cards[index - 1])?.dataset.streamId;
+            }
             items.splice(items.indexOf(item), 1);
             updateBooks();
-            render();
+            render(anchor);
             remember();
             window.PersonalShelves?.refresh();
             notify(words.removed, token);
@@ -305,8 +342,16 @@
             if (!signal.aborted) location.reload();
         }
     }
-    render();
-    if (saved) {
+    window.addEventListener("library-continuous", (event) => {
+        if (event.detail) {
+            render();
+        } else {
+            stream?.dispose(true);
+            stream = null;
+        }
+    });
+    render(saved?.anchor);
+    if (saved && (!saved.anchor || !stream)) {
         panel.scrollTop = saved.y;
         window.scrollTo(0, saved.windowY);
     }

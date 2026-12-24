@@ -44,6 +44,15 @@ class SearchCacheTest(TestCase):
         self.assertNotIn("lake", str(stats))
         self.assertGreaterEqual(stats["avg_ms"], 0)
 
+    def test_paging_handles_expire_and_do_not_retain_unbounded_rankings(self):
+        with patch.object(cache, "monotonic", return_value=1) as clock:
+            handle = cache.save_ranking("scope", [3, 2])
+            self.assertIsNone(cache.ranking("different", handle))
+            self.assertIsNone(cache.save_ranking("scope", range(8193)))
+            self.assertEqual(cache.ranking("scope", handle), [3, 2])
+            clock.return_value = 1802
+            self.assertIsNone(cache.ranking("scope", handle))
+
     def test_cached_candidates_still_check_current_account_and_read_filters(self):
         import test_library_query as fixture
         fixture.LibraryQueryTest.setUp(self)

@@ -2,7 +2,7 @@
 from datetime import datetime
 from hashlib import sha256
 
-from flask import abort, current_app, make_response, request, url_for
+from flask import abort, current_app, g, make_response, request, url_for
 from flask_babel import gettext as _
 from flask_login import current_user
 from itsdangerous import BadData, URLSafeTimedSerializer
@@ -111,6 +111,8 @@ def _samples():
 def render(tab):
     if current_user.is_anonymous:
         abort(403)
+    if request.headers.get("X-Library-Prefetch") == "page":
+        g.prefetch_page = True
     rows = _members()
     items = _summary(rows)
     later = [i for i in items if rows[i].later_at]
@@ -178,7 +180,7 @@ def render(tab):
         anchor=start, later_sequence=later_ids[:1000], later_more=later_ids[1000] if len(later_ids) > 1000 else None,
         samples=[] if queue else _samples(),
         upcoming=[items[i] for i in later[:3] if "title" in items[i]],
-        total=len(keys), offset=offset, page_number=page, pages=pages, mode=mode, order=order,
+        total=len(keys), offset=offset, page_number=page, pages=pages, page_size=limit, mode=mode, order=order,
         compact=queue or request.args.get("view") == "list"))
     result.headers["Cache-Control"] = "private, no-store"
     return result

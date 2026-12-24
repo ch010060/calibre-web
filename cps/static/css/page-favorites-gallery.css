@@ -181,6 +181,31 @@ body.page_favorites.blur > .container-fluid > .row-fluid > .col-sm-2::after { di
 #favorite-gallery .fg-empty p { color: var(--muted); margin: 12px 0; }
 #favorite-gallery .fg-empty :is(button,a) { padding: 0 18px; border-radius: 8px; margin-top: 12px; background: var(--gold); color: #171400; }
 #favorite-gallery .fg-pager { justify-content: center; gap: 18px; margin-top: 24px; }
+#fg-results[data-stream-next] { overflow-anchor: none; }
+#fg-results[data-stream-next] ~ .fg-pager {
+    position: sticky;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 2;
+    margin-inline: auto;
+    width: fit-content;
+    padding: 5px;
+    border-radius: 14px;
+    background: #14151af5;
+    box-shadow: 0 3px 15px #0006;
+}
+#fg-results > [data-boundary] { position: relative; }
+#fg-results ~ .fg-pager.stream-floating.stream-away:not(:focus-within) { opacity: 0; pointer-events: none; }
+#fg-results > [data-boundary]:not(:first-child)::after {
+    content: attr(data-boundary);
+    position: absolute;
+    inset: 0 auto auto 0;
+    padding: 3px 6px;
+    color: var(--gold);
+    background: #14151aee;
+    font-size: 12px;
+    border-radius: 0 0 8px;
+    pointer-events: none;
+}
 #favorite-gallery #fg-notice {
     position: fixed;
     bottom: max(24px, env(safe-area-inset-bottom));

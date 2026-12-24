@@ -19,7 +19,7 @@ import re
 import secrets
 from datetime import datetime, timedelta
 
-from flask import Blueprint, request, redirect, url_for, abort, jsonify, flash
+from flask import Blueprint, g, request, redirect, url_for, abort, jsonify, flash
 from flask import session as flask_session
 from flask_login import current_user
 from flask_babel import format_date
@@ -32,11 +32,11 @@ from . import logger, db, calibre_db, config, ub
 from . import advanced_preferences, search_aliases, search_history, smart_filters
 from .search_language import search_tags
 from .cover_cache import cover_version
-from . import search_breaker, search_meilisearch as meili
+from . import search_breaker, search_cache, search_meilisearch as meili
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
 from .pagination import Pagination
-from .library_query import apply_filters, has_list_filters, load_search_relations
+from .library_query import LIST_FILTERS, apply_filters, has_list_filters, load_search_relations
 
 search = Blueprint('search', __name__)
 
@@ -347,7 +347,8 @@ def _stale_advanced_search():
 
 def render_adv_search_results(term, offset=None, order=None, limit=None):
     token = request.args.get("query", "")
-    submitted = token and search_history.consume(token, "advanced", offset) and not has_list_filters()
+    submitted = (token and not g.get("prefetch_page") and search_history.consume(token, "advanced", offset)
+                 and not has_list_filters())
     sort = order[0] if order else [db.Books.sort]
     pagination = None
     try:
@@ -356,6 +357,8 @@ def render_adv_search_results(term, offset=None, order=None, limit=None):
     except ValueError:
         # A saved tab can outlive the final book matching a selected facet.
         # Never broaden an old search by silently dropping unavailable criteria.
+        if g.get("prefetch_page"):
+            return "", 409
         return _stale_advanced_search()
     search_term = extend_search_term(term, selected, labels)
 
@@ -778,13 +781,32 @@ def _keyword_ids(term, suggestion_limit=None, status=None):
     return visible
 
 
+def _rank_scope(term):
+    user = g.get("user")
+    if not user or not user.is_authenticated or user.is_anonymous:
+        return None
+    library = (getattr(config, "config_calibre_uuid", None), getattr(config, "config_calibre_dir", None))
+    return (user.id, library, term, request.args.get("ai") == "1", config.config_books_per_page,
+            tuple(request.args.get(key, "") for key in LIST_FILTERS))
+
+
+def ranked_ids(term):
+    """Reject changed visibility instead of shifting books across an already displayed boundary."""
+    scope = _rank_scope(term)
+    ids = search_cache.ranking(scope, request.args.get("rank")) if scope else None
+    return ids if ids and _visible_ranked_ids(ids) == ids else None
+
+
 def render_search_results(term, offset=None, order=None, limit=None):
     use_ai = request.args.get('ai') == '1'
     mode = 'ai' if use_ai else 'keyword'
-    submitted = search_history.consume(term, mode, offset) and not has_list_filters()
+    background = g.get("prefetch_page")
+    token = request.args.get("rank")
+    submitted = not (background or token) and search_history.consume(term, mode, offset) and not has_list_filters()
     ai_available = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
     ai_mode = use_ai and ai_available
     status = {'degraded': use_ai and not ai_mode}
+    order_name = order[1] if order else 'new'
 
     def finish(entries, result_count, pagination, **options):
         notice = None
@@ -811,6 +833,30 @@ def render_search_results(term, offset=None, order=None, limit=None):
         if submitted and not status['degraded']:
             search_history.record(term, mode, result_count, entries)
         return rendered
+
+    def ranked_page(ids, rank):
+        off = max(0, int(offset or 0))
+        lim = max(1, int(limit or config.config_books_per_page))
+        pagination = Pagination(off // lim + 1, lim, len(ids))
+        ordered_ids = ids[off:off + lim]
+        rows = (calibre_db.generate_linked_query(config.config_read_column, db.Books)
+                .filter(calibre_db.common_filters(True), db.Books.id.in_(ordered_ids)).all())
+        by_id = {row[0].id: row for row in rows}
+        ordered = [by_id[key] for key in ordered_ids if key in by_id]
+        if not rank and not background and not has_list_filters():
+            ub.store_combo_ids(ordered)
+        load_search_relations(calibre_db.session, ordered)
+        entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
+        g.search_rank = rank
+        return finish(entries, len(ids), pagination, relevance_order=True, order=order_name, rank=rank)
+
+    if token and not status["degraded"] and meili.is_enabled():
+        cached = ranked_ids(term)
+        if cached:
+            return ranked_page(cached, token)
+    if background:
+        # Never combine a newly computed ranking with a partially displayed one.
+        return "", 409
 
     # Prefer Meilisearch if configured, fall back to SQL LIKE search
     if meili.is_enabled():
@@ -855,43 +901,15 @@ def render_search_results(term, offset=None, order=None, limit=None):
                         pass
                     ids = list(dict.fromkeys(top + ids[window:]))
 
-                off = max(0, int(offset or 0))
-                lim = max(1, int(limit or config.config_books_per_page))
-                total = len(ids)
-                pagination = Pagination(off // lim + 1, lim, total)
-                ordered_ids = ids[off:off + lim]
-
-                # Fetch matching books preserving relevance order.
-                #
-                # For template compatibility we must return the same "combo" shape
-                # used by other search flows:
-                #   (Books, is_archived, read_status)
-                # so that templates can use `entry.Books` and `entry[2]`.
-                q = calibre_db.generate_linked_query(config.config_read_column, db.Books) \
-                    .filter(calibre_db.common_filters(True)) \
-                    .filter(db.Books.id.in_(ordered_ids)) \
-                    .all()
-
-                # Order results according to Meilisearch/AI list
-                by_id = {t[0].id: t for t in q}
-                ordered = [by_id[i] for i in ordered_ids if i in by_id]
-
-                # Store combined ids for UI paging/history (expects element[0].id).
-                if not has_list_filters():
-                    ub.store_combo_ids(ordered)
-                load_search_relations(calibre_db.session, ordered)
-                entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
-                order_name = None
-                try:
-                    order_name = order[1]
-                except Exception:
-                    order_name = 'new'
-                return finish(entries, total, pagination, relevance_order=True, order=order_name)
+                scope = _rank_scope(term)
+                rank = search_cache.save_ranking(scope, ids) if scope and not status["degraded"] else None
+                return ranked_page(ids, rank)
         except Exception as ex:
             status['degraded'] = True
             log.error_or_exception(ex)
 
     # Fallback to original SQL search
+    g.search_rank = None
     if status['degraded']:
         ai_mode = False
     join = db.books_series_link, db.Books.id == db.books_series_link.c.book, db.Series
@@ -901,11 +919,6 @@ def render_search_results(term, offset=None, order=None, limit=None):
                                                                       order,
                                                                       limit,
                                                                       *join)
-    order_name = None
-    try:
-        order_name = order[1]
-    except Exception:
-        order_name = 'new'
     return finish(entries, result_count, pagination, order=order_name)
 
 
