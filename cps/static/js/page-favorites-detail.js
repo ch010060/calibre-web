@@ -83,6 +83,7 @@ window.createDetailFavorites = function(bar, grid, render) {
             sync();
             if (state.filtered) render(false);
             else decorate();
+            grid.dispatchEvent(new Event("gallery-saved-pages"));
             if (page) window.PersonalShelves?.refresh();
             if (page && !undo) {
                 status.textContent = active ? (zh ? "已收藏" : "Saved") : (zh ? "已取消收藏" : "Removed");

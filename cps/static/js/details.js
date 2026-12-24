@@ -26,6 +26,9 @@ $("#have_read_cb").on("change", function() {
         url: this.closest("form").action,
         method:"post",
         data: $(this).closest("form").serialize(),
+        success: function() {
+            document.dispatchEvent(new Event("gallery-read-status"));
+        },
         error: function(response) {
             var data = [{type:"danger", message:response.responseText}]
             // $("#flash_success").parent().remove();

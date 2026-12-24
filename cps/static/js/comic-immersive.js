@@ -251,8 +251,8 @@
         const url = new URL(link.href);
         if (url.origin !== location.origin) return;
         const read = /\/read\/\d+\/cb[zrt]\/?$/i.test(url.pathname);
-        const book = !child && /\/book\/\d+\/?$/.test(url.pathname) &&
-            link.closest("[data-comic-gallery], #personal-home, .ph-sheet, .ph-list, #favorite-gallery");
+        const book = /\/book\/\d+\/?$/.test(url.pathname) && (child ? link.hasAttribute("data-hub-book") :
+            link.closest("[data-comic-gallery], #personal-home, .ph-sheet, .ph-list, #favorite-gallery"));
         if (!book && !read) {
             if (child && !link.getAttribute("href").startsWith("#") && !link.hasAttribute("data-toggle") &&
                 !/\/download\//.test(url.pathname)) {

@@ -31,7 +31,7 @@ try:
 except ImportError:
     gevent = None
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, current_app, g, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
 from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
@@ -2540,6 +2540,37 @@ def read_book(book_id, book_format):
         return redirect(url_for("web.index"))
 
 
+def _gallery_book(book_id):
+    if current_user.is_anonymous or request.args.get("account") != str(current_user.id):
+        abort(403)
+    book = calibre_db.get_filtered_book(book_id)
+    fmt = _first_reader_format(book) if book else None
+    if fmt not in home_history.FORMATS or fmt not in check_read_formats(book):
+        abort(404)
+    return book, fmt
+
+
+@web.route("/ajax/gallery/<int:book_id>/status")
+@login_required
+@viewer_required
+def gallery_status(book_id):
+    from . import gallery_context
+    response = jsonify(gallery_context.summary(*_gallery_book(book_id)))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route("/ajax/gallery/<int:book_id>/related")
+@login_required
+@viewer_required
+def gallery_related(book_id):
+    from . import gallery_context
+    book, _fmt = _gallery_book(book_id)
+    response = jsonify(gallery_context.related(book))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @web.route("/book/<int:book_id>")
 @login_required_if_no_ano
 def show_book(book_id):
@@ -2582,18 +2613,30 @@ def show_book(book_id):
             from . import reader_preferences
             settings = reader_preferences.bootstrap()["settings"]
             warm = dict(account=current_user.id, count=settings.get("prefetch", 5))
-        return render_title_template('detail.html',
+        is_xhr = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        summary, tags = None, []
+        if favorites_url and not is_xhr and g.current_theme == 1 and config.config_content_thumbs_enabled:
+            from . import advanced_preferences, gallery_context
+            summary = gallery_context.summary(entry, fmt)
+            if entry.tags:
+                tags = advanced_preferences.gallery_tags(entry.tags)
+        result = render_title_template('detail.html',
+                                     gallery_summary=summary, gallery_tags=tags,
                                      gallery_prefetch=warm,
                                      page_favorites_url=favorites_url,
                                      entry=entry,
                                      page_order_version=PAGE_ORDER_VERSION,
                                      comic_revision=archive_version(_comic_archive_path(entry, fmt) if fmt else None),
                                      cc=cc,
-                                     is_xhr=request.headers.get('X-Requested-With') == 'XMLHttpRequest',
+                                     is_xhr=is_xhr,
                                      title=entry.title,
                                      books_shelfs=book_in_shelves,
                                      page="book",
                                      config=config)
+        if summary:
+            result = make_response(result)
+            result.headers["Cache-Control"] = "private, no-store"
+        return result
     else:
         log.debug(u"Oops! Selected book title is unavailable. File does not exist or is not accessible")
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),

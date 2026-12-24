@@ -1,0 +1,192 @@
+/* Activate only after caliBlur and the original gallery controls are ready. */
+.comic-gallery .book-meta.gh-active {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding-top: 14px;
+    container-type: inline-size;
+}
+.gh-active:not(.gh-expanded) > :is(#gallery-toolbar, .gallery-summary),
+.gh-active:has(#gallery-tags:not(:empty)) .bookinfo .tags,
+#gallery-hub [hidden], .gh-locate[hidden] { display: none !important; }
+.gh-active.gh-expanded > #gallery-toolbar {
+    display: flex;
+    position: relative;
+    margin: 0;
+    padding: 4px;
+    justify-content: center;
+}
+.gh-active.gh-expanded .gallery-actions { flex-wrap: wrap; }
+.gh-active.gh-expanded > .gallery-summary { display: block; }
+#gallery-hub {
+    --gold: #ffd16b;
+    --muted: #bdc1cd;
+    display: grid;
+    grid-template-columns: clamp(148px, 15cqw, 192px) 1fr minmax(260px, 28%);
+    grid-template-areas: "order order order" "cover title discover" "cover status discover"
+                         "cover actions discover" "cover tags tags" "cover more more";
+    gap: 6px 22px;
+    align-items: center;
+    color: #f8f8fa;
+    text-align: start;
+    font: 15px/1.4 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+#gallery-hub > * { min-width: 0; }
+#gallery-hub .cover:has([data-language=zh]) { outline: 2px solid #7dd8ba; border-radius: 9px; }
+#gallery-hub .cover { grid-area: cover; align-self: start; position: relative; margin: 0; width: 100%; }
+#gallery-hub #detailcover {
+    width: 100%;
+    max-height: 320px;
+    aspect-ratio: 7/10;
+    object-fit: contain;
+    background: #101014;
+    border-radius: 9px;
+    display: block;
+}
+.gh-title { grid-area: title; display: flex; flex-direction: column; gap: 5px; }
+#gallery-hub #title {
+    display: block;
+    font: 650 clamp(19px, 2.3cqw, 31px)/1.32 system-ui, sans-serif;
+    color: #fafafa;
+    white-space: normal;
+    height: auto;
+    margin: 0 0 5px;
+    padding: 0;
+    max-height: 28vh;
+    overflow: auto;
+}
+.gh-line { order: -1; }
+.gh-title a, .gh-more, .gh-dialog h3 a, .gh-order :is(a,button) { color: var(--gold); }
+.gh-line, .gh-status time, .gh-cards small, .gh-order span { color: var(--muted); font-size: 13px; }
+.gh-status { grid-area: status; }
+.gh-status > div, .gh-heading, .gh-controls, .gh-buttons, .gh-order {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+.gh-status b { margin-inline-start: auto; color: var(--gold); }
+.gh-status progress {
+    display: block; width: 100%; height: 6px; margin: 6px 0;
+    appearance: none; border: none; border-radius: 6px; overflow: hidden;
+    background: #45464e; accent-color: var(--gold);
+}
+.gh-status progress::-webkit-progress-bar { background: #45464e; }
+.gh-status progress::-webkit-progress-value { background: var(--gold); }
+.gh-status progress::-moz-progress-bar { background: var(--gold); }
+.gh-buttons { grid-area: actions; }
+.gh-buttons .ps-gallery { order: 1; gap: 2px; }
+.gh-buttons .ps-toggle, .gh-restart, .gh-primary, .gh-dialog button, .gh-locate {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+    background: #2c3039;
+    color: #fafafa;
+    border: 1px solid #454853;
+    border-radius: 10px;
+    font-weight: 600;
+}
+.gh-restart svg, .gh-primary svg { fill: none; stroke: currentColor; stroke-width: 2; }
+#gallery-hub .gh-primary {
+    color: #211905; background: var(--gold); flex: 1; padding: 6px 12px;
+    height: auto; margin: 0; gap: 6px; line-height: 1.3;
+}
+#gallery-hub .gh-primary:hover { background: #ffe198; text-decoration: none; }
+.gh-options, .gh-more, .gh-order button {
+    background: transparent;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    min-height: 40px;
+}
+.gh-options { grid-area: more; justify-self: start; color: var(--muted); }
+.gh-order { grid-area: order; flex-wrap: wrap; }
+.gh-back { max-width: 35%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.gh-list { margin-inline-end: auto; }
+.gh-queue a { display: flex; align-items: center; gap: 14px; padding: 7px; color: inherit; }
+.gh-queue a[aria-current], .gh-queue a:hover { background: #393327; color: var(--gold); }
+.gh-queue img { width: 44px; height: 62px; object-fit: contain; }
+.gh-queue small { min-width: 2em; }
+.gh-queue button { width: 100%; font-size: 16px; }
+.gh-order a { padding: 10px 4px; }
+#gallery-tags { grid-area: tags; }
+.gh-discover { grid-area: discover; align-self: start; }
+.gh-more { font-weight: 600; }
+.gh-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.gh-cards a { min-width: 0; display: block; color: inherit; }
+.gh-cards img { width: 100%; aspect-ratio: 7/10; object-fit: cover; border-radius: 6px; }
+.gh-cards span, .gh-cards small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gh-cards span { margin-top: 4px; }
+.gh-dialog {
+    width: min(740px, 96vw);
+    max-height: 92dvh;
+    overflow: auto;
+    padding: 0 16px 16px;
+    border-radius: 16px;
+    border: 1px solid #484a54;
+    color: #fff;
+    background: #1d1f26;
+}
+.gh-dialog::backdrop { background: rgb(0 0 0 / 76%); }
+.gh-heading { position: sticky; top: 0; background: inherit; padding: 10px 0; justify-content: space-between; }
+.gh-heading form { margin: 0; }
+.gh-heading h2, .gh-dialog h3 { font: 600 18px/1.35 system-ui, sans-serif; color: #fff; margin: 10px 0; }
+.gh-dialog button { font-size: 24px; }
+.gh-dialog button:disabled { opacity: .4; }
+.gh-dialog button[aria-pressed=true] { color: var(--gold); }
+.gh-preview { display: block; width: 100%; height: min(65dvh, calc(92dvh - 146px)); object-fit: contain; margin-bottom: 10px; }
+.gh-dialog .gh-cards { grid-template-columns: repeat(auto-fill, minmax(min(128px, 43%), 1fr)); }
+.gh-dialog small { white-space: normal; }
+.gh-active .page-thumbnails { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gh-active #favorite-pages:not([hidden]) { margin: 0 auto 0 0; flex-direction: row; gap: 4px; }
+.gh-active #favorite-pages [role=status]:empty { display: none; }
+.gh-active #favorite-pages button.gh-locate { color: #ffda82; }
+.gh-active .page-thumbnails #thumbs-grid { order: 1; width: 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.gh-active #thumbs-nav { margin: 0 !important; }
+.gh-active .page-thumbnails #thumbs-nav button {
+    font: 26px/1 system-ui, sans-serif; background: none; padding: 0;
+    color: #eee; border: 0; min-width: 44px; min-height: 44px; box-shadow: none;
+}
+.gh-active #thumbs-nav button:disabled { opacity: .35; }
+.gh-active #thumbs-range { color: #c9cbd4; }
+.gh-active #thumbs-grid [aria-current=page] .thumb-card { outline: 3px solid #ffcf63; }
+@container (max-width: 900px) {
+    #gallery-hub {
+        grid-template-columns: 22% minmax(0, 1fr);
+        grid-template-areas: "order order" "cover title" "cover status" "cover actions" "cover more" "tags tags" "discover discover";
+        column-gap: 16px;
+    }
+    .gh-discover { display: flex; align-items: center; gap: 14px; }
+    .gh-discover .gh-cards { display: flex; flex: 1; min-width: 0; }
+    .gh-discover .gh-cards a { flex: 1; }
+    .gh-discover img { float: left; width: 42px; margin-right: 8px; }
+    .gh-active #thumbs-nav { flex: auto; }
+}
+@container (max-width: 620px) {
+    #gallery-hub {
+        grid-template-columns: 30% minmax(0, 1fr);
+        grid-template-areas: "order order" "cover title" "cover status" "actions actions" "tags tags" "discover more";
+        gap: 5px 10px;
+        font-size: 14px;
+    }
+    .gh-status time, .gh-discover .gh-cards, .gh-buttons .ps-label { display: none; }
+    .gh-buttons button.ps-toggle { padding: 0; }
+    .gh-discover { grid-column: 1 / -1; justify-self: start; }
+    .gh-options { justify-self: end; }
+    .gh-buttons, .gh-controls { gap: 5px; }
+    #gallery-hub .gh-primary { padding-inline: 4px; }
+    .gh-active .page-thumbnails #thumbs-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px !important; }
+    .gh-active #favorite-pages { flex-wrap: wrap; font-size: 13px; }
+    .gh-active #favorite-pages button { padding: 0 6px; }
+    .gh-active #thumbs-range { display: none; }
+    .gh-active #thumbs-nav { flex: none; margin-inline-start: auto !important; }
+}
+@container (max-width: 365px) {
+    .gh-active #favorite-pages button.gh-locate { padding: 0; font-size: 12px; }
+    .gh-active #favorite-pages button { padding: 0 4px; }
+    .gh-primary svg { display: none; }
+    .gh-controls { font-size: 13px; }
+}

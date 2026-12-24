@@ -21,7 +21,8 @@ PR = (
     "admin_health catalog_changes admin_dashboard search_breaker_admin maintenance_history "
     "reader_preferences_ui table_settings language_preferences search_webkit interface_image_cache_static pwa "
     "pwa_progress pwa_return pwa_insets pwa_app reader_end reader_completion "
-    "reading_source reader_next_prefetch reader_end_panel reader_continuity favorite_gallery_ui favorite_preview"
+    "reading_source reader_next_prefetch reader_end_panel reader_continuity favorite_gallery_ui favorite_preview "
+    "gallery_context gallery_tags gallery_hub"
 )
 
 
