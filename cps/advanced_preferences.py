@@ -140,6 +140,21 @@ def initial(tags):
     return None
 
 
+def gallery_tags(rows):
+    """Use only this book's loaded tags; counts are fetched on opening the picker."""
+    if current_user.is_anonymous or not current_user.is_authenticated:
+        return None
+    tags = [_tag(row.id, row.name, 0) for row in rows]
+    revision, state = _read()
+    hidden = set(_preview(tags, state)["hidden"])
+    pins = {key: index for index, key in enumerate(_pin_ids(tags, state))}
+    tags.sort(key=lambda tag: pins.get(tag["id"], len(pins)))
+    return dict(revision=revision, tags=[
+        dict(id=t["id"], group=t["group"], label=t["label"], hidden=t["id"] in hidden,
+             pinned=t["id"] in pins) for t in tags
+    ])
+
+
 def _settings(data, tags, state):
     scope = data.get("scope")
     raw = data.get("rules")

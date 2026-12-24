@@ -99,9 +99,17 @@ def history_preview(item_id):
     return _private_json(books=[_suggestion(visible[tuple(ref)]) for ref in refs if tuple(ref) in visible])
 
 
+def _stale_gallery_account():
+    # A gallery may still be open after a different household member signs in.
+    account = request.args.get("account")
+    return account is not None and (current_user.is_anonymous or account != str(current_user.id))
+
+
 @search.route("/advsearch", methods=['POST'])
 @login_required_if_no_ano
 def advanced_search():
+    if _stale_gallery_account():
+        abort(403)
     replay = "history_id" in request.form
     if replay:
         values = search_history.advanced_criteria(request.form["history_id"])
@@ -163,6 +171,8 @@ def advanced_search_form():
 @search.route("/ajax/advanced-search", methods=["POST"])
 @login_required_if_no_ano
 def advanced_options():
+    if _stale_gallery_account():
+        return _private_json(error="登入帳號已變更，請重新整理頁面。"), 403
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return _private_json(error="請確認搜尋資料格式"), 400

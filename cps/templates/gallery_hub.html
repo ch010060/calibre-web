@@ -1,0 +1,36 @@
+<div id="gallery-hub" hidden
+     data-state="{{ gallery_summary|tojson|forceescape }}"
+     data-status="{{ url_for('web.gallery_status', book_id=entry.id, account=g.user.id) }}"
+     data-related="{{ url_for('web.gallery_related', book_id=entry.id, account=g.user.id) }}"
+     data-order="{{ url_for('web.reader_next', account=g.user.id) }}">
+  <nav class="gh-order" hidden>
+    <button type="button" class="gh-back"></button>
+    <button type="button" class="gh-list" aria-haspopup="dialog"></button>
+    <a hidden data-hub-book="previous">‹ {{ '上一本' if chinese else _('Previous') }}</a>
+    <a hidden data-hub-book="next">{{ '下一本' if chinese else _('Next') }} ›</a>
+  </nav>
+  <div class="gh-title">
+    <div class="gh-line">{{ entry.languages|map(attribute='language_name')|join(' · ') }}　{{ gallery_reader|upper }}</div>
+  </div>
+  <div class="gh-status">
+    <div><strong></strong><time></time><b></b></div>
+    <progress max="100" aria-label="{{ '閱讀進度' if chinese else _('Reading progress') }}"></progress>
+  </div>
+  <a class="gh-restart" data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader, p=1) }}"
+     title="{{ '從頭閱讀' if chinese else _('Read from beginning') }}" aria-label="{{ '從頭閱讀' if chinese else _('Read from beginning') }}">
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
+  </a>
+  <button class="gh-options" type="button" aria-expanded="false">{{ '書籍資訊與操作' if chinese else _('Details and actions') }} <span aria-hidden="true">⌄</span></button>
+  <div id="gallery-tags" data-tags="{{ gallery_tags|default([])|tojson|forceescape }}"
+       data-options="{{ url_for('search.advanced_options', account=g.user.id) }}"
+       data-search="{{ url_for('search.advanced_search', account=g.user.id) }}"></div>
+  <div class="gh-discover"></div>
+  <button type="button" class="gh-locate" hidden></button>
+  <dialog class="gh-dialog" aria-labelledby="gh-heading" closedby="any">
+    <div class="gh-heading">
+      <h2 id="gh-heading" tabindex="-1" autofocus></h2>
+      <form method="dialog"><button aria-label="{{ _('Close') }}">×</button></form>
+    </div>
+    <div class="gh-body"></div>
+  </dialog>
+</div>

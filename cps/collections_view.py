@@ -38,15 +38,18 @@ def _position(row, latest, completed):
     return "new", 1
 
 
-def _summary(rows):
-    visible = personal_shelves._visible(rows)
-    history = home_history.records(current_user.id, visible)
-    latest = {r["book_id"]: r for r in reversed(history)}
-    completed = {r["book_id"]: r for r in reversed(history) if r["finished"]}
+def _summary(rows, *, visible=None):
+    """Share queue status with the gallery, which already checked book access and format."""
+    scoped = visible is not None
+    if not scoped:
+        visible = personal_shelves._visible(rows)
     keys = list(visible)
     counts = {}
     for start in range(0, len(keys), 800):
         counts.update(_page_counts(keys[start:start + 800]))
+    history = home_history.records(current_user.id, visible, scoped_counts=counts if scoped else None)
+    latest = {r["book_id"]: r for r in reversed(history)}
+    completed = {r["book_id"]: r for r in reversed(history) if r["finished"]}
     items = {}
     for key in rows:
         if key not in visible:

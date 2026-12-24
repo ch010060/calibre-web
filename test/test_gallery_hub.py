@@ -1,0 +1,121 @@
+"""The actual detail template, original grid, and two reading-source transitions."""
+import unittest
+from urllib.parse import urlsplit
+
+if __package__:
+    from .test_gallery_toolbar import ROOT, book_page, sync_playwright
+else:
+    from test_gallery_toolbar import ROOT, book_page, sync_playwright
+
+
+@unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
+class GalleryHubTest(unittest.TestCase):
+    def test_gallery(self):
+        with sync_playwright() as pw:
+            for engine in (pw.chromium, pw.webkit):
+                with self.subTest(engine=engine.name):
+                    browser = engine.launch(**({"channel": "chrome"} if engine.name == "chromium" else {}))
+                    try:
+                        self.exercise(browser)
+                    finally:
+                        browser.close()
+
+    def exercise(self, browser):
+        page = browser.new_page(has_touch=True)
+        page.set_default_timeout(5000)
+        errors, reads, stars = [], [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        state = dict(status="reading", page=31, total=32, when="2026-01-01T00:00:00Z")
+        scripts = '<script src="/static/js/reading-source.js" data-account="1"></script>'
+        html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer")
+        related = dict(title="Winter", id=9, url="/book/9", status="new", cover="/web.get_cover")
+
+        def serve(route):
+            path = urlsplit(route.request.url).path
+            if path == "/":
+                return route.fulfill(content_type="text/html", body=scripts +
+                                     '<div data-reading-order="7,8" data-source-label="Shelf">'
+                                     '<a data-comic-gallery href="/book/7">A</a></div>')
+            if path.startswith("/book/"):
+                book = html.replace('data-book-id="7"', f'data-book-id="{path.split("/")[-1]}"')
+                return route.fulfill(content_type="text/html", body=book + scripts)
+            if path.startswith("/static/"):
+                return route.fulfill(path=ROOT / path.lstrip("/"))
+            if path == "/web.gallery_status":
+                return route.fulfill(json=state)
+            if path == "/web.gallery_related":
+                return route.fulfill(json=dict(authors=[dict(name="Writer", count=1, books=[related])], similar=[]))
+            if path == "/web.reader_next":
+                return route.fulfill(json=dict(items=[dict(id=i, title=str(i), gallery=f"/book/{i}",
+                                                           cover="/web.get_cover") for i in [7, 8]]))
+            if path == "/favorites":
+                if route.request.method == "POST":
+                    data = route.request.post_data_json
+                    stars[:] = [dict(id=23, page=data["pages"][0]["page"], name="x")] if data["active"] else []
+                return route.fulfill(json=dict(items=stars, revision="1"))
+            if path.startswith("/read/"):
+                reads.append(route.request.url)
+                return route.fulfill(content_type="text/html", body=scripts + "<p>Reader</p>")
+            if path.startswith("/web.page_thumb") or path == "/web.get_cover":
+                return route.fulfill(content_type="image/svg+xml", body=(
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="460"/>'))
+            return route.fulfill(status=204)
+
+        page.route("**/*", serve)
+        page.goto("http://gallery.test/")
+        page.click("a")
+        page.wait_for_selector(".gh-active")
+        self.assertEqual(page.inner_text(".gh-buttons .gh-primary"), "繼續第 31 頁")
+        self.assertEqual(page.get_attribute(".gh-restart", "href"), "/read/7/cbz?p=1")
+        self.assertEqual(page.inner_text(".gh-back"), "‹ Shelf")
+        page.click(".gh-list")
+        self.assertEqual(page.inner_text(".gh-queue [aria-current] span"), "7")
+        page.keyboard.press("Escape")
+        for width, height, columns in [(1440, 900, 7), (1024, 1366, 7), (390, 844, 3), (320, 680, 3)]:
+            page.set_viewport_size(dict(width=width, height=height))
+            page.wait_for_function("n => getComputedStyle(document.querySelector('#thumbs-grid'))"
+                                   ".gridTemplateColumns.split(' ').length === n", arg=columns)
+            self.assertLessEqual(page.locator("#gallery-hub").evaluate("e=>e.scrollWidth-e.clientWidth"), 1)
+        page.tap(".gh-options")
+        self.assertTrue(page.is_visible(".gallery-facts"))
+        page.tap(".gh-options")
+        page.tap(".gh-locate")
+        page.tap("#thumbs-grid a[aria-current=page]")
+        page.keyboard.press("ArrowLeft")
+        page.tap(".gh-controls [aria-pressed=false]")
+        page.wait_for_selector(".gh-controls [aria-pressed=true]")
+        self.assertTrue(page.get_attribute(".gh-controls a", "href").endswith("?favorite=23"))
+        page.keyboard.press("Escape")
+        page.tap("#favorite-pages [role=group] button:last-child")
+        self.assertEqual(page.get_attribute("#thumbs-grid a", "data-page"), "30")
+        page.tap(".gh-more")
+        self.assertEqual(page.inner_text(".gh-dialog .gh-cards span"), "Winter")
+        page.keyboard.press("Escape")
+        self.assertFalse(reads)
+        state.update(status="done", page=1)
+        page.evaluate("window.dispatchEvent(new Event('calibre-comic-return'))")
+        page.wait_for_selector('.gh-buttons a[href$="source=collection"]')
+        self.assertEqual(page.inner_text(".gh-status b"), "100%")
+        page.tap(".gh-order a[data-hub-book=next]")
+        page.wait_for_url("**/book/8")
+        self.assertEqual(page.evaluate("window.CalibreReadingSource.current(8).index"), 1)
+        scripts += ('<link rel="stylesheet" href="/static/css/comic-immersive.css">'
+                    '<script defer src="/static/js/comic-immersive.js" data-auto="1" data-account="1"></script>')
+        page.goto("http://gallery.test/")
+        page.tap("a")
+        gallery = page.frame_locator('iframe[data-view="gallery"]')
+        gallery.locator(".gh-order a[data-hub-book=next]").tap()
+        page.wait_for_url("**/book/8")
+        gallery.locator(".gh-order a[data-hub-book=previous]").wait_for()
+        page.go_back()
+        page.wait_for_url("**/book/7")
+        gallery.locator("#thumbs-grid a[data-page='1']").tap()
+        gallery.locator(".gh-controls a").tap()
+        reader = page.frame_locator('iframe[data-view="reader"]')
+        reader.locator("p").wait_for()
+        self.assertEqual(reader.locator("body").evaluate(
+            "e => e.ownerDocument.defaultView.CalibreReadingSource.current(7).ids"), [7, 8])
+        page.go_back()
+        gallery.locator(".gh-back").tap()
+        page.wait_for_url("http://gallery.test/")
+        self.assertEqual(errors, [])

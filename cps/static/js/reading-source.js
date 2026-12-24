@@ -9,6 +9,7 @@
     const embedded = host?.owns?.(window);
     const path = /\/(book|read)\/(\d+)(?:\/cb[zrt])?\/?$/i;
     const visit = location.pathname.match(path);
+    const stack = embedded ? window.parent : window;
     let source;
 
     function matches(data) {
@@ -26,9 +27,9 @@
         if (matches(launch) && (embedded || launch.from === document.referrer)) {
             source = launch;
             delete source.from;
-            if (!embedded) history.replaceState({...history.state, readingSource: source}, "");
-        } else if (matches(history.state?.readingSource)) {
-            source = history.state.readingSource;
+            stack.history.replaceState({...stack.history.state, readingSource: source}, "");
+        } else if (matches(stack.history.state?.readingSource)) {
+            source = stack.history.state.readingSource;
         }
     } catch {
         // Navigation still works without session storage.
@@ -49,8 +50,9 @@
             const ids = collection.dataset.readingOrder.split(",").map(Number);
             if (!ids.includes(id) || ids.length > 1000) return;
             const next = collection.querySelector("a[rel=next]");
-            return {ids, label: collection.dataset.sourceLabel, collection: true, paginated: !!next,
-                next: next?.origin === location.origin ? next.href : null, entry: window.navigation?.currentEntry?.key};
+            return {ids, label: collection.dataset.sourceLabel, collection: !collection.hasAttribute("data-gallery-list"),
+                paginated: !!next || collection.hasAttribute("data-partial"),
+                next: next?.origin === location.origin ? next.href : null, entry: stack.navigation?.currentEntry?.key};
         }
         const shelf = link.closest(".ph-shelf, .ph-timeline");
         if (!shelf && !link.closest("#row-grid, #row-list, #library-preview, #bookDetailsModal")) return;
@@ -82,6 +84,7 @@
         if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.altKey ||
             event.metaKey || event.shiftKey || link.origin !== location.origin || link.hasAttribute("download") ||
             (link.target && link.target !== "_self")) return;
+        if (link.closest(".gh-active #thumbs-grid")) return;
         const match = link.pathname.match(path);
         if (!match) return;
         const id = Number(match[2]);
@@ -92,7 +95,11 @@
         } catch {
             return;
         }
-        if (source?.id === id && match[1] === "read") {
+        if (link.hasAttribute("data-hub-book") && match[1] === "book") {
+            const group = link.closest("[data-gallery-list]");
+            const data = group ? capture(link, id) : source;
+            if (data?.ids.includes(id)) send(data, "book", id, group ? 1 : data.depth + 1);
+        } else if (source?.id === id && match[1] === "read") {
             send(source, "read", id, source.depth + 1);
         } else if (!visit) {
             const data = capture(link, id);

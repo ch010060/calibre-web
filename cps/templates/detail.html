@@ -165,7 +165,7 @@
         <span class="glyphicon glyphicon-tags"></span>
 
         {% for tag in entry.tags %}
-          <a href="{{ url_for('web.books_list', data='category', sort_param='stored', book_id=tag.id) }}" class="btn btn-xs btn-info" role="button">{{tag.name}}</a>
+          <a href="{{ url_for('web.books_list', data='category', sort_param='stored', book_id=tag.id) }}" data-tag-id="{{ tag.id }}" class="btn btn-xs btn-info" role="button">{{tag.name}}</a>
         {%endfor%}
       </p>
 
@@ -260,6 +260,10 @@
       {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
       {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
       {% set simplified = g.user.locale in ('zh_Hans_CN', 'zh_CN', 'zh-Hans-CN') %}
+      {% set hub_enabled = gallery_summary and not is_xhr and g.current_theme == 1 and archive == gallery_reader %}
+      {% if hub_enabled %}
+      {% include 'gallery_hub.html' %}
+      {% endif %}
       <dl class="gallery-facts" hidden>
         <div class="gallery-author"><dt>{{ '作者' if chinese else _('Author') }}</dt><dd></dd></div>
         <div class="gallery-publisher"><dt>{{ '出版社' if chinese else _('Publisher') }}</dt><dd></dd></div>
@@ -337,8 +341,10 @@
           document.addEventListener('click', rememberPosition, true);
 
           function markProgress() {
-            var page;
-            try { page = sessionStorage.getItem('comic-page:' + bookId); } catch (error) { return; }
+            var page = grid.dataset.position;
+            if (page === undefined) {
+              try { page = sessionStorage.getItem('comic-page:' + bookId); } catch (error) { return; }
+            }
             grid.querySelectorAll('a').forEach(function(link) {
               if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
               else link.removeAttribute('aria-current');
@@ -526,11 +532,40 @@
           }
           prevBtn.addEventListener('click', function(){ changeBatch(-perPage); });
           nextBtn.addEventListener('click', function(){ changeBatch(perPage); });
+          if (gallery && document.getElementById('gallery-hub')) {
+            grid.addEventListener('gallery-position', markProgress);
+            grid.addEventListener('gallery-locate', function() {
+              var page = Number(grid.dataset.position);
+              if (!page || page > total) return;
+              if (favorites && favorites.filtered) bar.querySelector('button').click();
+              start = Math.floor((page - 1) / perPage) * perPage + 1;
+              render();
+              var current = grid.querySelector('[aria-current=page]');
+              if (current) {
+                current.focus({preventScroll:true});
+                current.scrollIntoView({block:'center'});
+              }
+            });
+            grid.galleryPages = {
+              count: function() { return total; },
+              favorites: favorites,
+              preview: function(page) {
+                return {{ url_for('web.page_thumb', book_id=0, page=1)|tojson }}.replace('/0/1', '/' + bookId + '/' + page)
+                  + '?w=512&c={{ comic_revision or entry|last_modified }}-{{ page_order_version }}';
+              }
+            };
+          }
           fetchCount();
           if (favorites) favorites.load();
         } catch(e) {}
       })();
       </script>
+      {% if hub_enabled %}
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
+      <script defer src="{{ url_for('static', filename='js/gallery-tags.js') }}"></script>
+      <script defer src="{{ url_for('static', filename='js/gallery-hub.js') }}"></script>
+      {% endif %}
       {% endif %}
 
       {% if entry.comments|length > 0 and entry.comments[0].text|length > 0%}

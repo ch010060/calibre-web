@@ -14,9 +14,11 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
-def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32):
+def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
-    env.filters.update(yesno=lambda value, yes, no: yes if value else no, get_series_srcset=str,
+    if hub:
+        env.globals.update(gallery_summary=hub, page_favorites_url="/favorites")
+    env.filters.update(yesno=lambda value, yes, no: yes if value or no == "layout.html" else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
                        content_page_count=lambda book: pages)
 
@@ -25,6 +27,8 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return "/static/" + values["filename"]
         if endpoint in ("web.page_thumb", "web.page_original"):
             return f"/{endpoint}/{values['book_id']}/{values['page']}"
+        if hub and endpoint == "web.read_book":
+            return "/read/7/cbz" + ("?p=1" if values.get("p") else "")
         if "book_format" in values:
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint
@@ -33,7 +37,7 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
                 is_anonymous=False, is_authenticated=True, locale="zh_Hant_TW",
                 check_visibility=lambda mask: editor, shelf=dict(all=lambda: [1]))
     page = env.get_template("detail.html").render(
-        is_xhr=True, url_for=url_for, _=str, csrf_token=lambda: "",
+        is_xhr=not hub, url_for=url_for, _=str, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
         g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
         entry=dict(id=7, title=title, ratings=[], languages=[],

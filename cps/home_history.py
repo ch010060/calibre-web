@@ -139,7 +139,7 @@ def finish(user_id, book_id):
     }, synchronize_session=False)
 
 
-def records(user_id, visible_books, *, resume_only=False):
+def records(user_id, visible_books, *, resume_only=False, scoped_counts=None):
     """Return only currently visible formats. Legacy dates stay unknown."""
     if not visible_books or user_id is None:
         return []
@@ -149,7 +149,9 @@ def records(user_id, visible_books, *, resume_only=False):
     rows = ub.session.query(model).options(defer(model.coverage)).filter_by(user_id=user_id).order_by(
         model.updated_at.desc(), model.visit.desc(), model.book_id)
     bookmarks = ub.session.query(ub.Bookmark).filter(comic_bookmark_filter(user_id)).order_by(ub.Bookmark.id)
-    if resume_only and len(visible_books) <= 800:
+    # The gallery supplies page totals for a specific selection. Do not read
+    # every bookmark on the account or fetch the same totals again.
+    if (resume_only or scoped_counts is not None) and len(visible_books) <= 800:
         rows = rows.filter(model.book_id.in_(list(visible_books)))
         bookmarks = bookmarks.filter(ub.Bookmark.book_id.in_(list(visible_books)))
     for row in rows:
@@ -173,7 +175,12 @@ def records(user_id, visible_books, *, resume_only=False):
             result.extend(dict(book_id=key, page=value[1], finished=False)
                           for key, value in positions.items() if key not in finished)
         return result
-    finished = completed_ids(user_id)
+    if scoped_counts is not None and len(seen) == len(visible_books):
+        return result
+    if scoped_counts is not None and len(visible_books) == 1:
+        finished = completed_ids(user_id, next(iter(visible_books)))
+    else:
+        finished = completed_ids(user_id)
     for book_id in sorted((finished.keys() & visible_books.keys()) - seen - positions.keys()):
         fmt = next((f for f in FORMATS if f in visible_books[book_id]["formats"]), None)
         if fmt:
@@ -181,7 +188,7 @@ def records(user_id, visible_books, *, resume_only=False):
     ids = list(positions)
     for start in range(0, len(ids), 800):
         batch = ids[start:start + 800]
-        counts = _page_counts(batch)
+        counts = scoped_counts if scoped_counts is not None else _page_counts(batch)
         for book_id in batch:
             fmt, page = positions[book_id]
             total = counts.get(book_id)
