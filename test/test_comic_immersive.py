@@ -82,18 +82,20 @@ class ComicImmersiveTest(unittest.TestCase):
         page.wait_for_url(SITE + "/book/7")
         gallery = page.frame_locator(GALLERY)
         gallery.locator("#state").fill("preserve")
+        self.assertFalse(page.evaluate("!!(window.attempted || document.fullscreenElement || document.webkitFullscreenElement)"))
+        press(gallery.locator("[data-page]" if touch else "[data-comic-reader]"))
+        page.wait_for_url(SITE + "/read/7/cbz" + ("?p=1" if touch else ""))
         if rejected:
             self.assertTrue(page.evaluate("window.attempted && !document.fullscreenElement"))
         else:
             page.wait_for_function("!!(document.fullscreenElement || document.webkitFullscreenElement)")
-        press(gallery.locator("[data-page]" if touch else "[data-comic-reader]"))
-        page.wait_for_url(SITE + "/read/7/cbz" + ("?p=1" if touch else ""))
         close = page.frame_locator(READER).locator("#closeTab")
         close.wait_for()
         self.assertEqual(page.evaluate("!!(document.fullscreenElement || document.webkitFullscreenElement)"),
                          not rejected)
         press(close)
         page.wait_for_url(SITE + "/book/7")
+        page.wait_for_function("!(document.fullscreenElement || document.webkitFullscreenElement)")
         self.assertEqual(gallery.locator("#state").input_value(), "preserve")
         press(gallery.locator(".plexBack a"))
         page.wait_for_url(SITE + "/")
@@ -197,6 +199,8 @@ class ComicImmersiveTest(unittest.TestCase):
             move()
             page.wait_for_url(SITE + path)
             page.locator(selector).wait_for()
+            if selector != READER:
+                page.wait_for_function("!document.fullscreenElement")
         self.assertEqual(self.errors, [])
 
     def test_normal_links_without_api_or_when_disabled(self):

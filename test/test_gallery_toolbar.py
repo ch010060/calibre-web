@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup
 
 try:
     from playwright.sync_api import sync_playwright
@@ -14,13 +15,16 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
-def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None):
+def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None,
+              languages=(), series=()):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     if hub:
-        env.globals.update(gallery_summary=hub, page_favorites_url="/favorites")
+        env.globals.update(gallery_summary=hub, page_favorites_url="/favorites",
+                           gallery_tags=dict(tags=[dict(id="4", group="Season", label="Summer")]))
     env.filters.update(yesno=lambda value, yes, no: yes if value or no == "layout.html" else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
-                       content_page_count=lambda book: pages)
+                       content_page_count=lambda book: pages, formatfloat=lambda value, digits: str(value),
+                       escapedlink=lambda url, text: f'<a href="{url}">{text}</a>')
 
     def url_for(endpoint, **values):
         if endpoint == "static":
@@ -29,6 +33,8 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return f"/{endpoint}/{values['book_id']}/{values['page']}"
         if hub and endpoint == "web.read_book":
             return "/read/7/cbz" + ("?p=1" if values.get("p") else "")
+        if hub and endpoint == "web.books_list":
+            return f"/web.books_list/{values['book_id']}"
         if "book_format" in values:
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint
@@ -37,10 +43,10 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
                 is_anonymous=False, is_authenticated=True, locale="zh_Hant_TW",
                 check_visibility=lambda mask: editor, shelf=dict(all=lambda: [1]))
     page = env.get_template("detail.html").render(
-        is_xhr=not hub, url_for=url_for, _=str, csrf_token=lambda: "",
+        is_xhr=not hub, url_for=url_for, _=lambda message, **kw: Markup(message) % kw if kw else message, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
         g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
-        entry=dict(id=7, title=title, ratings=[], languages=[],
+        entry=dict(id=7, title=title, ratings=[], languages=languages, series=series, series_index=3,
                    reader_list=[f for f in formats if f.lower() not in ("zip", "rar", "tar")],
                    ordered_authors=[dict(id=2, name="Writer")], publishers=[dict(id=3, name="Publisher")],
                    tags=[dict(id=4, name="Summer")],
@@ -111,6 +117,19 @@ class GalleryToolbarTest(unittest.TestCase):
         page.goto("http://gallery.test/")
         self.assertEqual(self.errors, [])
         return page
+
+    def test_hub_actions_match_permissions_and_keep_format_menus(self):
+        state = dict(status="new", page=0, total=32, when=None)
+        page = self.gallery(("cbz", "epub"), thumbnails=True, hub=state, title="Summer", editor=False)
+        self.assertEqual(page.locator("#edit_book, #archived_form, .gh-badge[data-lang], .gh-series").count(), 0)
+        for menu in ("#btnGroupDrop1", "#read-in-browser"):
+            page.tap(menu)
+            self.assertEqual(page.locator(".open .dropdown-menu a:visible").count(), 2)
+            page.keyboard.press("Escape")
+        restricted = self.gallery(thumbnails=True, hub=state, editor=False, download=False)
+        self.assertEqual(restricted.locator(".gallery-download, #edit_book, #archived_form").count(), 0)
+        self.assertTrue(restricted.is_visible(".gh-primary"))
+        self.assertEqual(self.errors, [])
 
     def test_only_comics_use_the_gallery_and_its_preferred_format(self):
         page = self.gallery(formats=("epub",), thumbnails=True, title="Novel")

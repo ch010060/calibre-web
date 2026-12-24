@@ -10,7 +10,21 @@
     <a hidden data-hub-book="next">{{ '下一本' if chinese else _('Next') }} ›</a>
   </nav>
   <div class="gh-title">
-    <div class="gh-line">{{ entry.languages|map(attribute='language_name')|join(' · ') }}　{{ gallery_reader|upper }}</div>
+    <div class="gh-line">
+      {% for language in entry.languages %}
+        <span class="gh-badge" data-lang="{{ language.lang_code|default('')|lower }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h12M7 2l1 3m4 0C11 12 6 16 2 18M5 9l6 6m1 6 5-13 5 13m-8-5h6"/></svg>
+          {{ language.language_name }}
+        </span>
+      {% endfor %}
+      <span class="gh-badge gh-format">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4"/></svg>
+        {{ gallery_reader|upper }}
+      </span>
+      {% for file in entry.data if file.format|lower == gallery_reader and file.uncompressed_size %}
+        <span class="gh-size">{{ file.uncompressed_size|filesizeformat }}</span>
+      {% endfor %}
+    </div>
   </div>
   <div class="gh-status">
     <div><strong></strong><time></time><b></b></div>
@@ -20,7 +34,6 @@
      title="{{ '從頭閱讀' if chinese else _('Read from beginning') }}" aria-label="{{ '從頭閱讀' if chinese else _('Read from beginning') }}">
     <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
   </a>
-  <button class="gh-options" type="button" aria-expanded="false">{{ '書籍資訊與操作' if chinese else _('Details and actions') }} <span aria-hidden="true">⌄</span></button>
   <div id="gallery-tags" data-tags="{{ gallery_tags|default([])|tojson|forceescape }}"
        data-options="{{ url_for('search.advanced_options', account=g.user.id) }}"
        data-search="{{ url_for('search.advanced_search', account=g.user.id) }}"></div>
