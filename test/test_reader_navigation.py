@@ -153,6 +153,26 @@ class ReaderNavigationTest(unittest.TestCase):
         page.locator("#reader-jump-back").click()
         self.wait_page(page, 1)
 
+    def test_strip_jump_keeps_progress_in_gap_until_previous_page_is_visible(self):
+        page = self.open_reader(pageDisplay=1)
+        page.evaluate("readerNavigation.jump(10)")
+        self.wait_page(page, 10)
+        page.wait_for_function("pageSlots[8].width > 1")
+        page.wait_for_load_state("networkidle")
+        # Loading the preceding canvas can leave the top of the viewport in the page gap.
+        page.evaluate("""() => {
+            const pane = document.getElementById("mainContent");
+            pane.scrollTop += pageSlots[9].getBoundingClientRect().top - pane.getBoundingClientRect().top - 2;
+        }""")
+        page.wait_for_function("prevScrollPosition === document.getElementById('mainContent').scrollTop")
+        self.assertEqual(page.evaluate("[currentImage, savedPage]"), [9, 9])
+        self.assertEqual(self.bookmarks[-1], 9)
+        for delta, number in [(-80, 9), (90, 10)]:
+            with page.expect_response("**/web.set_bookmark"):
+                page.evaluate("dy => document.getElementById('mainContent').scrollTop += dy", delta)
+            self.wait_page(page, number)
+        self.assertEqual(self.bookmarks[-3:], [9, 8, 9])
+
     def test_rtl_spread_uses_reversed_seek_and_returns_to_original_pair(self):
         page = self.open_reader(direction=1, pageDisplay=2)
         page.mouse.click(*self.seek_point(page, 1 - 6 / 11))

@@ -613,6 +613,7 @@ function createReaderProgress(config) {
     const url = new URL(location.href);
     let base = config.progressBase;
     let visit = config.readerVisit;
+    let draftVersion;
     let sequence = 0;
     let pending, conflict, sending;
     let busy = false;
@@ -667,6 +668,7 @@ function createReaderProgress(config) {
             Date.now() - draft.time < 86400000 && draft.total === totalImages &&
             Number.isInteger(draft.bookmark) && draft.bookmark >= 0 && draft.bookmark < totalImages) {
             const prior = currentImage;
+            draftVersion = draft.visit + ":" + draft.sequence;
             currentImage = draft.bookmark;
             if (draft.seen) {
                 const pages = JSON.parse(draft.seen);
@@ -699,7 +701,15 @@ function createReaderProgress(config) {
             sync = new AbortController();
             const response = await post(item, sync.signal);
             if (response.status === 409) {
-                notice(await response.json());
+                const latest = await response.json();
+                // On reload the previous document can finish saving our draft after HTML generation.
+                if (item.sequence === 1 && pending === item && latest.base === draftVersion &&
+                    latest.page === item.bookmark + 1) {
+                    base = latest.base;
+                    queue();
+                } else {
+                    notice(latest);
+                }
                 return;
             }
             if (response.status !== 201) throw Error();
@@ -1644,7 +1654,8 @@ async function init(filename) {
         const top = this.getBoundingClientRect().top + 1;
         let index = currentImage;
         while (index < totalImages - 1 && pageSlots[index + 1].getBoundingClientRect().top <= top) index++;
-        while (index > 0 && pageSlots[index].getBoundingClientRect().top > top) index--;
+        // A canvas resize can leave the viewport edge in the gap after a jump.
+        while (index > 0 && pageSlots[index - 1].getBoundingClientRect().bottom > top) index--;
         // A short last page cannot scroll all the way up to the viewport's top.
         if (atScrollEnd(this)) index = totalImages - 1;
         if (index !== currentImage) {
