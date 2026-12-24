@@ -119,13 +119,31 @@
         return card;
     }
 
-    function makeGroup(item, total) {
+    function updateResume(link) {
+        const entry = payload.resume?.[link.dataset.resumeKey];
+        link.hidden = !entry || entry.page === Number(link.dataset.currentPage);
+        if (link.hidden) {
+            link.removeAttribute("href");
+            link.textContent = "";
+        } else {
+            link.href = entry.url;
+            link.textContent = words.resume.replace("{n}", entry.page);
+        }
+    }
+
+    function makeGroup(item, entries) {
         const group = root.querySelector("#fg-work").content.firstElementChild.cloneNode(true);
         group.querySelector("h2").textContent = item.title;
         group.querySelector("img").src = item.cover;
-        const count = words.pages.replace("{n}", total);
+        const count = words.pages.replace("{n}", entries.length);
         group.querySelector("small").textContent = [item.author, count].filter(Boolean).join(" · ");
-        group.querySelector("a").href = item.gallery;
+        group.querySelector(".fg-book-link").href = item.gallery;
+        const resolved = entries.find((row) => !row.unresolved);
+        if (resolved) {
+            const link = group.querySelector(".fg-resume");
+            link.dataset.resumeKey = resolved.book + ":" + resolved.format;
+            updateResume(link);
+        }
         return group;
     }
 
@@ -140,6 +158,8 @@
             button.setAttribute("aria-pressed", String(grouped === (button.dataset.view === "book")));
         });
         root.querySelector("#fg-count").textContent = words.count.replace("{pages}", rows.length).replace("{books}", books.size);
+        const tabCount = root.querySelector("[data-collection-count=pages]");
+        if (tabCount) tabCount.textContent = items.length || "";
         root.querySelector(".fg-empty").hidden = !!rows.length;
         root.querySelector("#fg-first-use").hidden = !!items.length;
         root.querySelector("#fg-no-match").hidden = !items.length;
@@ -150,7 +170,7 @@
         let grid = results;
         visible.forEach((item, index) => {
             if (grouped && (!index || item.book !== visible[index - 1].book)) {
-                const group = makeGroup(item, books.get(item.book).length);
+                const group = makeGroup(item, books.get(item.book));
                 results.append(group);
                 grid = group.querySelector(".fg-grid");
             }
@@ -248,7 +268,7 @@
     pager.querySelector("#fg-prev").addEventListener("click", () => selectPage(page - 1));
     pager.querySelector("#fg-next").addEventListener("click", () => selectPage(page + 1));
     preview.addEventListener("click", () => window.FavoritePreview.open(playable, playable[0]));
-    window.PageFavoriteGallery = {remove};
+    window.PageFavoriteGallery = {remove, updateResume};
     window.addEventListener("pagehide", remember);
     let validation;
     window.addEventListener("pagehide", () => validation?.abort());
@@ -271,6 +291,11 @@
             const next = JSON.parse(fragment.content.querySelector("#fg-state").textContent);
             root.dataset.csrf = fresh.dataset.csrf;
             window.PersonalShelves?.refreshTokens?.(fragment.content);
+            // A reader return can change the bookmark alone. Preserve thumbnails and scroll.
+            if (JSON.stringify(next.payload.resume) !== JSON.stringify(payload.resume)) {
+                payload.resume = next.payload.resume;
+                document.querySelectorAll("#favorite-gallery [data-resume-key], #fp-resume").forEach(updateResume);
+            }
             if (JSON.stringify(next.payload) !== JSON.stringify(payload) ||
                 JSON.stringify(next.words) !== JSON.stringify(words)) {
                 remember();

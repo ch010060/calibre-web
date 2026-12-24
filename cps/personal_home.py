@@ -318,8 +318,9 @@ def render(history=False):
                    historyUrl=url_for("web.reading_history"), actionUrl=url_for("web.home_action"),
                    settings=home.settings, sizes=_sizes(), shelves=shelves, custom=home.custom,
                    counts={} if history else home.counts,
-                   lists={key: url_for("web.books_list", data="personal-" + key, sort_param="stored")
-                          for key in ("favorite", "later", "reading")},
+                   lists=dict(favorite=url_for("web.shelf_center", tab="favorite"),
+                              later=url_for("web.shelf_center", tab="later"),
+                              reading=url_for("web.books_list", data="personal-reading", sort_param="stored")),
                    history=_history_cards(home) if history else [])
     response = make_response(render_title_template("personal_home.html", payload=payload,
                              page="reading_history" if history else "personal_home",

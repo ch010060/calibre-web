@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from . import calibre_db, db, page_favorites, ub
+from .library_progress import comic_bookmark_filter
 
 
 def _owned():
@@ -41,6 +42,22 @@ def visible_counts():
     return sum(counts.get(key, 0) for key in _books(k[0] for k in counts))
 
 
+def _resume_links(formats):
+    """One lookup per batch, keyed by the same account, book and format as read_book."""
+    model = ub.Bookmark
+    query = ub.session.query(model.book_id, model.format, model.bookmark_key).filter(
+        comic_bookmark_filter(current_user.id)).order_by(model.id)
+    keys = list({key for key, fmt in formats})
+    links = {}
+    for offset in range(0, len(keys), 800):
+        for key, fmt, position in query.filter(model.book_id.in_(keys[offset:offset + 800])):
+            fmt = fmt.lower()
+            if (key, fmt) in formats:
+                links[f"{key}:{fmt}"] = dict(page=int(position) + 1, url=url_for(
+                    'web.read_book', book_id=key, book_format=fmt, source='favorites'))
+    return links
+
+
 def gallery_payload():
     model = ub.PageFavorite
     rows = _owned().order_by(model.created_at.desc(), model.id.desc()).all()
@@ -53,13 +70,16 @@ def gallery_payload():
     for (key, uuid, fmt), group in groups.items():
         pages.update(page_favorites.resolve(books[key, uuid], fmt, group))
     items = []
+    formats = set()
     for row in rows:
         book = books.get((row.book_id, row.book_uuid))
         if book is None:
             continue
         number = pages[row.id]
+        if number:
+            formats.add((book.id, row.format))
         items.append(dict(
-            id=row.id, book=book.id, page=number or row.page, wide=row.wide, title=book.title,
+            id=row.id, book=book.id, format=row.format, page=number or row.page, wide=row.wide, title=book.title,
             author=', '.join(a.name.replace('|', ',') for a in book.authors),
             cover=url_for('web.get_cover', book_id=book.id),
             gallery=url_for('web.show_book', book_id=book.id),
@@ -68,7 +88,8 @@ def gallery_payload():
             reader=url_for('web.read_book', book_id=book.id, book_format=row.format,
                            favorite=row.id, source='favorites') if number else None,
             unresolved=not number))
-    return dict(items=items, remove=url_for('web.remove_favorite_page'), undo=url_for('web.undo_favorite_page'))
+    return dict(items=items, resume=_resume_links(formats),
+                remove=url_for('web.remove_favorite_page'), undo=url_for('web.undo_favorite_page'))
 
 
 def _book(key, uuid):

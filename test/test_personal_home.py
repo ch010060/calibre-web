@@ -82,6 +82,7 @@ class HomeTest(TestCase):
             self.addCleanup(p.stop)
         app.add_url_rule("/", "web.index", web.index, defaults={"page": 1})
         app.add_url_rule("/reading-history", "web.reading_history", web.reading_history)
+        app.add_url_rule("/my-shelves", "web.shelf_center", web.shelf_center)
         app.add_url_rule("/ajax/personal-home", "web.home_action", web.home_action, methods=["POST"])
         for route, endpoint in (("/cover/<int:book_id>/<resolution>", "get_cover"),
                                 ("/book/<int:book_id>", "show_book"),

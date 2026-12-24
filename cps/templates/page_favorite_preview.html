@@ -29,10 +29,12 @@
       <small></small>
     </div>
     <small class="fp-hint">{{ '預覽不改變閱讀進度' if zh else _('Preview leaves reading progress unchanged') }}</small>
-    <a id="fp-gallery">{{ icon('grid') }} {{ '本書畫廊' if zh else _('Book details') }}</a>
+    {% set details = '本書畫廊' if zh else _('Book details') %}
+    <a id="fp-gallery" aria-label="{{ details }}" title="{{ details }}">{{ icon('grid') }} <span>{{ details }}</span></a>
+    <a id="fp-resume" hidden></a>
     <a id="fp-reader">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5Q17 3 12 6v15"/></svg>
-      {{ '從這頁續讀' if zh else _('Read from here') }}
+      {{ '從此頁閱讀' if zh else _('Read from here') }}
     </a>
   </div>
   <div id="fp-film" role="group" aria-label="{{ '收藏縮圖' if zh else _('Saved thumbnails') }}"><div></div></div>

@@ -7,13 +7,19 @@ from . import calibre_db, db, home_history, ub
 from .library_progress import comic_bookmark_filter
 
 
+def later_order():
+    model = ub.PersonalShelf
+    return (func.coalesce(model.later_pinned, False).desc(), model.later_rank.is_(None),
+            model.later_rank, model.later_at.desc(), model.book_id.desc())
+
+
 def ids(user_id, visible=None):
-    """Return complete memberships in newest-first order, independent of layout."""
+    """Use the same personal reading order for the home preview and full queue."""
     shelves = {}
     for kind, column in (("favorite", ub.PersonalShelf.favorite_at), ("later", ub.PersonalShelf.later_at)):
         query = (ub.session.query(ub.PersonalShelf.book_id)
                  .filter(ub.PersonalShelf.user_id == user_id, column.isnot(None))
-                 .order_by(column.desc(), ub.PersonalShelf.book_id.desc()))
+                 .order_by(*(later_order() if kind == "later" else (column.desc(), ub.PersonalShelf.book_id.desc()))))
         shelves[kind] = [key for key, in query if visible is None or key in visible]
     return shelves
 

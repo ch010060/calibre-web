@@ -39,15 +39,17 @@
             if (!response.ok) throw Error();
             items.push(...(await response.json()).items);
         }
-        if (!items.some(book => book.id === id)) throw Error();
+        if (!items.some((book) => book.id === id)) throw Error();
         return items;
     }
 
     function read(book) {
         stop();
         source.select(book.id);
-        if (!immersiveReaderHost()?.continueReading(window, book.read, book.gallery)) {
-            location.replace(book.read);
+        const url = new URL(book.read, location.href);
+        if (order?.collection) url.searchParams.set("source", "collection");
+        if (!immersiveReaderHost()?.continueReading(window, url.href, book.gallery)) {
+            location.replace(url.href);
         }
     }
 
@@ -67,7 +69,7 @@
         if (controller !== active) return;
         active = null;
         // A dwell timer can queue a final coverage update during list lookup.
-        const show = finished => present(mode, items, unavailable, finished);
+        const show = (finished) => present(mode, items, unavailable, finished);
         if (readerProgress) readerProgress.exit(show);
         else show(false);
     }
@@ -79,7 +81,7 @@
         }
         active = new AbortController();
         const signal = active.signal;
-        const index = items.findIndex(book => book.id === id);
+        const index = items.findIndex((book) => book.id === id);
         const following = items[index + 1];
         const target = mode === 3 ? following : mode === "previous" && items[index - 1];
         if (target) {
@@ -94,8 +96,14 @@
             source: order?.label, paginated: order?.paginated,
             read, close: stop,
             backLabel: zh ? "返回原清單" : "Back to list",
-            back: order && (() => { stop(); source.back(); }),
-            more: !unavailable && order?.hasMore && (() => { stop(); source.more(); }),
+            back: order && (() => {
+                stop();
+                source.back();
+            }),
+            more: !unavailable && order?.hasMore && (() => {
+                stop();
+                source.more();
+            }),
             gallery() {
                 stop();
                 if (!source?.gallery(gallery)) location.replace(gallery);
@@ -129,6 +137,8 @@
         if (!bar.hidden || currentSpreadIncludesLastPage()) commit();
     }, {passive: true});
     window.addEventListener("pagehide", cancel);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) cancel();
+    });
     window.readerContinuity = {open, commit};
 }());

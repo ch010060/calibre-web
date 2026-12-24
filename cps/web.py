@@ -749,7 +749,7 @@ def favorite_gallery():
     from . import page_gallery
     response = make_response(render_title_template(
         'page_favorites.html', payload=page_gallery.gallery_payload(),
-        page='page_favorites', title=_(u"Favorite pages")))
+        page='page_favorites', collection_nav="pages", title=_(u"Favorite pages")))
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -1467,13 +1467,31 @@ def personal_shelves_api():
 @web.route('/my-shelves')
 @login_required
 def shelf_center():
+    tab = request.args.get("tab")
+    if tab in ("favorite", "later"):
+        from . import collections_view
+        return collections_view.render(tab)
     from . import shelf_center as center
     payload = dict(items=center.list_items(details=True), api=url_for("web.shelf_center_api"),
                    preview=url_for("web.shelf_preview"), create=url_for("shelf.create_shelf"))
     response = make_response(render_title_template(
-        "shelf_center.html", title=_(u"My Shelves"), page="shelf_center", payload=payload))
+        "shelf_center.html", title=_(u"My Shelves"), page="shelf_center", collection_nav="custom", payload=payload))
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@web.route('/ajax/my-shelves/queue', methods=['POST'])
+@login_required
+def collection_queue():
+    from . import collections_view
+    return collections_view.update()
+
+
+@web.route('/ajax/my-shelves/groups', methods=['POST'])
+@login_required
+def collection_groups():
+    from . import shelf_groups
+    return shelf_groups.handle()
 
 
 @web.route('/my-shelves/editor')
@@ -2449,12 +2467,18 @@ def read_book(book_id, book_format):
     # check if book has a bookmark
     comic_base = None
     bookmark = None
+    latest = None
     if current_user.is_authenticated:
         if book_format.lower() in home_history.FORMATS and not current_user.is_anonymous:
-            comic_base = home_history.version(home_history.latest(int(current_user.id), book_id, book_format.lower()))
+            latest = home_history.latest(int(current_user.id), book_id, book_format.lower())
+            comic_base = home_history.version(latest)
         bookmark = ub.session.query(ub.Bookmark).filter(and_(ub.Bookmark.user_id == int(current_user.id),
                                                              ub.Bookmark.book_id == book_id,
                                                              ub.Bookmark.format == book_format.upper())).first()
+        # A queued reread should not reopen the last spread. A newer visit wins.
+        if (bookmark and comic_base and request.args.get("source") == "collection"
+                and (latest.finished if latest else book_id in home_history.completed_ids(current_user.id, book_id))):
+            bookmark = None
 
 
     link = '<a href="{}">{}</a>'.format(url_for('web.show_book', book_id=book.id), escape(book.title))

@@ -399,6 +399,8 @@ class PersonalShelf(Base):
     book_id = Column(Integer, primary_key=True)
     favorite_at = Column(DateTime)
     later_at = Column(DateTime)
+    later_rank = Column(Integer)
+    later_pinned = Column(Boolean)
 
 
 class PageFavorite(Base):
@@ -888,9 +890,20 @@ def migrate_remoteAuthToken(engine, _session):
 # Migrate database to current version, has to be updated after every database change. Currently migration from
 # everywhere to current should work. Migration is done by checking if relevant columns are existing, and than adding
 # rows with SQL commands
+def migrate_personal_order(engine):
+    """Nullable fields preserve the legacy newest-first order without a backfill."""
+    columns = {column["name"] for column in inspect(engine).get_columns("personal_shelf")}
+    with engine.begin() as connection:
+        if "later_rank" not in columns:
+            connection.execute(text("ALTER TABLE personal_shelf ADD COLUMN later_rank INTEGER"))
+        if "later_pinned" not in columns:
+            connection.execute(text("ALTER TABLE personal_shelf ADD COLUMN later_pinned BOOLEAN"))
+
+
 def migrate_Database(_session):
     engine = _session.bind
     add_missing_tables(engine, _session)
+    migrate_personal_order(engine)
     migrate_registration_table(engine, _session)
     migrate_readBook(engine, _session)
     migrate_remoteAuthToken(engine, _session)
@@ -1004,7 +1017,10 @@ def set_personal_membership(user_id, book_id, kind, active):
         session.execute(table.insert().prefix_with("OR IGNORE").values(user_id=user_id, book_id=book_id))
         session.execute(table.update().where(match & column.is_(None)).values({column: datetime.datetime.utcnow()}))
     else:
-        session.execute(table.update().where(match).values({column: None}))
+        changes = {column: None}
+        if kind == "later":
+            changes.update({table.c.later_rank: None, table.c.later_pinned: None})
+        session.execute(table.update().where(match).values(changes))
         session.execute(table.delete().where(match & table.c.favorite_at.is_(None) & table.c.later_at.is_(None)))
 
 
