@@ -7,6 +7,15 @@
   <head>
     <title>{{instance}} | {{title}}</title>
     <meta charset="utf-8">
+    {% if g.current_theme == 1 %}
+    <meta name="color-scheme" content="dark">
+    <style>
+      /* Keep the canvas dark until the theme paints. Let its body background
+         propagate to the viewport, including on short pages. */
+      html:not(:has(> body)) { background-color: #191a1c; }
+      html body { background-color: #191a1c; }
+    </style>
+    {% endif %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
     {% include 'pwa_head.html' %}
@@ -75,6 +84,7 @@
        <style id="library-transitions">
          @media (prefers-reduced-motion: no-preference) {
            @view-transition { navigation: auto; }
+           ::view-transition { background-color: #191a1c; }
            ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) {
              animation-duration: 90ms;
              animation-timing-function: ease-out;
@@ -86,10 +96,12 @@
          // (especially the reader). Restore the rule on a back/forward visit.
          window.navigation?.addEventListener("navigate", function (event) {
            if (event.destination.sameDocument) return;
-           const path = new URL(event.destination.url).pathname;
+           const destination = new URL(event.destination.url);
+           const path = destination.pathname;
+           const home = new URL({{ url_for('web.index')|tojson }}, location.href).pathname;
            const library = /\/(book|newest|all|category|author|publisher|series|shelf|smart|personal-favorite|personal-later|personal-reading|read|unread)\//;
            document.getElementById("library-transitions").disabled =
-             !library.test(path) || /\/read\/\d+\//.test(path);
+             destination.origin !== location.origin || (path !== home && !library.test(path)) || /\/read\/\d+\//.test(path);
          });
          window.addEventListener("pageshow", function () {
            document.getElementById("library-transitions").disabled = false;

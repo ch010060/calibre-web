@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-QUICK = "halftone_wasm zipstream_static search_aliases regression"
+QUICK = "halftone_wasm zipstream_static search_aliases regression check_pr_actions"
 # Explicit suites keep optional hardware and live service probes out of CI.
 PR = (
     "search_rerank search_recall search_visible_paging search_history search_breaker "

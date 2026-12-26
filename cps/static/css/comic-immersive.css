@@ -10,10 +10,16 @@
     border: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     overflow: hidden;
-    background: #101114;
+    background: #191a1c;
 }
-#comic-immersive::backdrop {
-    background: #101114;
+#comic-immersive::backdrop,
+#comic-immersive > iframe[data-view="gallery"] {
+    background: #191a1c;
+}
+#comic-immersive > iframe[data-view="gallery"] {
+    /* Match the initial blank document to avoid WebKit's white frame.
+       The gallery document declares its own dark scheme. */
+    color-scheme: light;
 }
 #comic-immersive > iframe {
     display: block;
