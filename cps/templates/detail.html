@@ -286,10 +286,11 @@
 
 
         {% for c in cc if not hub_enabled or c.name|trim|lower not in ('pages', '頁數', '页数') %}
-        <div class="real_custom_columns">
-          {% if entry['custom_column_' ~ c.id]|length > 0 %}
-            {{ c.name }}:
-            {% for column in entry['custom_column_' ~ c.id] %}
+          {% set values = entry['custom_column_' ~ c.id] %}
+          {% if values|length > 0 %}
+          <div class="real_custom_columns">
+            {% if hub_enabled %}<span>{{ c.name }}</span><span>{% else %}{{ c.name }}:{% endif %}
+            {% for column in values %}
               {% if c.datatype == 'rating' %}
                 {{ (column.value / 2)|formatfloat }}
               {% else %}
@@ -316,8 +317,9 @@
                 {% endif %}
               {% endif %}
             {% endfor %}
+            {% if hub_enabled %}</span>{% endif %}
+          </div>
           {% endif %}
-        </div>
         {% endfor %}
       {% endif %}
       {% if hub_enabled %}

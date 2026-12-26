@@ -8,7 +8,6 @@
     container-type: inline-size;
 }
 .gh-active .gallery-summary :is(.gallery-facts, .languages),
-.gh-active .real_custom_columns:has(> span:first-child:empty),
 .gh-active:has(#gallery-tags:not(:empty)) .bookinfo .tags,
 #gallery-hub [hidden], .gh-locate[hidden] { display: none !important; }
 .gh-active .gallery-info { margin-top: 0; }

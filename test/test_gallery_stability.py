@@ -28,6 +28,7 @@ class GalleryStabilityTest(unittest.TestCase):
             localStorage.setItem("caliBlur.sidebar." + mode, "collapsed");""")
         state = dict(status="reading", page=15, total=32, when=None)
         html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer",
+                         custom=[("First", True), ("Second", False), ("Missing", None)],
                          languages=[dict(lang_code="zho", language_name="中文")])
         html = html.replace('<body class="book blur">', """
             <meta name="personal-shelves-url" content="/ps" data-zh="1" data-csrf="test">
@@ -77,6 +78,10 @@ class GalleryStabilityTest(unittest.TestCase):
         page.route("**/*", serve)
         page.goto("http://gallery.test/book/7", wait_until="commit")
         page.wait_for_selector("#thumbs-grid a")
+        fields = page.locator(".real_custom_columns")
+        self.assertTrue(fields.filter(has_text="First").locator(".glyphicon-ok").is_visible())
+        self.assertTrue(fields.filter(has_text="Second").locator(".glyphicon-remove").is_visible())
+        self.assertEqual(fields.count(), 2)
         before = positions()
         held["/static/js/caliBlur.js"].fulfill(path=ROOT / "static/js/caliBlur.js")
         page.wait_for_selector(".gh-back")
