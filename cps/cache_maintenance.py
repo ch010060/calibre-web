@@ -9,7 +9,7 @@ import re
 import stat
 
 from . import constants
-from .content_thumbs import content_thumb_key, existing_content_cache, legacy_content_thumb_key
+from .content_thumbs import PAGE_METADATA_FILES, content_thumb_key, existing_content_cache, legacy_content_thumb_key
 from .database_maintenance import MaintenanceError, _catalog_stamp, _connect, _identity, _verify
 from .library_history import known_ids, remember_ids
 from .task_progress import report
@@ -48,7 +48,7 @@ def _entries(folder):
     files = {}
     with os.scandir(folder) as entries:
         for entry in entries:
-            if entry.name != "_page_count.txt" and not _PAGE.fullmatch(entry.name):
+            if entry.name not in PAGE_METADATA_FILES and not _PAGE.fullmatch(entry.name):
                 continue
             info = entry.stat(follow_symlinks=False)
             if stat.S_ISREG(info.st_mode):

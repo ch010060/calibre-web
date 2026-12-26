@@ -35,7 +35,7 @@ from flask_login import current_user
 
 from . import constants, logger, config, fs
 from .cover_cache import cover_version
-from .content_thumbs import read_cached_page_count
+from .content_thumbs import read_cached_page_count, read_cached_page_layout
 
 jinjia = Blueprint('jinjia', __name__)
 log = logger.create()
@@ -185,6 +185,11 @@ def content_page_count(book):
     except Exception as ex:
         log.debug('Error reading cached content page count for book %s: %s', getattr(book, 'id', None), ex)
         return ''
+
+
+@jinjia.app_template_global()
+def gallery_page_layout(book):
+    return read_cached_page_layout(fs.FileSystem(), book.id, _content_archive_path(book))
 
 
 @jinjia.app_template_filter('get_cover_srcset')

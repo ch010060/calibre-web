@@ -23,7 +23,7 @@ def _fingerprint(folder):
     _require(folder.resolve(strict=True) == folder and folder.is_dir())
     files = {}
     for path in folder.iterdir():
-        if path.name != "_page_count.txt" and not cache._PAGE.fullmatch(path.name):
+        if path.name not in cache.PAGE_METADATA_FILES and not cache._PAGE.fullmatch(path.name):
             raise MaintenanceError("unsupported")
         signature = snapshots._regular(path)
         files[path.name] = (signature, snapshots._sha(path))
@@ -95,7 +95,7 @@ def _review(bid=None, approved=None):
     plan = (bid, context, files, identity, search._digest(doc))
     if approved is None:
         return dict(book=bid, title=str((doc or {}).get("title") or "")[:256],
-                    pages=len(set(files or {}) - {"_page_count.txt"}),
+                    pages=len(set(files or {}) - cache.PAGE_METADATA_FILES),
                     size=sum(signature[2] for signature, _ in (files or {}).values()),
                     cache=files is not None, index=doc is not None), plan
 

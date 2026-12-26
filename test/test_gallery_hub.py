@@ -76,6 +76,7 @@ class GalleryHubTest(unittest.TestCase):
         page.keyboard.press("Escape")
         for width, height, columns in [(1440, 900, 7), (1024, 1366, 7), (390, 844, 3), (320, 680, 3)]:
             page.set_viewport_size(dict(width=width, height=height))
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             page.wait_for_function("n => getComputedStyle(document.querySelector('#thumbs-grid'))"
                                    ".gridTemplateColumns.split(' ').length === n", arg=columns)
             self.assertLessEqual(page.locator("#gallery-hub").evaluate("e=>e.scrollWidth-e.clientWidth"), 1)

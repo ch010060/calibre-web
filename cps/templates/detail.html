@@ -18,6 +18,9 @@
       {% if hub_enabled %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
+      {% for asset in ('device-type', 'gallery-scroll') %}
+      <link rel="preload" as="script" href="{{ url_for('static', filename='js/' ~ asset ~ '.js') }}">
+      {% endfor %}
       <script>document.currentScript.closest('.col-sm-10')?.classList.add('comic-pane');</script>
       {% endif %}
 
@@ -370,6 +373,10 @@
       {% if page_stars %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
       <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
+      {% if hub_enabled %}
+      <script src="{{ url_for('static', filename='js/device-type.js') }}"></script>
+      <script src="{{ url_for('static', filename='js/gallery-scroll.js') }}"></script>
+      {% endif %}
       {% endif %}
       {% if not is_xhr and g.current_theme == 1 and gallery_prefetch and gallery_prefetch.count and comic_revision %}
       <script defer fetchpriority="low" src="{{ url_for('static', filename='js/comic-prefetch.js') }}"
@@ -387,11 +394,20 @@
           <button type="button" class="gh-locate" disabled{% if not position %} hidden{% endif %}>
             {{ ('定位第 ' ~ position ~ ' 頁' if chinese else 'Locate p. ' ~ position) if position }}
           </button>
+          <fieldset class="gh-density" hidden data-account="{{ g.user.id }}">
+            <select aria-label="{{ '縮圖大小' if chinese else _('Thumbnail size') }}">
+              {% for value, label in [('dense', '密集' if chinese else _('Dense')), ('standard', '標準' if chinese else _('Standard')), ('large', '大圖' if chinese else _('Large'))] %}
+              <option value="{{ value }}"{% if value == 'standard' %} selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </fieldset>
           {% endif %}
           <div role="status"></div>
         </div>
         {% endif %}
-        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}" data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
+        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}"
+             {% if hub_enabled and gallery_page_layout is defined %}data-page-layout="{{ gallery_page_layout(entry) }}"{% endif %}
+             data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
           <button id="thumbs-prev" class="btn btn-default btn-sm" disabled>&laquo; {{_('Previous')}}</button>
           <span id="thumbs-range"></span>
@@ -406,7 +422,7 @@
           var bookId = grid.getAttribute('data-book-id');
           var cachedTotal = parseInt(grid.getAttribute('data-page-count') || '0', 10) || 0;
           var baseUrl = grid.getAttribute('data-read-url-base') || '#';
-          // Only the standalone caliBlur gallery uses four rows of seven on a portrait tablet.
+          // Preserve the first batch for prefetch and the paged fallback.
           var gallery = document.body.matches('body.book.blur') && !grid.closest('#bookDetailsModal');
           var pageCount = grid.closest('.book-meta').querySelector('.gallery-page-count');
           var perPage = gallery ? 28 : 24;
@@ -490,6 +506,7 @@
             }
             // The first batch can be parsed before caliBlur finishes the layout.
             if (grid.galleryPages && grid.galleryPages.render) return grid.galleryPages.render();
+            if (grid.galleryPages && grid.galleryPages.layout) grid.galleryPages.layout.measure();
             var eagerCount = 8;
             showBatch(start, buildCards(start, eagerCount));
           }
@@ -504,6 +521,7 @@
               var p = favorites && favorites.filtered ? favorites.pages[i - 1].page : i;
               var col = document.createElement('div');
               col.className = 'thumb-col';
+              if (grid.galleryPages && grid.galleryPages.layout) grid.galleryPages.layout.sizeSlot(col, i);
               var a = document.createElement('a');
               a.href = baseUrl + '?p=' + p;
               a.dataset.page = p;
@@ -522,7 +540,12 @@
                 thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
               }
               {% endif %}
-              img.src = thumbnailUrl;
+              if (limit === 1 && grid.galleryPages && grid.galleryPages.layout) {
+                img.fetchPriority = 'low';
+                img.dataset.thumbnail = thumbnailUrl;
+              } else {
+                img.src = thumbnailUrl;
+              }
               var card = document.createElement('div');
               card.className = 'thumb-card';
               card.appendChild(img);
@@ -661,6 +684,7 @@
               }
             };
           }
+          if (grid.galleryPages && favorites && window.prepareGalleryGrid) window.prepareGalleryGrid(grid, bar);
           fetchCount();
           if (favorites) favorites.load();
         } catch(e) {}
@@ -668,7 +692,6 @@
       </script>
       {% if hub_enabled %}
       <script defer src="{{ url_for('static', filename='js/gallery-tags.js') }}"></script>
-      <script defer src="{{ url_for('static', filename='js/gallery-scroll.js') }}"></script>
       <script defer src="{{ url_for('static', filename='js/gallery-hub.js') }}"></script>
       {% endif %}
       {% endif %}

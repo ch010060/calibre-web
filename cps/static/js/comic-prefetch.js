@@ -192,7 +192,9 @@
         const deadline = performance.now() + 4000;
         function ready() {
             if (signal.aborted || document.hidden || performance.now() > deadline) return;
-            const images = grid.querySelectorAll("img");
+            // Later rows have a separate, bounded queue. Waiting for those
+            // requests would make reader warm-up depend on gallery density.
+            const images = grid.querySelectorAll("img:not([data-thumbnail])");
             if (!images.length || Array.from(images).some((image) => {
                 if (image.complete) return false;
                 const rect = image.getBoundingClientRect();
