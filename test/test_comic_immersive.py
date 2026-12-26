@@ -46,6 +46,8 @@ class ComicImmersiveTest(unittest.TestCase):
             "/book/7": layout + """
                 <body class="book">
                 <div class="plexBack"><a href="/">Back</a></div>
+                <div class="home-btn"><a href="/" data-toggle="tooltip">Home</a></div>
+                <a href="/book/8" data-hub-book>Related</a>
                 <input id="state">
                 <a data-comic-reader href="/read/7/cbz">Read</a>
                 <div id="thumbs-grid"><a data-page="1" href="/read/7/cbz?p=1">Page</a></div>""",
@@ -53,6 +55,7 @@ class ComicImmersiveTest(unittest.TestCase):
                 <button id="closeTab" onclick="parent.CalibreImmersive.back()">Close</button></div>""",
         }
 
+        pages["/book/8"] = pages["/book/7"]
         if slow:
             pages["/book/7"] += '<img src="/slow">'
 
@@ -106,6 +109,57 @@ class ComicImmersiveTest(unittest.TestCase):
 
     def test_native_fullscreen(self):
         self.roundtrip(self.library())
+
+    def check_home_link(self, browser=None):
+        page = self.library(browser)
+        page.evaluate("""() => {
+            document.body.style.height = "3000px";
+            document.querySelector("[data-comic-gallery]").style.position = "fixed";
+            scrollTo(0, 500);
+        }""")
+        page.locator("[data-comic-gallery]").click()
+        gallery = page.frame_locator(GALLERY)
+        gallery.locator("[data-hub-book]").click()
+        page.wait_for_url(SITE + "/book/8")
+        self.assertFalse(gallery.locator(".home-btn a").evaluate("""link => {
+            let intercepted;
+            window.addEventListener("click", event => {
+                intercepted = event.defaultPrevented;
+                event.preventDefault();
+            }, {once: true});
+            link.dispatchEvent(new MouseEvent("click", {bubbles: true, cancelable: true, metaKey: true}));
+            return intercepted;
+        }"""))
+        gallery.locator(".home-btn a").click()
+        page.wait_for_url(SITE + "/")
+        page.locator(GALLERY).wait_for(state="detached")
+        self.assertEqual(self.documents, ["/", "/book/7", "/book/8"])
+        self.assertEqual(page.evaluate("scrollY"), 500)
+        page.go_forward()
+        page.wait_for_url(SITE + "/book/7")
+        gallery.locator(".home-btn a").click()
+        page.wait_for_url(SITE + "/")
+        self.assertEqual(self.documents.count("/"), 1)
+
+        # A different source must navigate to Home only in the top document.
+        page.goto(SITE + "/?sort=new")
+        self.documents.clear()
+        page.locator("[data-comic-gallery]").click()
+        gallery.locator(".home-btn a").click()
+        page.wait_for_url(SITE + "/")
+        page.locator("[data-comic-gallery]").wait_for()
+        self.assertEqual(self.documents, ["/book/7", "/"])
+        self.assertEqual(self.errors, [])
+
+    def test_gallery_home_link(self):
+        self.check_home_link()
+
+    def test_gallery_home_link_webkit(self):
+        if not Path(self.pw.webkit.executable_path).exists():
+            self.skipTest("Playwright WebKit is unavailable")
+        browser = self.pw.webkit.launch()
+        self.addCleanup(browser.close)
+        self.check_home_link(browser)
 
     def test_reader_opens_before_gallery_images_finish(self):
         page = self.library(slow=True)

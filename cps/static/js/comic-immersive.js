@@ -91,10 +91,10 @@
         }
     }
 
-    function back() {
+    function back(steps = 1) {
         if (!returning && dialog.open) {
             returning = true;
-            history.back();
+            history.go(-steps);
         }
     }
 
@@ -271,10 +271,18 @@
         const book = /\/book\/\d+\/?$/.test(url.pathname) && (child ? link.hasAttribute("data-hub-book") :
             link.closest("[data-comic-gallery], #personal-home, .ph-sheet, .ph-list, #favorite-gallery"));
         if (!book && !read) {
-            if (child && !link.getAttribute("href").startsWith("#") && !link.hasAttribute("data-toggle") &&
+            // A Bootstrap tooltip decorates a real link. Navigating the iframe
+            // first would load the same document again in create()'s fallback.
+            if (child && !link.getAttribute("href").startsWith("#") && (!link.dataset.toggle || link.dataset.toggle === "tooltip") &&
                 !/\/download\//.test(url.pathname)) {
                 event.preventDefault();
-                location.assign(link.href);
+                const depth = history.state?.comicImmersive?.depth || 1;
+                if (document.body.classList.contains("personal_home") && opener?.split("#")[0] === url.href &&
+                    depth < history.length) {
+                    back(depth);
+                } else {
+                    location.assign(link.href);
+                }
             }
             return;
         }
@@ -286,7 +294,9 @@
             showTitle = false;
         }
         if (read && enabled) enter();
-        const state = {session, entry: ++entry, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
+        // Related galleries each push a new entry. Home returns past all of them.
+        const depth = child ? (history.state?.comicImmersive?.depth || 1) + 1 : 1;
+        const state = {session, depth, entry: ++entry, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
         history.pushState({comicImmersive: state}, "", url.href);
         render(state);
     }

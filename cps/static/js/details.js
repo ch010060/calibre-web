@@ -354,26 +354,15 @@ $("#archived_cb").on("change", function() {
         }).on(pointer + "move", selector, move).on(pointer + "leave", selector, hide);
     }
 
-    if (cover) {
+    // Desktop clicks use fullscreen.js. Only page thumbnails preview on hover.
+    if (cover && ("ontouchstart" in window || navigator.maxTouchPoints > 0)) {
         var src = cover.getAttribute('data-original-src') || cover.getAttribute('src');
-        if ("ontouchstart" in window || navigator.maxTouchPoints > 0) {
-            // Preserve the cover's tap toggle. Page taps always open the reader.
-            cover.addEventListener("click", function(e) {
-                e.preventDefault();
-                e.stopPropagation();
-                if (active === cover) hide();
-                else show(cover, src);
-            }, true);
-        } else {
-            cover.addEventListener("mouseenter", function(e) {
-                show(cover, src, e);
-            });
-            cover.addEventListener("mousemove", move);
-            cover.addEventListener("mouseleave", function() {
-                // A thumbnail pointerenter can precede the cover's mouseleave.
-                if (active === cover) hide();
-            });
-        }
+        cover.addEventListener("click", function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (active === cover) hide();
+            else show(cover, src);
+        }, true);
     }
     $(grid || cover).closest(".modal").one("hide.bs.modal", hide);
 })();

@@ -95,15 +95,15 @@ class GalleryPreviewTest(unittest.TestCase):
     def test_portrait_fills_height_and_only_follows_x(self):
         page = self.gallery()
         preview = page.locator(PREVIEW)
-        for target in (page.locator("#detailcover"), page.locator("#thumbs-grid a").nth(4)):
-            target.hover(position={"x": 12, "y": 12})
-            first = preview.bounding_box()
-            self.assertEqual((first["y"], first["height"]), (0, 800))
-            self.assertAlmostEqual(first["width"], 800 / 1.5, delta=1)
-            target.hover(position={"x": 12, "y": 52})
-            self.assertEqual(preview.bounding_box(), first)
-            target.hover(position={"x": 32, "y": 52})
-            self.assertEqual(preview.bounding_box(), dict(first, x=first["x"] + 20))
+        target = page.locator("#thumbs-grid a").nth(4)
+        target.hover(position={"x": 12, "y": 12})
+        first = preview.bounding_box()
+        self.assertEqual((first["y"], first["height"]), (0, 800))
+        self.assertAlmostEqual(first["width"], 800 / 1.5, delta=1)
+        target.hover(position={"x": 12, "y": 52})
+        self.assertEqual(preview.bounding_box(), first)
+        target.hover(position={"x": 32, "y": 52})
+        self.assertEqual(preview.bounding_box(), dict(first, x=first["x"] + 20))
 
     def test_gallery_preview_never_covers_the_next_column(self):
         page = self.gallery()
@@ -129,24 +129,29 @@ class GalleryPreviewTest(unittest.TestCase):
                 page.mouse.move(0, 0)
                 preview.wait_for(state="hidden")
 
-    def test_narrow_window_can_pan_cover_and_resize(self):
-        page = self.gallery()
-        page.set_viewport_size({"width": 540, "height": 910})
-        cover = page.locator("#detailcover")
-        preview = page.locator(PREVIEW)
-        cover.hover(position={"x": 2, "y": 20})
-        normal = preview.bounding_box()
-        self.assertEqual((normal["width"], normal["height"], normal["y"]), (297, 446, 232))
-        page.keyboard.down("Shift")
-        self.assertEqual(preview.bounding_box(), dict(x=0, y=0, width=607, height=910))
-        cover.hover(position={"x": cover.bounding_box()["width"] - 2, "y": 20})
-        self.assertEqual(preview.bounding_box(), dict(x=-67, y=0, width=607, height=910))
-        page.set_viewport_size({"width": 540, "height": 780})
-        page.wait_for_function("() => document.querySelector('.hover-zoom-window img')?.height === 780")
-        self.assertEqual(preview.bounding_box()["y"], 0)
-        page.keyboard.up("Shift")
-        self.assertEqual(preview.bounding_box()["y"], 167)
-        self.assertEqual(preview.bounding_box()["width"], 297)
+    def test_cover_only_enlarges_on_explicit_click_or_tap(self):
+        for touch in (False, True):
+            page = self.gallery(touch=touch)
+            page.set_viewport_size({"width": 540, "height": 910})
+            cover = page.locator("#detailcover")
+            requests = []
+            page.on("request", lambda request: requests.append(urlsplit(request.url).path))
+            cover.hover()
+            page.keyboard.press("Shift")
+            page.wait_for_timeout(320)
+            self.assertNotIn("/cover/og", requests)
+            self.assertFalse(page.locator(PREVIEW).count())
+            if touch:
+                cover.tap()
+                self.assertTrue(page.locator(PREVIEW).get_attribute("src").endswith("/cover/og"))
+                cover.tap()
+                page.locator(PREVIEW).wait_for(state="hidden")
+            else:
+                cover.click()
+                page.wait_for_function("document.fullscreenElement === document.querySelector('#detailcover')")
+                cover.click()
+                page.wait_for_function("!document.fullscreenElement")
+            self.assertFalse(self.errors)
 
     def test_shift_before_hover_and_dismissal_do_not_stick(self):
         page = self.gallery()
@@ -206,22 +211,17 @@ class GalleryPreviewTest(unittest.TestCase):
             route.fulfill(content_type="image/svg+xml",
                           body='<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500"/>')
 
-        page.route("**/cover/og", landscape)
         page.route("**/thumb/7/1?w=512*", landscape)
         preview = page.locator(PREVIEW)
-        for selector in ("#detailcover", "#thumbs-grid a"):
-            target = page.locator(selector).first
-            target.hover(position={"x": 12, "y": 12})
-            first = preview.bounding_box()
-            if selector == "#detailcover":
-                self.assertEqual((first["x"], first["width"], first["height"]), (0, 1200, 500))
-            else:
-                self.assertLessEqual(first["x"] + first["width"], target.bounding_box()["x"])
-                self.assertAlmostEqual(first["width"] * 500 / 1200, first["height"], delta=1)
-            target.hover(position={"x": 32, "y": 12})
-            self.assertEqual(preview.bounding_box(), first)
-            target.hover(position={"x": 32, "y": 32})
-            self.assertEqual(preview.bounding_box(), dict(first, y=first["y"] + 20))
+        target = page.locator("#thumbs-grid a").first
+        target.hover(position={"x": 12, "y": 12})
+        first = preview.bounding_box()
+        self.assertLessEqual(first["x"] + first["width"], target.bounding_box()["x"])
+        self.assertAlmostEqual(first["width"] * 500 / 1200, first["height"], delta=1)
+        target.hover(position={"x": 32, "y": 12})
+        self.assertEqual(preview.bounding_box(), first)
+        target.hover(position={"x": 32, "y": 32})
+        self.assertEqual(preview.bounding_box(), dict(first, y=first["y"] + 20))
 
     def test_tall_spread_can_pan_from_top_to_bottom(self):
         page = self.gallery()
@@ -304,7 +304,7 @@ class GalleryPreviewTest(unittest.TestCase):
         page = self.gallery()
         preview = page.locator(PREVIEW)
         page.locator("#detailcover").hover()
-        self.assertTrue(preview.get_attribute("src").endswith("/cover/og"))
+        self.assertFalse(preview.count())
         self.assertFalse(self.previews)
         page.locator("#thumbs-grid a").nth(5).hover()
         self.assertTrue(preview.get_attribute("src").endswith("/thumb/7/6?w=512&c=123-v2n"))
