@@ -91,18 +91,17 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     let moved = false;
     const cells = grid.children;
 
-    // Preserve the original first batch for reader prefetch. Only the nearby
-    // slots beyond it need links, stars, listeners and decoded thumbnails.
-    // Only the extra thumbnails use this queue. Keep first-batch requests,
-    // preview links and the reader's original-image prefetch independent.
+    // Extra requests must not hold up the load event that starts reader prefetch.
     const waiting = new Set();
     let active = 0;
+    window.addEventListener("load", drain, {once: true});
     function loaded(event) {
         event.target.onload = event.target.onerror = null;
         active--;
         drain();
     }
     function drain() {
+        if (document.readyState !== "complete") return;
         for (const image of waiting) {
             if (active >= 6) break;
             waiting.delete(image);
@@ -111,7 +110,6 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             image.onload = image.onerror = loaded;
             image.removeAttribute("loading");
             image.src = image.dataset.thumbnail;
-            delete image.dataset.thumbnail;
         }
     }
     function mount(cell) {
@@ -284,7 +282,16 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         retry.onclick = () => {
             retry.remove();
             cell.firstChild.focus({preventScroll: true});
-            image.src = image.src;
+            // WebKit can reuse a failed response for an unchanged URL.
+            const url = new URL(image.src);
+            url.searchParams.set("retry", Date.now());
+            if (image.dataset.thumbnail) {
+                image.dataset.thumbnail = url.href;
+                waiting.add(image);
+                drain();
+            } else {
+                image.src = url.href;
+            }
         };
         cell.append(retry);
     }

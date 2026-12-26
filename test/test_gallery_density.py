@@ -27,7 +27,12 @@ class GalleryDensityTest(unittest.TestCase):
         state = dict(status="reading", page=680, total=806, when=None)
         html = book_page(["cbz"], title="Mixed", pages=806, thumbnails=True, hub=state)
         mask = "00" + "11111110" * 100 + "1111"
+        html += """<script defer src="/static/js/comic-prefetch.js"
+            data-gallery='{"count":1,"account":1}' data-original="/original/1"
+            data-revision="test"></script>"""
         held, errors = [], []
+        page.add_init_script("""Object.defineProperty(navigator, 'connection',
+            {value:{effectiveType:'4g', downlink:100}})""")
         page.on("pageerror", lambda error: errors.append(str(error)))
         delay = True
 
@@ -47,6 +52,8 @@ class GalleryDensityTest(unittest.TestCase):
                 return route.fulfill(json=state)
             if path == "/web.gallery_related":
                 return route.fulfill(json=dict(authors=[], similar=[]))
+            if path == "/original/1":
+                return route.fulfill(status=204)
             if path.startswith("/web.page_thumb/") and delay and int(path.split("/")[-1]) > 28:
                 held.append(route)
                 return
@@ -55,7 +62,8 @@ class GalleryDensityTest(unittest.TestCase):
             image(route)
 
         page.route("**/*", serve)
-        page.goto("http://gallery.test/book/7", wait_until="domcontentloaded")
+        with page.expect_request("**/original/1?*"):
+            page.goto("http://gallery.test/book/7", wait_until="domcontentloaded")
         page.wait_for_selector(".gh-horizontal [data-page='40']")
         grid = page.locator("#thumbs-grid")
 
@@ -67,11 +75,19 @@ class GalleryDensityTest(unittest.TestCase):
         page.wait_for_function("document.querySelectorAll('#thumbs-grid img[src]').length === 34")
         before = boxes()
         self.assertGreater(before[0][3], 2 * before[2][3])
-        self.assertGreater(len(held), 0)
-        self.assertLessEqual(len(held), 6)
+        # Block all six extra downloads. The first batch must still warm the
+        # reader, and retrying a failed image must not bypass the queue.
+        self.assertEqual(len(held), 6)
+        failed = held.pop(0)
+        failed.fulfill(status=503)
+        page.wait_for_selector(".gh-retry")
+        page.locator(".gh-retry").click()
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        self.assertEqual(len(held), 6)
         delay = False
-        for route in held:
-            image(route)
+        with page.expect_request(failed.request.url + "&retry=*"):
+            for route in held:
+                image(route)
         page.wait_for_function("""[...document.querySelectorAll('#thumbs-grid img')].every(i=>i.naturalWidth)""")
         self.assertEqual(before, boxes())
         first_width = before[0][2]
