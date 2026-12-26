@@ -40,6 +40,7 @@ class LocalTagStageTest(unittest.TestCase):
                 INSERT INTO books_tags_link VALUES(1,4);
             """)
         self.item = dict(book_id=1, book_uuid="abc", mt=self.cbz.stat().st_mtime_ns, size=7,
+                         manual=[" ＢＬＵＥ "],
                          tags=[dict(tag_id=1, tag_name="Blue", state="accepted"),
                                dict(tag_id=2, tag_name="角色:Blue", state="pending"),
                                dict(tag_id=3, tag_name="Green", state="accepted")])
@@ -106,6 +107,25 @@ class LocalTagStageTest(unittest.TestCase):
         (self.revert / "app.db").write_bytes(b"broken")
         with self.assertRaises(ValueError):
             stage.stage_batch(self.app, self.lib, undo=self.revert)
+
+    def test_manual_alias_added_after_planning(self):
+        with closing(sqlite3.connect(self.lib)) as con, con:
+            con.execute("INSERT INTO tags VALUES(5, 'Emerald')")
+            con.execute("INSERT INTO books_tags_link VALUES(1,5)")
+        with self.assertRaisesRegex(ValueError, "Manual tags changed"):
+            self.stage(self.before)
+        self.assertFalse(self.before.exists())
+
+    def test_stale_id_or_label_cannot_count_as_replay(self):
+        self.stage(self.before)
+        with closing(sqlite3.connect(self.lib)) as con, con:
+            con.execute("UPDATE tags SET name='NewGreen' WHERE id=3")
+            con.execute("INSERT INTO tags VALUES(5, 'Green')")
+        for tag, name in ((3, "NewGreen"), (5, "Green")):
+            self.item["tags"][-1].update(tag_id=tag, tag_name=name)
+            with self.assertRaisesRegex(ValueError, "Stale AI tag"):
+                self.stage(self.revert)
+        self.assertFalse(self.revert.exists())
 
     def test_no_candidates(self):
         self.item["tags"] = []

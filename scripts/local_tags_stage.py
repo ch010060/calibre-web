@@ -1,5 +1,6 @@
 """Preview local tag proposals. Only --apply NEW_PRIVATE_DIRECTORY writes app.db."""
 import argparse
+from collections import defaultdict
 from contextlib import closing
 import hashlib
 import json
@@ -26,11 +27,14 @@ def _open(path, mode="ro"):
 
 def _proposals(db, root, plan, stats):
     catalog = dict(db.execute("SELECT id,name FROM library.tags"))
-    manual = {(book, _key(name)) for book, name in db.execute(
-        "SELECT l.book,t.name FROM library.books_tags_link l JOIN library.tags t ON t.id=l.tag")}
-    existing = set()
-    for book, uid, tag, key in db.execute("SELECT book_id,book_uuid,tag_id,tag_key FROM main.ai_tag"):
-        existing.update(((book, uid, tag), (book, uid, key)))
+    manual = defaultdict(set)
+    for book, name in db.execute(
+            "SELECT l.book,t.name FROM library.books_tags_link l JOIN library.tags t ON t.id=l.tag"):
+        manual[book].add(name)
+    existing, stale = set(), set()
+    for book, uid, tag, name, key in db.execute("SELECT book_id,book_uuid,tag_id,tag_name,tag_key FROM main.ai_tag"):
+        target = existing if catalog.get(tag) == name and key == _key(name) else stale
+        target.update(((book, uid, tag), (book, uid, key)))
     rows, sources = [], {}
     with Path(plan).open(encoding="utf-8") as file:
         for line in file:
@@ -54,6 +58,9 @@ def _proposals(db, root, plan, stats):
                 if field in item:
                     expected[attr] = item[field]
             sources[book] = (path, expected)
+            if item.get("manual") != sorted(manual[book]):
+                raise ValueError(f"Manual tags changed for book {book}, regenerate the plan")
+            manual_keys = {_key(t) for t in manual[book]}
             seen = set()
             for entry in item["tags"]:
                 tag, name, state = entry["tag_id"], entry["tag_name"], entry["state"]
@@ -65,8 +72,10 @@ def _proposals(db, root, plan, stats):
                     raise ValueError(f"Empty or duplicate label for book {book}")
                 seen.add(key)
                 stats["candidates"] += 1
-                if (book, key) in manual:
+                if key in manual_keys:
                     stats["manual"] += 1
+                elif (book, uid, tag) in stale or (book, uid, key) in stale:
+                    raise ValueError(f"Stale AI tag conflict for book {book}, tag {tag}")
                 elif (book, uid, tag) in existing or (book, uid, key) in existing:
                     stats["existing"] += 1
                 else:

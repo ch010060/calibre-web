@@ -46,7 +46,7 @@ def write_plan(library, output, rules, folder, ids=None):
             detail = dict(identity, pages=pages, sha256=batch.digest(path), candidates=rows)
             print(json.dumps(detail, ensure_ascii=False), file=audit)
             tags = [{k: r[k] for k in ('tag_id', 'tag_name', 'state')} for r in selected]
-            print(json.dumps(dict(identity, tags=tags), ensure_ascii=False), file=plan)
+            print(json.dumps(dict(identity, manual=sorted(manual[book[0]]), tags=tags), ensure_ascii=False), file=plan)
     (folder/'plan.partial').rename(folder/'plan.jsonl')
     return dict(counts)
 
