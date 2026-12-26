@@ -1,6 +1,6 @@
 """Responsive continuous gallery with delayed images and mixed page geometry."""
 import unittest
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .test_gallery_toolbar import ROOT, book_page, sync_playwright
@@ -40,7 +40,8 @@ class GalleryDensityTest(unittest.TestCase):
             route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="90"/>')
 
         def serve(route):
-            path = urlsplit(route.request.url).path
+            url = urlsplit(route.request.url)
+            path = url.path
             if path == "/book/7":
                 return route.fulfill(content_type="text/html", body=html.replace(
                     'id="thumbs-grid"', f'id="thumbs-grid" data-page-layout="{mask}"'))
@@ -54,7 +55,9 @@ class GalleryDensityTest(unittest.TestCase):
                 return route.fulfill(json=dict(authors=[], similar=[]))
             if path == "/original/1":
                 return route.fulfill(status=204)
-            if path.startswith("/web.page_thumb/") and delay and int(path.split("/")[-1]) > 28:
+            # Removing the retry button can trigger a 512px hover preview at the same path.
+            if (delay and path.startswith("/web.page_thumb/") and int(path.split("/")[-1]) > 28
+                    and parse_qs(url.query).get("w") == ["160"]):
                 held.append(route)
                 return
             if path.startswith("/read/"):
