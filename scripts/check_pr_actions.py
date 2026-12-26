@@ -22,14 +22,16 @@ def check(number, sha):
     runs = api(f"actions/workflows/regression.yml/runs?head_sha={sha}&per_page=100")
     results = []
     for event in ("push", "pull_request"):
-        # Other branches and PRs can point to the same commit.
+        # The PR event tests a merge, so a new base invalidates the old result.
         run = max((r for r in runs["workflow_runs"]
                    if r["event"] == event and r["head_sha"] == sha and r["head_branch"] == head["ref"]
                    and (r["head_repository"] or {}).get("id") == repo
-                   and (event == "push" or any(p["number"] == number for p in r["pull_requests"]))),
+                   and (event == "push" or any(
+                       p["number"] == number and p["base"]["sha"] == pr["base"]["sha"]
+                       for p in r["pull_requests"]))),
                   key=lambda r: r["run_number"], default=None)
         if not run:
-            print(event, "missing")
+            print(event, "missing for the current revisions")
             results.append(3)
         else:
             print(event, run["status"], run["conclusion"], run["html_url"])
