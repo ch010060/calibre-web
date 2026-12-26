@@ -37,7 +37,7 @@ from flask_babel import lazy_gettext as N_
 from ..content_thumbs import content_book_dir, content_cache_file_path, content_thumb_key, existing_content_cache, \
     migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count, comic_page_names
 from ..content_thumbs import cache_file_is_current, magick_thumbnail, publish_thumbnail, read_cached_page_count, \
-    isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
+    cache_page_layout, isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
 
 try:
     from wand.exceptions import WandException
@@ -616,6 +616,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
             if not image_names or source_revision(archive_path) != self._source[1]:
                 return 0, 0, 1
             generated = skipped = failed = 0
+            thumb_paths = []
             try:
                 if read_cached_page_count(self.cache, book.id, archive_path) != len(image_names):
                     write_cached_page_count(self.cache, book.id, len(image_names), *self._source)
@@ -633,9 +634,11 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 legacy_key = legacy_content_thumb_key(book.id, page_index, CONTENT_THUMB_WIDTH, ext)
                 _, _, cached_path = existing_content_cache(self.cache, book.id, target_key, legacy_key, archive_path)
                 if cached_path:
+                    thumb_paths.append(cached_path)
                     skipped += 1
                     continue
                 target_path = content_cache_file_path(self.cache, book.id, target_key)
+                thumb_paths.append(target_path)
                 try:
                     with thumbnail_lock(book.id, page_index, CONTENT_THUMB_WIDTH), render_slots:
                         if cache_file_is_current(target_path, archive_path):
@@ -664,6 +667,12 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 except OSError as ex:
                     self.log.warning('Could not isolate surplus pages for book %s: %s', book.id, ex)
                     failed += 1
+                if use_PIL and not failed:
+                    try:
+                        cache_page_layout(self.cache, book.id, thumb_paths, *self._source)
+                    except Exception as ex:
+                        # Optional hints must not turn a successful thumbnail job into a failure.
+                        self.log.debug('Cannot cache gallery layout for book %s: %s', book.id, ex)
             return generated, skipped, failed
         finally:
             close_archive()

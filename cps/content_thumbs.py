@@ -23,6 +23,8 @@ except ImportError:
 
 # Page numbers depend on both metadata filtering and the optional natural sorter.
 PAGE_ORDER_VERSION = 'v2s' if sort is sorted else 'v2n'
+PAGE_LAYOUT_FILE = '_page_layout.txt'
+PAGE_METADATA_FILES = frozenset(('_page_count.txt', PAGE_LAYOUT_FILE))
 
 # Share the same lock between the HTTP renderer and the scheduled cache job.
 # Stripes bound lock storage independently of library size.
@@ -205,6 +207,39 @@ def write_cached_page_count(cache, book_id, count, source=None, revision=None):
     path = content_page_count_path(cache, book_id)
     publish_thumbnail(path, str(int(count)).encode('ascii'), source, revision)
     return path
+
+
+def read_cached_page_layout(cache, book_id, archive_path):
+    """One immutable orientation hint per page. Never open the archive or thumbnails on a gallery request."""
+    version = archive_version(archive_path)
+    if not version:
+        return ''
+    path = os.path.join(content_book_dir(cache, book_id, create=False), PAGE_LAYOUT_FILE)
+    try:
+        with open(path, 'r', encoding='ascii') as layout:
+            header, _, bits = layout.read().partition(':')
+    except (OSError, UnicodeError):
+        return ''
+    if header != PAGE_ORDER_VERSION + '-' + version or not re.fullmatch('[01]+', bits):
+        return ''
+    return bits
+
+
+def cache_page_layout(cache, book_id, paths, archive_path, revision):
+    """Build once per edition from the actual images selected by the thumbnail job."""
+    if len(read_cached_page_layout(cache, book_id, archive_path)) == len(paths):
+        return
+    from PIL import Image
+    bits = []
+    for path in paths:
+        with Image.open(path, formats=('JPEG', 'WEBP')) as image:
+            bits.append('1' if image.width > image.height else '0')
+    version = archive_version(archive_path)
+    if not version:
+        return
+    header = PAGE_ORDER_VERSION + '-' + version
+    target = content_cache_file_path(cache, book_id, PAGE_LAYOUT_FILE)
+    publish_thumbnail(target, (header + ':' + ''.join(bits)).encode('ascii'), archive_path, revision)
 
 
 @lru_cache(maxsize=1024)

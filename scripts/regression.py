@@ -23,7 +23,7 @@ PR = (
     "pwa_progress pwa_return pwa_insets pwa_app reader_end reader_completion "
     "reading_source reader_navigation reader_next_prefetch reader_end_panel reader_continuity favorite_gallery_ui favorite_preview "
     "navigation_stability library_stability home_stability gallery_stability "
-    "gallery_context gallery_tags gallery_hub gallery_scroll book_stream ai_tags ai_advanced"
+    "gallery_context gallery_tags gallery_hub gallery_scroll gallery_density gallery_layout book_stream ai_tags ai_advanced"
 )
 
 

@@ -104,6 +104,9 @@ class GalleryScrollTest(unittest.TestCase):
         page.wait_for_function("y=>Math.abs((document.querySelector('[data-page=\"680\"]')"
                                "?.getBoundingClientRect().top ?? -1) - y) < 3", arg=before)
         page.set_viewport_size(dict(width=390, height=844))
+        # Wait for the new column count, not a still-visible row from the tablet.
+        page.wait_for_function("""() => getComputedStyle(document.querySelector('#thumbs-grid'))
+                               .gridTemplateColumns.split(' ').length === 3""")
         page.wait_for_function("""() => Array.from(document.querySelectorAll('#thumbs-grid a')).some(a => {
             const box = a.getBoundingClientRect();
             return +a.dataset.page > 610 && +a.dataset.page < 710 && box.top >= 0 && box.top < innerHeight;

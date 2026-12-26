@@ -1,8 +1,70 @@
 /* eslint-env es2021 */
+// Size the initial cards before any image can paint. Slots keep this same
+// geometry when a thumbnail is unmounted, fails, or arrives out of order.
+window.prepareGalleryGrid = function(grid, bar) {
+    "use strict";
+    if (!window.IntersectionObserver || !window.ResizeObserver || !window.HTMLDialogElement) return;
+    const pages = grid.galleryPages;
+    const saved = pages.favorites;
+    const group = bar.querySelector(".gh-density");
+    const select = group.querySelector("select");
+    const key = "gallery-density." + group.dataset.account + "." + window.calibreDeviceType;
+    const mask = grid.dataset.pageLayout || "";
+    const landscape = mask.split("1").length - 1 > mask.length * 0.6;
+    const valid = () => mask.length > 0 && mask.length === pages.count();
+    const sizeSlot = (cell, index) => {
+        const wide = saved.filtered ? saved.pages[index - 1]?.wide : valid() && mask[index - 1] === "1";
+        cell.classList.toggle("gh-wide", !!wide);
+    };
+    try {
+        const value = localStorage.getItem(key);
+        if (Array.from(select.options).some((option) => option.value === value)) select.value = value;
+    } catch { /* Storage can be unavailable in a private window. */ }
+    group.setAttribute("aria-label", select.getAttribute("aria-label"));
+    const buttons = Array.from(select.options, (option) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = option.textContent;
+        button.onclick = () => {
+            if (option.selected) return;
+            select.value = option.value;
+            select.dispatchEvent(new Event("change"));
+        };
+        group.append(button);
+        return button;
+    });
+    function measure() {
+        const w = grid.clientWidth;
+        const compact = w < 660;
+        const horizontal = valid() && landscape && !saved.filtered;
+        const dense = select.value === "dense";
+        const large = select.value === "large";
+        const unit = dense ? 132 : large ? 222 : w > 1800 ? (horizontal ? 180 : 170) : w < 1100 ? 150 : 160;
+        const gap = compact || dense ? 7 : 10;
+        const columns = compact ? (dense ? 4 : large ? 2 : 3) : Math.round((w + gap) / unit);
+        const row = (((w + gap) / columns) - gap) * (horizontal ? 0.75 : 1.4375);
+        grid.classList.toggle("gh-horizontal", horizontal);
+        grid.style.setProperty("--gh-columns", columns);
+        grid.style.setProperty("--gh-gap", gap + "px");
+        grid.style.gridAutoRows = Math.max(1, row) + "px";
+        buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === select.selectedIndex)));
+        return {columns, row};
+    }
+    grid.closest(".book-meta").classList.add("gh-fluid");
+    pages.layout = {measure, sizeSlot, select, key};
+    group.hidden = false;
+    select.disabled = true;
+    buttons.forEach((button) => {
+        button.disabled = true;
+    });
+};
+
 window.initGalleryScroll = function(grid, meta, bar, t) {
     "use strict";
     if (!window.IntersectionObserver || !window.ResizeObserver) return;
     const pages = grid.galleryPages;
+    const layout = pages.layout;
+    if (!layout) return;
     const saved = pages.favorites;
     const all = bar.querySelector("button");
     const pane = grid.closest(".comic-pane");
@@ -31,12 +93,35 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
 
     // Preserve the original first batch for reader prefetch. Only the nearby
     // slots beyond it need links, stars, listeners and decoded thumbnails.
+    // Only the extra thumbnails use this queue. Keep first-batch requests,
+    // preview links and the reader's original-image prefetch independent.
+    const waiting = new Set();
+    let active = 0;
+    function loaded(event) {
+        event.target.onload = event.target.onerror = null;
+        active--;
+        drain();
+    }
+    function drain() {
+        for (const image of waiting) {
+            if (active >= 6) break;
+            waiting.delete(image);
+            if (!grid.contains(image)) continue;
+            active++;
+            image.onload = image.onerror = loaded;
+            image.removeAttribute("loading");
+            image.src = image.dataset.thumbnail;
+            delete image.dataset.thumbnail;
+        }
+    }
     function mount(cell) {
         if (cell.firstChild) return;
         const fragment = pages.build(Number(cell.dataset.index), 0, 1);
         saved.decorate(fragment);
         cell.removeAttribute("tabindex");
         cell.append(...fragment.firstChild.childNodes);
+        waiting.add(cell.querySelector("img"));
+        drain();
     }
 
     function extend(until) {
@@ -48,6 +133,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             cell.dataset.index = index;
             cell.tabIndex = 0;
             if (saved.filtered && saved.pages[index - 1].wide) cell.classList.add("wide-page");
+            layout.sizeSlot(cell, index);
             fragment.append(cell);
             observer.observe(cell);
         }
@@ -59,9 +145,9 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         observer?.disconnect();
         width = grid.clientWidth;
         paneHeight = height();
-        const narrow = getComputedStyle(grid).gridTemplateColumns.split(" ").length <= 3;
-        step = narrow ? 12 : 21;
-        const margin = Math.round(paneHeight * (narrow ? 1 : 1.5));
+        const {columns, row} = layout.measure();
+        step = columns * Math.max(3, Math.ceil(paneHeight / Math.max(1, row)));
+        const margin = Math.round(Math.min(paneHeight, Math.max(2, Math.floor(30 / columns)) * row));
         observer = new IntersectionObserver((entries, source) => {
             if (source !== observer) return;
             for (const {target, isIntersecting, boundingClientRect} of entries) {
@@ -73,6 +159,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
                         extend(cells.length + step);
                     }
                 } else if (target.dataset.index && target.firstChild && !target.contains(document.activeElement)) {
+                    waiting.delete(target.querySelector("img"));
                     target.replaceChildren();
                     target.tabIndex = 0;
                 }
@@ -89,14 +176,21 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             positions[tab] = {scroll: scroll()};
             return;
         }
-        // Even a fast fling through unmounted slots has an unambiguous row.
+        // A portrait can span two landscape rows. Tops stay ordered, bottoms
+        // do not. Anchor near the middle so deleting a saved page above the
+        // viewport does not shift the first tile into the preceding row.
         let lo = 0;
         let hi = cells.length;
         while (lo < hi) {
             const mid = Math.floor((lo + hi) / 2);
-            if (cells[mid].getBoundingClientRect().bottom > y) hi = mid;
+            if (cells[mid].getBoundingClientRect().top > y) hi = mid;
             else lo = mid + 1;
         }
+        lo = Math.max(0, lo - 1);
+        const rowTop = cells[lo].getBoundingClientRect().top;
+        let first = lo;
+        while (first && cells[first - 1].getBoundingClientRect().top === rowTop) first--;
+        lo = Math.floor((first + lo) / 2);
         const cell = cells[lo];
         if (cell) {
             const link = cell.querySelector("a");
@@ -122,7 +216,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         moved = true;
         // Reserve a full screen below the anchor before setting scrollTop.
         // On tall tablets 28 slots can be less than one viewport.
-        extend(target + (4 * step));
+        extend(target + (2 * step));
         const cell = cells[target - 1];
         mount(cell);
         viewport.scrollBy(0, cell.getBoundingClientRect().top - top() - bar.offsetHeight - point.offset);
@@ -134,6 +228,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         tab = mode();
         if (!initial || (cells.length && cells[0].querySelector("a")?.dataset.page !==
             String(saved.filtered ? saved.pages[0]?.page : 1))) {
+            waiting.clear();
             const cards = pages.build(1, 8);
             saved.decorate(cards);
             grid.replaceChildren(cards);
@@ -150,6 +245,17 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     }
 
     pages.render = () => render(false);
+    bar.querySelectorAll(".gh-density button, .gh-density select").forEach((control) => {
+        control.disabled = false;
+    });
+    layout.select.onchange = () => {
+        remember();
+        try {
+            localStorage.setItem(layout.key, layout.select.value);
+        } catch { /* The selection remains usable without storage. */ }
+        watch();
+        restore();
+    };
     grid.addEventListener("gallery-locate", () => {
         const page = Number(grid.dataset.position);
         if (!page || page > pages.count()) return;
@@ -184,7 +290,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     }
     grid.addEventListener("error", (event) => failed(event.target), true);
     grid.querySelectorAll("img").forEach((image) => {
-        if (image.complete && !image.naturalWidth) failed(image);
+        if (image.src && image.complete && !image.naturalWidth) failed(image);
     });
 
     viewport.addEventListener("scroll", () => {
