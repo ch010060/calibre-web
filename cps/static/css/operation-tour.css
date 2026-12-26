@@ -13,7 +13,8 @@
     cursor: pointer;
     touch-action: manipulation;
 }
-#home-tour-help[hidden], #operation-tour [hidden] { display: none; }
+#home-tour-help[hidden] { visibility: hidden; display: inline-flex; }
+#operation-tour [hidden] { display: none; }
 #home-tour-help {
     flex: none;
     gap: 7px;

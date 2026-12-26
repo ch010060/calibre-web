@@ -2,7 +2,22 @@
 .ph-count[hidden], .library-density[hidden], .ph-sizer [hidden] { display: none !important; }
 @media not (scripting: none) {
     .library-results #row-grid[data-cover-pending] { display: none; }
+    /* Keep the bottom pager out of the first row until the saved grid is mounted. */
+    .library-results:has(#row-grid[data-cover-pending]:not([hidden])) ~ #library-end,
     .manual-shelf #row-grid[data-cover-pending] { visibility: hidden; }
+
+    /* The list uses its own row-height control in this slot. */
+    .library-adjust:has(.library-density[hidden]) .ph-count[hidden],
+    .manual-cover-adjust:has(+ #row-grid[data-cover-pending]) .ph-count[hidden] {
+        display: inline-flex !important;
+        visibility: hidden;
+    }
+}
+.library-adjust .ph-count span::after {
+    content: attr(data-reserve);
+    display: block;
+    height: 0;
+    visibility: hidden;
 }
 .ph-count, .ph-sizer { --gold: #ffcb50; color: #f2f3f7; font: 500 15px/1.4 system-ui, sans-serif; }
 .ph-count svg, .ph-range svg {

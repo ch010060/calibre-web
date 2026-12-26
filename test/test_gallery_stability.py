@@ -1,4 +1,4 @@
-"""The delayed related-books rail must not move gallery controls or pages."""
+"""Late scripts, images and related books must not move gallery controls or pages."""
 import unittest
 from urllib.parse import urlsplit
 
@@ -21,20 +21,36 @@ class GalleryStabilityTest(unittest.TestCase):
                         browser.close()
 
     def check_layout(self, browser):
+        self.maxDiff = None
         page = browser.new_page()
         page.set_default_timeout(5000)
         page.add_init_script("""for (const mode of ["landscape", "portrait"])
             localStorage.setItem("caliBlur.sidebar." + mode, "collapsed");""")
-        state = dict(status="new", page=0, total=32, when=None)
+        state = dict(status="reading", page=15, total=32, when=None)
         html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer",
+                         custom=[("First", True), ("Second", False), ("Missing", None)],
                          languages=[dict(lang_code="zho", language_name="中文")])
+        html = html.replace('<body class="book blur">', """
+            <meta name="personal-shelves-url" content="/ps" data-zh="1" data-csrf="test">
+            <link rel="stylesheet" href="/static/css/personal-shelves.css">
+            <script defer src="/static/js/personal-shelves.js"></script>
+            <script defer src="/static/js/reading-source.js" data-account="1"></script>
+            <body class="book blur sidebar-collapsed">
+        """)
+        page.add_init_script("""history.replaceState({readingSource:{
+            account:"1", view:"book", id:7, ids:[7,8], depth:1, label:"Shelf"}}, "");""")
         cover = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"/>'
         held = {}
 
         def serve(route):
             path = urlsplit(route.request.url).path
-            if path == "/":
+            if path == "/book/7":
                 return route.fulfill(content_type="text/html", body=html)
+            if path == "/ps":
+                return route.fulfill(json=dict(favorite=[7], later=[7], custom=[]))
+            if path in ("/static/js/caliBlur.js", "/web.get_cover"):
+                held[path] = route
+                return
             if path.startswith("/static/"):
                 return route.fulfill(path=ROOT / path[1:])
             if path in ("/web.gallery_related", "/related.svg"):
@@ -52,7 +68,7 @@ class GalleryStabilityTest(unittest.TestCase):
                 page.set_viewport_size(dict(width=width, height=1100))
                 result[width] = page.evaluate("""async () => {
                     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    return ['.gh-status progress', '.gh-buttons', '.gh-tools', '#thumbs-grid'].map(selector => {
+                    return ['#detailcover', '#title', '.gh-status progress', '.gh-buttons', '.gh-tools', '#thumbs-grid'].map(selector => {
                         const rect = document.querySelector(selector).getBoundingClientRect();
                         return [rect.x, rect.y, rect.width];
                     });
@@ -60,9 +76,22 @@ class GalleryStabilityTest(unittest.TestCase):
             return result
 
         page.route("**/*", serve)
-        with page.expect_request("**/web.gallery_related"):
-            page.goto("http://gallery.test/")
+        page.goto("http://gallery.test/book/7", wait_until="commit")
+        page.wait_for_selector("#thumbs-grid a")
+        fields = page.locator(".real_custom_columns")
+        self.assertTrue(fields.filter(has_text="First").locator(".glyphicon-ok").is_visible())
+        self.assertTrue(fields.filter(has_text="Second").locator(".glyphicon-remove").is_visible())
+        self.assertEqual(fields.count(), 2)
+        self.assertTrue(page.locator(".gh-locate").is_disabled())
         before = positions()
+        held["/static/js/caliBlur.js"].fulfill(path=ROOT / "static/js/caliBlur.js")
+        page.wait_for_selector(".gh-back")
+        self.assertTrue(page.locator(".gh-locate").is_enabled())
+        page.wait_for_selector(".ps-gallery .ps-toggle")
+        self.assertEqual(before, positions())
+        with page.expect_request("**/web.gallery_related"):
+            held["/web.get_cover"].fulfill(content_type="image/svg+xml", body=cover)
+        self.assertEqual(before, positions())
         related = dict(title="Winter " * 30, url="/book/9", status="new", cover="/related.svg")
         with page.expect_request("**/related.svg"):
             held["/web.gallery_related"].fulfill(json=dict(

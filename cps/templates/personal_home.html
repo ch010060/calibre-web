@@ -84,7 +84,24 @@
   } %}
   <main id="personal-home" data-csrf="{{ csrf_token() }}">
     <noscript><a href="{{ payload.booksUrl }}">{{ _('Books') }}</a></noscript>
-    <div id="ph-content"></div>
+    <div id="ph-content">
+      {% if payload.view == "home" %}
+        {# Match home() before deferred density controls measure the actual rail. #}
+        {% set first = namespace(key=none) %}
+        {% for key in payload.settings.order if payload.settings.enabled[key] %}
+          {% if not first.key and (payload.custom.get(key) or payload.shelves.get(key)) %}
+            {% set first.key = key %}
+          {% endif %}
+        {% endfor %}
+        {% if first.key %}
+          <section class="ph-shelf ph-loading" data-kind="{{ first.key }}" aria-busy="true">
+            <div class="ph-heading">
+              <h1><svg aria-hidden="true"></svg>{{ payload.custom.get(first.key, {}).get('name') or words[first.key] }}</h1>
+            </div>
+          </section>
+        {% endif %}
+      {% endif %}
+    </div>
     <dialog aria-labelledby="ph-title" closedby="any"></dialog>
     <div id="ph-toast" role="status" hidden></div>
   </main>

@@ -145,7 +145,12 @@
     font-size: 14px;
 }
 #scnd-nav.library-sidebar .ls-manage a { font-size: 14px; color: #bfc6d1; }
-#scnd-nav.library-sidebar .ls-custom[hidden] { display: none; }
+#scnd-nav.library-sidebar .ls-custom[hidden],
+#scnd-nav.library-sidebar:not(:has([data-group=personal][open])) .ls-pins { display: none; }
+@media (max-width: 767px) {
+    /* caliBlur moves the sidebar into the phone menu after parsing. */
+    body > .container-fluid > .row-fluid > #library-sidebar { display: none; }
+}
 #scnd-nav.library-sidebar .ls-smart svg { color: #8adbd1; }
 #scnd-nav.library-sidebar a.ls-create {
     position: absolute;

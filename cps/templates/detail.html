@@ -1,9 +1,27 @@
 {% extends is_xhr|yesno("fragment.html", "layout.html") %}
 {% block body %}
 {% from 'image.html' import language_flag %}
-<div class="single">
-  <div class="row">
-    <div class="col-sm-3 col-lg-3 col-xs-5">
+{% from 'gallery_controls.html' import icon, toggle with context %}
+      {% set chinese = (g.user.locale|string).startswith('zh') %}
+      {# ZIP/RAR/TAR support previews but cannot be passed to read_book. Keep the
+         original readable link for those books when no comic reader is available. #}
+      {% set readable = entry.reader_list|map('lower')|list %}
+      {% set stored = entry.data|map(attribute='format')|map('lower')|list %}
+      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored + readable)|first %}
+      {% set has_pages = config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
+      {% if has_pages %}
+      {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
+      {% set simplified = g.user.locale in ('zh_Hans_CN', 'zh_CN', 'zh-Hans-CN') %}
+      {% set page_stars = page_favorites_url and archive == gallery_reader and archive in ('cbz', 'cbr', 'cbt') %}
+      {% endif %}
+      {% set hub_enabled = has_pages and page_stars and gallery_summary and not is_xhr and g.current_theme == 1 %}
+      {% if hub_enabled %}
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
+      <script>document.currentScript.closest('.col-sm-10')?.classList.add('comic-pane');</script>
+      {% endif %}
+
+      {% set cover_markup %}
       <div class="cover">
         <img id="detailcover" title="{{entry.title}}"
              loading="eager" fetchpriority="high"
@@ -12,34 +30,97 @@
              decoding="async" />
         {% if detail_language is defined %}{{ language_flag(detail_language(entry, g.user)) }}{% endif %}
       </div>
-    </div>
-    <div class="col-sm-9 col-lg-9 book-meta">
-      {% set chinese = (g.user.locale|string).startswith('zh') %}
-      <div class="btn-toolbar" role="toolbar"
+      {% endset %}
+      {% set authors_markup %}
+          {% for author in entry.ordered_authors %}
+            <a href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id ) }}">{{author.name.replace('|',',')}}</a>
+            {% if not loop.last %}
+              &amp;
+            {% endif %}
+          {% endfor %}
+      {% endset %}
+      {% set has_shelves = g.user.is_authenticated and (g.user.shelf.all() or g.shelves_access) %}
+      {% set remove_shelves %}
+      {% if has_shelves %}
+        <div id="remove-from-shelves" class="btn-group" role="group" aria-label="Remove from shelves">
+          {% if books_shelfs %}
+            {% for shelf in g.shelves_access %}
+              {% if shelf.id in books_shelfs %}
+                <a data-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
+                   data-add-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
+                   class="btn btn-sm btn-default" role="button" data-shelf-action="remove"
+                >
+                  <span {% if not shelf.is_public or g.user.role_edit_shelfs() %}
+                        class="glyphicon glyphicon-remove"
+                        {% endif %}></span> {{shelf.name}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %}
+                </a>
+              {% endif %}
+            {%endfor%}
+          {% endif %}
+        </div>
+      {% endif %}
+      {% endset %}
+      {% set shelf_controls %}
+      {% if has_shelves %}
+      <div id="shelf-actions" class="btn-toolbar" role="toolbar">
+        <div class="btn-group" role="group" aria-label="Add to shelves">
+          <button id="add-to-shelf" type="button" class="btn btn-primary btn-sm dropdown-toggle{% if hub_enabled %} gallery-action gallery-shelf{% endif %}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            {% if hub_enabled %}{{ icon('shelf') }}{{ '加入書架' if chinese else _('Add to shelf') }}
+            {% else %}<span class="glyphicon glyphicon-list"></span> {{_('Add to shelf')}}{% endif %}
+            <span class="caret"></span>
+          </button>
+          <ul id="add-to-shelves" class="dropdown-menu" aria-labelledby="add-to-shelf">
+            {% for shelf in g.shelves_access %}
+              {% if not shelf.id in books_shelfs and ( not shelf.is_public or g.user.role_edit_shelfs() ) %}
+                <li>
+                  <a data-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
+                     data-remove-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
+                     data-shelf-action="add"
+                  >
+                    {{shelf.name}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %}
+                  </a>
+                </li>
+              {% endif %}
+            {%endfor%}
+          </ul>
+        </div>
+        {% if not hub_enabled %}{{ remove_shelves }}{% endif %}
+        <div id="shelf-action-errors" class="pull-left" role="alert"></div>
+      </div>
+      {% endif %}
+      {% endset %}
+      {% set toolbar %}
+      <div {% if hub_enabled %}id="gallery-toolbar" {% endif %}class="btn-toolbar" role="toolbar"
            data-read-label="{{ '閱讀' if chinese else _('Read') }}"
            data-more-label="{{ '更多' if chinese else _('More') }}"
            data-close-label="{{ _('Close') }}"
            data-download-label="{{ _('Download') }}">
-        <div class="btn-group" role="group" aria-label="Download, send to E-Reader, reading">
-          {% if g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
+        <div class="btn-group{% if hub_enabled %} gallery-actions{% endif %}" role="group" aria-label="Download, send to E-Reader, reading">
+          {% if hub_enabled %}
+            {{ shelf_controls }}
+            {% if not g.user.is_anonymous %}{{ toggle('read', chinese) }}{% endif %}
+          {% elif g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
             <span class="ps-gallery" data-ps-pair="{{ entry.id }}"></span>
           {% endif %}
           {% if g.user.role_download() %}
             {% if entry.data|length %}
             <div class="btn-group" role="group">
                 {% if entry.data|length < 2 %}
+                  {% if not hub_enabled %}
                   <button id="Download" type="button" class="btn btn-primary">
                     {{_('Download')}} :
                   </button>
+                  {% endif %}
                   {% for format in entry.data %}
-                  <a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}" id="btnGroupDrop1{{format.format|lower}}" class="btn btn-primary" role="button">
-                    <span class="glyphicon glyphicon-download"></span>{{format.format}} ({{ format.uncompressed_size|filesizeformat }})
+                  <a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}" id="btnGroupDrop1{{format.format|lower}}" class="btn btn-primary{% if hub_enabled %} gallery-action gallery-download{% endif %}" role="button">
+                    {% if hub_enabled %}{{ icon('download') }}{{ '下載' if chinese else _('Download') }}
+                    {% else %}<span class="glyphicon glyphicon-download"></span>{{format.format}} ({{ format.uncompressed_size|filesizeformat }}){% endif %}
                   </a>
                   {% endfor %}
                 {% else %}
-                  <button id="btnGroupDrop1" type="button" class="btn btn-primary dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    <span class="glyphicon glyphicon-download"></span> {{_('Download')}}
-                    <span class="caret"></span>
+                  <button id="btnGroupDrop1" type="button" class="btn btn-primary dropdown-toggle{% if hub_enabled %} gallery-action gallery-download{% endif %}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                    {% if hub_enabled %}{{ icon('download') }}{{ '下載' if chinese else _('Download') }}
+                    {% else %}<span class="glyphicon glyphicon-download"></span> {{_('Download')}} <span class="caret"></span>{% endif %}
                   </button>
                   <ul class="dropdown-menu" aria-labelledby="btnGroupDrop1">
                   {% for format in entry.data %}
@@ -67,12 +148,12 @@
                 </div>
               {% endif %}
             {% endif %}
-          {% if entry.reader_list and g.user.role_viewer() %}
+          {% if entry.reader_list and g.user.role_viewer() and (not hub_enabled or entry.reader_list|length > 1) %}
               <div class="btn-group" role="group">
               {% if entry.reader_list|length > 1 %}
-                <button id="read-in-browser" type="button" class="btn btn-primary dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                  <span class="glyphicon glyphicon-book"></span> {{_('Read in Browser')}}
-                  <span class="caret"></span>
+                <button id="read-in-browser" type="button" class="btn btn-primary dropdown-toggle{% if hub_enabled %} gallery-action{% endif %}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                  {% if hub_enabled %}{{ icon('read') }}{{ '其他格式' if chinese else _('Read in Browser') }}
+                  {% else %}<span class="glyphicon glyphicon-book"></span> {{_('Read in Browser')}} <span class="caret"></span>{% endif %}
                 </button>
                     <ul class="dropdown-menu" aria-labelledby="read-in-browser">
                     {% for format in entry.reader_list %}
@@ -109,17 +190,31 @@
                 {% endif %}
               </div>
             {% endif %}
+          {% if hub_enabled %}
+            {% if g.user.role_edit() %}
+              <a href="{{ url_for('edit-book.show_edit_book', book_id=entry.id) }}" class="gallery-action" id="edit_book">{{ icon('edit') }}{{ '編輯書目' if chinese else _('Edit Metadata') }}</a>
+            {% endif %}
+            {% if not g.user.is_anonymous and g.user.check_visibility(32768) %}{{ toggle('archive', chinese) }}{% endif %}
+          {% endif %}
         </div>
       </div>
+      {% endset %}
+
+<div class="single{% if hub_enabled %} comic-gallery{% endif %}">
+  <div class="row">
+    {% if hub_enabled %}
+    <div class="book-meta gh-active">
+      {% set position = gallery_summary.total if gallery_summary.status == 'done' else gallery_summary.page if gallery_summary.status in ('reading', 'rereading') else 0 %}
+      {% include 'gallery_hub.html' %}
+      <div class="gallery-summary"><div class="gallery-info"><div class="bookinfo">
+        {{ remove_shelves }}
+    {% else %}
+    <div class="col-sm-3 col-lg-3 col-xs-5">{{ cover_markup }}</div>
+    <div class="col-sm-9 col-lg-9 book-meta">
+      {{ toolbar }}
       <h2 id="title">{{entry.title}}</h2>
-      <p class="author">
-          {% for author in entry.ordered_authors %}
-            <a href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id ) }}">{{author.name.replace('|',',')}}</a>
-            {% if not loop.last %}
-              &amp;
-            {% endif %}
-          {% endfor %}
-        </p>
+      <p class="author">{{ authors_markup }}</p>
+    {% endif %}
       {% if entry.ratings.__len__() > 0 %}
         <div class="rating">
         <p>
@@ -134,7 +229,7 @@
         </p>
         </div>
       {% endif %}
-      {% if entry.series|length > 0 %}
+      {% if not hub_enabled and entry.series|length > 0 %}
           <p data-series-index="{{ entry.series_index|formatfloat(2) }}">{{_("Book %(index)s of %(range)s", index=entry.series_index | formatfloat(2), range=(url_for('web.books_list', data='series', sort_param='stored', book_id=entry.series[0].id)|escapedlink(entry.series[0].name))|safe)}}</p>
 
       {% endif %}
@@ -172,7 +267,7 @@
       </div>
       {% endif %}
 
-      {% if entry.publishers|length > 0 %}
+      {% if not hub_enabled and entry.publishers|length > 0 %}
       <div class="publishers">
         <p>
           <span>{{_('Publisher')}}:
@@ -190,11 +285,12 @@
       {% if cc|length > 0 %}
 
 
-        {% for c in cc %}
-        <div class="real_custom_columns">
-          {% if entry['custom_column_' ~ c.id]|length > 0 %}
-            {{ c.name }}:
-            {% for column in entry['custom_column_' ~ c.id] %}
+        {% for c in cc if not hub_enabled or c.name|trim|lower not in ('pages', '頁數', '页数') %}
+          {% set values = entry['custom_column_' ~ c.id] %}
+          {% if values|length > 0 %}
+          <div class="real_custom_columns">
+            {% if hub_enabled %}<span>{{ c.name }}</span><span>{% else %}{{ c.name }}:{% endif %}
+            {% for column in values %}
               {% if c.datatype == 'rating' %}
                 {{ (column.value / 2)|formatfloat }}
               {% else %}
@@ -221,10 +317,20 @@
                 {% endif %}
               {% endif %}
             {% endfor %}
+            {% if hub_enabled %}</span>{% endif %}
+          </div>
           {% endif %}
-        </div>
         {% endfor %}
       {% endif %}
+      {% if hub_enabled %}
+      {% if entry.comments|length > 0 and entry.comments[0].text|length > 0%}
+        <div class="comments">
+            <h3 id="decription">{{_('Description:')}}</h3>
+            {{entry.comments[0].text|safe}}
+        </div>
+      {% endif %}
+      </div></div></div>
+      {% else %}
       {% if not g.user.is_anonymous %}
 
         <div class="custom_columns">
@@ -250,20 +356,9 @@
           {% endif %}
         </div>
       {% endif %}
-
-
-      {# ZIP/RAR/TAR support previews but cannot be passed to read_book. Keep the
-         original readable link for those books when no comic reader is available. #}
-      {% set readable = entry.reader_list|map('lower')|list %}
-      {% set stored = entry.data|map(attribute='format')|map('lower')|list %}
-      {% set archive = ('cbz', 'zip', 'cbr', 'rar', 'cbt', 'tar')|select('in', stored + readable)|first %}
-      {% if config.config_content_thumbs_enabled and archive and readable and g.user.role_viewer() %}
-      {% set gallery_reader = ('cbz', 'cbr', 'cbt')|select('in', readable)|first|default(readable[0]) %}
-      {% set simplified = g.user.locale in ('zh_Hans_CN', 'zh_CN', 'zh-Hans-CN') %}
-      {% set hub_enabled = gallery_summary and not is_xhr and g.current_theme == 1 and archive == gallery_reader %}
-      {% if hub_enabled %}
-      {% include 'gallery_hub.html' %}
       {% endif %}
+
+      {% if has_pages %}
       <dl class="gallery-facts" hidden>
         <div class="gallery-author"><dt>{{ '作者' if chinese else _('Author') }}</dt><dd></dd></div>
         <div class="gallery-publisher"><dt>{{ '出版社' if chinese else _('Publisher') }}</dt><dd></dd></div>
@@ -272,7 +367,6 @@
           <dd></dd>
         </div>
       </dl>
-      {% set page_stars = page_favorites_url and archive == gallery_reader and archive in ('cbz', 'cbr', 'cbt') %}
       {% if page_stars %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
       <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
@@ -289,6 +383,11 @@
             <button type="button" aria-pressed="true">{{ '全部頁面' if chinese else _('All pages') }}</button>
             <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
           </div>
+          {% if hub_enabled %}
+          <button type="button" class="gh-locate" disabled{% if not position %} hidden{% endif %}>
+            {{ ('定位第 ' ~ position ~ ' 頁' if chinese else 'Locate p. ' ~ position) if position }}
+          </button>
+          {% endif %}
           <div role="status"></div>
         </div>
         {% endif %}
@@ -568,14 +667,13 @@
       })();
       </script>
       {% if hub_enabled %}
-      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
-      <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
       <script defer src="{{ url_for('static', filename='js/gallery-tags.js') }}"></script>
       <script defer src="{{ url_for('static', filename='js/gallery-scroll.js') }}"></script>
       <script defer src="{{ url_for('static', filename='js/gallery-hub.js') }}"></script>
       {% endif %}
       {% endif %}
 
+      {% if not hub_enabled %}
       {% if entry.comments|length > 0 and entry.comments[0].text|length > 0%}
         <div class="comments">
             <h3 id="decription">{{_('Description:')}}</h3>
@@ -586,50 +684,7 @@
 
       <div class="more-stuff">
 
-      {% if g.user.is_authenticated %}
-      {% if g.user.shelf.all() or g.shelves_access %}
-      <div id="shelf-actions" class="btn-toolbar" role="toolbar">
-        <div class="btn-group" role="group" aria-label="Add to shelves">
-          <button id="add-to-shelf" type="button" class="btn btn-primary btn-sm dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-            <span class="glyphicon glyphicon-list"></span> {{_('Add to shelf')}}
-            <span class="caret"></span>
-          </button>
-          <ul id="add-to-shelves" class="dropdown-menu" aria-labelledby="add-to-shelf">
-            {% for shelf in g.shelves_access %}
-              {% if not shelf.id in books_shelfs and ( not shelf.is_public or g.user.role_edit_shelfs() ) %}
-                <li>
-                  <a data-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
-                     data-remove-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
-                     data-shelf-action="add"
-                  >
-                    {{shelf.name}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %}
-                  </a>
-                </li>
-              {% endif %}
-            {%endfor%}
-          </ul>
-        </div>
-        <div id="remove-from-shelves" class="btn-group" role="group" aria-label="Remove from shelves">
-          {% if books_shelfs %}
-            {% for shelf in g.shelves_access %}
-              {% if shelf.id in books_shelfs %}
-                <a data-href="{{ url_for('shelf.remove_from_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
-                   data-add-href="{{ url_for('shelf.add_to_shelf', book_id=entry.id, shelf_id=shelf.id) }}"
-                   class="btn btn-sm btn-default" role="button" data-shelf-action="remove"
-                >
-                  <span {% if not shelf.is_public or g.user.role_edit_shelfs() %}
-                        class="glyphicon glyphicon-remove"
-                        {% endif %}></span> {{shelf.name}}{% if shelf.is_public == 1 %} {{_('(Public)')}}{% endif %}
-                </a>
-              {% endif %}
-            {%endfor%}
-          {% endif %}
-        </div>
-        <div id="shelf-action-errors" class="pull-left" role="alert"></div>
-      </div>
-      {% endif %}
-
-      {% endif %}
+      {{ shelf_controls }}
       {% if g.user.role_edit() %}
       <div class="btn-toolbar" role="toolbar">
         <div class="btn-group" role="group" aria-label="Edit/Delete book">
@@ -638,6 +693,7 @@
       </div>
       {% endif %}
       </div>
+      {% endif %}
 
     </div>
   </div>

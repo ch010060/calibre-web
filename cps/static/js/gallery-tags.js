@@ -3,9 +3,10 @@
 window.initGalleryTags = function () {
     const root = document.getElementById("gallery-tags");
     const csrf = document.querySelector("meta[name=personal-shelves-url]")?.dataset.csrf;
-    if (!root || root.childElementCount || !csrf || !root.dataset.tags || !window.HTMLDialogElement) return;
+    if (!root || root.dataset.initialized || !csrf || !root.dataset.tags || !window.HTMLDialogElement) return;
     let data = JSON.parse(root.dataset.tags);
     if (!data?.tags?.length) return;
+    root.dataset.initialized = "true";
     const links = new Map(Array.from(document.querySelectorAll(".tags a[data-tag-id]"),
         (a) => [a.dataset.tagId, a.href]));
     const tw = document.documentElement.lang.startsWith("zh");

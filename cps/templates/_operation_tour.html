@@ -1,12 +1,5 @@
 {% set tw_tour = (g.user.locale|default('')|string).startswith('zh') %}
 {% set reader_tour = tour_kind == 'reader' %}
-{% if tour_kind == 'home' %}
-  <button type="button" id="home-tour-help" hidden aria-haspopup="dialog" aria-controls="operation-tour"
-          aria-label="{{ '操作教學' if tw_tour else _('Help') }}">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
-    <span>{{ '操作教學' if tw_tour else _('Help') }}</span>
-  </button>
-{% endif %}
 <dialog id="operation-tour" aria-labelledby="tour-title" aria-describedby="tour-text"
         data-kind="{{ tour_kind }}" data-zh="{{ 1 if tw_tour else 0 }}"
         {% if g.user.is_authenticated and not g.user.is_anonymous and g.user.tour_pending is defined %}

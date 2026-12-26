@@ -24,19 +24,21 @@ $("body.mailset").addClass("admin");
 $("body > div.container-fluid > div > div.col-sm-10 > div.filterheader").attr("style","margin: 40px 0 !important; padding: 0 10px 0 40px !important;");
 
 
-// library-nav supplies the destination after the controls have been built.
-$(".navbar-form.navbar-left")
-    .before('<div class="plexBack"><a></a></div>');
-
-// Home button
-$(".plexBack").before('<div class="home-btn"></div>');
-$("a.navbar-brand").clone().appendTo(".home-btn").empty().removeClass("navbar-brand");
 /////////////////////////////////
 // Start of Book Details Work //
 ///////////////////////////////
 
-// Wrap book description in div container
 if ($("body.book").length > 0) {
+    // Sexy blurred backgrounds
+    cover = $(".cover img").attr("src");
+    $("#loader + .container-fluid")
+        .prepend("<div class='blur-wrapper'></div>");
+    $(".blur-wrapper")
+        .prepend('<div><img alt="Blurred cover" class="bg-blur" src="' + cover + '"></div>');
+}
+
+// Legacy book and non-reader detail layouts still need client-side grouping.
+if ($("body.book").length > 0 && !document.getElementById("gallery-hub")) {
 
     description = $(".comments");
     bookInfo = $(".author").nextUntil("#decription");
@@ -116,13 +118,6 @@ if ($("body.book").length > 0) {
         });
         $("div.comments").fadeIn(100);
     }
-
-    // Sexy blurred backgrounds
-    cover = $(".cover img").attr("src");
-    $("#loader + .container-fluid")
-        .prepend("<div class='blur-wrapper'></div>");
-    $(".blur-wrapper")
-        .prepend('<div><img alt="Blurred cover" class="bg-blur" src="' + cover + '"></div>');
 
     // Metadata Fields - Publishers, Published, Languages and Custom
     $('.publishers, .publishing-date, .real_custom_columns, .languages').each(function () {
@@ -275,7 +270,7 @@ if ($("body.book").length > 0) {
     const portrait = window.matchMedia("(orientation: portrait)");
     const touch = window.matchMedia("(pointer: coarse)");
     const label = $(".navbar-toggle .sr-only").first().text();
-    const trigger = $("<button id='gallery-navigation-toggle' type='button' aria-keyshortcuts='Control+b'>" +
+    const trigger = navbar.querySelector("#gallery-navigation-toggle") || $("<button id='gallery-navigation-toggle' type='button' aria-keyshortcuts='Control+b'>" +
         "<svg aria-hidden='true' viewBox='0 0 24 24' width='24' height='24'>" +
         "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16'/></svg></button>")
         .attr({"aria-label": label, title: label + " (Ctrl+B)"}).prependTo(navbar)[0];
@@ -416,15 +411,6 @@ url = window.location.pathname
 // Move create shelf
 $("#nav_createshelf").prependTo(".your-shelves");
 
-// Create drop-down for profile and move elements to it
-$("#main-nav")
-    .prepend('<li class="dropdown"><a href="#" class="dropdown-toggle profileDrop" data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false"><span class="glyphicon glyphicon-user"></span></a><ul class="dropdown-menu profileDropli"></ul></li>');
-$("#top_user").parent().addClass("dropdown").appendTo(".profileDropli");
-$("#top_reading_stats").parent().addClass("dropdown").appendTo(".profileDropli");
-$("#nav_about").addClass("dropdown").appendTo(".profileDropli");
-$("#register").parent().addClass("dropdown").appendTo(".profileDropli");
-$("#logout").parent().addClass("dropdown").appendTo(".profileDropli");
-
 // Remove the modals except from some areas where they are needed
 bodyClass = $("body").attr("class").split(" ");
 modalWanted = ["admin", "editbook", "config", "uiconfig", "me", "edituser"];
@@ -435,11 +421,6 @@ if ($.inArray(bodyClass[0], modalWanted) != -1) {
         .removeAttr("data-toggle", "data-target", "data-remote");
 }
 
-
-// Add classes to global buttons
-$("#top_tasks").parent().addClass("top_tasks");
-$("#top_admin").parent().addClass("top_admin");
-$("#form-upload").parent().addClass("form-upload");
 
 // Search button work
 $("input#query").focus(function () {
@@ -804,7 +785,6 @@ if ($(".order-shelf-btn").length > 1) {
     $(".order-shelf-btn:first").remove();
 }
 
-$("#top_user > span.hidden-sm").clone().insertBefore(".profileDropli");
 $(".navbar-collapse.collapse.in").before('<div class="sidebar-backdrop"></div>');
 
 // Get rid of leading white space
