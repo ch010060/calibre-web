@@ -47,6 +47,16 @@ class GalleryReviewTest(unittest.TestCase):
             self.assertIn("no-store", response.headers["Cache-Control"])
             return response.get_json()["tags"]
 
+    def test_batch_order_and_promotions(self):
+        for code in (10, 11, 12):
+            self.sql.execute(db.Tags.__table__.insert(), dict(id=code, name=str(code)))
+        self.sql.commit()
+        for code in (12, 11, 10):
+            self.assertTrue(self.stage(code, str(code), accepted=code == 10))
+        tags = self.rows()
+        self.assertEqual([t["id"] for t in tags], ["10", "12", "11"])
+        self.assertEqual([t["ai"] for t in self.post(tags[2])], ["accepted", "accepted", "pending"])
+
     def test_atomic_promote_replay_and_undo(self):
         self.assertTrue(self.stage())
         self.assertFalse(self.stage(accepted=True))

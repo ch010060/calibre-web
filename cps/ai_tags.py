@@ -3,7 +3,7 @@ import secrets
 
 from flask import abort, url_for
 from flask_login import current_user
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, literal_column, select
 
 from . import advanced_preferences, calibre_db, db, ub
 
@@ -75,9 +75,11 @@ def _rows(book):
     tables, valid = _live()
     row = ub.AITag.__table__.c
     states = ("accepted", "promoted", "pending") if _editor() else ("accepted", "promoted")
+    # Batches insert suggestions in confidence order. Keep promotions ahead of pending chips.
     query = (select([row.tag_id.label("id"), row.tag_name.label("name"), row.version, row.state])
              .select_from(tables).where(and_(valid, row.book_id == book.id, row.book_uuid == book.uuid,
-                                            row.state.in_(states))).order_by(row.tag_id))
+                                            row.state.in_(states)))
+             .order_by(row.state == "pending", literal_column("ai_tag.rowid")))
     return calibre_db.session.execute(query).fetchall()
 
 
