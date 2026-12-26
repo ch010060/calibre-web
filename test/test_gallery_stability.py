@@ -82,9 +82,11 @@ class GalleryStabilityTest(unittest.TestCase):
         self.assertTrue(fields.filter(has_text="First").locator(".glyphicon-ok").is_visible())
         self.assertTrue(fields.filter(has_text="Second").locator(".glyphicon-remove").is_visible())
         self.assertEqual(fields.count(), 2)
+        self.assertTrue(page.locator(".gh-locate").is_disabled())
         before = positions()
         held["/static/js/caliBlur.js"].fulfill(path=ROOT / "static/js/caliBlur.js")
         page.wait_for_selector(".gh-back")
+        self.assertTrue(page.locator(".gh-locate").is_enabled())
         page.wait_for_selector(".ps-gallery .ps-toggle")
         self.assertEqual(before, positions())
         with page.expect_request("**/web.gallery_related"):

@@ -384,7 +384,7 @@
             <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
           </div>
           {% if hub_enabled %}
-          <button type="button" class="gh-locate"{% if not position %} hidden{% endif %}>
+          <button type="button" class="gh-locate" disabled{% if not position %} hidden{% endif %}>
             {{ ('定位第 ' ~ position ~ ' 頁' if chinese else 'Locate p. ' ~ position) if position }}
           </button>
           {% endif %}

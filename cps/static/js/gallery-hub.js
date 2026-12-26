@@ -74,6 +74,7 @@
     update(JSON.parse(hub.dataset.state));
     window.initGalleryTags?.();
     window.initGalleryScroll?.(grid, meta, bar, t);
+    locate.disabled = false;
 
     const dialog = one(".gh-dialog");
     const body = one(".gh-body");
