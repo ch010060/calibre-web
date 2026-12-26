@@ -92,9 +92,6 @@
           {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery', by='book'), page == 'page_favorites', 'pages') }}
         {% endif %}
       </ul>
-      <ul class="ls-custom" data-selected="{% if page == 'smart' %}smart-{{ smart_shelf_id }}{% elif page == 'shelf' and shelf is defined %}manual-{{ shelf.id }}{% endif %}" hidden>
-        {% for entry in private %}{{ shelf_link(entry) }}{% endfor %}
-      </ul>
       <template data-symbol="manual">{{ symbol('shelf') }}</template>
       <template data-symbol="smart">{{ symbol('smart') }}</template>
       <ul class="ls-manage">
@@ -133,5 +130,32 @@
       </details>
     </li>
   {% endif %}
-  <li id="nav_about"><a href="{{ url_for('about.stats') }}"><span class="glyphicon glyphicon-info-sign"></span> {{ _('About') }}</a></li>
+  {# The number of pinned shelves isn't known until the account response arrives. #}
+  <li class="ls-pins">
+      <ul class="ls-custom" data-selected="{% if page == 'smart' %}smart-{{ smart_shelf_id }}{% elif page == 'shelf' and shelf is defined %}manual-{{ shelf.id }}{% endif %}" hidden>
+        {% for entry in private %}{{ shelf_link(entry) }}{% endfor %}
+      </ul>
+  </li>
 </ul>
+
+<script>
+  // Apply per-account disclosure choices before an expanded sidebar can paint.
+  (function () {
+    const sidebar = document.getElementById("scnd-nav");
+    const compact = matchMedia("(pointer: coarse), (max-width: 767px)").matches;
+    const key = "caliBlur.groups." + sidebar.closest("nav").dataset.account + ".";
+    for (const group of sidebar.querySelectorAll("details")) {
+      const name = group.dataset.group;
+      if (name === "browse") group.open = !compact;
+      if (name === "personal" && !compact) group.open = true;
+      if (group.querySelector("[aria-current]")) group.open = true;
+      try {
+        const saved = localStorage.getItem(key + name);
+        if (saved !== null) {
+          group.open = saved === "open";
+          group.dataset.explicit = "";
+        }
+      } catch { /* Keep the default without storage. */ }
+    }
+  }());
+</script>

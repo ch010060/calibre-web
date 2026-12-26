@@ -45,6 +45,20 @@ body.blur > .container-fluid > .row-fluid > .col-sm-2:has(+ .col-sm-10 #personal
     overflow-wrap: anywhere;
 }
 #personal-home h1 { font-size: 26px; }
+#personal-home .ph-heading h1 { min-height: 44px; align-self: flex-start; }
+/* One continuous slot until we know the account's cover size and the available width. */
+@media (scripting: enabled) {
+    .ph-loading::after {
+        content: "";
+        display: block;
+        min-height: clamp(220px, 36cqw, 440px);
+        border-radius: 12px;
+        background: #202329;
+    }
+}
+@media (scripting: none) {
+    #personal-home .ph-loading { display: none; }
+}
 #personal-home h3 { font-size: 17px; }
 #personal-home p { font: inherit; }
 #personal-home small { color: var(--muted); font-size: 14px; font-weight: 470; }

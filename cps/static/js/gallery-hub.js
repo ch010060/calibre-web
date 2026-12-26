@@ -32,78 +32,12 @@
         return response.json();
     }
 
-    const features = meta.querySelector(".gallery-summary");
-    const title = one(".gh-title");
-    title.prepend(toolbar.querySelector("#title"));
-    const byline = el("div", "gh-byline");
-    for (const [name, selector, icon] of [
-        ["author", ".gallery-author dd", "pencil"],
-        ["series", "[data-series-index]", "book"],
-        ["publisher", ".gallery-publisher dd", "tower"]
-    ]) {
-        const field = features.querySelector(selector);
-        if (!field) continue;
-        const item = el("span", "gh-" + name);
-        const glyph = el("i", "glyphicon glyphicon-" + icon);
-        glyph.setAttribute("aria-hidden", "true");
-        item.append(glyph);
-        if (name === "series" && field.querySelector("a")) {
-            const index = field.dataset.seriesIndex;
-            item.append(field.querySelector("a"), t(" · 第 " + index + " 卷", " · #" + index));
-        } else {
-            item.append(...field.childNodes);
-        }
-        if (name === "series") field.remove();
-        byline.append(item);
-    }
-    title.append(byline);
-    const jacket = el("div", "gh-jacket");
-    jacket.append(features.querySelector(".cover"), one(".gh-line"));
-    title.before(jacket);
-    const actions = el("div", "gh-buttons");
-    const icon = toolbar.querySelector(".gallery-read svg")?.cloneNode(true);
-    const primary = toolbar.querySelector("#readbtn") || el("a");
-    const readGroup = primary.parentElement;
-    primary.dataset.comicReader = "";
-    primary.className = "gh-primary";
+    const byline = one(".gh-byline");
+    const primary = one(".gh-primary");
+    const icon = primary.querySelector("svg");
     const restart = one(".gh-restart");
-    restart.before(actions);
-    actions.append(primary, restart);
-    const pair = toolbar.querySelector(".ps-gallery");
-    if (pair) actions.append(pair);
-    // Keep the original forms, permitted links and Bootstrap dropdowns intact.
-    const more = toolbar.querySelector("#gallery-more")?.parentElement;
-    if (more) {
-        more.before(...more.querySelectorAll("#edit_book, #archived_form"));
-        more.remove();
-    }
-    if (readGroup && !readGroup.childElementCount) readGroup.remove();
-    for (const [selector, zh] of [["#add-to-shelf", "加入書架"], [".gallery-download", "下載"],
-        ["#edit_book", "編輯書目"], ["#read-in-browser", "其他格式"]]) {
-        const button = toolbar.querySelector(selector);
-        if (!button) continue;
-        const label = t(zh, button.title || button.textContent.trim());
-        button.classList.add("gallery-action");
-        button.setAttribute("aria-label", label);
-        button.title = label;
-        button.replaceChildren(button.querySelector("svg"), label);
-    }
-    for (const button of toolbar.querySelectorAll(".gallery-send, .gallery-listen")) button.append(button.title);
-    for (const input of toolbar.querySelectorAll("#have_read_cb, #archived_cb")) {
-        const read = input.id === "have_read_cb";
-        const label = input.parentElement;
-        label.classList.add("gallery-action");
-        input.removeAttribute("aria-label");
-        label.querySelector("span").remove();
-        label.append(el("span", "gh-off", t(read ? "標為已讀" : "封存", input.dataset.unchecked)),
-            el("span", "gh-on", t(read ? "標為未讀" : "取消封存", input.dataset.checked)));
-    }
-    const tools = el("div", "gh-tools");
-    tools.append(toolbar, one("#gallery-tags"));
-    actions.after(tools);
-    const locate = one(".gh-locate");
+    const locate = bar.querySelector(".gh-locate");
     locate.onclick = () => grid.dispatchEvent(new Event("gallery-locate"));
-    bar.querySelector("[role=group]").after(locate);
     for (const id of ["thumbs-prev", "thumbs-next"]) {
         const button = document.getElementById(id);
         button.title = button.textContent;
@@ -138,9 +72,6 @@
         one("progress").hidden = !total;
     }
     update(JSON.parse(hub.dataset.state));
-    meta.prepend(hub);
-    meta.classList.add("gh-active");
-    hub.hidden = false;
     window.initGalleryTags?.();
     window.initGalleryScroll?.(grid, meta, bar, t);
 
@@ -314,6 +245,7 @@
             list.textContent = t("清單暫時無法載入", "List unavailable");
         }
     }
+    hub.classList.remove("gh-from-list");
     if (source) {
         const {ids, index, label} = source;
         const back = one(".gh-back");

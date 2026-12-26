@@ -1,4 +1,4 @@
-/* Activate only after caliBlur and the original gallery controls are ready. */
+/* The standalone gallery is already arranged in the initial document. */
 .comic-gallery .book-meta.gh-active {
     display: flex;
     flex-direction: column;
@@ -136,6 +136,8 @@
 .gh-title a, .gh-more, .gh-dialog h3 a, .gh-order :is(a,button) { color: var(--gold); }
 .gh-line, .gh-status time, .gh-cards small, .gh-order span { color: var(--muted); font-size: 13px; }
 .gh-status { grid-area: status; }
+.gh-status time { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gh-byline i { width: 1em; text-align: center; }
 .gh-status > div, .gh-heading, .gh-controls, .gh-buttons, .gh-order {
     display: flex;
     align-items: center;
@@ -151,7 +153,12 @@
 .gh-status progress::-webkit-progress-value { background: var(--gold); }
 .gh-status progress::-moz-progress-bar { background: var(--gold); }
 .gh-buttons { grid-area: actions; }
-.gh-buttons .ps-gallery { order: 1; gap: 2px; }
+.gh-buttons .ps-gallery { order: 1; display: inline-flex; gap: 2px; min-width: 90px; }
+@container (width > 620px) {
+    .gh-buttons .ps-gallery { width: min(42%, 17em); }
+    .gh-buttons .ps-toggle { flex: 1; padding-inline: 4px; }
+    .gh-buttons .ps-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; }
+}
 .gh-buttons .ps-toggle, .gh-restart, .gh-primary, .gh-dialog button, .gh-locate {
     display: inline-flex;
     justify-content: center;
@@ -177,7 +184,10 @@
     text-align: start;
     min-height: 40px;
 }
-.gh-order { grid-area: order; flex-wrap: wrap; }
+#gallery-hub.gh-from-list .gh-order[hidden] { display: flex !important; visibility: hidden; }
+.gh-order { grid-area: order; min-height: 44px; }
+.gh-order a, .gh-order button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gh-order a { min-height: 44px; }
 .gh-back { max-width: 35%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .gh-list { margin-inline-end: auto; }
 .gh-queue a { display: flex; align-items: center; gap: 14px; padding: 7px; color: inherit; }
@@ -231,6 +241,8 @@
 .gh-active #favorite-pages button.gh-locate { color: #ffda82; }
 .gh-active .page-thumbnails #thumbs-grid { order: 1; width: 100%; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .gh-active #thumbs-nav { margin: 0 !important; }
+.gh-active:not(.gh-continuous) #thumbs-nav { order: 2; }
+.gh-active #favorite-pages { min-height: 50px; }
 .gh-active .page-thumbnails #thumbs-nav button {
     font: 26px/1 system-ui, sans-serif; background: none; padding: 0;
     color: #eee; border: 0; min-width: 44px; min-height: 44px; box-shadow: none;
@@ -247,7 +259,7 @@
     background: #212127;
     justify-content: flex-start;
 }
-.gh-continuous .thumb-col { scroll-margin-top: 64px; }
+.gh-continuous .thumb-col { max-width: 100%; scroll-margin-top: 64px; }
 .gh-continuous .thumb-col:empty::before {
     content: "";
     display: block;

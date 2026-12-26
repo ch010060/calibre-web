@@ -8,31 +8,19 @@
     const personal = sidebar.querySelector("[data-group=personal]");
     const browse = sidebar.querySelector("[data-group=browse]");
     const compact = window.matchMedia("(pointer: coarse), (max-width: 767px)");
-    const preferences = {};
-
     function autoOpen(group, show) {
-        if (group && !(group.dataset.group in preferences)) {
+        if (group && !group.hasAttribute("data-explicit")) {
             group.open = show || !!group.querySelector("[aria-current]");
         }
     }
 
     for (const group of sidebar.querySelectorAll("details")) {
         const name = group.dataset.group;
-        try {
-            const saved = localStorage.getItem(key + name);
-            if (saved !== null) {
-                preferences[name] = saved === "open";
-                group.open = preferences[name];
-            }
-        } catch (error) {
-            // Native disclosures still work when storage is unavailable.
-        }
-        autoOpen(group, group.open);
         // Only remember explicit user choices, never the initial or live item counts.
         group.querySelector("summary").addEventListener("click", (event) => {
             event.preventDefault();
             group.open = !group.open;
-            preferences[name] = group.open;
+            group.dataset.explicit = "";
             try {
                 localStorage.setItem(key + name, group.open ? "open" : "closed");
             } catch (error) {
@@ -43,13 +31,14 @@
 
     function fitSidebar() {
         autoOpen(browse, !compact.matches);
+        if (!compact.matches) autoOpen(personal, true);
     }
     compact.addEventListener("change", fitSidebar);
     fitSidebar();
 
     let lastPins;
     function renderPins(state) {
-        const list = personal.querySelector(".ls-custom");
+        const list = sidebar.querySelector(".ls-custom");
         const signature = JSON.stringify(state.pins);
         if (signature && signature === lastPins) return !list.hidden;
         lastPins = signature;
@@ -87,6 +76,7 @@
         return !list.hidden;
     }
 
+    let receivedCounts = false;
     function updateCounts(state) {
         if (!state) return;
         const pinned = renderPins(state);
@@ -99,7 +89,12 @@
         for (const badge of sidebar.querySelectorAll("[data-count]")) {
             badge.textContent = counts[badge.dataset.count] || "";
         }
-        autoOpen(personal, !!(pinned || counts.favorite || counts.later || counts.reading || counts.pages));
+        // The drawer may already be in use when the first shelf response arrives.
+        // Preserve its current disclosure until the next explicit refresh or interaction.
+        if (receivedCounts || !compact.matches || !sidebar.closest("dialog[open], .navbar-collapse.in, .navbar-collapse.collapsing")) {
+            autoOpen(personal, !compact.matches || !!(pinned || counts.favorite || counts.later || counts.reading || counts.pages));
+        }
+        receivedCounts = true;
     }
     document.addEventListener("personal-shelves", (event) => updateCounts(event.detail));
     if (window.PersonalShelves) updateCounts(window.PersonalShelves.get());

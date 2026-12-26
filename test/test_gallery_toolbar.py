@@ -39,7 +39,7 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint
 
-    user = dict(role_download=lambda: download, role_viewer=lambda: True, role_edit=lambda: editor,
+    user = dict(id=1, role_download=lambda: download, role_viewer=lambda: True, role_edit=lambda: editor,
                 is_anonymous=False, is_authenticated=True, locale="zh_Hant_TW",
                 check_visibility=lambda mask: editor, shelf=dict(all=lambda: [1]))
     page = env.get_template("detail.html").render(

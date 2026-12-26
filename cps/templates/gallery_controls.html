@@ -1,0 +1,29 @@
+{# Standalone gallery controls keep their dimensions before client scripts run. #}
+{% macro icon(name) -%}
+  {% set paths = {
+    'read': 'M2 5q5-2 10 1 5-3 10-1v14q-5-2-10 1-5-3-10-1ZM12 6v14',
+    'shelf': 'M4 5h11M4 11h11M4 17h6M17 13v8m-4-4h8',
+    'download': 'M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
+    'edit': 'M15 5l4 4m-2-6 4 4-13 13-5 1 1-5Z',
+    'seen': 'M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    'archive': 'M3 4h18v4H3ZM5 8v12h14V8M10 12h4'
+  } %}
+  <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
+
+{% macro toggle(kind, chinese) %}
+  {% set read = kind == 'read' %}
+  {% set prefix = 'have_read' if read else 'archived' %}
+  {% set active = entry.read_status if read else entry.is_archived %}
+  {% set checked = _('Mark As Unread') if read else _('Restore from archive') %}
+  {% set unchecked = _('Mark As Read') if read else _('Add to archive') %}
+  <form id="{{ prefix }}_form" action="{{ url_for('web.toggle_read' if read else 'web.toggle_archived', book_id=entry.id) }}" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="block-label gallery-action">
+      <input id="{{ prefix }}_cb" type="checkbox" data-checked="{{ checked }}" data-unchecked="{{ unchecked }}"{% if active %} checked{% endif %}>
+      {{ icon('seen' if read else 'archive') }}
+      <span class="gh-off">{{ ('標為已讀' if read else '封存') if chinese else unchecked }}</span>
+      <span class="gh-on">{{ ('標為未讀' if read else '取消封存') if chinese else checked }}</span>
+    </label>
+  </form>
+{% endmacro %}

@@ -47,7 +47,10 @@ class ProfileAvatarTemplate(unittest.TestCase):
         self.assertNotIn("登入前", profile_html(public=False))
         html = profile_html("/cover/1?v=1")
         self.assertIn("登入前", html)
-        self.assertEqual(html.count('src="/cover/1?v=1"'), 2)
+        # Both navbar variants and the profile preview are present before JS loads.
+        self.assertEqual(html.count('id="mobile-account-avatar"'), 1)
+        self.assertEqual(html.count('id="account-avatar"'), 1)
+        self.assertEqual(html.count('src="/cover/1?v=1"'), 3)
         self.assertLess(html.index('id="avatar-file"'), html.index('id="user_submit"'))
 
 

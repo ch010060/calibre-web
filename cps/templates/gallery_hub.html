@@ -1,15 +1,32 @@
-<div id="gallery-hub" hidden
+{% from 'gallery_controls.html' import icon with context %}
+{% set resume = gallery_summary.status in ('reading', 'rereading') %}
+{% set again = gallery_summary.status in ('done', 'again') %}
+<div id="gallery-hub"
      data-state="{{ gallery_summary|tojson|forceescape }}"
      data-status="{{ url_for('web.gallery_status', book_id=entry.id, account=g.user.id) }}"
      data-related="{{ url_for('web.gallery_related', book_id=entry.id, account=g.user.id) }}"
      data-order="{{ url_for('web.reader_next', account=g.user.id) }}">
+  {# Only reserve space here. reading-source.js validates and consumes the launch. #}
+  <script>
+    (function () {
+      try {
+        const host = window.frameElement && window.parent.CalibreImmersive;
+        const stack = host?.owns?.(window) ? window.parent : window;
+        const launch = JSON.parse(sessionStorage.getItem("comic-source-launch"));
+        if ([launch, stack.history.state?.readingSource].some(item =>
+          item?.view === "book" && item.id === {{ entry.id|int }} && item.account === {{ g.user.id|string|tojson }}
+        )) document.currentScript.parentNode.classList.add("gh-from-list");
+      } catch {}
+    })();
+  </script>
   <nav class="gh-order" hidden>
     <button type="button" class="gh-back"></button>
     <button type="button" class="gh-list" aria-haspopup="dialog"></button>
     <a hidden data-hub-book="previous">‹ {{ '上一本' if chinese else _('Previous') }}</a>
     <a hidden data-hub-book="next">{{ '下一本' if chinese else _('Next') }} ›</a>
   </nav>
-  <div class="gh-title">
+  <div class="gh-jacket">
+    {{ cover_markup }}
     <div class="gh-line">
       {% for language in entry.languages %}
         <span class="gh-badge" data-lang="{{ language.lang_code|default('')|lower }}">
@@ -26,19 +43,74 @@
       {% endfor %}
     </div>
   </div>
-  <div class="gh-status">
-    <div><strong></strong><time></time><b></b></div>
-    <progress max="100" aria-label="{{ '閱讀進度' if chinese else _('Reading progress') }}"></progress>
+  <div class="gh-title">
+    <h2 id="title">{{ entry.title }}</h2>
+    <div class="gh-byline">
+      {% if entry.ordered_authors %}
+      <span class="gh-author"><i class="glyphicon glyphicon-pencil" aria-hidden="true"></i>{{ authors_markup }}</span>
+      {% endif %}
+      {% if entry.series %}
+      <span class="gh-series"><i class="glyphicon glyphicon-book" aria-hidden="true"></i><a href="{{ url_for('web.books_list', data='series', sort_param='stored', book_id=entry.series[0].id) }}">{{ entry.series[0].name }}</a> · {{ '第 ' if chinese else '#' }}{{ entry.series_index|formatfloat(2) }}{{ ' 卷' if chinese }}</span>
+      {% endif %}
+      {% if entry.publishers %}
+      <span class="gh-publisher"><i class="glyphicon glyphicon-tower" aria-hidden="true"></i><a href="{{ url_for('web.books_list', data='publisher', sort_param='stored', book_id=entry.publishers[0].id) }}">{{ entry.publishers[0].name }}</a></span>
+      {% endif %}
+    </div>
   </div>
-  <a class="gh-restart" data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader, p=1) }}"
+  <div class="gh-status">
+    {% set names = {'new': ('未讀', 'Unread'), 'reading': ('閱讀中', 'Reading'), 'done': ('已讀', 'Finished'), 'again': ('待重讀', 'Read again'), 'rereading': ('重讀中', 'Rereading')} %}
+    {% set percent = (100 * position / gallery_summary.total + 0.5)|int if gallery_summary.total else 0 %}
+    <div>
+      <strong>{{ names.get(gallery_summary.status, ('', ''))[0 if chinese else 1] }}{% if gallery_summary.total %}　{{ position }} / {{ gallery_summary.total }} {{ '頁' if chinese else 'pp.' }}{% endif %}</strong>
+      <time></time><b>{{ percent ~ '%' if gallery_summary.total }}</b>
+    </div>
+    <progress{% if not gallery_summary.total %} hidden{% endif %} max="100" value="{{ percent }}" aria-label="{{ '閱讀進度' if chinese else _('Reading progress') }}"></progress>
+  </div>
+  <div class="gh-buttons">
+    <a id="readbtn" class="gh-primary" data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}{{ '?source=collection' if again }}">
+      {{ icon('read') }}
+      {{ ('繼續第 ' ~ position ~ ' 頁' if resume else '重新閱讀' if again else '開始閱讀') if chinese else _('Read in Browser') }}
+    </a>
+    <a class="gh-restart"{% if not resume %} hidden{% endif %} data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader, p=1) }}"
      title="{{ '從頭閱讀' if chinese else _('Read from beginning') }}" aria-label="{{ '從頭閱讀' if chinese else _('Read from beginning') }}">
     <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
   </a>
-  <div id="gallery-tags" data-tags="{{ gallery_tags|default([])|tojson|forceescape }}"
+    {% if g.user.is_authenticated and not g.user.is_anonymous %}
+    <span class="ps-gallery" data-ps-pair="{{ entry.id }}"></span>
+    {% endif %}
+  </div>
+  <div class="gh-tools">
+    {{ toolbar }}
+    <div id="gallery-tags" data-tags="{{ gallery_tags|default([])|tojson|forceescape }}"
        data-options="{{ url_for('search.advanced_options', account=g.user.id) }}"
-       data-search="{{ url_for('search.advanced_search', account=g.user.id) }}"></div>
+       data-search="{{ url_for('search.advanced_search', account=g.user.id) }}">
+      {%- if gallery_tags and gallery_tags.tags %}
+        {# Keep the compact rows in flow while the interactive tag menu loads. #}
+        <div class="gt-tools">
+          <button disabled><svg aria-hidden="true"></svg>{{ '標籤分組' if chinese else 'Group tags' }}</button>
+          <button disabled><svg aria-hidden="true"></svg>{{ '組合搜尋' if chinese else 'Combine tags' }}</button>
+        </div>
+        {% set visible = gallery_tags.tags|rejectattr('hidden')|list %}
+        {% set labels = visible|map(attribute='label')|list %}
+        {% for ai in (false, true) %}
+          {% set row = visible|selectattr('ai')|list if ai else visible|rejectattr('ai')|list %}
+          {% if row %}
+          <div class="{{ 'gt-suggestions' if ai else 'gt-chips' }}">
+            {% for tag in row if tag.ai != 'pending' or gallery_tags.can_edit %}
+              {% set label = tag.group ~ ':' ~ tag.label if labels.count(tag.label) > 1 else tag.label %}
+              {% if ai %}
+              <button disabled class="gt-tag gt-ai{{ ' gt-pending' if tag.ai == 'pending' }}">{{ label }}</button>
+              {% else %}
+              <a class="gt-tag" href="{{ url_for('web.books_list', data='category', sort_param='stored', book_id=tag.id) }}">{{ label }}</a>
+              {% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
+        {% endfor %}
+      {% endif -%}
+    </div>
+  </div>
   <div class="gh-discover"></div>
-  <button type="button" class="gh-locate" hidden></button>
   <dialog class="gh-dialog" aria-labelledby="gh-heading" closedby="any">
     <div class="gh-heading">
       <h2 id="gh-heading" tabindex="-1" autofocus></h2>

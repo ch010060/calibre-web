@@ -1,3 +1,9 @@
+/* Keep classic scrollbars from resizing the columns as delayed content arrives. */
+@media (pointer: fine) {
+  body.blur > .container-fluid > .row-fluid > :is(.col-sm-10, #library-sidebar) {
+    scrollbar-gutter: stable;
+  }
+}
 /* caliBlur's 60px header is also the offset for the library and sidebar. */
 #library-nav {
   background-color: #101114 !important;
@@ -175,4 +181,9 @@
   }
   #library-nav #main-nav > li > a > :is(.glyphicon, .emoji):not(.glyphicon-user) { display: none; }
   #library-nav #main-nav > li > a:not(.profileDrop) svg { display: block; width: 18px; height: 18px; }
+}
+
+@media (min-width: 768px) and (max-width: 1050px) {
+  /* These move inside the account menu when fitNavbar attaches. */
+  #library-nav #main-nav > :is(.top_tasks, .top_admin) { display: none; }
 }

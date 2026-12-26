@@ -17,6 +17,12 @@
     {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
     {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
     {% set avatar_url = profile_avatar_url() if search_account and profile_avatar_url is defined else none %}
+    {% macro account_image(id, size) -%}
+      {% if avatar_url or (search_account and page == 'me') %}
+        <img id="{{ id }}" class="img-circle{% if not avatar_url %} hidden{% endif %}"
+             width="{{ size }}" height="{{ size }}" alt=""{% if avatar_url %} src="{{ avatar_url }}"{% endif %}>
+      {% endif %}
+    {%- endmacro %}
     {% set cover_enabled = personal_nav and (library_controls or page in ('personal_home', 'shelf', 'discover')) %}
     {% if personal_nav and (cover_enabled or page in ('book', 'reading_history', 'page_favorites', 'collections')) and g.user.role_viewer is defined and g.user.role_viewer() %}
       {% set reader_settings = g.user.view_settings.get('comic_reader') if g.user.view_settings is mapping else none %}
@@ -119,12 +125,40 @@
     <![endif]-->
   </head>
   <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{ '返回' if nav_tw else _('Back') }}">
+    {% if library_nav %}
+    {# Resolve persisted width before the content pane or sidebar can paint. #}
+    <script>
+      (function () {
+        if (!matchMedia("(min-width: 768px)").matches) return;
+        const portrait = matchMedia("(orientation: portrait)").matches;
+        const account = {{ (g.user.id|string if personal_nav else '')|tojson }};
+        const drawer = (account || portrait) && matchMedia("(pointer: coarse)").matches &&
+          window.HTMLDialogElement?.prototype.showModal;
+        const key = "caliBlur.sidebar." + (account ? account + "." : "") + (portrait ? "portrait" : "landscape");
+        if (drawer) document.body.classList.add("gallery-portrait", "sidebar-collapsed");
+        else {
+          try {
+            if (localStorage.getItem(key) === "collapsed") document.body.classList.add("sidebar-collapsed");
+          } catch { /* Storage is optional. */ }
+        }
+      }());
+    </script>
+    {% endif %}
     <!-- Static navbar -->
     <div class="navbar navbar-default navbar-static-top" role="navigation"{% if library_nav %} id="library-nav"{% endif %}
          {% if page == 'personal_home' %}data-books="{{ payload.booksUrl }}" data-books-label="{{ '書籍' if nav_tw else _('Books') }}"{% endif %}>
-      <div class="container-fluid">
+      <div class="container-fluid{% if library_nav %} with-sidebar-toggle{% endif %}">
         <div class="navbar-header">
+          {% if library_nav %}
+          <button id="gallery-navigation-toggle" type="button" aria-keyshortcuts="Control+b"
+                  aria-label="{{ _('Toggle Navigation') }}" title="{{ _('Toggle Navigation') }} (Ctrl+B)">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+          {% endif %}
           <button type="button" class="navbar-toggle" data-toggle="collapse" data-target=".navbar-collapse">
+            {% if library_nav %}
+                {{ account_image('mobile-account-avatar', 30) }}
+            {% endif %}
             <span class="sr-only">{{_('Toggle Navigation')}}</span>
             <span class="icon-bar"></span>
             <span class="icon-bar"></span>
@@ -133,6 +167,16 @@
           <a class="navbar-brand" href="{{url_for('web.index')}}">{{instance}}</a>
         </div>
         {% if g.user.is_authenticated or g.allow_anonymous %}
+          {% if library_nav %}
+          <div class="home-btn"><a href="{{ url_for('web.index') }}" aria-label="{{ _('Home') }}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11 12 3l10 8M5 9v11h5v-6h4v6h5V9"/></svg><span class="nav-caption">{{ _('Home') }}</span>
+          </a></div>
+          {% set back_label = ('書籍' if nav_tw else _('Books')) if page == 'personal_home' else ('返回' if nav_tw else _('Back')) %}
+          <div class="plexBack"><a href="{{ payload.booksUrl if page == 'personal_home' else url_for('web.index') }}" aria-label="{{ back_label }}">
+            {% if page == 'personal_home' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16M8 4v16M12 4v16M16 4l5 16"/></svg>{% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>{% endif %}
+            <span class="nav-caption">{{ back_label }}</span>
+          </a></div>
+          {% endif %}
           <form class="navbar-form navbar-left" role="search" action="{{url_for('search.simple_search')}}"
                 method="{{ 'POST' if search_account else 'GET' }}" autocomplete="off"
                 {% if search_account %}data-history="{{ url_for('search.recent_searches') }}"
@@ -143,23 +187,30 @@
               <label for="query" class="sr-only">{{_('Search')}}</label>
               <input type="text" class="form-control" id="query" name="query" placeholder="{{ ('搜尋書名、作者、標籤或描述想看的內容' if g.ai_search_enabled else '搜尋書名、作者、標籤') if nav_tw else _('Search Library') }}" value="{{searchterm}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-controls="search-suggest" aria-describedby="search-status">
               <span class="input-group-btn">
-                <button type="submit" id="query_submit" class="btn btn-default">{{_('Search')}}</button>
+                <button type="submit" id="query_submit" class="btn btn-default">{% if library_nav %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0M16 16l5 5"/></svg>{% endif %}{{_('Search')}}</button>
               </span>
               <span id="search-status" class="sr-only" role="status"></span>
               <div id="search-suggest" class="sh-panel" hidden></div>
             </div>
           </form>
+          {% if library_nav and page == 'personal_home' and payload.view == 'home' %}
+            <button type="button" id="home-tour-help" hidden aria-haspopup="dialog" aria-controls="operation-tour"
+                    aria-label="{{ '操作教學' if (g.user.locale|default('')|string).startswith('zh') else _('Help') }}">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3v.1"/></svg>
+              <span>{{ '操作教學' if (g.user.locale|default('')|string).startswith('zh') else _('Help') }}</span>
+            </button>
+          {% endif %}
         {% endif %}
         <div class="navbar-collapse collapse">
           {% if g.user.is_authenticated or g.allow_anonymous %}
           <ul class="nav navbar-nav ">
-            <li><a href="{{url_for('search.advanced_search')}}" id="advanced_search"><span class="glyphicon glyphicon-search"></span><span class="hidden-sm"> {{_('Advanced Search')}}</span></a></li>
+            <li><a href="{{url_for('search.advanced_search')}}" id="advanced_search" aria-label="{{ _('Advanced Search') }}">{% if library_nav %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h9m5 0h4M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>{% endif %}<span class="glyphicon glyphicon-search"></span><span class="hidden-sm"> {{_('Advanced Search')}}</span></a></li>
           </ul>
           {% endif %}
           <ul class="nav navbar-nav navbar-right" id="main-nav">
             {% if g.user.is_authenticated or g.allow_anonymous %}
               {% if g.user.role_upload() and g.allow_upload %}
-                  <li>
+                  <li class="form-upload">
                     <form id="form-upload" class="navbar-form" action="{{ url_for('edit-book.upload') }}" data-title="{{_('Uploading...')}}" data-footer="{{_('Close')}}" data-failed="{{_('Error')}}" data-message="{{_('Upload done, processing, please wait...')}}" method="post" enctype="multipart/form-data">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                       <div class="form-group">
@@ -170,27 +221,50 @@
                   </li>
               {% endif %}
               {% if not g.user.is_anonymous and not simple%}
-                <li><a id="top_tasks" href="{{url_for('tasks.get_tasks_status')}}"><span class="glyphicon glyphicon-tasks"></span> <span class="hidden-sm">{{ '任務' if nav_tw else _('Tasks') }}</span></a></li>
+                <li class="top_tasks"><a id="top_tasks" aria-label="{{ '任務' if nav_tw else _('Tasks') }}" href="{{url_for('tasks.get_tasks_status')}}">{% if library_nav %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l2 2 4-5m3 3h9M3 14l2 2 4-5m3 3h9M12 20h9"/></svg>{% endif %}<span class="glyphicon glyphicon-tasks"></span> <span class="hidden-sm">{{ '任務' if nav_tw else _('Tasks') }}</span></a></li>
               {% endif %}
               {% if g.user.role_admin() %}
-                <li><a id="top_admin" data-text="{{_('Settings')}}" href="{{url_for('admin.admin')}}"><span class="glyphicon glyphicon-dashboard"></span> <span class="hidden-sm">{{ '管理' if nav_tw else _('Admin') }}</span></a></li>
+                <li class="top_admin"><a id="top_admin" aria-label="{{ '管理' if nav_tw else _('Admin') }}" data-text="{{_('Settings')}}" href="{{url_for('admin.admin')}}">{% if library_nav %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l.8-2h4.4l.8 2 2.3 1.3 2-.3 2.2 3.9-1.5 1.6v3l1.5 1.6-2.2 3.9-2-.3L15 20l-.8 2H9.8L9 20l-2.3-1.3-2 .3-2.2-3.9L4 13.5v-3L2.5 8.9 4.7 5l2 .3L9 4ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0"/></svg>{% endif %}<span class="glyphicon glyphicon-dashboard"></span> <span class="hidden-sm">{{ '管理' if nav_tw else _('Admin') }}</span></a></li>
+              {% endif %}
+              {% if library_nav %}
+              <li class="dropdown">
+                <a href="#" class="dropdown-toggle profileDrop" data-toggle="dropdown" role="button"
+                   aria-label="{{ _('Account') }}" aria-haspopup="true" aria-expanded="false">
+                  {{ account_image('account-avatar', 36) }}
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 1 1 16 0"/></svg>
+                  <span class="glyphicon glyphicon-user"></span>
+                </a>
+                <span class="hidden-sm">{{ g.user.name }}</span>
+                <ul class="dropdown-menu profileDropli">
               {% endif %}
               <li><a id="top_user" data-text="{{_('Account')}}" href="{{url_for('web.profile')}}">
-                {% if avatar_url or (search_account and page == 'me') %}
-                <img id="account-avatar" class="img-circle{% if not avatar_url %} hidden{% endif %}" width="24" height="24" alt="" {% if avatar_url %}src="{{ avatar_url }}"{% endif %}>
+                {% if not library_nav %}
+                {{ account_image('account-avatar', 24) }}
                 {% endif %}
                 <span class="glyphicon glyphicon-user{% if avatar_url and not library_nav %} hidden{% endif %}"></span> <span class="hidden-sm">{{g.user.name}}</span>
               </a></li>
               {% if not g.user.is_anonymous and g.user.role_viewer is defined and g.user.role_viewer() %}
               <li><a id="top_reading_stats" href="{{ url_for('web.reading_stats') }}"><span class="glyphicon glyphicon-stats"></span> {{ '我的閱讀統計' if nav_tw else _('Reading statistics') }}</a></li>
               {% endif %}
+              {% if personal_nav %}
+              <li id="nav_about"><a href="{{ url_for('about.stats') }}"><span class="glyphicon glyphicon-info-sign"></span> {{ _('About') }}</a></li>
+              {% endif %}
+              {% if library_nav and g.allow_registration and not g.user.is_authenticated %}
+              <li><a id="register" href="{{url_for('web.register')}}"><span class="glyphicon glyphicon-user"></span> {{_('Register')}}</a></li>
+              {% endif %}
               {% if not g.user.is_anonymous %}
               <li><a id="logout" href="{{url_for('web.logout')}}"><span class="glyphicon glyphicon-log-out"></span> <span class="hidden-sm">{{_('Logout')}}</span></a></li>
+              {% endif %}
+              {% if library_nav %}
+                </ul>
+              </li>
               {% endif %}
             {% endif %}
             {% if g.allow_registration and not g.user.is_authenticated %}
             <li><a id="login" href="{{url_for('web.login')}}"><span class="glyphicon glyphicon-log-in"></span> {{_('Login')}}</a></li>
+            {% if not library_nav %}
             <li><a id="register" href="{{url_for('web.register')}}"><span class="glyphicon glyphicon-user"></span> {{_('Register')}}</a></li>
+            {% endif %}
             {% endif %}
           </ul>
         </div><!--/.nav-collapse -->
@@ -230,7 +304,7 @@
     <div class="container-fluid">
       <div class="row-fluid">
         {% if g.user.is_authenticated or g.allow_anonymous %}
-        <div class="col-sm-2">
+        <div class="col-sm-2"{% if library_nav %} id="library-sidebar"{% endif %}>
           <nav class="navigation"{% if personal_nav %} data-account="{{ g.user.id }}"{% endif %}>
             {% if personal_nav %}
             {% include 'library_sidebar.html' %}
