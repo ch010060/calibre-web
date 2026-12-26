@@ -9,6 +9,43 @@ else:
 
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class NavigationStabilityTest(unittest.TestCase):
+    def test_dark_canvas_before_theme_and_during_navigation(self):
+        html = library_page()
+        self.assertNotIn('name="color-scheme"', library_page(theme=0))
+        self.assertLess(html.index('name="color-scheme"'), html.index('rel="stylesheet"'))
+        with sync_playwright() as pw:
+            for engine in (pw.chromium, pw.webkit):
+                options = dict(channel="chrome") if engine == pw.chromium else {}
+                with engine.launch(**options) as browser:
+                    page = browser.new_page()
+                    page.add_init_script("""
+                        window.canvasFrames = new Set();
+                        requestAnimationFrame(function sample() {
+                            if (document.body) canvasFrames.add(getComputedStyle(document.body).backgroundColor);
+                            requestAnimationFrame(sample);
+                        });
+                    """)
+                    page.route("**/*", lambda route: serve_library(route, html))
+                    # Keep Bootstrap and the light base styles, then apply the theme late.
+                    page.route("**/caliBlur.css", lambda route: route.fulfill(body="", content_type="text/css"))
+                    page.goto(SITE)
+                    page.wait_for_function("window.canvasFrames.size > 0")
+                    self.assertEqual(page.evaluate("Array.from(window.canvasFrames)"), ["rgb(25, 26, 28)"])
+                    page.unroute("**/caliBlur.css")
+                    page.add_style_tag(url="/static/css/caliBlur.css")
+                    self.assertEqual(page.evaluate("getComputedStyle(document.body).backgroundColor"),
+                                     "rgb(71, 71, 71)")
+                    if page.evaluate("!!window.navigation"):
+                        states = page.evaluate("""() => {
+                            const rule = document.getElementById("library-transitions");
+                            return ["/read/7/cbz", "/web.index", "/book/7", "/login"].map(path => {
+                                const destination = {url: new URL(path, location.href).href};
+                                navigation.dispatchEvent(Object.assign(new Event("navigate"), {destination}));
+                                return rule.disabled;
+                            });
+                        }""")
+                        self.assertEqual(states, [True, False, False, True])
+
     def test_no_shift_when_navigation_and_shelf_counts_load(self):
         with sync_playwright() as pw:
             for engine in (pw.chromium, pw.webkit):

@@ -119,6 +119,12 @@ class ComicImmersiveTest(unittest.TestCase):
         }""")
         page.locator("[data-comic-gallery]").click()
         gallery = page.frame_locator(GALLERY)
+        colors = page.locator(GALLERY).evaluate("""frame => [
+            getComputedStyle(frame), getComputedStyle(frame.parentElement),
+            getComputedStyle(frame.parentElement, "::backdrop")
+        ].map(style => style.backgroundColor)""")
+        self.assertEqual(colors, ["rgb(25, 26, 28)"] * 3)
+        self.assertEqual(page.locator(GALLERY).evaluate("frame => getComputedStyle(frame).colorScheme"), "light")
         gallery.locator("[data-hub-book]").click()
         page.wait_for_url(SITE + "/book/8")
         self.assertFalse(gallery.locator(".home-btn a").evaluate("""link => {
