@@ -1,0 +1,168 @@
+{% macro action() %}
+<form action="{{ url_for('web.review_creator', tab=tab) }}" method="post" class="cr-actions">
+  <input type="hidden" name="csrf_token" value="{{ token }}">
+  {{ caller() }}
+</form>
+{% endmacro %}
+
+{% if tab == 'overview' %}
+  {% set status_labels = {'ok':'正常','busy':'檢查中','identity':'署名不符','protected':'人工設定優先','403':'存取受限','404':'找不到來源','429':'稍後重試','error':'檢查失敗'} %}
+  <div class="cr-duo">
+    <section class="cr-panel cr-card">
+      <h2>作者與社團素材</h2>
+      <p>{{ '{:,}'.format(health.authors) }} 位作者　／　{{ health.circles }} 個社團</p>
+      {% set total = health.native + health.generated %}
+      <div class="cr-chart">
+        <div class="cr-ring" style="--portion:{{ 100 * health.native / total if total else 0 }}%">
+          <span><strong>{{ '{:,}'.format(total) }}</strong><small>組橫幅</small></span>
+        </div>
+        <div>
+          <div class="cr-line"><span>原生橫幅</span><strong>{{ health.native }} 組</strong></div>
+          <div class="cr-line"><span>作品生成</span><strong>{{ health.generated }} 組</strong></div>
+          <div class="cr-line"><span>全景背景</span><strong>{{ '{:,}'.format(health.backdrops) }} 組</strong></div>
+        </div>
+      </div>
+      <a class="cr-btn" href="{{ url_for('web.creator_review', tab='banners') }}">查看橫幅與背景</a>
+    </section>
+    <section class="cr-panel cr-card">
+      <h2>來源健康</h2>
+      <p>{{ '已啟用增量探索' if health.enabled else '尚未啟用增量探索' }}</p>
+      {% for row in health.sources %}
+        <div class="cr-line">
+          <div><strong>{{ row.site }}</strong><small>{{ row.checked or '尚未檢查' }}</small></div>
+          <span class="{{ 'cr-good' if row.status == 'ok' else 'cr-attention' }}">{{ status_labels.get(row.status, row.status) }} · {{ row.count }} 個帳號</span>
+        </div>
+      {% else %}<p>尚無來源檢查紀錄。</p>{% endfor %}
+      <a class="cr-btn" href="{{ url_for('web.creator_review', tab='discovery') }}">查看探索建議</a>
+    </section>
+  </div>
+  <section class="cr-panel cr-card">
+    <h2>每日更新紀錄</h2>
+    {% for run in health.runs %}
+      <div class="cr-line">
+        <strong>{{ run.time }}</strong>
+        <span>已檢查 {{ run.checked }}　新增建議 {{ run.staged }}　待處理 {{ run.queued }}　回收 {{ run.retired }}</span>
+        <span class="{{ 'cr-attention' if run.deferred or run.failed else 'cr-good' }}">{{ '延後續跑' if run.deferred else '失敗 ' ~ run.failed if run.failed else '已完成' }}</span>
+      </div>
+    {% else %}<p>尚無作者探索紀錄。首次維護完成後即可查看。</p>{% endfor %}
+  </section>
+{% elif tab == 'discovery' %}
+  {% set kinds = {'alias':'別名', 'account':'社群帳號', 'rename':'更名', 'new_author':'新增作者', 'circle':'社團', 'image':'頭像', 'banner':'橫幅'} %}
+  {% set qualities = {'missing':'補上缺圖', 'larger':'較高解析度', 'changed':'來源已更新'} %}
+  {% for row in suggestions %}
+    <article class="cr-panel cr-card">
+      <div class="cr-line">
+        <div>
+          <h2>{{ row.name or '待比對署名' }} <small>{{ row.key }}</small></h2>
+          <p>{{ kinds.get(row.kind, row.kind) }}　<strong>{{ row.value }}</strong></p>
+          {% if row.book %}<a href="{{ url_for('web.show_book', book_id=row.book) }}">書籍 #{{ row.book }}{% if row.page %} · 第 {{ row.page }} 頁{% endif %}</a>{% endif %}
+        </div>
+        {% call action() %}
+          <input type="hidden" name="id" value="{{ row.id }}">
+          {% if row.can_apply %}<button name="action" value="apply" class="cr-ok">採用{{ kinds[row.kind] }}</button>{% endif %}
+          <button name="action" value="dismiss">略過</button>
+        {% endcall %}
+      </div>
+      {% if row.photo_url %}
+        {% set style = 'cr-art' if row.kind == 'banner' else 'cr-face' %}
+        <div class="cr-duo">
+          <div><h3>目前</h3>{% if row.current_url %}{{ photo(row.current_url, '目前圖片', style) }}{% else %}<small>缺圖</small>{% endif %}</div>
+          <div><h3>{{ qualities.get(row.quality, '新圖片') }}</h3>{{ photo(row.photo_url, '新圖片', style) }}</div>
+        </div>
+      {% endif %}
+    </article>
+  {% else %}
+    <p class="cr-panel cr-empty">{{ '目前沒有新的探索建議。' if health.enabled else '尚未啟用增量探索。' }}</p>
+  {% endfor %}
+{% elif tab == 'merge' %}
+  {% set base = merge_preview.canonical if merge_preview else pinned.key if pinned else '' %}
+  {% set aliases = merge_preview.aliases if merge_preview else [] %}
+  {% if merge_preview %}
+    {% set master = merge_preview.people|selectattr('key','equalto',base)|first %}
+    <div class="cr-duo" id="cr-compare">
+      <section class="cr-panel cr-card">
+        <h2>合併前</h2>
+        {% for person in merge_preview.people %}
+          <div class="cr-line">
+            <div class="cr-id">{{ face(person, True) }}<div><strong>{{ person.name }}</strong><small>{{ person.key }} · {{ person.count }} 本　{{ person.source or '' }}</small></div></div>
+            {% if person.key == base %}<span class="cr-good">主作者</span>
+            {% else %}
+              <a class="cr-btn" href="{{ url_for('web.creator_review', tab='merge', canonical=person.key, alias=[base] + (aliases|reject('equalto',person.key)|list), q=q) }}">設為主作者</a>
+              <a href="{{ url_for('web.creator_review', tab='merge', canonical=base, alias=aliases|reject('equalto',person.key)|list, q=q) }}">移出比較</a>
+            {% endif %}
+          </div>
+          {% if person.aliases %}<small>別名　{{ person.aliases|join('、') }}</small>{% endif %}
+          {% if person.banner_url %}{{ photo(person.banner_url, person.name ~ '的橫幅', 'cr-art') }}{% endif %}
+        {% endfor %}
+      </section>
+      <section class="cr-panel cr-card">
+        <div class="cr-line"><h2>合併後</h2><span class="cr-good">{{ merge_preview.books }} 本不重複作品</span></div>
+        <div class="cr-id">{{ face(master) }}<div><strong>{{ master.name }}</strong><small>{{ master.key }} · 主作者</small></div></div>
+        <p>併入署名　{{ merge_preview.people|rejectattr('key','equalto',base)|map(attribute='name')|join('、') }}</p>
+        <p class="cr-note">沿用主作者的頭像與橫幅，保留舊連結與作品。請確認是同一位作者，避免合併同社團的其他成員。</p>
+        {% call action() %}
+          <input type="hidden" name="canonical" value="{{ base }}">
+          {% for key in aliases %}<input type="hidden" name="alias" value="{{ key }}">{% endfor %}
+          <input type="hidden" name="version" value="{{ merge_preview.version }}">
+          {% if merge_preview.conflicts %}
+            <label class="cr-alert"><input type="checkbox" name="confirmed" value="1" required> {{ merge_preview.conflicts|join('、') }} 有人工設定，我同意合併期間顯示主作者設定。</label>
+          {% endif %}
+          <button name="action" value="merge" class="cr-ok">確認合併</button>
+          <a class="cr-btn" href="{{ url_for('web.creator_review', tab='merge') }}">取消</a>
+        {% endcall %}
+      </section>
+    </div>
+  {% endif %}
+  <section class="cr-panel cr-card">
+    <h2>{{ '加入其他署名' if base else '選擇主作者' }}</h2>
+    {% if pinned and not merge_preview %}
+      <div class="cr-line"><div class="cr-id">{{ face(pinned) }}<strong>{{ pinned.name }} · {{ base }}</strong></div>
+        <a href="{{ url_for('web.creator_review', tab='merge') }}">重選主作者</a></div>
+    {% endif %}
+    <form class="cr-actions" role="search" action="{{ url_for('web.creator_review') }}" method="get">
+      <input type="hidden" name="tab" value="merge">
+      {% if base %}<input type="hidden" name="canonical" value="{{ base }}">{% endif %}
+      {% for key in aliases %}<input type="hidden" name="alias" value="{{ key }}">{% endfor %}
+      <input type="search" name="q" value="{{ q }}" maxlength="120" aria-label="搜尋作者" placeholder="作者名稱、別名或編號" required>
+      <button>搜尋</button>
+    </form>
+    {% if q %}
+      <div class="cr-matches">
+        {% for person in authors if person.key != base and person.key not in aliases %}
+          <a class="cr-line" href="{{ url_for('web.creator_review', tab='merge', canonical=base or person.key, alias=aliases + [person.key] if base else None) }}">
+            <span class="cr-id">{{ face(person) }}<span><strong>{{ person.name }}</strong><small>{{ person.key }} · {{ person.count }} 本</small></span></span>
+            <span>{{ '加入比較' if base else '設為主作者' }}</span>
+          </a>
+        {% else %}<p>沒有其他符合條件的作者。</p>{% endfor %}
+      </div>
+    {% endif %}
+  </section>
+  <section class="cr-panel cr-card">
+    <h2>合併建議</h2>
+    {% for pair in pairs %}
+      <div class="cr-line">
+        <div><strong>{{ pair.left_name }}　／　{{ pair.right_name }}</strong><small>{{ pair.reason }}</small></div>
+        {% call action() %}
+          <input type="hidden" name="left" value="{{ pair.left }}"><input type="hidden" name="right" value="{{ pair.right }}">
+          {% if pair.ignored %}<button name="action" value="unignore">解除忽略</button>
+          {% else %}
+            <a class="cr-btn" href="{{ url_for('web.creator_review', tab='merge', canonical=pair.left, alias=pair.right) }}">比較</a>
+            <button name="action" value="ignore">忽略此組合</button>
+          {% endif %}
+        {% endcall %}
+      </div>
+    {% else %}<p>目前沒有合併建議。</p>{% endfor %}
+  </section>
+  <section class="cr-panel cr-card">
+    <h2>合併紀錄</h2>
+    {% for item in active_merges %}
+      <div class="cr-line">
+        <div><strong>{{ item.names|join('、') }} → {{ item.name }}</strong><small>{{ item.created }} · {{ item.aliases|join('、') }} → {{ item.canonical }}</small></div>
+        {% call action() %}
+          <input type="hidden" name="operation" value="{{ item.operation }}">
+          <button name="action" value="unmerge">復原合併</button>
+        {% endcall %}
+      </div>
+    {% else %}<p>目前沒有可復原的合併紀錄。</p>{% endfor %}
+  </section>
+{% endif %}

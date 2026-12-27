@@ -183,7 +183,7 @@ def choose(candidates, favorite, paths, boxes, scores, lead):
     return None, None, 'color'
 
 
-def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
+def build_creator_backdrops(catalog, library, output, edits=None, banners=None, *, regenerate=()):
     library = library.resolve()
     stem = catalog.with_name('creators.db') if catalog.name == 'creators.v2.db' else catalog
     edits = edits or stem.with_suffix('.edits.db')
@@ -260,6 +260,8 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
             # must not invalidate an existing panorama with unchanged source art.
             signature = fingerprint(['D2.2', choice, inputs])
             old, _, winner = previous.pop(key, '').partition(':')
+            if key in regenerate:
+                old = winner = ''
             if old == signature and key in references:
                 live.update(json.loads(references[key]))
                 kept += 1

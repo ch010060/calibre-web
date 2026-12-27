@@ -119,7 +119,7 @@ def banner_row(key, fingerprint, candidates, library, books, choice, boxes, rend
     return key, fingerprint, json.dumps(sources), *rendered[signature], mode, requested, favorite
 
 
-def build_creator_banners(catalog, library, output, edits=None):
+def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()):
     library = library.resolve()
     if edits is None:
         edits = (catalog.with_name('creators.edits.db') if catalog.name == 'creators.v2.db'
@@ -152,6 +152,8 @@ def build_creator_banners(catalog, library, output, edits=None):
             live.update(digest for _, _, digest in candidates)
             fingerprint = hashlib.sha256(json.dumps(['D2', choice, candidates]).encode()).hexdigest()
             old, _, last = previous.pop(key, '').partition(':')
+            if key in regenerate:
+                old = last = ''
             if old == fingerprint:
                 kept += 1
                 continue

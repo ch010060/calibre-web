@@ -7,6 +7,7 @@ from contextlib import closing
 from flask import abort, flash, make_response, redirect, request, url_for
 
 from . import creator_directory as directory
+from . import creator_console as console
 
 PENDING = ('suspect', 'suggested', 'pending')
 
@@ -18,6 +19,8 @@ def require_admin():
 
 def candidate(key, field):
     require_admin()
+    if field.startswith('source-'):
+        return console.source_photo(key, field[7:])
     row = directory.profile(key)
     if row.get('skip_banner') or field not in ('face', 'alternative', 'banner'):
         abort(404)
@@ -46,7 +49,7 @@ def listing():
     if not data:
         abort(404)
     titles = directory.visible(data)
-    tabs = dict(portraits=[], missing=[], banners=[], history=[])
+    tabs = dict(portraits=[], missing=[], banners=[], history=[], overview=[], merge=[], discovery=[])
     tab = request.args.get('tab', 'portraits')
     if tab not in tabs:
         abort(400)
@@ -56,13 +59,14 @@ def listing():
     for key, row in data['profiles'].items():
         if not any(b in titles for b in row['books']):
             continue
-        if term and not any(term in t for t in row['terms']):
+        if term and term != key and not any(term in t for t in row['terms']):
             continue
         check = row.get('review', {})
         state = status(row)
         label = (check.get('banner_source') or row.get('platform')) if tab == 'banners' else (
             row.get('source_label') or row.get('portrait_source') or check.get('source'))
         item = dict(key=key, name=row['name'], kind=row['kind'], aliases=row['aliases'], status=state,
+                    editable_aliases=row.get('editable_aliases', row['aliases']),
                     can_undo=row.get('can_undo', False), source=label or '', strategy=row.get('strategy', 'auto'),
                     book_id=row.get('book_id'), order=row.get('edit_order', 0))
         tabs['banners'].append(item)
@@ -87,6 +91,7 @@ def listing():
 
 def queue():
     data, titles, items, context = listing()
+    context.update(console.context(data, titles, context['tab'], directory.fold(context['q']), context['counts']))
     who = request.args.get('who')
     size = 24
     pages = max(1, (len(items) + size - 1) // size)
@@ -99,6 +104,7 @@ def queue():
         row = data['profiles'][key]
         check = row.get('review', {})
         books = [b for b in row['books'] if b in titles]
+        choices = row.get('editable_books') if context['tab'] == 'banners' else None
         item.update(count=len(books), revision=revision(key, row), note=check.get('note', ''), face_url=None,
                     native_note=check.get('banner_note', ''), alternative_source=check.get('alternative_source', ''),
                     native_source=check.get('banner_source', ''), banner_url=None, books=[])
@@ -117,9 +123,10 @@ def queue():
             item['face_url'] = url_for('web.creator_candidate', key=key, field='face')
         for field, name in [('alternative', 'alternative_url'), ('banner', 'native_url')]:
             item[name] = url_for('web.creator_candidate', key=key, field=field) if check.get(field) else None
-        if item is selected or context['density']:
+        item['batchable'] = _batchable(row)
+        if item is selected or context['tab'] != 'banners':
             item['books'] = [dict(id=b, title=titles[b], cover=url_for('web.get_cover', book_id=b, resolution='sm'))
-                             for b in (books if item is selected else books[:2])]
+                             for b in (books if item is selected else books[:3]) if choices is None or b in choices]
         if item is selected and context['tab'] == 'banners':
             version = directory.backdrop(data, key, row, titles)
             item.update(edit_revision=row.get('revision', ''), background=row.get('background'),
@@ -142,10 +149,39 @@ def queue():
     return result
 
 
+def _batchable(row):
+    return (status(row) in ('pending', 'suggested') and bool(row.get('image')) and not row.get('revision')
+            and not row.get('skip_banner') and row.get('review', {}).get('face') == row['image'])
+
+
+def _batch(data, items, context):
+    keys = request.form.getlist('key')
+    if context['tab'] != 'portraits' or not 1 <= len(keys) <= 24 or len(set(keys)) != len(keys):
+        abort(400)
+    valid = {item['key'] for item in items}
+    entries = []
+    for key in keys:
+        row = data['profiles'].get(key)
+        if key not in valid or not _batchable(row) or request.form.get('revision_' + key) != revision(key, row):
+            abort(409, '待審清單已更新，整批未套用。')
+        pic = candidate(key, 'face')
+        changes = dict(face=directory.prepare_image(pic.data, False, pic.mimetype), decision='accepted',
+                       source=row['review'].get('source') or '已確認')
+        entries.append((key, row.get('revision', ''), changes, False))
+    directory.save_edits(entries)
+    flash(f'已確認 {len(keys)} 筆頭像，可從紀錄逐筆復原。', 'success')
+    return redirect(url_for('web.creator_review', **{k: context[k] or None for k in ('tab','density','q','source')}),
+                    code=303)
+
+
 def submit():
     data, titles, items, context = listing()
     key = request.form.get('key', '')
     action = request.form.get('action')
+    if context['tab'] in ('merge', 'discovery'):
+        return console.submit(data, titles, context['tab'], action)
+    if action == 'batch':
+        return _batch(data, items, context)
     row = data['profiles'].get(key)
     if not row or row.get('skip_banner') or not any(b in titles for b in row['books']):
         abort(404)
@@ -161,6 +197,15 @@ def submit():
     else:
         args['who'] = key
     if action == 'skip':
+        return redirect(url_for('web.creator_review', **args), code=303)
+    if action in ('rediscover', 'regenerate'):
+        from scripts.creator_maintenance import enqueue
+        path = console.state_path()
+        if not path:
+            abort(409)
+        books = {b: data['books'][str(b)]['uuid'] for b in row['books'] if b in titles}
+        enqueue(path, key, books if action == 'rediscover' else None)
+        flash('已排入每日維護，人工設定將保留。', 'success')
         return redirect(url_for('web.creator_review', **args), code=303)
 
     def reviewed(field):
@@ -187,7 +232,8 @@ def submit():
         if mode not in ('auto', 'single', 'collage', 'color', 'native', 'none'):
             abort(400)
         book_id = request.form.get('book_id', type=int) if book and mode not in ('native', 'none') else None
-        if book and mode not in ('native', 'none') and (book_id not in titles or book_id not in row['books']):
+        if book and mode not in ('native', 'none') and (
+                book_id not in titles or book_id not in row.get('editable_books', row['books'])):
             abort(400)
         if mode == row.get('strategy', 'auto') and book_id == row.get('book_id'):
             return redirect(url_for('web.creator_review', **args), code=303)
@@ -197,7 +243,7 @@ def submit():
         changes = {}
     else:
         abort(400)
-    token = directory.save_edit(key, row.get('revision', ''), changes, review=True, undo=action == 'undo')
+    token = directory.save_edit(key, row.get('revision', ''), changes, undo=action == 'undo')
     if action != 'undo':
         args['undo'] = key
         args['version'] = token

@@ -341,6 +341,31 @@ class CreatorTest(unittest.TestCase):
         with patch('cps.config', SimpleNamespace(config_content_thumbs_enabled=True)):
             self.assertEqual(self.client.get(endpoint + 'desktop').data, b'new')
 
+    def test_history_restores_manual_fields_in_order_and_rejects_stale_edits(self):
+        def row():
+            return directory.catalog()['profiles']['a1']
+
+        first = directory.save_edit('a1', '', dict(aliases='["A1"]', background=b'', face=b'one'))
+        second = directory.save_edit('a1', first, dict(aliases='["A2"]', background=None, face=b''))
+        self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+        self.assertEqual((row()['aliases'], row()['background'], row()['image']), (['A1'], 'hidden', 'manual'))
+        self.assertEqual(self.client.post('/creators/a1/edit', data=dict(
+            revision=second, aliases='stale')).status_code, 409)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+        self.assertEqual(row()['aliases'], ['Alpha'])
+        self.assertNotIn('background', row())
+        self.assertFalse(row()['can_undo'])
+
+    def test_legacy_review_is_still_reversible_after_a_new_edit(self):
+        token = directory.save_edit('a1', '', dict(decision='accepted', face=b'one'))
+        with closing(sqlite3.connect(directory.sidecar('edits'))) as cx, cx:
+            cx.execute("DELETE FROM edit_history")
+            cx.execute("INSERT INTO creator_undo(key,face,decision) VALUES('a1',X'', 'rejected')")
+        directory.save_edit('a1', token, dict(aliases='["Alias"]'))
+        for expected in ('accepted', 'rejected'):
+            self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+            self.assertEqual(directory.catalog()['profiles']['a1']['decision'], expected)
+
     def test_edit(self):
         def save(**values):
             return self.client.post('/creators/a1/edit', data=dict({'revision': ''}, **values)).status_code

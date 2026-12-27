@@ -33,7 +33,7 @@
   {% include 'admin_dashboard.html' %}
   <section data-panel="maintenance">
     {% if directory_enabled and g.user.role_admin() %}
-    <a class="btn btn-default" href="{{ url_for('web.creator_review') }}">{{ tr('作者頭像與橫幅審核', 'Review creator artwork') }}</a>
+    <a class="btn btn-default" href="{{ url_for('web.creator_review', tab='overview') }}">{{ tr('作者素材管理', 'Manage creator artwork') }}</a>
     {% endif %}
     <div class="ad-card">
       <h2>{{ tr('最近驗證完整度', 'Latest verified coverage') }}</h2>

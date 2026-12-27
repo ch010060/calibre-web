@@ -110,10 +110,16 @@ def edited_catalog(path, version, edits, edit_version):
         if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edits'").fetchone():
             choices = {}
             backgrounds = {}
+            history = set()
+            links = {}
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='creator_links'").fetchone():
+                links = dict(cx.execute('SELECT key,links FROM creator_links'))
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edit_history'").fetchone():
+                history = {k for k, in cx.execute('SELECT DISTINCT key FROM edit_history')}
             if cx.execute("SELECT 1 FROM sqlite_master WHERE name='backgrounds'").fetchone():
                 backgrounds = dict(cx.execute('SELECT key, length(image) FROM backgrounds'))
             if cx.execute("SELECT 1 FROM sqlite_master WHERE name='banner_choices'").fetchone():
-                choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u))
+                choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u) or k in history)
                            for k, m, b, d, s, u in cx.execute(
                                'SELECT c.key, c.mode, c.book_id, c.decision, c.source, u.key '
                                'FROM banner_choices c LEFT JOIN creator_undo u ON c.key=u.key')}
@@ -122,6 +128,9 @@ def edited_catalog(path, version, edits, edit_version):
                 if key not in profiles:
                     continue
                 row = profiles[key] = dict(profiles[key], revision=revision, **choices.get(key, {}))
+                if key in links:
+                    row['extra_links'] = json.loads(links[key])
+                    row['urls'] = [[link, '管理員確認'] for link in row['extra_links']] + row['urls']
                 if key in backgrounds:
                     row['background'] = 'manual' if backgrounds[key] else 'hidden'
                 if aliases is not None:
@@ -139,7 +148,8 @@ def edited_catalog(path, version, edits, edit_version):
                                banner_override=True)
                     row['strategy'] = 'manual' if banner else 'none'
                 row['edit_order'] = position
-        return dict(data, profiles=profiles)
+        from .creator_merges import overlay
+        return overlay(cx, dict(data, profiles=profiles))
 
 
 def _book_record(book):
@@ -447,19 +457,24 @@ def profile(key):
 
 
 def portrait(key, banner=False):
+    data = catalog()
+    if not data:
+        abort(404)
+    key = data.get('redirects', {}).get(key, key)
+    row = data['profiles'].get(key)
+    if not row:
+        abort(404)
+    titles = visible(data, row['books'])
+    if not titles:
+        abort(404)
     if banner and request and 'variant' in request.args:
         variant = request.args['variant']
-        data = catalog()
-        row = data and data['profiles'].get(key)
-        if not row:
-            abort(404)
         if variant in ('background-desktop', 'background-tablet', 'background-mobile'):
-            return image_response(backdrop(data, key, row, visible(data, row['books']), variant[11:]))
+            return image_response(backdrop(data, key, row, titles, variant[11:]))
         if variant not in ('desktop', 'mobile'):
             abort(404)
-        titles = visible(data, row['books'])
-        return image_response(('image/webp', titles and smart_banner(data, key, row, titles, variant)))
-    ref = profile(key).get('banner' if banner else 'image')
+        return image_response(('image/webp', smart_banner(data, key, row, titles, variant)))
+    ref = row.get('banner' if banner else 'image')
     if not ref:
         abort(404)
     path = location()
@@ -515,7 +530,11 @@ def prepare_image(raw, banner, imported_mime=None):
         abort(400, '圖片無法讀取，請使用 JPEG、PNG 或 WebP。')
 
 
-def save_edit(key, revision, changes, review=False, undo=False):
+def save_edit(key, revision, changes, *, undo=False):
+    return save_edits([(key, revision, changes, undo)])[0]
+
+
+def save_edits(entries):
     # Store the reviewed image itself. A later snapshot may retire or replace that candidate.
     path = sidecar('edits')
     if not path.exists():
@@ -528,36 +547,69 @@ def save_edit(key, revision, changes, review=False, undo=False):
                    'book_id INTEGER, decision TEXT, source TEXT)')
         cx.execute('CREATE TABLE IF NOT EXISTS creator_undo(key TEXT PRIMARY KEY, face BLOB, banner BLOB, '
                    'mode TEXT, book_id INTEGER, decision TEXT, source TEXT)')
-        old = cx.execute('SELECT revision, aliases, face, banner, mode, book_id, decision, source FROM edits '
-                         'LEFT JOIN banner_choices USING(key) WHERE key=?', (key,)).fetchone()
-        if revision != (old[0] if old else ''):
-            abort(409, '資料已更新，請重新載入後再編輯。')
-        fields = ('face', 'banner', 'mode', 'book_id', 'decision', 'source')
-        values = dict(zip(fields, old[2:] if old else ()), aliases=old[1] if old else None)
-        if undo:
+        cx.execute('CREATE TABLE IF NOT EXISTS edit_history(id INTEGER PRIMARY KEY, key TEXT NOT NULL, '
+                   'operation TEXT NOT NULL, field TEXT NOT NULL, value BLOB, created TEXT DEFAULT CURRENT_TIMESTAMP)')
+        cx.execute('CREATE INDEX IF NOT EXISTS edit_history_key ON edit_history(key,id)')
+        cx.execute('CREATE TABLE IF NOT EXISTS backgrounds(key TEXT PRIMARY KEY, image BLOB NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS creator_links(key TEXT PRIMARY KEY, links TEXT NOT NULL)')
+        merged = cx.execute("SELECT 1 FROM sqlite_master WHERE name='creator_merges'").fetchone()
+        tokens = []
+        for key, revision, changes, undo in entries:
+            if merged and cx.execute('SELECT 1 FROM creator_merges WHERE alias=?', (key,)).fetchone():
+                abort(409, '作者已合併，請重新載入。')
+            tokens.append(_edit_record(cx, key, revision, changes, undo))
+    edited_catalog.cache_clear()
+    return tokens
+
+
+def _edit_record(cx, key, revision, changes, undo):
+    old = cx.execute('SELECT revision, aliases, face, banner, mode, book_id, decision, source FROM edits '
+                     'LEFT JOIN banner_choices USING(key) WHERE key=?', (key,)).fetchone()
+    if revision != (old[0] if old else ''):
+        abort(409, '資料已更新，請重新載入後再編輯。')
+    fields = ('face', 'banner', 'mode', 'book_id', 'decision', 'source')
+    values = dict(zip(fields, old[2:] if old else ()), aliases=old[1] if old else None)
+    token = secrets.token_hex(16)
+    if undo:
+        last = cx.execute('SELECT operation FROM edit_history WHERE key=? ORDER BY id DESC LIMIT 1',
+                          (key,)).fetchone()
+        if last:
+            changes = dict(cx.execute('SELECT field,value FROM edit_history WHERE key=? AND operation=?',
+                                      (key, last[0])))
+            cx.execute('DELETE FROM edit_history WHERE key=? AND operation=?', (key, last[0]))
+        else:
+            # Keep the pre-upgrade undo slot beneath any new edits.
             previous = cx.execute('SELECT face, banner, mode, book_id, decision, source FROM creator_undo '
                                   'WHERE key=?', (key,)).fetchone()
             if not previous:
                 abort(409)
-            values.update(zip(fields, previous))
-        elif review:
-            cx.execute('INSERT OR REPLACE INTO creator_undo VALUES (?,?,?,?,?,?,?)',
-                       (key, *(values.get(f) for f in fields)))
-        if undo or (not review and ('face' in changes or 'banner' in changes)):
+            changes = dict(zip(fields, previous))
             cx.execute('DELETE FROM creator_undo WHERE key=?', (key,))
-        values.update(changes)
+    else:
+        # Save only changed fields. Editing a name must not duplicate the image blobs.
+        if 'links' in changes:
+            links = cx.execute('SELECT links FROM creator_links WHERE key=?', (key,)).fetchone()
+            values['links'] = links[0] if links else None
         if 'background' in changes:
-            cx.execute('CREATE TABLE IF NOT EXISTS backgrounds(key TEXT PRIMARY KEY, image BLOB NOT NULL)')
-            if changes['background'] is None:
-                cx.execute('DELETE FROM backgrounds WHERE key=?', (key,))
-            else:
-                cx.execute('INSERT OR REPLACE INTO backgrounds VALUES (?,?)', (key, changes['background']))
-        cx.execute('INSERT OR REPLACE INTO banner_choices VALUES (?,?,?,?,?)',
-                   (key, values.get('mode') or 'auto', values.get('book_id'), values.get('decision'), values.get('source')))
-        token = secrets.token_hex(16)
-        cx.execute('INSERT OR REPLACE INTO edits VALUES (?,?,?,?,?)',
-                   (key, values['aliases'], values.get('face'), values.get('banner'), token))
-    edited_catalog.cache_clear()
+            image = cx.execute('SELECT image FROM backgrounds WHERE key=?', (key,)).fetchone()
+            values['background'] = image[0] if image else None
+        cx.executemany('INSERT INTO edit_history(key,operation,field,value) VALUES(?,?,?,?)',
+                       ((key, token, f, values.get(f)) for f in changes if changes[f] != values.get(f)))
+    values.update(changes)
+    if 'links' in changes:
+        if changes['links'] is None:
+            cx.execute('DELETE FROM creator_links WHERE key=?', (key,))
+        else:
+            cx.execute('INSERT OR REPLACE INTO creator_links VALUES (?,?)', (key, changes['links']))
+    if 'background' in changes:
+        if changes['background'] is None:
+            cx.execute('DELETE FROM backgrounds WHERE key=?', (key,))
+        else:
+            cx.execute('INSERT OR REPLACE INTO backgrounds VALUES (?,?)', (key, changes['background']))
+    cx.execute('INSERT OR REPLACE INTO banner_choices VALUES (?,?,?,?,?)',
+               (key, values.get('mode') or 'auto', values.get('book_id'), values.get('decision'), values.get('source')))
+    cx.execute('INSERT OR REPLACE INTO edits VALUES (?,?,?,?,?)',
+               (key, values['aliases'], values.get('face'), values.get('banner'), token))
     return token
 
 
@@ -578,7 +630,8 @@ def edit(key):
                 aliases.append(name.strip())
         if len(aliases) > 80 or any(len(s) > 120 for s in aliases):
             abort(400)
-        if names != row['aliases'] and aliases != row['aliases']:
+        saved = row.get('editable_aliases', row['aliases'])
+        if names != saved and aliases != saved:
             changes['aliases'] = json.dumps(aliases)
     for field in ('face', 'banner', 'background'):
         mode = request.form.get(field + '_mode', 'keep')
