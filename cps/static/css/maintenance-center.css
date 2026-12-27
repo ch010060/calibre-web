@@ -1,0 +1,112 @@
+#daily-center {
+    --dc-gap: 18px;
+    --dc-pad: 22px;
+    --dc-control: 38px;
+    --dc-row: 42px;
+    --dc-font: 14px;
+    font-size: var(--dc-font);
+}
+#daily-center.dc-dense {
+    --dc-gap: 10px;
+    --dc-pad: 14px;
+    --dc-control: 34px;
+    --dc-row: 32px;
+    --dc-font: 13px;
+}
+#daily-center :is(button, select) {
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: 600;
+    color: inherit;
+    border: 1px solid #545968;
+    background: #30333d;
+    border-radius: 8px;
+    min-height: var(--dc-control);
+    padding: 4px 12px;
+    min-width: 0;
+    max-width: 100%;
+}
+#daily-center :is(button, h3, .dc-line, .dc-actions, .dc-segment, #dc-legend) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+#daily-center .dc-line { justify-content: space-between; }
+#daily-center h3 { font-size: 1.18em; font-weight: 650; }
+#daily-center h3 .ad-icon, #daily-center .dc-caption strong { color: var(--gold); }
+#daily-center .dc-segment { background: #15171e; border-radius: 9px; padding: 3px; gap: 2px; }
+#daily-center .dc-segment button { border: 0; background: transparent; color: var(--muted); padding-inline: 10px; }
+#daily-center button[aria-pressed="true"]:not([data-phase]), #daily-center #dc-confirm { color: #211b0e; background: var(--gold); border-color: var(--gold); }
+#daily-center select { height: var(--dc-control); }
+#daily-center #dc-notice:not(:empty) { margin-top: 10px; color: var(--gold); }
+#daily-center .dc-columns {
+    display: grid;
+    grid-template-columns: minmax(0,1.75fr) minmax(0,1fr);
+    grid-template-rows: auto 1fr;
+    gap: var(--dc-gap);
+    align-items: start;
+    margin-top: var(--dc-gap);
+}
+#daily-center .dc-side { grid-column: 2; grid-row: 1/3; display: grid; grid-template-columns: 100%; gap: var(--dc-gap); }
+#daily-center :is(.dc-panel, dialog) { background: var(--panel); padding: var(--dc-pad); border: 1px solid var(--edge); border-radius: 15px; color: inherit; }
+#daily-center .dc-pill {
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--state) 12%, transparent);
+    color: var(--state);
+    padding: 5px 10px;
+    font-weight: 650;
+}
+#daily-center .dc-totals { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; color: var(--muted); margin: var(--dc-gap) 0; }
+#daily-center .dc-totals strong { display: block; font-size: 1.85em; color: #f5f6fa; }
+#dc-strip { display: flex; gap: 2px; border-radius: 6px; overflow: hidden; }
+#dc-strip i { flex-basis: 0; min-width: 2px; height: 12px; }
+#dc-legend { margin-block: 10px; }
+#dc-legend span { display: inline-flex; gap: 6px; align-items: center; margin-right: 8px; }
+#dc-legend i, #dc-stages button i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; flex: none; }
+#daily-center .dc-tags { border-top: 1px solid var(--edge); padding-top: var(--dc-gap); margin-top: var(--dc-gap); }
+#daily-center :is(#dc-inference, .dc-caption) { color: var(--muted); margin-top: 10px; }
+#daily-center .dc-table { container: stage / inline-size; }
+#daily-center #dc-run { width: 100%; margin-block: 12px; }
+#daily-center .dc-scroll { max-height: 66vh; overflow: auto; }
+#daily-center table { width: 100%; font-size: inherit; color: inherit; border-collapse: separate; border-spacing: 0; }
+#daily-center :is(th,td) { text-align: right; padding: 2px 5px; border-bottom: 1px solid var(--edge); height: var(--dc-row); }
+#daily-center thead th { background: #191b22; position: sticky; top: 0; color: var(--muted); z-index: 1; }
+#daily-center th:first-child { text-align: left; }
+#daily-center .dc-slow { color: var(--gold); background: #342f25; }
+#daily-center #dc-stages button[data-phase] { border: none; padding: 0; background: transparent; min-height: calc(var(--dc-row) - 5px); text-align: left; flex-wrap: nowrap; }
+#dc-stages button[data-phase][aria-pressed="true"] { color: var(--gold); background: transparent; text-decoration: underline; text-underline-offset: 4px; }
+#daily-center .dc-bar { display: inline-block; width: 4em; height: 7px; overflow: hidden; border-radius: 4px; background: #3a3d48; margin-right: 6px; }
+#daily-center .dc-bar i { display: block; height: 100%; }
+#dc-plot svg { display: block; width: 100%; max-height: 240px; margin-top: 12px; fill: var(--muted); font-size: 13px; }
+#dc-events > div { margin-top: var(--dc-gap); padding-left: 12px; border-left: 3px solid var(--state); }
+#dc-events b { color: var(--state); }
+#dc-events small, #dc-stages small { display: block; margin-top: 3px; }
+#daily-center #dc-events details { margin-top: var(--dc-gap); }
+#daily-center #dc-events details p { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
+#daily-center :is(#dc-pressure, p + .dc-actions, #dc-scope, #dc-retries button) { margin-top: var(--dc-gap); }
+#daily-center dialog { margin: auto; max-width: min(420px,94vw); }
+#daily-center dialog::backdrop { background: #090a10bb; }
+#daily-center dialog .dc-actions { justify-content: flex-end; }
+@container dashboard (max-width: 980px) {
+    #daily-center .dc-columns { grid-template-columns: minmax(0,1fr); }
+    #daily-center .dc-side { grid-area: auto; }
+}
+@container dashboard (max-width: 540px) {
+    #daily-center { --dc-pad: 12px; --dc-gap: 12px; --dc-font: 13px; }
+    #daily-center.dc-dense { --dc-pad: 8px; --dc-gap: 8px; }
+    #daily-center :is(button, select) { padding-inline: 8px; }
+    #daily-center .dc-totals strong { font-size: 1.4em; }
+    #daily-center .dc-segment button { padding-inline: 7px; }
+}
+@container stage (max-width: 720px) {
+    #daily-center .dc-wide { display: none; }
+}
+@container stage (max-width: 540px) {
+    #daily-center .dc-mid { display: none; }
+    #daily-center :is(th,td) { padding-inline: 3px; }
+    #daily-center #dc-stages button[data-phase] { gap: 4px; }
+}
+@media (pointer: coarse) {
+    #daily-center, #daily-center.dc-dense { --dc-control: 44px; --dc-row: 49px; }
+}

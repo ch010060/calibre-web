@@ -135,6 +135,17 @@ class CacheTest(TestCase):
                 self.assertEqual(summary["bad_sources"], 1)
         self.assertTrue((folder / "cover.jpg").exists())
 
+    def test_retry_yields_before_opening_a_cover(self):
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE books SET has_cover=1")
+
+        def reading():
+            raise RuntimeError("reading")
+
+        with self.assertRaisesRegex(RuntimeError, "reading"):
+            coverage.scan(*self.args, scheduled=True, retry_guard=reading)
+        self.assertTrue(self.stale.exists())
+
     def test_verification_is_independent_of_inventory_and_approvals(self):
         folder = self.make_cover()
         with ZipFile(folder / "example.cbz", "w") as book:

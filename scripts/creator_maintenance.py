@@ -94,12 +94,29 @@ def enqueue(state, key, books=None):
                            (key,))
 
 
-def artwork_requests(state, completed=()):
+def pending_banners(state, keys):
+    """A paused two-part request may already have published its banner."""
+    if not keys:
+        return ()
+    with read_only(state) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='published_banners'").fetchone():
+            return keys
+        done = {row[0] for row in db.execute("SELECT key FROM published_banners")}
+        return tuple(key for key in keys if key not in done)
+
+
+def artwork_requests(state, completed=(), *, banners_done=()):
     if not state.is_file() or state.is_symlink() or state.stat().st_nlink != 1:
         return ()
     with closing(sqlite3.connect(state.as_uri() + '?mode=rw', uri=True, timeout=1)) as db, db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='art_requests'").fetchone():
             return ()
+        if banners_done:
+            db.execute('CREATE TABLE IF NOT EXISTS published_banners(key TEXT PRIMARY KEY)')
+            db.executemany('INSERT OR IGNORE INTO published_banners SELECT key FROM art_requests WHERE key=?',
+                           ((k,) for k in banners_done))
+        if completed and db.execute("SELECT 1 FROM sqlite_master WHERE name='published_banners'").fetchone():
+            db.executemany('DELETE FROM published_banners WHERE key=?', ((k,) for k in completed))
         db.executemany('DELETE FROM art_requests WHERE key=?', ((k,) for k in completed))
         return tuple(k for k, in db.execute('SELECT key FROM art_requests ORDER BY rowid LIMIT 3'))
 
@@ -121,7 +138,7 @@ def _pause(app, deadline):
         return pressure(db)
 
 
-def run_daily(catalog, library, edits, state, app=None, *, guard):
+def run_daily(catalog, library, edits, state, app=None, *, guard, retry_only=False, pause=None):
     import fcntl
 
     if state.is_symlink() or not state.is_file() or state.stat().st_nlink != 1 or any(
@@ -142,11 +159,16 @@ def run_daily(catalog, library, edits, state, app=None, *, guard):
             return {'busy': True}
         for phase, action in (
                 ('photos', lambda: recycle(catalog, state, int(time.time()), check)),
-                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=None,
-                                               guard=check, pause=lambda: _pause(app, deadline))),
-                ('registration', lambda: register(catalog, library, edits, state, guard=check)),
+                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=None, retry_only=retry_only,
+                                               guard=check, pause=lambda: (pause and pause()) or _pause(app, deadline))),
+                ('registration', lambda: register(catalog, library, edits, state, guard=check, cleanup=not retry_only)),
                 ('merges', lambda: merge_counts(state, edits)),
-                ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check))):
+                ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check, pause=pause))):
+            if phase == 'photos' and retry_only:
+                continue
+            if pause and (reason := pause()):
+                report['paused'] = reason
+                break
             started = time.perf_counter()
             try:
                 check()

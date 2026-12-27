@@ -1,0 +1,102 @@
+{% from 'admin_heading.html' import icon with context %}
+<section id="daily-center" data-panel="daily" hidden data-monitor="{{ url_for('tasks.monitor') }}"
+         data-action="{{ url_for('admin.maintenance_controls') }}" data-csrf="{{ csrf_token() }}">
+  <div class="dc-line">
+    <h2>{{ tr('維護總覽','Maintenance overview') }}</h2>
+    <div class="dc-actions">
+      <button type="button" id="dc-refresh">{{ icon('history') }}{{ tr('更新','Refresh') }}</button>
+      <button type="button" id="dc-dense" aria-pressed="false">{{ icon('task') }}{{ tr('密集','Dense') }}</button>
+    </div>
+  </div>
+  <p id="dc-notice" role="status"></p>
+  <div class="dc-columns">
+    <div class="dc-panel dc-summary">
+      <div class="dc-line">
+        <h3>{{ icon('shield') }}<span id="dc-hour"></span>{{ tr('書庫維護','Library maintenance') }}</h3>
+        <span id="dc-daily" class="dc-pill"></span>
+      </div>
+      <div class="dc-totals">
+        {% for key,title in [('time',tr('維護耗時','Duration')),('images',tr('縮圖生成','Thumbnails')),('vectors',tr('向量修補','Vector repairs'))] %}
+        <div>{{ title }}<strong id="dc-{{ key }}">—</strong></div>
+        {% endfor %}
+      </div>
+      <div id="dc-strip" aria-hidden="true"></div>
+      <div id="dc-legend"></div>
+      <div class="dc-line dc-tags">
+        <h3>{{ icon('tag') }}05:30　{{ tr('AI 標籤','AI tags') }}</h3>
+        <span id="dc-tags" class="dc-pill"></span>
+      </div>
+      <div id="dc-inference"></div>
+    </div>
+    <section class="dc-panel dc-table">
+      <div class="dc-line">
+        <h3>{{ icon('task') }}{{ tr('階段耗時','Stages') }}</h3>
+        <div class="dc-segment">
+          <button type="button" data-filter="all" aria-pressed="true"></button>
+          <button type="button" data-filter="slow" aria-pressed="false"></button>
+        </div>
+      </div>
+      <select id="dc-run" aria-label="{{ tr('執行歷史','Attempt history') }}"></select>
+      <div role="region" class="dc-scroll" tabindex="0" aria-label="{{ tr('執行階段明細','Stage details') }}">
+        <table>
+          <thead><tr>
+            <th scope="col">{{ tr('階段','Stage') }}</th>
+            <th scope="col" class="dc-wide">{{ tr('開始','Start') }}</th>
+            <th scope="col">{{ tr('耗時 / 秒','Time / s') }}</th>
+            <th scope="col" class="dc-mid">{{ tr('耗時占比','Share') }}</th>
+            <th scope="col" class="dc-wide">{{ tr('中位 / 秒','Median / s') }}</th>
+            <th scope="col">{{ tr('較平常','Ratio') }}</th>
+            <th scope="col">{{ tr('結果','Result') }}</th>
+          </tr></thead>
+          <tbody id="dc-stages"></tbody>
+        </table>
+      </div>
+      <div class="dc-line dc-caption">
+        <span>{{ tr('與前 7 次成功執行的中位數比較','Median of up to 7 previous successful runs') }}</span>
+        <span id="dc-total"></span>
+      </div>
+    </section>
+    <div class="dc-side">
+      <section class="dc-panel">
+        <div class="dc-line">
+          <h3>{{ icon('bars') }}<span id="dc-phase"></span></h3>
+          <div class="dc-segment">
+            <button type="button" data-range="7" aria-pressed="true">{{ tr('7 天','7 days') }}</button>
+            <button type="button" data-range="30" aria-pressed="false">{{ tr('30 天','30 days') }}</button>
+          </div>
+        </div>
+        <div id="dc-plot"></div>
+        <div class="dc-line dc-caption"><span id="dc-base"></span><strong id="dc-ratio"></strong></div>
+      </section>
+      <section class="dc-panel">
+        <h3>{{ icon('bell') }}{{ tr('維護事件','Maintenance events') }}</h3>
+        <div id="dc-events"></div>
+        <div id="dc-retries"></div>
+      </section>
+      <section class="dc-panel">
+        <div class="dc-line">
+          <h3>{{ icon('sliders') }}{{ tr('背景調度','Background work') }}</h3>
+          <a href="{{ url_for('admin.edit_scheduledtasks') }}">{{ tr('編輯排程','Edit schedule') }}</a>
+        </div>
+        <p id="dc-pressure"></p>
+        <p class="dc-caption">{{ tr('只暫停作者素材、OCR 與 AI 標籤增量。備份、閱讀和搜尋照常運作。','Pauses creator artwork, OCR and AI tags. Backups, reading and search continue.') }}</p>
+        <div class="dc-actions">
+          <select id="dc-minutes" aria-label="{{ tr('暫停時間','Pause duration') }}">
+            {% for minutes in (15,60,180) %}<option value="{{ minutes }}">{{ minutes }} {{ tr('分鐘','min') }}</option>{% endfor %}
+          </select>
+          <button type="button" id="dc-pause" disabled>{{ tr('暫停背景作業','Pause jobs') }}</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <dialog aria-labelledby="dc-question">
+    <form method="dialog">
+      <h3 id="dc-question"></h3>
+      <p id="dc-scope"></p>
+      <div class="dc-actions">
+        <button value="cancel" autofocus>{{ tr('取消','Cancel') }}</button>
+        <button value="confirm" id="dc-confirm">{{ tr('確認','Confirm') }}</button>
+      </div>
+    </form>
+  </dialog>
+</section>

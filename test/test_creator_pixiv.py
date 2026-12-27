@@ -82,6 +82,10 @@ class PixivTests(unittest.TestCase):
     def run_job(self, **params):
         return pixiv.refresh_creator_pixiv(self.catalog, self.root, self.edits, self.cache, **params)
 
+    def test_paused_account_is_not_put_on_cooldown(self):
+        self.assertEqual(self.run_job(pause=lambda: 'paused')['checked'], 0)
+        self.assertEqual(self.run_job()['written'], 1)
+
     def test_fill_and_replay(self):
         self.assertEqual(self.run_job(), dict(written=1, checked=1, portraits=1, banners=1, failed=0))
         with pixiv.read_only(self.catalog) as cx:

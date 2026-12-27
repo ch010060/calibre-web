@@ -43,6 +43,19 @@ class TagTelemetryTest(unittest.TestCase):
                 tags._run(self.args)
             journal.assert_not_called()
 
+    def test_pause_does_not_load_the_model_or_write_tags(self):
+        self.add_verified(11)
+        events = tags.maintenance_events
+        version = events.control(self.args.app, "lib")["version"]
+        self.assertTrue(events.change_pause(self.args.app, "lib", version, 15))
+        with patch.object(tags.batch, 'session', side_effect=AssertionError('model must stay offline')), \
+                patch.object(tags.intake_status, 'pressure', return_value=None):
+            tags._run(self.args)
+        event = self.recent()[0]
+        self.assertEqual((event["state"], event["reason"]), ("deferred", "paused"))
+        self.assertEqual(event["counts"]["written"], 0)
+        self.assertEqual(event["counts"]["inferred"], 0)
+
     def test_no_work_late_arrival_and_busy_reader(self):
         with patch.object(tags.batch, 'session', side_effect=AssertionError('model must stay offline')):
             tags._run(self.args)

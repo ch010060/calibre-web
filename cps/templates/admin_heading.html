@@ -30,7 +30,8 @@
 </div>
 <nav class="ad-nav" aria-label="{{ tr('管理中心','Administration') }}">
   {% for key, glyph, title in [
-    ('overview','grid',tr('總覽','Overview')), ('maintenance','db',tr('書庫維護','Library maintenance')),
+    ('overview','grid',tr('總覽','Overview')), ('daily','clock',tr('每日維護','Daily jobs')),
+    ('maintenance','db',tr('書庫維護','Library maintenance')),
     ('intake','task',tr('新書處理','New books')), ('backups','backup',tr('備份與還原','Backups and restore')), ('accounts','users',tr('帳號管理','Users')),
     ('settings','sliders',tr('系統設定','Settings')), ('tools','tools',tr('系統工具','Tools'))] %}
     {% if key == 'intake' %}

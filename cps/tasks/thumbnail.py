@@ -223,7 +223,7 @@ class TaskGenerateCoverThumbnails(CalibreTask):
         ]
         self.generated = self.skipped = self.failed = 0
 
-    def run(self, worker_thread):
+    def run(self, worker_thread, *, guard=None):
         try:
             if self.stat in (STAT_CANCELLED, STAT_ENDED):
                 return
@@ -235,6 +235,8 @@ class TaskGenerateCoverThumbnails(CalibreTask):
             books = self.get_books_with_covers(self.book_id)
             report("covers", 0, len(books), "books")
             for index, book in enumerate(books):
+                if guard:
+                    guard()
                 for resolution in self.resolutions:
                     if self.stat in (STAT_CANCELLED, STAT_ENDED):
                         return
@@ -525,7 +527,7 @@ class TaskGenerateContentThumbnails(CalibreTask):
         # Bound first-time fingerprinting of already warm libraries per maintenance run.
         self._backfill_bytes = 4 * 1024 ** 3
 
-    def run(self, worker_thread):
+    def run(self, worker_thread, *, guard=None):
         if self.stat in (STAT_CANCELLED, STAT_ENDED):
             return
         if not config.config_content_thumbs_enabled:
@@ -544,6 +546,8 @@ class TaskGenerateContentThumbnails(CalibreTask):
             return
 
         for index, book in enumerate(books):
+            if guard:
+                guard()
             if self.stat == STAT_CANCELLED:
                 self.log.info('GenerateContentThumbnails task has been cancelled.')
                 return

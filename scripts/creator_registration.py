@@ -211,7 +211,7 @@ def _sync(db, data, library, inventory, edited, report):
         _relations(profiles, books)
 
 
-def register(catalog, library, edits, state, *, guard):
+def register(catalog, library, edits, state, *, guard, cleanup=True):
     report = dict(books=0, authors=0, aliases=0, circles=0, deferred=0, removed=0)
     for path in (catalog, state, edits):
         if path.is_symlink() or (path.exists() and path.stat().st_nlink != 1):
@@ -232,7 +232,7 @@ def register(catalog, library, edits, state, *, guard):
         if books and not any(books.get(str(i), {}).get('uuid') == row[0] for i, row in inventory.items()):
             raise ValueError('Unrelated creator directory')
         for bid in list(books):
-            if books[bid].get('registered') and int(bid) not in inventory:
+            if cleanup and books[bid].get('registered') and int(bid) not in inventory:
                 _unlink(data['profiles'], books.pop(bid), int(bid))
                 report['removed'] += 1
         if not report['removed'] and not any(

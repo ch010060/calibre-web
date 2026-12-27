@@ -198,8 +198,8 @@ def _inventory(library):
     return result
 
 
-def _prepare(cx, inventory, books, rescan):
-    if cx.execute("SELECT 1 FROM sqlite_master WHERE name='rescan_requests'").fetchone():
+def _prepare(cx, inventory, books, rescan, *, retry_only=False):
+    if not retry_only and cx.execute("SELECT 1 FROM sqlite_master WHERE name='rescan_requests'").fetchone():
         requests = cx.execute('SELECT book,uuid FROM rescan_requests').fetchall()
         if requests:
             rescan.update(book for book, uid in requests if book in inventory and inventory[book][0] == uid)
@@ -211,7 +211,7 @@ def _prepare(cx, inventory, books, rescan):
     previous = dict(cx.execute('SELECT book,fingerprint FROM discovery_books'))
     bootstrapped = 0
     changed = []
-    removed = previous.keys() - inventory.keys()
+    removed = set() if retry_only else previous.keys() - inventory.keys()
     for book, (uid, digest, _, _) in inventory.items():
         if previous.get(book) == digest and book not in rescan:
             continue
@@ -248,7 +248,7 @@ def _reconcile(cx, original, names, owners):
     cx.executemany('DELETE FROM discovery_candidates WHERE rowid=?', stale)
 
 
-def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None, pause=None):
+def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None, pause=None, retry_only=False):
     """Scan new/changed books, or explicitly requested IDs. Keep only structured hints."""
     library = library.resolve()
     if state.is_symlink() or (state.exists() and any(state.samefile(other) for other in
@@ -276,11 +276,15 @@ def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=N
             guard()
         with cx:
             cx.execute('BEGIN IMMEDIATE')
-            report['bootstrapped'], report['removed'] = _prepare(cx, inventory, data['books'], set(rescan))
-            _reconcile(cx, data['original'], names, owners)
+            report['bootstrapped'], report['removed'] = _prepare(
+                cx, inventory, data['books'], set(rescan), retry_only=retry_only)
+            if not retry_only:
+                _reconcile(cx, data['original'], names, owners)
+        # Negative retry times are explicit admin rescans, reserved for daily processing.
         pending = cx.execute("SELECT book,fingerprint FROM discovery_books WHERE status IN ('queued','failed') "
+                             "AND (? OR retry_after>=0) "
                              "AND retry_after<=? ORDER BY retry_after,book DESC LIMIT ?",
-                             (int(time.time()), 101 if limit is None else max(0, limit))).fetchall()
+                             (not retry_only, int(time.time()), 101 if limit is None else max(0, limit))).fetchall()
         if limit is None:
             limit = 91 if len(pending) > 100 else 50 if len(pending) > 50 else 30
             pending = pending[:limit]

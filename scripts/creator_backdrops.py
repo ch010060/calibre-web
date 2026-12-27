@@ -137,7 +137,7 @@ def render(image, boxes, mode, size, shift=False):
     return buf.getvalue()
 
 
-def vision_boxes(paths, output, banners):
+def vision_boxes(paths, output, banners, *, guard=None):
     boxes = {}
     if banners.is_file():
         with read_only(banners) as db:
@@ -145,6 +145,8 @@ def vision_boxes(paths, output, banners):
                 boxes.update((k, json.loads(v)) for k, v in db.execute('SELECT * FROM vision_v2') if k in paths)
     missing = [(digest, path) for digest, path in paths.items() if digest not in boxes]
     for i in range(0, len(missing), 100):
+        if guard:
+            guard()
         boxes.update(analyze(dict(missing[i:i + 100]), output))
     return boxes
 
@@ -183,7 +185,8 @@ def choose(candidates, favorite, paths, boxes, scores, lead):
     return None, None, 'color'
 
 
-def build_creator_backdrops(catalog, library, output, edits=None, banners=None, *, regenerate=()):
+def build_creator_backdrops(catalog, library, output, edits=None, banners=None, *, regenerate=(), cleanup=True,
+                            guard=None):
     library = library.resolve()
     stem = catalog.with_name('creators.db') if catalog.name == 'creators.v2.db' else catalog
     edits = edits or stem.with_suffix('.edits.db')
@@ -227,7 +230,9 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None, 
                 paths[digest].write_bytes(raw)
             return digest
 
-        for key, row in data['profiles'].items():
+        for index, (key, row) in enumerate(data['profiles'].items()):
+            if guard and index % 32 == 0:
+                guard()
             choice = choices.get(key, ('auto', None))
             requested, favorite = choice
             if key in manual or row.get('skip_banner') or requested == 'collage':
@@ -282,11 +287,13 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None, 
                         candidates.extend(pages[book])
             plans.append((key, choice, signature, winner, candidates, native))
 
-        boxes = vision_boxes(paths, output, banners) if paths else {}
+        boxes = vision_boxes(paths, output, banners, guard=guard) if paths else {}
         scores, rendered = {}, {}
         written = 0
         repeated = 0
         for key, choice, signature, old, candidates, native in plans:
+            if guard:
+                guard()
             book, digest, mode = choose(candidates, choice[1], paths, boxes, scores, leads.get(key))
             digests = sorted({d for _, d, _ in candidates})
             live.update(digests)
@@ -320,10 +327,13 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None, 
             out.execute('INSERT OR REPLACE INTO backdrops VALUES (?,?,?,?,?,?,?,?,?,?)',
                         (key, token, json.dumps(sources), *pics, mode, *choice, native))
             written += 1
-        out.executemany('DELETE FROM backdrops WHERE key=?', ((k,) for k in previous))
-        out.execute('DELETE FROM vision_sources WHERE key NOT IN (SELECT key FROM backdrops)')
-        prune_vision(out, live)
-    result = dict(written=written, unchanged=kept, removed=len(previous))
+        if guard:
+            guard()
+        if cleanup:
+            out.executemany('DELETE FROM backdrops WHERE key=?', ((k,) for k in previous))
+            out.execute('DELETE FROM vision_sources WHERE key NOT IN (SELECT key FROM backdrops)')
+            prune_vision(out, live)
+    result = dict(written=written, unchanged=kept, removed=len(previous) if cleanup else 0)
     if repeated:
         result['repeated'] = repeated
     return result

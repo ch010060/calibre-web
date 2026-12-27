@@ -247,6 +247,14 @@ def search_cache_action():
     return jsonify(search_cache.stats())
 
 
+@admi.route("/admin/maintenance-controls", methods=["POST"])
+@login_required
+@admin_required
+def maintenance_controls():
+    from .tasks.maintenance_controls import endpoint
+    return endpoint()
+
+
 @admi.route("/admin/intake", methods=["GET", "POST"])
 @login_required
 @admin_required

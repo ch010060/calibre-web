@@ -29,7 +29,7 @@ PR = (
     "creator_directory creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "
     "creator_discovery creator_sources creator_maintenance creator_merges creator_console creator_backup creator_restore "
     "archive_identity archive_check intake intake_search intake_processing intake_creators creator_registration "
-    "intake_dashboard maintenance_events tag_telemetry "
+    "intake_dashboard maintenance_events tag_telemetry maintenance_center maintenance_controls maintenance_retry "
     "nf_return nf_navigation external_library_changes "
     "cover_replacement.CoverReplacementTest archive_replacement.ArchiveReplacementTest"
 )

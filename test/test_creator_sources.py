@@ -80,6 +80,11 @@ class CreatorSourceTests(unittest.TestCase):
     def job(self, **kwargs):
         return sources.refresh_sources(self.catalog, self.root, self.edits, self.state, **kwargs)
 
+    def test_pause_between_accounts_does_not_lease_the_next_one(self):
+        report = self.job(pause=lambda: 'paused' if self.calls else None)
+        self.assertEqual((report['paused'], report['checked']), ('paused', 1))
+        self.assertEqual(self.job()['checked'], 1)
+
     def test_cooldown_and_shared_art(self):
         before = self.catalog.read_bytes()
         self.assertEqual(self.job(key='unknown')['checked'], 0)

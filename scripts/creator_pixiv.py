@@ -147,7 +147,7 @@ def _publish(catalog, edits, original, profiles, changes, report):
             cx.execute("UPDATE directory SET value=? WHERE key='profiles'", (json.dumps(profiles, ensure_ascii=False),))
 
 
-def refresh_creator_pixiv(catalog, library, edits, cache, *, limit=12, guard=None):
+def refresh_creator_pixiv(catalog, library, edits, cache, *, limit=12, guard=None, pause=None):
     """Fill missing images only. The presence of a dedicated cache file opts in."""
     report = dict(checked=0, written=0, portraits=0, banners=0, failed=0)
     if cache.is_symlink() or not cache.is_file() or limit <= 0:
@@ -186,6 +186,9 @@ def refresh_creator_pixiv(catalog, library, edits, cache, *, limit=12, guard=Non
                 guard()
             if report['checked']:
                 time.sleep(0.6)
+            if pause and (reason := pause()):
+                report['paused'] = reason
+                break
             report['checked'] += 1
             delay = 30 * _DAY
             try:
