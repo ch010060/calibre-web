@@ -367,7 +367,15 @@ def response():
         if query.startswith(prefix):
             role, query = prefix[:-1], query[len(prefix):]
     if chosen and chosen not in profiles:
-        abort(404)
+        # Only redirect a retired author when their original credit belongs to the target.
+        target = data['original'].get(chosen[1:]) if chosen.startswith('a') else None
+        row = profiles.get(target)
+        if (not row or row['kind'] != '作者' or chosen[1:] not in map(str, row.get('ids', ()))
+                or not visible(data, row['books'])):
+            abort(404)
+        return redirect(url_for('web.creator_directory', who=target, q=term or None,
+                                p=request.args.get('p', type=int),
+                                density='list' if request.args.get('density') == 'list' else None))
     focus = profiles.get(chosen)
     results = [(k, r) for k, r in profiles.items()
                if not chosen and (not role or role == r['kind']) and any(query in s for s in r['terms'])]
