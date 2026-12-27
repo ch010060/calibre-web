@@ -163,6 +163,11 @@ def _inventory(library):
 
 
 def _prepare(cx, inventory, books, rescan):
+    if cx.execute("SELECT 1 FROM sqlite_master WHERE name='rescan_requests'").fetchone():
+        requests = cx.execute('SELECT book,uuid FROM rescan_requests').fetchall()
+        if requests:
+            rescan.update(book for book, uid in requests if book in inventory and inventory[book][0] == uid)
+            cx.execute('DELETE FROM rescan_requests')
     cx.execute('CREATE TABLE IF NOT EXISTS discovery_books (book INTEGER PRIMARY KEY, uuid TEXT, '
                'fingerprint TEXT, status TEXT, retry_after INTEGER)')
     cx.execute('CREATE TABLE IF NOT EXISTS discovery_candidates (book INTEGER, key TEXT, kind TEXT, '
@@ -220,9 +225,10 @@ def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=N
         if state.exists() and state.samefile(edits):
             raise ValueError('Discovery cannot write to manual edits')
         with read_only(edits) as cx:
-            for key, aliases in cx.execute('SELECT key,aliases FROM edits WHERE aliases IS NOT NULL'):
-                if key in data['profiles']:
-                    data['profiles'][key]['aliases'] = json.loads(aliases)
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edits'").fetchone():
+                for key, aliases in cx.execute('SELECT key,aliases FROM edits WHERE aliases IS NOT NULL'):
+                    if key in data['profiles']:
+                        data['profiles'][key]['aliases'] = json.loads(aliases)
     inventory = _inventory(library)
     owners, names = _indexes(data)
     report = dict(checked=0, failed=0, candidates=0)

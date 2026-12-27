@@ -2,18 +2,21 @@
 {% block header %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/creator-review.css') }}">
 {% endblock %}
-{% set tabs = {'portraits':'候選頭像', 'missing':'缺少頭像', 'banners':'橫幅與背景', 'history':'審核紀錄'} %}
+{% set tabs = {'overview':'總覽', 'portraits':'待審', 'missing':'缺圖', 'banners':'橫幅與背景', 'discovery':'探索', 'merge':'合併', 'history':'紀錄'} %}
 {% set states = {'suggested':'建議確認', 'pending':'待核對', 'suspect':'建議撤下', 'missing':'缺少頭像',
                  'accepted':'已確認', 'rejected':'已拒絕', 'uploaded':'已換圖', 'hidden':'已隱藏'} %}
 {% set strategies = {'manual':'保留目前橫幅', 'auto':'自動混合', 'native':'原生橫幅', 'collage':'多封面拼接', 'single':'單冊裁切', 'color':'作品配色', 'none':'隱藏'} %}
-{% set dense = density == 'list' and tab != 'banners' %}
+{% set normal = tab in ('portraits','missing','history') %}
+{% set dense = density == 'list' and normal %}
+{% set batch = tab == 'portraits' and items|selectattr('batchable')|list %}
+{% set token = csrf_token() %}
 
 {% macro href(who=None, p=number, mode=density, endpoint='web.creator_review') -%}
   {{ url_for(endpoint, tab=tab, q=q or None, source=source or None, page=p, who=who, density=mode or None) }}
 {%- endmacro %}
 {% macro post(person) %}
   <form class="cr-actions" action="{{ href(person.key, endpoint='web.review_creator') }}" method="post" enctype="multipart/form-data">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="csrf_token" value="{{ token }}">
     <input type="hidden" name="key" value="{{ person.key }}">
     <input type="hidden" name="revision" value="{{ person.revision }}">
     {{ caller() }}
@@ -24,6 +27,16 @@
     <img src="{{ url }}" loading="lazy" decoding="async" alt="{{ label }}">
   </a>
 {%- endmacro %}
+{% macro checkbox(person) %}
+  {% if batch %}
+    {% if person.batchable %}
+      <label class="cr-check">
+        <input type="checkbox" form="cr-batch" name="key" value="{{ person.key }}" aria-label="選取{{ person.name }}" data-name="{{ person.name }}" data-site="{{ person.source }}">
+      </label>
+      <input type="hidden" form="cr-batch" name="revision_{{ person.key }}" value="{{ person.revision }}">
+    {% else %}<span class="cr-check" title="需要個別核對">—</span>{% endif %}
+  {% endif %}
+{% endmacro %}
 {% macro face(person, zoom=False) -%}
   {% if zoom and person.face_url %}
     {{ photo(person.face_url, person.name ~ '的頭像', 'cr-face') }}
@@ -38,7 +51,7 @@
     {{ face(person, True) }}
     <div>
       <h2><a href="{{ url_for('web.creator_directory', who=person.key) }}">{{ person.name }}</a></h2>
-      <small>{{ person.kind }} · {{ person.count }} 本
+      <small>{{ person.key }} · {{ person.kind }} · {{ person.count }} 本
         {% if tab != 'banners' and person.url %}<a href="{{ person.url }}" target="_blank" rel="noopener noreferrer">{{ person.source or '查看來源' }} ↗</a>
         {% elif person.source and tab != 'banners' %} · {{ person.source }}{% endif %}
       </small>
@@ -69,7 +82,7 @@
     {% if person.alternative_url %}
       <button type="submit" class="cr-ok" name="action" value="replace">改用新圖</button>
     {% elif tab == 'portraits' and person.face_url and person.status != 'suspect' %}
-      <button type="submit" class="cr-ok" name="action" value="accept">確認</button>
+      <button type="submit" class="cr-ok" name="action" value="accept">確認頭像</button>
     {% endif %}
     {% if tab == 'portraits' %}<button type="submit" name="action" value="reject">拒絕</button>{% endif %}
     {% if tab in ('portraits', 'missing') %}<button type="submit" name="action" value="skip">略過</button>{% endif %}
@@ -101,7 +114,7 @@
       <details{% if person.skip_banner %} open{% endif %}><summary>編輯{% if not person.skip_banner %}橫幅、{% endif %}頭像與別名</summary>
         {% if not person.skip_banner %}{{ upload('banner', '橫幅') }}{% endif %}
         {{ upload('face', '頭像') }}
-        <label>別名（每行一個）<textarea rows="4" name="aliases">{{ person.aliases|join('\n') }}</textarea></label>
+        <label>別名（每行一個）<textarea rows="4" name="aliases">{{ person.get('editable_aliases', person.aliases)|join('\n') }}</textarea></label>
         <label><input type="checkbox" name="reset_aliases" value="1"> 還原匯入的別名</label>
       </details>
       <small>JPEG、PNG 或 WebP，每張最多 5 MiB、1,600 萬像素。{% if not person.skip_banner %}指定背景優先於橫幅，每日維護會保留設定。{% endif %}</small>
@@ -145,23 +158,34 @@
 {% endmacro %}
 
 {% block body %}
-<div class="cr-root">
+<div class="cr-root" data-tab="{{ tab }}">
   <div class="cr-head">
-    <div><a href="{{ url_for('web.creator_directory') }}">作者與社團</a>
-      <h1>{{ tabs[tab] }} <small>{{ counts[tab] }} 筆</small></h1>
+    <div><small>管理中心　／　<a href="{{ url_for('web.creator_directory') }}">作者與社團</a></small>
+      <h1>作者素材管理</h1>
     </div>
-    {% if tab != 'banners' %}
+    {% if normal %}
     <nav aria-label="顯示方式">
-      <a class="cr-btn" href="{{ href(selected.key if selected else None, mode='') }}"{% if not dense %} aria-current="true"{% endif %}>清單與詳情</a>
-      <a class="cr-btn" href="{{ href(selected.key if selected else None, mode='list') }}"{% if dense %} aria-current="true"{% endif %}>密集清單</a>
+      <a class="cr-btn" href="{{ href(selected.key if selected else None, mode='') }}"{% if not dense %} aria-current="true"{% endif %}>雙欄工作台</a>
+      <a class="cr-btn" data-density href="{{ href(selected.key if selected else None, mode='list') }}"{% if dense %} aria-current="true"{% endif %}>密集清單</a>
     </nav>
     {% endif %}
   </div>
+  {% if health %}
+  <div class="cr-stats cr-panel">
+    {% for target, icon, label, count in [('overview','user','作者與社團',health.total),('portraits','time','待審頭像',health.pending),('missing','picture','作者缺圖',health.missing),('history','ok-circle','人工審核紀錄',health.manual)] %}
+    <a href="{{ url_for('web.creator_review', tab=target) }}"><span class="glyphicon glyphicon-{{ icon }}" aria-hidden="true"></span><span><b>{{ '{:,}'.format(count) }}</b><small>{{ label }}</small></span></a>
+    {% endfor %}
+  </div>
+  {% endif %}
   <nav class="cr-tabs" aria-label="審核類別">
     {% for value, label in tabs.items() %}
-      <a href="{{ url_for('web.creator_review', tab=value, q=q or None, density=density or None) }}"{% if tab == value %} aria-current="page"{% endif %}>{{ label }} <small>{{ counts[value] }}</small></a>
+      <a href="{{ url_for('web.creator_review', tab=value, q=q if normal and value in ('portraits','missing','banners','history') else None, density=density or None) }}"{% if tab == value %} aria-current="page"{% endif %}>{{ label }}{% if value in ('portraits','missing','discovery','merge') and counts.get(value) %} <small>{{ counts[value] }}</small>{% endif %}</a>
     {% endfor %}
   </nav>
+  {% if tab in ('overview','merge','discovery') %}
+    {% include 'creator_review_tools.html' %}
+  {% else %}
+  <div class="cr-toolbar">
   <div class="cr-tools">
     <form action="{{ url_for('web.creator_review') }}" method="get" role="search">
       <input type="hidden" name="tab" value="{{ tab }}">
@@ -180,13 +204,31 @@
       {% endcall %}
     {% endif %}
   </div>
+  {% if batch %}
+    <form action="{{ href(endpoint='web.review_creator') }}" method="post" id="cr-batch" class="cr-actions">
+      <input type="hidden" name="csrf_token" value="{{ token }}">
+      <input type="hidden" name="action" value="batch">
+      <label hidden><input type="checkbox" id="cr-all"> 全選此頁</label>
+      <button type="submit">批次確認 <span aria-live="polite"></span></button>
+      <small>限本頁可直接確認的頭像</small>
+    </form>
+    <dialog class="cr-confirm" aria-labelledby="cr-confirm-title">
+      <h2 id="cr-confirm-title">批次確認頭像</h2>
+      <p class="cr-note">請逐筆核對署名與圖片來源，避免採用同社團其他作者的頭像。</p>
+      <ul></ul>
+      <div class="cr-actions"><form method="dialog"><button autofocus>取消</button></form>
+        <button type="submit" form="cr-batch" class="cr-ok">確認套用</button>
+      </div>
+    </dialog>
+  {% endif %}
+  </div>
   {% if not items %}
     <p class="cr-panel cr-empty">{{ '沒有符合篩選條件的項目' if q or source else '目前沒有項目' }}</p>
   {% elif dense %}
     <div class="cr-panel cr-dense">
       {% for person in items %}
       <article>
-        <div>{{ identity(person) }}<small>{{ states[person.status] }}</small></div>
+        <div class="cr-dense-id">{{ checkbox(person) }}<div>{{ identity(person) }}<small>{{ states[person.status] }}</small></div></div>
         {% if person.alternative_url %}
           <div class="cr-replacement">{{ alternative(person) }}</div>
         {% else %}{{ works(person) }}{% endif %}
@@ -196,23 +238,34 @@
       {% endfor %}
     </div>
   {% else %}
-    <div class="cr-split">
-      <nav class="cr-panel cr-list" aria-label="署名清單">
+    <div class="cr-split" id="cr-listing">
+      <section class="cr-panel cr-queue" aria-label="署名清單">
+        <div class="cr-row cr-titles"><strong>{{ '頭像審核' if tab == 'portraits' else tabs[tab] }} · {{ counts[tab] }}</strong><small>來源</small><small>作品</small></div>
+        <div class="cr-list">
         {% for person in items %}
-          <a href="{{ href(person.key) }}"{% if person.key == selected.key %} aria-current="true"{% endif %}>
-            {{ face(person) }}
-            <span><strong>{{ person.name }}</strong><small>{{ strategies.get(person.strategy, '自動') if tab == 'banners' else states[person.status] }} · {{ person.count }} 本</small></span>
-          </a>
+          <div class="cr-row"{% if person.key == selected.key %} data-current{% endif %}>
+            {{ checkbox(person) }}
+            <a href="{{ href(person.key) }}#cr-detail" data-person="{{ person.key }}"{% if person.key == selected.key %} aria-current="true"{% endif %}>
+              <span class="cr-id">{{ face(person) }}
+                <span><strong>{{ person.name }}</strong><small>{{ person.key }} · {{ strategies.get(person.strategy, '自動') if tab == 'banners' else states[person.status] }}</small></span>
+              </span>
+              <small class="cr-source">{{ person.source or '—' }}</small><small class="cr-count">{{ person.count }}</small>
+            </a>
+          </div>
         {% endfor %}
-      </nav>
-      <article class="cr-panel cr-detail">
+        </div>
+      </section>
+      <div id="cr-detail" tabindex="-1">
+      {% set active_key = selected.key %}
+      {% for selected in items if normal or selected.key == active_key %}
+      <article class="cr-panel cr-detail" data-info="{{ selected.key }}"{% if selected.key != active_key %} hidden{% endif %}>
         <div class="cr-step">
           <strong>{{ '作者資料' if selected.skip_banner else '橫幅設定' if tab == 'banners' else states[selected.status] }}</strong>
           {% set position = items.index(selected) %}
           <nav aria-label="本頁逐筆核對">
-            {% if position %}<a href="{{ href(items[position-1].key) }}" aria-label="上一筆">‹</a>{% endif %}
+            {% if position %}<a href="{{ href(items[position-1].key) }}#cr-detail" data-person="{{ items[position-1].key }}" aria-label="上一筆">‹</a>{% endif %}
             <small>{{ position+1 }} / {{ items|length }}</small>
-            {% if position+1 < items|length %}<a href="{{ href(items[position+1].key) }}" aria-label="下一筆">›</a>{% endif %}
+            {% if position+1 < items|length %}<a href="{{ href(items[position+1].key) }}#cr-detail" data-person="{{ items[position+1].key }}" aria-label="下一筆">›</a>{% endif %}
           </nav>
         </div>
         {% if tab == 'banners' %}
@@ -223,7 +276,7 @@
             <div>
               {{ identity(selected) }}
               {% if selected.aliases %}<small>別名　{{ selected.aliases|join(' ／ ') }}</small>{% endif %}
-              {% if selected.note %}<p>{{ selected.note }}</p>{% endif %}
+              {% if selected.note %}<p class="cr-note">{{ selected.note }}</p>{% endif %}
               {% if selected.url %}<small>{{ selected.url }}</small>{% endif %}
             </div>
             <div>
@@ -245,7 +298,17 @@
           </details>
           {{ decisions(selected) }}
         {% endif %}
+        {% if health and health.enabled and not selected.skip_banner %}
+          {% call post(selected) %}
+            <button name="action" value="rediscover">重新探索</button>
+            <button name="action" value="regenerate">重新生成</button>
+            <small>加入下次每日維護，保留人工設定。</small>
+          {% endcall %}
+        {% endif %}
+        <a class="cr-back" href="#cr-listing">回到清單</a>
       </article>
+      {% endfor %}
+      </div>
     </div>
   {% endif %}
   {% if pages > 1 %}
@@ -255,7 +318,8 @@
       {% if number < pages %}<a class="cr-btn" href="{{ href(p=number+1) }}">下一頁</a>{% endif %}
     </nav>
   {% endif %}
-  <dialog aria-label="圖片預覽">
+  {% endif %}
+  <dialog class="cr-viewer" aria-label="圖片預覽">
     <form method="dialog"><button type="submit" autofocus>關閉</button></form>
     <img alt="">
   </dialog>

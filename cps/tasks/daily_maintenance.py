@@ -177,6 +177,15 @@ class DailyMaintenance(CalibreTask):
                 search_warmup.warm_async()
             if not report["errors"]:
                 from .. import creator_directory
+                state = (creator_directory.sidecar('discovery')
+                         if getattr(creator_directory.cli_param, 'settings_path', None) else None)
+                regenerate = ()
+                if state and state.is_file() and not state.is_symlink():
+                    try:
+                        from scripts.creator_maintenance import artwork_requests
+                        regenerate = artwork_requests(state)
+                    except Exception as exc:
+                        report['creator_requests'] = {'error': type(exc).__name__}
                 if (getattr(creator_directory.cli_param, 'settings_path', None)
                         and creator_directory.sidecar('pixiv').is_file()):
                     phase = "creator_pixiv"
@@ -197,7 +206,7 @@ class DailyMaintenance(CalibreTask):
                     from scripts.creator_banners import build_creator_banners
                     summary = build_creator_banners(creator_directory.location(), catalog.parent,
                                                     creator_directory.sidecar('banners'),
-                                                    creator_directory.sidecar('edits'))
+                                                    creator_directory.sidecar('edits'), regenerate=regenerate)
                     report[phase] = summary['written']
                 if (getattr(creator_directory.cli_param, 'settings_path', None)
                         and creator_directory.sidecar('backdrops').is_file()):
@@ -207,15 +216,16 @@ class DailyMaintenance(CalibreTask):
                     summary = build_creator_backdrops(creator_directory.location(), catalog.parent,
                                                       creator_directory.sidecar('backdrops'),
                                                       creator_directory.sidecar('edits'),
-                                                      creator_directory.sidecar('banners'))
+                                                      creator_directory.sidecar('banners'), regenerate=regenerate)
                     report[phase] = summary['written']
-                if getattr(creator_directory.cli_param, 'settings_path', None):
-                    state = creator_directory.sidecar('discovery')
+                if state:
                     if state.is_file() and not state.is_symlink():
                         phase = 'creator_discovery'
                         guard()
                         try:
                             from scripts.creator_maintenance import run_daily
+                            if regenerate and 'creator_banners' in report and 'creator_backdrops' in report:
+                                artwork_requests(state, completed=regenerate)
                             report[phase] = run_daily(creator_directory.location(), catalog.parent,
                                                       creator_directory.sidecar('edits'), state, guard=guard)
                         except dbm.MaintenanceError:

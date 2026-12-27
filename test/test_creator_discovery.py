@@ -53,6 +53,17 @@ class CreatorDiscoveryTests(unittest.TestCase):
     def scan(self, **options):
         return discovery.discover(self.catalog, self.library, self.state, **options)
 
+    def test_empty_queue_and_merge_only_edits_do_not_rewrite_state(self):
+        edits = self.root / 'edits.db'
+        with closing(sqlite3.connect(edits)) as db:
+            db.execute('CREATE TABLE creator_merges(alias TEXT PRIMARY KEY, canonical TEXT)')
+        self.scan()
+        with closing(sqlite3.connect(self.state)) as db:
+            db.execute('CREATE TABLE rescan_requests(book INTEGER PRIMARY KEY, uuid TEXT)')
+            version = db.execute('PRAGMA data_version').fetchone()
+            self.assertEqual(self.scan(edits=edits)['checked'], 0)
+            self.assertEqual(db.execute('PRAGMA data_version').fetchone(), version)
+
     def rows(self, query):
         with closing(sqlite3.connect(self.state)) as db, db:
             return db.execute(query).fetchall()

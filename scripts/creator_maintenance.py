@@ -75,6 +75,32 @@ def recycle(catalog, state, now, guard):
         return dict(pending=len(unused - due), retired=len(due), restored=len(restore))
 
 
+def enqueue(state, key, books=None):
+    """Coalesce repeated clicks. Only the worker reads archives or renders pixels."""
+    if state.is_symlink() or not state.is_file() or state.stat().st_nlink != 1:
+        raise ValueError('Invalid creator state')
+    with closing(sqlite3.connect(state.as_uri() + '?mode=rw', uri=True, timeout=1)) as db, db:
+        if books is None:
+            db.execute('CREATE TABLE IF NOT EXISTS art_requests(key TEXT PRIMARY KEY)')
+            db.execute('INSERT OR IGNORE INTO art_requests VALUES (?)', (key,))
+        else:
+            db.execute('CREATE TABLE IF NOT EXISTS rescan_requests(book INTEGER PRIMARY KEY, uuid TEXT)')
+            db.executemany('INSERT OR REPLACE INTO rescan_requests VALUES (?,?)', books.items())
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='source_checks'").fetchone():
+                db.execute("UPDATE source_checks SET after_time=-1 WHERE key=? AND status IN ('ok','identity','404')",
+                           (key,))
+
+
+def artwork_requests(state, completed=()):
+    if not state.is_file() or state.is_symlink() or state.stat().st_nlink != 1:
+        return ()
+    with closing(sqlite3.connect(state.as_uri() + '?mode=rw', uri=True, timeout=1)) as db, db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='art_requests'").fetchone():
+            return ()
+        db.executemany('DELETE FROM art_requests WHERE key=?', ((k,) for k in completed))
+        return tuple(k for k, in db.execute('SELECT key FROM art_requests ORDER BY rowid LIMIT 3'))
+
+
 class _Deferred(Exception):
     pass
 

@@ -26,7 +26,7 @@ PR = (
     "navigation_stability library_stability home_stability gallery_stability "
     "gallery_context gallery_tags gallery_hub gallery_scroll gallery_density gallery_layout book_stream ai_tags ai_advanced "
     "creator_directory creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "
-    "creator_discovery creator_sources creator_maintenance"
+    "creator_discovery creator_sources creator_maintenance creator_merges creator_console"
 )
 
 

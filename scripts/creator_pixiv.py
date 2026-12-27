@@ -31,8 +31,12 @@ def _protected(path):
         return set()
     with read_only(path) as cx:
         tables = {name for name, in cx.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        return {key for table in ('edits', 'banner_choices', 'backgrounds', 'creator_undo') if table in tables
-                for key, in cx.execute('SELECT key FROM ' + table)}
+        protected = {key for table in ('edits', 'banner_choices', 'backgrounds', 'creator_undo') if table in tables
+                     for key, in cx.execute('SELECT key FROM ' + table)}
+        if 'creator_merges' in tables:
+            for pair in cx.execute('SELECT alias,canonical FROM creator_merges'):
+                protected.update(pair)
+        return protected
 
 
 def _targets(profiles, live, protected):
