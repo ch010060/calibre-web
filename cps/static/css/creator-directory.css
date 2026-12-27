@@ -38,7 +38,9 @@
 .cd-editor div label:first-child{width:auto}
 .cd-art{display:grid;position:relative;overflow:hidden;padding:0;background:#20232b;gap:0;grid-template-columns:minmax(0,1fr)}
 .cd-banner{position:absolute;inset:0 0 0 32%}
-.cd-banner img{width:100%;height:100%;object-fit:cover;display:block;mask-image:linear-gradient(90deg,transparent,#000 55%)}
+.cd-banner picture{display:block;width:100%;height:100%}
+.cd-banner picture img{object-position:75% center}
+.cd-root .cd-banner img{width:100%;height:100%;max-width:none;object-fit:cover;display:block;mask-image:linear-gradient(90deg,transparent,#000 55%)}
 .cd-banner span{position:absolute;right:10px;bottom:10px;background:#101018cc;border-radius:4px;padding:4px 8px;font-size:12px}
 .cd-art .cd-info{position:relative;width:52%;padding:clamp(18px,2.4vw,32px);min-height:clamp(225px,22vw,370px);align-content:center}
 .cd-badge{display:block;margin-top:15px;max-width:100%;height:auto}
@@ -51,7 +53,8 @@
     .cd-tools{justify-content:space-between}
     .cd-root .cd-button{font-size:14px;padding:9px}
     .cd-root .cd-banner{position:relative;inset:auto;aspect-ratio:1620/580}
-    .cd-banner img{position:absolute;inset:0;mask-image:linear-gradient(#000 65%,transparent)}
+    .cd-root .cd-banner:has(picture){aspect-ratio:2/1}
+    .cd-root .cd-banner img{position:absolute;inset:0;mask-image:linear-gradient(#000 65%,transparent)}
     .cd-root .cd-art .cd-info{width:100%;min-height:0;padding:14px 16px}
     .cd-art .cd-lead{align-items:start}
     .cd-art .cd-face{margin-top:-38px}

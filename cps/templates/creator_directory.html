@@ -12,6 +12,7 @@
 <div class="cd-root{% if compact %} cd-dense{% endif %}">
   <div class="cd-tools">
     <a href="{{ href() }}">作者與社團</a>
+    {% if can_edit %}<a class="cd-button" href="{{ url_for('web.creator_review', density='list' if compact else None) }}">頭像審核</a>{% endif %}
     <form action="{{ url_for('web.creator_directory') }}" method="get" role="search">
       <input name="q" type="search" maxlength="120" aria-label="搜尋作者或社團" value="{{ query_text }}" placeholder="輸入筆名或社團別名">
       {% if compact %}<input type="hidden" name="density" value="list">{% endif %}
@@ -20,10 +21,17 @@
     <a class="cd-button" href="{{ href(key,query_text,number,not compact) }}">{{ '縮圖' if compact else '密集' }}</a>
   </div>
   {% if focus %}
-  <section class="cd-hero{% if focus.banner and not focus.badge %} cd-art{% endif %}">
-    {% if focus.banner and not focus.badge %}
+  <section class="cd-hero{% if focus.smart or (focus.banner and not focus.badge) %} cd-art{% endif %}">
+    {% if focus.smart or (focus.banner and not focus.badge) %}
     <div class="cd-banner">
+      {% if focus.smart %}
+      <picture>
+        <source media="(max-width:760px)" srcset="{{ url_for('web.creator_banner', key=key, variant='mobile') }}">
+        <img src="{{ url_for('web.creator_banner', key=key, variant='desktop') }}" alt="" decoding="async">
+      </picture>
+      {% else %}
       <img src="{{ url_for('web.creator_banner', key=key) }}" alt="" decoding="async" style="object-position:{{ focus.focus|default('50% 40%') }}">
+      {% endif %}
       <span>{{ focus.platform }}</span>
     </div>
     {% endif %}
@@ -43,6 +51,7 @@
     {% for url, level in sources %}<a href="{{ url }}" rel="noopener noreferrer" target="_blank"><span>{{ level }}</span> {{ url }}</a>{% endfor %}
   </details>{% endif %}
   {% if can_edit %}
+  {% if not focus.skip_banner %}<a class="cd-button" href="{{ url_for('web.creator_review',tab='banners',who=key) }}">設定橫幅</a>{% endif %}
   <details class="cd-editor"><summary>編輯{{ focus.kind }}資料</summary>
     <form action="{{ url_for('web.edit_creator', key=key) }}" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

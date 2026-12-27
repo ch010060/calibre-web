@@ -62,6 +62,17 @@ class DailySnapshotTest(TestCase):
         child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
         return child
 
+    def test_banner_job_opt_in(self):
+        from cps import creator_directory
+        with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar') as sidecar, \
+                patch('scripts.creator_banners.build_creator_banners', return_value={'written': 0}) as build:
+            sidecar.return_value.is_file.return_value = True
+            self.task.start(None)
+            build.assert_called_once()
+            self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
+            self.assertEqual(self.task.latest['creator_banners'], 0)
+
     def test_auth_cleanup_runs_after_backup(self):
         from cps import access, passkeys
         with patch.object(passkeys, "prune") as keys, patch.object(access, "prune") as devices:

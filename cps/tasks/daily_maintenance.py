@@ -175,6 +175,16 @@ class DailyMaintenance(CalibreTask):
                 task_progress.phase("retention", state="skipped")
             if search and getattr(cfg, "ai_search_enabled", False):
                 search_warmup.warm_async()
+            if not report["errors"]:
+                from .. import creator_directory
+                if getattr(creator_directory.cli_param, 'settings_path', None) and creator_directory.sidecar('banners').is_file():
+                    phase = "creator_banners"
+                    guard()
+                    from scripts.creator_banners import build_creator_banners
+                    summary = build_creator_banners(creator_directory.location(), catalog.parent,
+                                                    creator_directory.sidecar('banners'),
+                                                    creator_directory.sidecar('edits'))
+                    report[phase] = summary['written']
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             if phase == "database" and "rows" not in report:
