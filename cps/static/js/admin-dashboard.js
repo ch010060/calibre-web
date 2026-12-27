@@ -644,8 +644,10 @@
             if (current !== requestNumber) return;
             const count = element("div", null, "ad-total");
             const bytes = rows.reduce((sum, row) => sum + row.bytes, 0);
+            const formatSize = (value) => value < 1048576 ? (value / 1024).toFixed(1) + " KiB" :
+                (value / 1048576).toFixed(1) + " MiB";
             count.append(element("strong", rows.length), t(" 組快照", " snapshots"),
-                element("small", (bytes / 1048576).toFixed(1) + " MiB"));
+                element("small", formatSize(bytes)));
             snapshots.replaceChildren(count);
             const dates = days.slice(-7);
             const created = rows.map((row) => dateKey(new Date(row.created)));
@@ -654,12 +656,25 @@
             })), t(" 組", " copies"));
             snapshots.append(element("small", rows.length ?
                 t("最新快照　", "Latest snapshot  ") + new Date(rows[0].created).toLocaleString() : t("尚無備份", "No backups")));
+            const newest = rows[0];
+            if (newest?.valid === true && newest.creator_count) {
+                const files = newest.creator_files;
+                const scope = [];
+                if (files.includes("creators.db") || files.includes("creators.v2.db")) scope.push(t("作者目錄", "Directory"));
+                if (files.includes("creators.edits.db")) scope.push(t("人工設定與審核", "Edits and reviews"));
+                if (files.includes("creators.discovery.db")) scope.push(t("探索", "Discovery"));
+                if (files.includes("creators.pixiv.db")) scope.push("Pixiv");
+                snapshots.append(element("small", scope.join(" · ") + "　" + formatSize(newest.creator_bytes)));
+            }
             if (rows.some((row) => row.valid === false)) {
                 check("snap", "error", failedState);
             } else if (!rows.length) {
                 check("snap", "warn", t("尚無備份", "No backups"));
             } else if (rows[0].valid !== true) {
                 check("snap", "warn", t("最新快照未驗證", "Latest unverified"));
+            } else if (newest.creator_match === false) {
+                check("snap", "warn", t("作者資料庫清單不符", "Creator databases differ"));
+                snapshots.append(element("small", t("最新快照無法整組還原，請建立新備份。", "Create a new backup before restoring. The latest snapshot has a different scope.")));
             } else {
                 const verified = rows.filter((row) => row.valid === true).length;
                 check("snap", verified === rows.length ? "ok" : "warn",

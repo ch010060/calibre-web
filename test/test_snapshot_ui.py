@@ -120,8 +120,10 @@ class SnapshotUITest(unittest.TestCase):
         actions = []
         restart = []
         row = dict(id="sample", created="2026-12-01T04:00:00Z", kind="daily", pinned=False,
-                   bytes=30000000, books=4000, protected=False, expires=True, valid=True)
+                   bytes=30000000, books=4000, protected=False, expires=True, valid=True,
+                   creator_count=4, creator_match=True)
         state = dict(snapshots=[row, dict(row, id="old", valid=None, kind="legacy"),
+                                dict(row, id="pair", creator_count=0, creator_match=False),
                                 dict(row, id="incomplete", valid=False)], automatic=True, last=None)
 
         def handle(route):
@@ -140,8 +142,12 @@ class SnapshotUITest(unittest.TestCase):
             if action["action"] == "pin":
                 row.update(pinned=action["pinned"], expires=False)
             if action["action"] == "preview":
+                if action["id"] == "pair":
+                    return route.fulfill(json=dict(books=4000, current=4000, skipped=0, creator_count=0,
+                                                   ready=False, reason="creator_mismatch"))
                 ready = action["id"] == "sample"
                 return route.fulfill(json=dict(books=4000, current=3900 if ready else 3901, skipped=100,
+                                               creator_count=4,
                                                added=0 if ready else 1, reason="" if ready else "added",
                                                missing_files=0, ready=ready, token="synthetic"))
             if action["action"] == "restore":
@@ -163,6 +169,8 @@ class SnapshotUITest(unittest.TestCase):
         self.assertTrue(modal.evaluate("d => d.scrollWidth <= d.clientWidth && "
                                        "d.querySelector('table').getBoundingClientRect().right <= d.getBoundingClientRect().right"))
         self.assertIn("待驗證" if tw else "Unverified", modal.inner_text())
+        self.assertIn("作者資料庫 × 4" if tw else "Creator DBs × 4", modal.inner_text())
+        self.assertIn("僅帳號與書庫" if tw else "Accounts and catalog only", modal.inner_text())
         self.assertTrue(modal.locator("[data-preview]").last.is_disabled())
         modal.locator("[data-pin]").first.click()
         modal.locator('[data-pin][aria-pressed="true"]').wait_for()
@@ -172,10 +180,16 @@ class SnapshotUITest(unittest.TestCase):
         self.assertFalse(modal.locator("[data-restore]").is_visible())
         self.assertIn("新增的書籍" if tw else "newly added books", modal.inner_text())
         modal.locator("[data-back]").click()
+        modal.locator("[data-preview]").nth(2).click()
+        modal.locator("[data-back]").wait_for()
+        self.assertIn("為保護人工設定" if tw else "protect manual edits", modal.inner_text())
+        self.assertFalse(modal.locator("[data-restore]").is_visible())
+        modal.locator("[data-back]").click()
         modal.locator("[data-preview]").first.click()
         restore = modal.locator("[data-restore]")
         restore.wait_for()
         self.assertIn("100", modal.inner_text())
+        self.assertIn("作者合併與審核紀錄" if tw else "author merges and review history", modal.inner_text())
         self.assertFalse(restore.is_enabled())
         self.assertTrue(modal.evaluate("d => d.scrollWidth <= d.clientWidth"))
         self.assertTrue(modal.locator("[data-back]").evaluate("b => document.activeElement === b"))

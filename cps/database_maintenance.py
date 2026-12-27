@@ -81,7 +81,7 @@ def backup_pair(app, catalog, expected, kind="manual"):
 
 
 def _publish_pair(app, catalog, expected, kind):
-    from . import snapshots
+    from . import creator_backup, snapshots
 
     root = app.parent / ".calibre-web-backups"
     if root.is_symlink():
@@ -92,6 +92,7 @@ def _publish_pair(app, catalog, expected, kind):
     label = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:10]
     staging = root / (label + ".incomplete")
     staging.mkdir(mode=0o700)
+    creators = creator_backup.stamps(app)
     for source, name in ((app, "app.db"), (catalog, "metadata.db")):
         target = staging / name
         os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -100,12 +101,16 @@ def _publish_pair(app, catalog, expected, kind):
         restored.execute("ATTACH DATABASE ? AS catalog",
                          ((staging / "metadata.db").as_uri() + "?mode=ro&immutable=1",))
         books = _identity(restored, catalog, expected)
-    snapshots.write_manifest(staging, label, expected, books, kind)
+    if creator_backup.save(app, staging) != creators:
+        raise MaintenanceError("changed")
+    snapshots.write_manifest(staging, label, expected, books, kind, creators)
+    if creator_backup.stamps(app) != creators:
+        raise MaintenanceError("changed")
     staging.rename(root / label)
     return label
 
 
-def _contents(db, schema):
+def _contents(db, schema, *, raw=False):
     """Stream a logical snapshot, including committed WAL data, independent of page layout."""
     for key in ("user_version", "application_id"):
         yield db.execute(f"PRAGMA {schema}.{key}").fetchone()
@@ -119,11 +124,11 @@ def _contents(db, schema):
         fields = "*" if "WITHOUT ROWID" in sql.upper() else "_rowid_, *"
         yield name
         for row in db.execute(f"SELECT {fields} FROM {schema}.{quoted} NOT INDEXED"):
-            yield repr(row)
+            yield row if raw else repr(row)
 
 
 def _already_saved(connection, app, result=None):
-    from . import snapshots
+    from . import creator_backup, snapshots
 
     latest = snapshots.latest_folder(app)
     if latest is None:
@@ -131,12 +136,14 @@ def _already_saved(connection, app, result=None):
     expected = connection.execute("SELECT config_calibre_uuid FROM main.settings").fetchone()[0]
     try:
         report("verify_db")
-        snapshots.verify_pair(app, expected, latest.name)
+        verified = snapshots.verify_pair(app, expected, latest.name)
     except MaintenanceError:
         if result is not None:
             result["backup_previous_invalid"] = True
         return False
     report("compare_db")
+    if not creator_backup.unchanged(app, latest, verified["hashes"]):
+        return False
     for schema, name in (("main", "app.db"), ("catalog", "metadata.db")):
         path = latest / name
         if path.is_symlink() or not path.is_file():

@@ -49,7 +49,7 @@
         <input type="checkbox" id="schedule_auto_maintenance" name="schedule_auto_maintenance" aria-describedby="daily-scope" {% if config.schedule_auto_maintenance %}checked{% endif %}>
         {{ '每日自動維護' if tw else _('Daily automatic maintenance') }}
       </label>
-      <p class="help-block" id="daily-scope">{{ '有變更時先整組備份書庫目錄與所有帳號資料，再清理確認失聯的紀錄與快取、同步已啟用的搜尋索引及補齊縮圖。全部成功後才淘汰過期快照。漫畫原檔須另行備份。' if tw else _('Back up the catalog and all accounts together when changed. Clean verified orphan records and cache, sync enabled search and generate missing thumbnails. Retire expired snapshots only after success. Back up book files separately.') }}</p>
+      <p class="help-block" id="daily-scope">{{ '有變更時先整組備份書庫目錄、所有帳號及現有作者資料，再清理確認失聯的紀錄與快取、同步已啟用的搜尋索引及補齊縮圖。全部成功後才淘汰過期快照。漫畫原檔須另行備份。' if tw else _('Back up the catalog, all accounts and available creator data together when changed. Clean verified orphan records and cache, sync enabled search and generate missing thumbnails. Retire expired snapshots only after success. Back up book files separately.') }}</p>
       {% if not config.schedule_auto_maintenance and not config.schedule_daily_paused %}
       <p class="help-block">{{ '目前仍沿用舊排程。儲存後會改用單一排程，取消勾選並儲存可暫停。' if tw else _('Legacy jobs are still scheduled. Saving replaces them with the single schedule. Save unchecked to pause.') }}</p>
       {% endif %}

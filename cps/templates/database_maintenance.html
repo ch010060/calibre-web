@@ -7,7 +7,7 @@
   <div class="dm-grid">
     <div>
       <h3>{{ tr('資料庫備份','Database backup') }}</h3>
-      <p>{{ tr('整組備份書庫目錄和所有帳號資料，完成後自動驗證。漫畫原檔須另外備份。','Back up and verify the catalog and all accounts together. Back up book files separately.') }}</p>
+      <p>{{ tr('整組備份書庫目錄、所有帳號及現有作者資料，完成後自動驗證。漫畫原檔須另外備份。','Back up and verify the catalog, all accounts and available creator data together. Back up book files separately.') }}</p>
       {% if automatic %}
       <p class="dm-detail">{{ tr('每日自動備份並淘汰過期快照。資料未變動時略過備份。','Daily maintenance skips unchanged data and retires expired snapshots.') }}</p>
       {% endif %}
@@ -67,7 +67,7 @@
       <table aria-labelledby="snapshot-title">
         <thead><tr>
           <th scope="col">{{ tr('建立時間','Created') }}</th>
-          <th scope="col">{{ tr('書籍與大小','Books and size') }}</th>
+          <th scope="col">{{ tr('範圍與大小','Scope and size') }}</th>
           <th scope="col">{{ tr('狀態','Status') }}</th>
           <th scope="col">{{ tr('操作','Actions') }}</th>
         </tr></thead>
@@ -83,10 +83,11 @@
         <div><dt>{{ tr('自動略過','Skipped') }}</dt><dd data-skipped></dd></div>
       </dl>
       <div data-ready hidden>
+        <p class="snap-warning" data-creator-restore hidden>{{ tr('作者資料也會回復到快照時間，包含當時保存的人工設定、作者合併與審核紀錄。','Creator data will also revert to the snapshot, including saved manual settings, author merges and review history.') }}</p>
         <p>{{ tr('還原前會先備份目前狀態，再將書庫目錄及所有帳號的設定、書架和閱讀紀錄回復到快照時間。之後新增的帳號和變更將不再保留。','A full backup runs first. The catalog and all accounts, including settings, shelves and reading history, will revert to the snapshot. Newer accounts and changes will be lost.') }}</p>
         <p>{{ tr('已刪除的書籍將自動略過，相關書架與閱讀紀錄也會一併清理。只還原資料庫，漫畫原檔不變。','Deleted books will be skipped and their shelf and reading records removed. Only the databases change. Book files stay untouched.') }}</p>
         <p>{{ tr('伺服器將重新啟動。還原後請使用快照當時的密碼登入，並重新設定通行密鑰與 PIN 碼。請在 10 分鐘內確認。','The server will restart. Sign in with your password from the snapshot and set up passkeys and PIN again. Confirm within 10 minutes.') }}</p>
-        <label><input type="checkbox"> {{ tr('已關閉 Calibre 並停止編輯，同意還原所有帳號','I closed Calibre, stopped edits and agree to restore all accounts') }}</label>
+        <label><input type="checkbox"> {{ tr('已關閉 Calibre 並停止編輯，同意還原所有帳號及快照內的資料庫','I closed Calibre, stopped edits and agree to restore all accounts and databases in this snapshot') }}</label>
       </div>
       <footer>
         <button type="button" data-back>{{ tr('返回快照清單','Back to snapshots') }}</button>
