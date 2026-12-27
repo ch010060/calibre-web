@@ -39,14 +39,15 @@ def _hints(db, inventory):
     tables = {k for k, in db.execute("SELECT name FROM scan.sqlite_master WHERE type='table'")}
     ignored = set(db.execute('SELECT left_key,right_key FROM scan.ignored_pairs')) if 'ignored_pairs' in tables else set()
     hidden = {k for k, in db.execute('SELECT id FROM scan.dismissed')} if 'dismissed' in tables else set()
-    ready = {b for b, uid, digest in db.execute(
-        "SELECT book,uuid,fingerprint FROM scan.discovery_books WHERE status='done'")
+    current = {b: status for b, uid, digest, status in db.execute(
+        "SELECT book,uuid,fingerprint,status FROM scan.discovery_books")
         if b in inventory and (uid, digest) == inventory[b][:2]}
     contacts, circles, denied = defaultdict(set), defaultdict(set), set()
     for book, key, kind, value, proof in db.execute(
             "SELECT book,key,kind,value,evidence FROM scan.discovery_candidates "
             "WHERE kind IN ('circle','account','new_author')"):
-        if book not in ready:
+        # An explicit retry can still have valid evidence from the same archive.
+        if book not in current:
             continue
         if kind == 'account' and key:
             contacts[key].add(value)
@@ -55,7 +56,7 @@ def _hints(db, inventory):
                 denied.add(key)
         elif kind == 'circle' and json.loads(proof).get('source') == 'ocr':
             circles[book].add(_fold(value))
-    waiting = {aid for i, (_, _, authors, _) in inventory.items() if i not in ready
+    waiting = {aid for i, (_, _, authors, _) in inventory.items() if current.get(i) != 'done'
                for aid, _ in authors}
     return ignored, waiting, contacts, circles, denied
 
@@ -177,7 +178,9 @@ def _sync(db, data, library, inventory, edited, report):
                 matches = groups.get(value, set())
                 if len(matches) == 1:
                     group, = matches
-                    if credits.keys() & set(profiles[group]['related']):
+                    circle = profiles[group]
+                    confirmed = set(circle['related']).difference(circle.get('auto_members', ()))
+                    if credits.keys() & confirmed:
                         labels[book].add(profiles[group]['name'])
         for label in sorted(labels.get(book, ())):
             value = _fold(label)

@@ -172,8 +172,8 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(self.read()['original']['3'], 'a3')
 
     def test_no_publisher_requires_matching_circle_and_member(self):
-        for i, aid in [(2, 1), (3, 3)]:
-            self.add(i, [(aid, 'Another')], ['分類:同人誌'])
+        for i, aid in [(2, 1), (3, 3), (4, 4)]:
+            self.add(i, [(aid, 'Alias' if aid == 4 else 'Another')], ['分類:同人誌'])
             self.db.execute("INSERT INTO data VALUES(?,'CBZ','file')", (i,))
         self.db.commit()
         (self.root / 'file.cbz').touch()
@@ -187,6 +187,28 @@ class RegistrationTest(unittest.TestCase):
         books = self.read()['books']
         self.assertEqual(books['2']['circles'], ['g1'])
         self.assertEqual(books['3']['circles'], [])
+        self.assertEqual(books['4']['circles'], ['g1'])
+        discover(self.catalog, self.root, self.state, edits=self.edits)
+        self.assertEqual(self.sync()['books'], 0)
+        with patch('scripts.creator_discovery._ocr', side_effect=ValueError):
+            retry = discover(self.catalog, self.root, self.state, edits=self.edits, rescan=[4])
+        self.assertEqual(retry['failed'], 1)
+        self.assertEqual(self.sync()['books'], 0)
+
+    def test_generated_membership_cannot_corroborate_itself(self):
+        self.add(2, [(3, 'Other')], ['社團:Circle'])
+        self.add(3, [(3, 'Other')], ['分類:同人誌'])
+        self.db.execute("INSERT INTO data VALUES(3,'CBZ','file')")
+        self.db.commit()
+        (self.root / 'file.cbz').touch()
+        with patch('scripts.creator_discovery._ocr', return_value={'1': [['社團：別名'], []]}):
+            discover(self.catalog, self.root, self.state)
+        self.sync()
+        self.assertEqual(self.sync()['books'], 0)
+        with self.db:
+            self.db.execute("DELETE FROM books WHERE id=2")
+        self.sync()
+        self.assertEqual(self.read()['profiles']['g1']['related'], [])
 
     def test_alias_waits_for_all_works_to_resolve_conflicting_accounts(self):
         for i in (2, 3):

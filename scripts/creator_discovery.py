@@ -197,7 +197,8 @@ def _reconcile(cx, original, names, owners):
     # Profile edits can resolve a suggestion without changing the scanned archive.
     stale = []
     for rowid, key, kind, value, proof in cx.execute(
-            "SELECT rowid,key,kind,value,evidence FROM discovery_candidates WHERE key<>''"):
+            # Circle evidence belongs to the work even after its pen name resolves.
+            "SELECT rowid,key,kind,value,evidence FROM discovery_candidates WHERE key<>'' AND kind<>'circle'"):
         if original.get(key[1:], key) != key:
             stale.append((rowid,))
         elif kind == 'merge':
