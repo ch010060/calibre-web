@@ -197,7 +197,7 @@ def submit():
         changes = {}
     else:
         abort(400)
-    token = directory.save_edit(key, row.get('revision', ''), changes, review=True, undo=action == 'undo')
+    token = directory.save_edit(key, row.get('revision', ''), changes, undo=action == 'undo')
     if action != 'undo':
         args['undo'] = key
         args['version'] = token

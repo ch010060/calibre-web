@@ -110,10 +110,13 @@ def edited_catalog(path, version, edits, edit_version):
         if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edits'").fetchone():
             choices = {}
             backgrounds = {}
+            history = set()
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edit_history'").fetchone():
+                history = {k for k, in cx.execute('SELECT DISTINCT key FROM edit_history')}
             if cx.execute("SELECT 1 FROM sqlite_master WHERE name='backgrounds'").fetchone():
                 backgrounds = dict(cx.execute('SELECT key, length(image) FROM backgrounds'))
             if cx.execute("SELECT 1 FROM sqlite_master WHERE name='banner_choices'").fetchone():
-                choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u))
+                choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u) or k in history)
                            for k, m, b, d, s, u in cx.execute(
                                'SELECT c.key, c.mode, c.book_id, c.decision, c.source, u.key '
                                'FROM banner_choices c LEFT JOIN creator_undo u ON c.key=u.key')}
@@ -515,7 +518,7 @@ def prepare_image(raw, banner, imported_mime=None):
         abort(400, '圖片無法讀取，請使用 JPEG、PNG 或 WebP。')
 
 
-def save_edit(key, revision, changes, review=False, undo=False):
+def save_edit(key, revision, changes, *, undo=False):
     # Store the reviewed image itself. A later snapshot may retire or replace that candidate.
     path = sidecar('edits')
     if not path.exists():
@@ -528,33 +531,47 @@ def save_edit(key, revision, changes, review=False, undo=False):
                    'book_id INTEGER, decision TEXT, source TEXT)')
         cx.execute('CREATE TABLE IF NOT EXISTS creator_undo(key TEXT PRIMARY KEY, face BLOB, banner BLOB, '
                    'mode TEXT, book_id INTEGER, decision TEXT, source TEXT)')
+        cx.execute('CREATE TABLE IF NOT EXISTS edit_history(id INTEGER PRIMARY KEY, key TEXT NOT NULL, '
+                   'operation TEXT NOT NULL, field TEXT NOT NULL, value BLOB, created TEXT DEFAULT CURRENT_TIMESTAMP)')
+        cx.execute('CREATE INDEX IF NOT EXISTS edit_history_key ON edit_history(key,id)')
+        cx.execute('CREATE TABLE IF NOT EXISTS backgrounds(key TEXT PRIMARY KEY, image BLOB NOT NULL)')
         old = cx.execute('SELECT revision, aliases, face, banner, mode, book_id, decision, source FROM edits '
                          'LEFT JOIN banner_choices USING(key) WHERE key=?', (key,)).fetchone()
         if revision != (old[0] if old else ''):
             abort(409, '資料已更新，請重新載入後再編輯。')
         fields = ('face', 'banner', 'mode', 'book_id', 'decision', 'source')
         values = dict(zip(fields, old[2:] if old else ()), aliases=old[1] if old else None)
+        token = secrets.token_hex(16)
         if undo:
-            previous = cx.execute('SELECT face, banner, mode, book_id, decision, source FROM creator_undo '
-                                  'WHERE key=?', (key,)).fetchone()
-            if not previous:
-                abort(409)
-            values.update(zip(fields, previous))
-        elif review:
-            cx.execute('INSERT OR REPLACE INTO creator_undo VALUES (?,?,?,?,?,?,?)',
-                       (key, *(values.get(f) for f in fields)))
-        if undo or (not review and ('face' in changes or 'banner' in changes)):
-            cx.execute('DELETE FROM creator_undo WHERE key=?', (key,))
+            last = cx.execute('SELECT operation FROM edit_history WHERE key=? ORDER BY id DESC LIMIT 1',
+                              (key,)).fetchone()
+            if last:
+                changes = dict(cx.execute('SELECT field,value FROM edit_history WHERE key=? AND operation=?',
+                                          (key, last[0])))
+                cx.execute('DELETE FROM edit_history WHERE key=? AND operation=?', (key, last[0]))
+            else:
+                # Keep the pre-upgrade undo slot beneath any new edits.
+                previous = cx.execute('SELECT face, banner, mode, book_id, decision, source FROM creator_undo '
+                                      'WHERE key=?', (key,)).fetchone()
+                if not previous:
+                    abort(409)
+                changes = dict(zip(fields, previous))
+                cx.execute('DELETE FROM creator_undo WHERE key=?', (key,))
+        else:
+            # Save only changed fields. Editing a name must not duplicate the image blobs.
+            if 'background' in changes:
+                image = cx.execute('SELECT image FROM backgrounds WHERE key=?', (key,)).fetchone()
+                values['background'] = image[0] if image else None
+            cx.executemany('INSERT INTO edit_history(key,operation,field,value) VALUES(?,?,?,?)',
+                           ((key, token, f, values.get(f)) for f in changes if changes[f] != values.get(f)))
         values.update(changes)
         if 'background' in changes:
-            cx.execute('CREATE TABLE IF NOT EXISTS backgrounds(key TEXT PRIMARY KEY, image BLOB NOT NULL)')
             if changes['background'] is None:
                 cx.execute('DELETE FROM backgrounds WHERE key=?', (key,))
             else:
                 cx.execute('INSERT OR REPLACE INTO backgrounds VALUES (?,?)', (key, changes['background']))
         cx.execute('INSERT OR REPLACE INTO banner_choices VALUES (?,?,?,?,?)',
                    (key, values.get('mode') or 'auto', values.get('book_id'), values.get('decision'), values.get('source')))
-        token = secrets.token_hex(16)
         cx.execute('INSERT OR REPLACE INTO edits VALUES (?,?,?,?,?)',
                    (key, values['aliases'], values.get('face'), values.get('banner'), token))
     edited_catalog.cache_clear()

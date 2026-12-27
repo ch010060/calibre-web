@@ -62,6 +62,22 @@ class DailySnapshotTest(TestCase):
         child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
         return child
 
+    def test_discovery_opt_in_and_catalog_guard(self):
+        from cps import creator_directory
+
+        def changed(*args, guard):
+            self.config.schedule_auto_maintenance = False
+            guard()
+
+        with NamedTemporaryFile() as state, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', side_effect=lambda name:
+                             Path(state.name) if name == 'discovery' else Path(state.name + '.absent')), \
+                patch('scripts.creator_maintenance.run_daily', side_effect=changed) as job:
+            self.task.start(None)
+            job.assert_called_once()
+            self.assertIn('creator_discovery/changed', self.task.latest['errors'])
+
     def test_banner_job_opt_in(self):
         from cps import creator_directory
         with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \

@@ -209,6 +209,20 @@ class DailyMaintenance(CalibreTask):
                                                       creator_directory.sidecar('edits'),
                                                       creator_directory.sidecar('banners'))
                     report[phase] = summary['written']
+                if getattr(creator_directory.cli_param, 'settings_path', None):
+                    state = creator_directory.sidecar('discovery')
+                    if state.is_file() and not state.is_symlink():
+                        phase = 'creator_discovery'
+                        guard()
+                        try:
+                            from scripts.creator_maintenance import run_daily
+                            report[phase] = run_daily(creator_directory.location(), catalog.parent,
+                                                      creator_directory.sidecar('edits'), state, guard=guard)
+                        except dbm.MaintenanceError:
+                            raise
+                        except Exception as exc:
+                            report[phase] = {'error': type(exc).__name__}
+                        guard()
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             if phase == "database" and "rows" not in report:
