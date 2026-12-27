@@ -154,7 +154,7 @@ def _sync(db, data, library, inventory, edited, report):
 
     for book, (uid, _, authors, _) in inventory.items():
         old = books.get(str(book))
-        if old and not old.get('registered'):
+        if old and old.get('uuid') == uid and not old.get('registered'):
             continue  # Curated bylines can intentionally differ from Calibre.
         byline = [(aid, resolve(aid, name), name) for aid, name in authors if not is_generic_author(name)]
         if any(not key for _, key, _ in byline):
@@ -236,7 +236,8 @@ def register(catalog, library, edits, state, *, guard):
                 _unlink(data['profiles'], books.pop(bid), int(bid))
                 report['removed'] += 1
         if not report['removed'] and not any(
-                str(i) not in books or books[str(i)].get('registered') for i in inventory):
+                books.get(str(i), {}).get('uuid') != row[0] or books[str(i)].get('registered')
+                for i, row in inventory.items()):
             return report
         _sync(db, data, library, inventory, edited, report)
         if report['books'] or report['removed']:

@@ -244,6 +244,21 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(data['profiles']['a3']['books'], [])
         self.assertEqual(self.sync()['books'], 0)
 
+    def test_reused_book_id_replaces_only_the_previous_work(self):
+        self.add(2, [(3, 'Anchor')])
+        self.sync()
+        before = self.edits.read_bytes()
+        with self.db:
+            self.db.execute("UPDATE books SET uuid='replacement' WHERE id=1")
+            self.db.execute("UPDATE books_authors_link SET author=3 WHERE book=1")
+        self.assertEqual(self.sync()['books'], 1)
+        data = self.read()
+        self.assertEqual(data['books']['1']['uuid'], 'replacement')
+        self.assertEqual(data['profiles']['a1']['books'], [])
+        self.assertEqual(sorted(data['profiles']['a3']['books']), [1, 2])
+        self.assertEqual(self.sync()['books'], 0)
+        self.assertEqual(self.edits.read_bytes(), before)
+
     def test_unrelated_library_cannot_populate_current_directory(self):
         self.add(2, [(3,'Other')])
         self.db.execute("UPDATE books SET uuid='wrong' WHERE id=1")
