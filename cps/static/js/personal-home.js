@@ -284,7 +284,7 @@
             if (reading) caption.append(status(book));
             caption.append(controls);
         } else {
-            caption.append(node("div", "ph-meta", book.author || "", tag(book)));
+            caption.append(node("div", "ph-meta", book.author || book.publisher || "", tag(book)));
             if (kind === "suggested" && book.reason) caption.append(node("small", "ph-reason", icon("suggested"), book.reason));
             if (kind === "recent") caption.append(status(book));
         }

@@ -33,7 +33,8 @@
 {%- endmacro %}
 
 {% macro authors(book) -%}
-  {{ links(book.authors, 'author') }}
+  {% set names = book.authors|rejectattr('name', 'equalto', 'Unknown')|list %}
+  {% if names %}{{ links(names, 'author') }}{% endif %}
   {%- for format in book.data if format.format|lower in g.constants.EXTENSIONS_AUDIO -%}
     <span class="glyphicon glyphicon-music" aria-label="{{ _('Audio') }}"></span>
   {%- endfor -%}
@@ -113,7 +114,8 @@
       {{ status(read, progress, true) }}
     </h3>
     <dl class="library-credits">
-      <dt>{{ author_label }}</dt><dd>{{ authors(book) }}</dd>
+      {% set credit = authors(book)|trim %}
+      {% if credit %}<dt>{{ author_label }}</dt><dd>{{ credit }}</dd>{% endif %}
       {% if book.publishers %}
         <dt>{{ ('社團' if comics else '出版社') if zh else _('Publisher') }}</dt>
         <dd>{{ links(book.publishers, 'publisher') }}</dd>

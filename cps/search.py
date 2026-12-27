@@ -80,7 +80,7 @@ def recent_searches(item_id=None):
 
 
 def _suggestion(book):
-    return dict(id=book.id, title=book.title, authors=[a.name for a in book.authors],
+    return dict(id=book.id, title=book.title, authors=[a.name for a in book.authors if a.name != 'Unknown'],
                 href=url_for('web.show_book', book_id=book.id),
                 cover=url_for('web.get_cover', book_id=book.id, resolution='sm',
                               c=cover_version(config, book.path, book.last_modified)))

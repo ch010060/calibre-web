@@ -533,6 +533,22 @@ class MeiliSyncTest(TestCase):
         self.sql("UPDATE books_languages_link SET book=2 WHERE book=1")
         self.assertEqual(sync.reconcile()[0]["changed"], 2)
 
+    def test_unsigned_authors_are_omitted_without_changing_other_fields_or_losing_snapshot_matches(self):
+        self.sql("UPDATE authors SET name='Unknown'")
+        self.sql("UPDATE books SET title='Unknown' WHERE id=1")
+        self.sql("INSERT INTO authors VALUES (2,'Unknown Artist'),(3,'unknown')")
+        self.sql("INSERT INTO books_authors_link VALUES (2,1),(2,2),(2,3)")
+        self.sql("INSERT INTO languages VALUES (1,'chi')")
+        self.sql("INSERT INTO books_languages_link VALUES (1,1)")
+        with closing(sqlite3.connect(self.path)) as con:
+            docs = sync._documents(con, "main")
+            fingerprints = sync._snapshot_digests(con, {1})[1]
+            legacy = sync._documents(con, "main", legacy=True)[1]
+        self.assertEqual((docs[1]["authors"], docs[1]["title"], docs[1]["publisher"]), ([], "Unknown", ["first"]))
+        self.assertEqual(docs[2]["authors"], ["Unknown Artist", "unknown"])
+        for doc in (legacy, dict(docs[1], authors=["Unknown"]), docs[1]):
+            self.assertIn(sync._document_digest(doc), fingerprints)
+
     def test_snapshot_recognizes_exact_legacy_and_projected_versions(self):
         self.sql("INSERT INTO languages VALUES (1,'chi')")
         self.sql("INSERT INTO books_languages_link VALUES (1,1)")
