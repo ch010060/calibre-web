@@ -59,6 +59,10 @@ class Batch:
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("CREATE TABLE IF NOT EXISTS intake (library TEXT, book INTEGER, signature TEXT, "
                        "receipt TEXT, PRIMARY KEY(library,book))")
+            db.execute("CREATE TABLE IF NOT EXISTS intake_archives (library TEXT, book INTEGER, signature TEXT, "
+                       "pages INTEGER, sha256 TEXT, PRIMARY KEY(library,book))")
+            self.archives = {book: (sig, pages, sha) for book, sig, pages, sha in db.execute(
+                "SELECT book,signature,pages,sha256 FROM intake_archives WHERE library=?", (library,))}
             old = {book: (sig, receipt) for book, sig, receipt in db.execute(
                 "SELECT book,signature,receipt FROM intake WHERE library=?", (library,))}
         self.baseline = not old
@@ -96,16 +100,31 @@ class Batch:
                     row["size_status"] = ("missing" if row["size"] is None
                                           else _comparison(current["expected_size"], row["size"]))
                     row["pages_status"] = "not_applicable"
-                elif same and previous.get("archive") == "ok":
-                    row.update(check_archive=False, archive="ok", pages=previous["pages"], size=previous["size"],
-                               pages_status=_comparison(current["expected_pages"], previous["pages"]),
-                               size_status=_comparison(current["expected_size"], previous["size"]),
-                               sha256=previous["sha256"], checked_pages=0, reused=True)
+                else:
+                    saved, pages, sha = self.archives.get(book, (None, None, None))
+                    if same and previous.get("archive") == "ok":
+                        saved, pages, sha = signature, previous["pages"], previous["sha256"]
+                    if saved == signature and current["revision"]:
+                        size = current["revision"][3]
+                        row.update(check_archive=False, archive="ok", pages=pages, size=size,
+                                   pages_status=_comparison(current["expected_pages"], pages),
+                                   size_status=_comparison(current["expected_size"], size),
+                                   sha256=sha, checked_pages=0, reused=sha == row["previous_sha256"])
                 self.items[book] = row
             self.pending[book] = (signature, receipt, row, path, current["revision"], same)
         self.removed = list(old)
         if book is None:
             raise MaintenanceError("empty")
+
+    def checkpoint(self, book):
+        """Only save verified bytes. Downstream jobs still require a committed receipt."""
+        row = self.items[book]
+        if row["archive"] != "ok":
+            return
+        saved = (self.pending[book][0], row["pages"], row["sha256"])
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO intake_archives VALUES (?,?,?,?,?)", (self.library, book, *saved))
+        self.archives[book] = saved
 
     def processing(self, creators, guard):
         store = Store(self.path, self.library)
@@ -153,8 +172,10 @@ class Batch:
             if encoded != prior or self.baseline:
                 updates.append((self.library, book, signature, encoded))
         guard()
-        if updates or self.removed:
+        if updates or self.removed or self.archives:
             with closing(sqlite3.connect(self.path)) as db, db:
+                if self.archives:
+                    db.execute("DELETE FROM intake_archives WHERE library=?", (self.library,))
                 db.executemany("DELETE FROM intake WHERE library=? AND book=?",
                                ((self.library, book) for book in self.removed))
                 db.executemany("INSERT OR REPLACE INTO intake VALUES (?,?,?,?)", updates)

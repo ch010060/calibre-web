@@ -4,7 +4,47 @@ from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+import subprocess
+import sys
+import time
+
+
+# The web worker and discovery share a process. Never write a heartbeat on the request path.
+_activity = {}
+
+
+def note_activity(kind):
+    _activity[kind] = time.monotonic()
+
+
+def foreground():
+    now = time.monotonic()
+    for kind, seconds in (('reading', 120), ('search', 15)):
+        if 0 <= now - _activity.get(kind, -float('inf')) < seconds:
+            return kind
+
+
+def pressure(db):
+    # The standalone tag runner cannot see the web worker's in-memory timers.
+    tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'comic_history' in tables and db.execute(
+            "SELECT 1 FROM comic_history WHERE updated_at>=datetime('now','-2 minutes') LIMIT 1").fetchone():
+        return 'reading'
+    if 'reading_activity' in tables and db.execute(
+            "SELECT 1 FROM reading_activity WHERE end_ms>=? LIMIT 1", (int(time.time() - 120) * 1000,)).fetchone():
+        return 'reading'
+    if hasattr(os, 'getloadavg') and os.getloadavg()[0] >= (os.cpu_count() or 1) * 0.85:
+        return 'cpu'
+    if sys.platform == 'darwin':
+        try:
+            vm = subprocess.check_output(['/usr/bin/vm_stat'], text=True, timeout=2)
+            pages = sum(int(n) for n in re.findall(r'Pages (?:free|inactive):\s*(\d+)', vm))
+            if pages * os.sysconf('SC_PAGE_SIZE') < 1536 * 1024**2:
+                return 'memory'
+        except (OSError, subprocess.SubprocessError):
+            return 'memory'
 
 
 @contextmanager

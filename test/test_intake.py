@@ -102,6 +102,80 @@ class IntakeTest(TestCase):
         self.complete(batch)
         self.assertEqual(batch.finish(lambda: None)["ok"], 1)
 
+    def test_resume_only_completed_archives_with_unchanged_identity(self):
+        files = {book: self.add(book) for book in range(1, 6)}
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[4]["archive"] = "incomplete"
+        for book in range(1, 5):
+            batch.checkpoint(book)
+        files[2].write_bytes(b"edit")
+        with self.db:
+            self.db.execute("UPDATE books SET uuid='replacement' WHERE id=3")
+        retry = self.plan()
+        self.assertEqual([i for i, row in retry.items.items() if row["check_archive"]], [2, 3, 4, 5])
+        self.assertEqual(retry.items[1]["checked_pages"], 0)
+        self.assertEqual(retry.items[1]["vector"], "unavailable")
+        self.complete(retry)
+        self.assertEqual(retry.finish(lambda: None)["ok"], 5)
+        with sqlite3.connect(batch.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM intake_archives").fetchone()[0], 0)
+        db.close()
+        self.assertEqual(self.plan().items, {})
+
+    def test_interrupted_publish_keeps_archive_proof_and_fills_only_missing_thumbnail(self):
+        from cps import cli_param, content_thumbs
+        with patch.object(cli_param, "gd_path", str(self.root / "drive.db"), create=True):
+            from cps.tasks import thumbnail
+        source = self.add(1)
+        cover = self.root / "cover.jpg"
+        Image.new("RGB", (40, 60), "blue").save(cover)
+        with ZipFile(source, "w") as archive:
+            archive.write(cover, "1.jpg")
+            archive.write(cover, "2.jpg")
+        cfg = SimpleNamespace(config_calibre_dir=str(self.root), config_content_thumbs_enabled=True)
+        with (patch.object(fs.FileSystem, "_cache_dir", str(self.root / "cache")),
+              patch.object(thumbnail, "config", cfg)):
+            task = thumbnail.TaskGenerateContentThumbnails()
+            book, = task._books_from_archive_rows([(1, ".", "1", "CBZ")])
+            batch = self.plan()
+            task.intake, task.intake_checkpoint = batch.items, batch.checkpoint
+            self.assertEqual(task.create_book_content_thumbnails(book), (2, 0, 0))
+            calls = iter((True, False))
+
+            def guard():
+                if not next(calls):
+                    raise MaintenanceError("changed")
+
+            with self.assertRaises(MaintenanceError):
+                batch.finish(guard)
+            folder = Path(content_thumbs.content_book_dir(task.cache, 1))
+            missing = next(folder.glob("*.jpg"))
+            missing.rename(missing.with_suffix(".backup"))
+            retry = self.plan()
+            task.intake, task.intake_checkpoint = retry.items, retry.checkpoint
+            self.assertFalse(retry.items[1]["check_archive"])
+            with patch.object(thumbnail, "ArchiveCheck", side_effect=AssertionError("repeat validation")):
+                self.assertEqual(task.create_book_content_thumbnails(book), (1, 1, 0))
+
+    def test_resume_new_bytes_does_not_accept_previous_tags(self):
+        from scripts.intake_status import Store
+        source = self.add(2)
+        batch = self.plan()
+        self.complete(batch)
+        batch.finish(lambda: None)
+        Store(batch.path, "lib").publish({2: {"tags": "done"}})
+        source.write_bytes(b"edit")
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[2].update(sha256="b" * 64, reused=False)
+        batch.checkpoint(2)
+        retry = self.plan()
+        self.assertFalse(retry.items[2]["check_archive"])
+        self.complete(retry)
+        retry.finish(lambda: None)
+        self.assertEqual(Store(batch.path, "lib").receipts[2]["processing"]["tags"], "changed")
+
     def test_changed_catalog_or_source_cannot_advance_state(self):
         source = self.add(12)
         batch = self.plan()
@@ -196,6 +270,7 @@ class IntakeTest(TestCase):
               patch.object(daily.dbm, "maintain", return_value=({"rows": 0, "books": 1}, None)),
               patch.object(daily, "maintain_cache", return_value=({"unknown": 0}, None)),
               patch.object(daily.snapshots, "prune", return_value={"removed": 0}),
+              patch.object(Batch, "checkpoint", autospec=True, side_effect=Batch.checkpoint) as checkpoint,
               patch.object(daily.meili_sync, "reconcile", side_effect=search) as sync,
               patch.object(daily.catalog_changes, "record"),
               patch.object(thumbnail, "config", cfg),
@@ -207,4 +282,5 @@ class IntakeTest(TestCase):
                 self.assertEqual(report["intake"]["ok"], checked, report)
                 self.assertEqual(report["pages"], checked * 2)
             self.assertEqual(sync.call_count, 4)
+            self.assertEqual(checkpoint.call_count, 1)
             self.assertNotIn("intake", sync.call_args.kwargs)

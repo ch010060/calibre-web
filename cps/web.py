@@ -99,6 +99,22 @@ except ImportError:
 
 from functools import wraps
 
+
+@app.before_request
+def prioritize_interactive_requests():
+    if request.blueprint == 'search' or (request.endpoint == 'web.books_list'
+                                        and request.view_args.get('data') in ('search', 'advsearch')):
+        kind = 'search'
+    elif request.endpoint in ('web.read_book', 'web.get_comic_book', 'web.reader_thumbnails',
+                              'web.reader_next', 'web.page_thumb'):
+        kind = 'reading'
+    else:
+        return
+    if current_user.is_authenticated or config.config_anonbrowse:
+        from scripts.intake_status import note_activity
+        note_activity(kind)
+
+
 @app.after_request
 def add_security_headers(resp):
     csp = "default-src 'self'"

@@ -62,6 +62,39 @@ class DailySnapshotTest(TestCase):
         child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
         return child
 
+    def test_interactive_endpoints_signal_without_database_heartbeats(self):
+        from flask import Flask
+        from cps import web
+        app = Flask(__name__)
+        app.before_request(web.prioritize_interactive_requests)
+        app.add_url_rule('/<data>/stored/1/2', 'web.books_list', lambda data: data)
+        app.add_url_rule('/reader', 'web.get_comic_book', lambda: 'page')
+        app.add_url_rule('/suggest', 'search.suggest', lambda: 'suggest')
+        client = app.test_client()
+        with patch.object(web, 'current_user', SimpleNamespace(is_authenticated=True)), \
+                patch.object(daily.intake_status, '_activity', {}) as activity:
+            for url, expected in (('/search/stored/1/2', 'search'), ('/advsearch/stored/1/2', 'search'),
+                                  ('/suggest', 'search'), ('/reader', 'reading'), ('/new/stored/1/2', None)):
+                activity.clear()
+                self.assertEqual(client.get(url).status_code, 200)
+                self.assertEqual(daily.intake_status.foreground(), expected)
+
+    def test_search_outage_still_allows_local_registration(self):
+        from cps import creator_directory
+        self.config.config_meilisearch_enabled = True
+        self.config.config_meilisearch_host = "http://example.invalid"
+        with NamedTemporaryFile() as state, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', side_effect=lambda name:
+                             Path(state.name) if name == 'discovery' else Path(state.name + '.absent')), \
+                patch.object(daily.meili_sync, 'reconcile', side_effect=OSError()), \
+                patch('scripts.creator_maintenance.run_daily', return_value={'registration': {'books': 1}}) as job:
+            self.task.start(None)
+            self.assertEqual(self.task.latest['errors'], ['search/offline'])
+            job.assert_called_once()
+            self.assertEqual(self.task.latest['creator_discovery']['registration']['books'], 1)
+            self.assertNotIn('retired', self.task.latest)
+
     def test_discovery_opt_in_and_catalog_guard(self):
         from cps import creator_directory
 
@@ -77,6 +110,40 @@ class DailySnapshotTest(TestCase):
             self.task.start(None)
             job.assert_called_once()
             self.assertIn('creator_discovery/changed', self.task.latest['errors'])
+
+    def test_busy_foreground_keeps_art_requests_pending(self):
+        from cps import creator_directory
+        with NamedTemporaryFile() as file, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', return_value=Path(file.name)), \
+                patch.object(daily.intake_status, 'foreground', return_value='search'), \
+                patch('scripts.creator_maintenance.artwork_requests', return_value=('a1',)) as requests, \
+                patch('scripts.creator_maintenance.run_daily', return_value={}) as discover, \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv') as pixiv, \
+                patch('scripts.creator_banners.build_creator_banners') as banners, \
+                patch('scripts.creator_backdrops.build_creator_backdrops') as backdrops:
+            self.task.start(None)
+            discover.assert_called_once()
+            requests.assert_called_once_with(Path(file.name))
+            for job in (pixiv, banners, backdrops):
+                job.assert_not_called()
+            self.assertEqual(self.task.latest['creator_paused'], 'search')
+
+    def test_manual_artwork_pair_is_scheduled_together(self):
+        from cps import creator_directory
+        with NamedTemporaryFile() as file, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', return_value=Path(file.name)), \
+                patch.object(daily.intake_status, '_activity', {}), \
+                patch('scripts.creator_maintenance.artwork_requests', return_value=('a1',)) as requests, \
+                patch('scripts.creator_maintenance.run_daily', return_value={}), \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv'), \
+                patch('scripts.creator_banners.build_creator_banners',
+                      side_effect=lambda *a, **kw: daily.intake_status.note_activity('search') or {'written': 1}), \
+                patch('scripts.creator_backdrops.build_creator_backdrops', return_value={'written': 1}) as bg:
+            self.task.start(None)
+            bg.assert_called_once()
+            requests.assert_called_with(Path(file.name), completed=('a1',))
 
     def test_banner_job_opt_in(self):
         from cps import creator_directory

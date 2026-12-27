@@ -110,9 +110,7 @@ def infer(net, path):
     return dict(raw=np.stack(rows), pages=pages, count=len(names))
 
 
-def run(args):
-    import numpy as np
-    import psutil
+def run(args, *, pause=None):
     root = args.library.parent
     queue = books(args.library)
     if args.ids:
@@ -124,6 +122,10 @@ def run(args):
     counts = dict(total=len(queue), generated=0, reused=0, failed=0, pages=0)
     start = time.monotonic()
     for index, book in enumerate(queue, 1):
+        reason = pause and pause()
+        if reason:
+            counts.update(paused=reason, pending=[row[0] for row in queue[index-1:]])
+            break
         try:
             path, identity = revision(root, book)
             dest = checkpoint(args.output, identity)
@@ -132,8 +134,14 @@ def run(args):
             print(json.dumps(dict(error=type(exc).__name__, book_id=book[0])), flush=True)
             continue
         cached = dest.exists()
-        if not cached and net is None:
-            net = session(args.model, args.threads)
+        if not cached:
+            import numpy as np
+            import psutil
+            if pause and psutil.virtual_memory().available < 1100 * 1024**2:
+                counts.update(paused='memory', pending=[row[0] for row in queue[index-1:]])
+                break
+            if net is None:
+                net = session(args.model, args.threads)
         try:
             if cached:
                 _, pages = read_result(dest, identity)
@@ -141,7 +149,7 @@ def run(args):
             else:
                 if shutil.disk_usage(args.output).free < 2 * 1024**3:
                     raise SystemExit('Insufficient disk space')
-                while psutil.virtual_memory().available < 1100 * 1024**2:
+                while not pause and psutil.virtual_memory().available < 1100 * 1024**2:
                     time.sleep(5)
                 data = infer(net, path)
                 if revision(root, book) != (path, identity):

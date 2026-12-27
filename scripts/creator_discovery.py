@@ -9,14 +9,49 @@ import unicodedata
 import zipfile
 import zlib
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 
 from .creator_backdrops import LIMIT, fingerprint, read_art
 from .creator_banners import read_only
+from .intake_status import foreground
 
 OCR_TIMEOUT = 30
+
+
+class _Busy(Exception):
+    pass
+
+
+def _yield_to_reader():
+    reason = foreground()
+    if reason:
+        raise _Busy(reason)
+
+
+def _vision(images):
+    command = ['/usr/bin/swift', str(Path(__file__).with_suffix('.swift'))]
+    if Path('/usr/sbin/taskpolicy').is_file():
+        command[:0] = ['/usr/sbin/taskpolicy', '-b']
+    payload = json.dumps(images)
+    _yield_to_reader()
+    job = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, text=True)
+    # Keep one uninterrupted stdin writer even when an image exceeds the pipe buffer.
+    with job, ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            transfer = pool.submit(job.communicate, payload, timeout=OCR_TIMEOUT)
+            while not wait([transfer], timeout=0.1).done:
+                _yield_to_reader()
+            output, _ = transfer.result()
+        except BaseException:
+            job.kill()
+            raise
+    if job.returncode:
+        raise subprocess.CalledProcessError(job.returncode, command)
+    return json.loads(output)
 
 
 def _ocr(path):
@@ -28,6 +63,7 @@ def _ocr(path):
         for index in dict.fromkeys([len(pages) - n for n in (2, 3, 4, 1)] + [1]):
             if not 0 <= index < len(pages):
                 continue
+            _yield_to_reader()
             page = pages[index]
             if page.file_size > LIMIT or page.flag_bits & 1:
                 continue
@@ -42,9 +78,7 @@ def _ocr(path):
             images[str(index + 1)] = base64.b64encode(output.getvalue()).decode('ascii')
     if not images:
         raise ValueError('No usable page for local OCR')
-    job = subprocess.run(['/usr/bin/swift', str(Path(__file__).with_suffix('.swift'))],
-                         input=json.dumps(images), text=True, capture_output=True, timeout=OCR_TIMEOUT, check=True)
-    return json.loads(job.stdout)
+    return _vision(images)
 
 
 _HANDLE = r'[A-Za-z0-9_]{1,15}'
@@ -268,6 +302,10 @@ def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=N
                         raise ValueError('Missing or invalid archive')
                 pages = _ocr(path) if path else {}
                 status, retry = 'done', 0
+            except _Busy as exc:
+                report['checked'] -= 1
+                report['paused'] = str(exc)
+                break
             except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError,
                     subprocess.SubprocessError):
                 pages = {}

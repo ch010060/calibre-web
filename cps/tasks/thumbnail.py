@@ -634,6 +634,9 @@ class TaskGenerateContentThumbnails(CalibreTask):
         finally:
             if source:
                 check.finish(source)
+                checkpoint = getattr(self, 'intake_checkpoint', None)
+                if checkpoint:
+                    checkpoint(book.id)
         return 0, 0, 1
 
     def _generate_pages(self, book, fmt, check=None):
