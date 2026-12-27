@@ -1,14 +1,19 @@
 """Optional local discovery. Never apply an identity match or replace a portrait here."""
 import hashlib
 import json
+import os
 import re
 import sqlite3
+import subprocess
+import sys
 import time
 from contextlib import closing
+from pathlib import Path
 
 from .creator_banners import read_only
 from .creator_discovery import discover
 from .creator_pixiv import _protected
+from .creator_registration import register
 from .creator_sources import refresh_sources
 
 
@@ -105,7 +110,32 @@ class _Deferred(Exception):
     pass
 
 
-def run_daily(catalog, library, edits, state, *, guard):
+def _pause(app, deadline):
+    # Leave time for registration and source checks, even with a large queue.
+    if time.monotonic() >= deadline - 20:
+        return 'time'
+    if not app:
+        return None
+    with read_only(Path(app)) as db:
+        if db.execute("SELECT 1 FROM comic_history WHERE updated_at>=datetime('now','-2 minutes') LIMIT 1").fetchone():
+            return 'reading'
+        if db.execute("SELECT 1 FROM reading_activity WHERE end_ms>=? LIMIT 1",
+                      (int(time.time() - 120) * 1000,)).fetchone():
+            return 'reading'
+    if os.getloadavg()[0] >= (os.cpu_count() or 1) * 0.85:
+        return 'cpu'
+    if sys.platform == 'darwin':
+        try:
+            vm = subprocess.check_output(['/usr/bin/vm_stat'], text=True, timeout=2)
+            pages = sum(int(n) for n in re.findall(r'Pages (?:free|inactive):\s*(\d+)', vm))
+            if pages * os.sysconf('SC_PAGE_SIZE') < 1536 * 1024**2:
+                return 'memory'
+        except (OSError, subprocess.SubprocessError):
+            return 'memory'
+    return None
+
+
+def run_daily(catalog, library, edits, state, app=None, *, guard):
     import fcntl
 
     if state.is_symlink() or not state.is_file() or state.stat().st_nlink != 1 or any(
@@ -126,7 +156,9 @@ def run_daily(catalog, library, edits, state, *, guard):
             return {'busy': True}
         for phase, action in (
                 ('photos', lambda: recycle(catalog, state, int(time.time()), check)),
-                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=3, guard=check)),
+                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=None,
+                                               guard=check, pause=lambda: _pause(app, deadline))),
+                ('registration', lambda: register(catalog, library, edits, state, guard=check)),
                 ('merges', lambda: merge_counts(state, edits)),
                 ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check))):
             try:

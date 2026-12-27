@@ -202,7 +202,7 @@ def _reconcile(cx, original, names, owners):
             stale.append((rowid,))
         elif kind == 'merge':
             match = json.loads(proof)['match']
-            if original.get(value[1:], value) != value or owners.get(_fold(match)) != {value}:
+            if original.get(value[1:], value) != value or owners.get(_fold(match), set()) - {key} != {value}:
                 stale.append((rowid,))
         elif kind == 'account' and key in owners.get(value, ()):
             stale.append((rowid,))
@@ -211,7 +211,7 @@ def _reconcile(cx, original, names, owners):
     cx.executemany('DELETE FROM discovery_candidates WHERE rowid=?', stale)
 
 
-def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None):
+def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None, pause=None):
     """Scan new/changed books, or explicitly requested IDs. Keep only structured hints."""
     library = library.resolve()
     if state.is_symlink() or (state.exists() and any(state.samefile(other) for other in
@@ -243,8 +243,15 @@ def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=N
             _reconcile(cx, data['original'], names, owners)
         pending = cx.execute("SELECT book,fingerprint FROM discovery_books WHERE status IN ('queued','failed') "
                              "AND retry_after<=? ORDER BY retry_after,book DESC LIMIT ?",
-                             (int(time.time()), max(0, limit))).fetchall()
+                             (int(time.time()), 101 if limit is None else max(0, limit))).fetchall()
+        if limit is None:
+            limit = 91 if len(pending) > 100 else 50 if len(pending) > 50 else 30
+            pending = pending[:limit]
         for book, digest in pending:
+            reason = pause and pause()
+            if reason:
+                report['paused'] = reason
+                break
             if guard:
                 guard()
             if book not in inventory or inventory[book][1] != digest:
