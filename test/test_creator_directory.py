@@ -94,9 +94,9 @@ class CreatorTest(unittest.TestCase):
         self.user.is_authenticated = False
         self.assertEqual(self.client.get('/creators').status_code, 404)
 
-    def add_candidates(self, ref='original'):
+    def add_candidates(self, ref='original', fmt='WEBP'):
         pic = BytesIO()
-        Image.new('RGB', (80, 80), 'red' if ref == 'original' else 'blue').save(pic, 'WEBP')
+        Image.new('RGB', (80, 80), 'red' if ref == 'original' else 'blue').save(pic, fmt)
         with closing(sqlite3.connect(self.path)) as cx, cx:
             profiles = json.loads(cx.execute("SELECT value FROM directory WHERE key='profiles'").fetchone()[0])
             profiles['a1'].update(image=ref, candidate=True, review=dict(
@@ -104,7 +104,7 @@ class CreatorTest(unittest.TestCase):
             profiles['a2'].update(review=dict(status='suspect', face=ref, alternative=ref))
             cx.execute("UPDATE directory SET value=? WHERE key='profiles'", (json.dumps(profiles),))
             cx.execute('CREATE TABLE IF NOT EXISTS photos(hash TEXT PRIMARY KEY, mime TEXT, image BLOB)')
-            cx.execute('INSERT INTO photos VALUES (?,?,?)', (ref, 'image/webp', pic.getvalue()))
+            cx.execute('INSERT INTO photos VALUES (?,?,?)', (ref, Image.MIME[fmt], pic.getvalue()))
         directory.snapshot.cache_clear()
 
     def decision(self, action, key='a1', tab='portraits', **kw):
@@ -113,6 +113,21 @@ class CreatorTest(unittest.TestCase):
         values = dict(key=key, revision=revision(key, row), action=action)
         values.update(kw)
         return self.client.post('/creators/review?tab=' + tab, data=values)
+
+    def test_imported_formats_do_not_expand_upload_permissions(self):
+        import pillow_avif  # noqa: F401
+        for fmt in ('GIF', 'AVIF'):
+            with self.subTest(fmt=fmt):
+                self.add_candidates(fmt, fmt)
+                pic = self.client.get('/creators/review/a1/face')
+                self.assertEqual(pic.mimetype, Image.MIME[fmt])
+                self.assertEqual(self.decision('replace', face=(BytesIO(pic.data), 'photo.' + fmt)).status_code, 400)
+                self.assertEqual(self.decision('accept').status_code, 303)
+                self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+                self.assertEqual(self.decision('replace', 'a2').status_code, 303)
+                self.assertEqual(self.decision('undo', 'a2', tab='history').status_code, 303)
+                self.assertEqual(self.decision('banner', tab='banners', strategy='native').status_code, 303)
+                self.assertEqual(self.decision('undo', tab='history').status_code, 303)
 
     def test_review_guards_and_undo(self):
         from cps.creator_review import revision

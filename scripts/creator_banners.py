@@ -142,7 +142,9 @@ def banner_row(key, profile, books, library, choice, previous):
 
 def build_creator_banners(catalog, library, output, edits=None):
     library = library.resolve()
-    edits = edits or catalog.with_suffix('.edits.db')
+    if edits is None:
+        edits = (catalog.with_name('creators.edits.db') if catalog.name == 'creators.v2.db'
+                 else catalog.with_suffix('.edits.db'))
     if output.resolve() in (catalog.resolve(), edits.resolve(), library / 'metadata.db'):
         raise ValueError('Banner output must be separate from input databases')
     with read_only(catalog) as cx:

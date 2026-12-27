@@ -3,8 +3,6 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from io import BytesIO
-from types import SimpleNamespace
 
 from flask import abort, flash, make_response, redirect, request, url_for
 
@@ -160,7 +158,7 @@ def submit():
 
     def reviewed(field):
         pic = candidate(key, field)
-        return directory.upload(SimpleNamespace(stream=BytesIO(pic.data)), field == 'banner')
+        return directory.prepare_image(pic.data, field == 'banner', pic.mimetype)
 
     if action == 'accept' and status(row) in ('pending', 'suggested') and check.get('face') == row.get('image'):
         changes = dict(face=reviewed('face'), decision='accepted', source=check.get('source') or '已確認')

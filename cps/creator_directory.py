@@ -294,8 +294,19 @@ def upload(file, banner):
     raw = file.stream.read(limit + 1)
     if len(raw) > limit:
         abort(413)
+    return prepare_image(raw, banner)
+
+
+def prepare_image(raw, banner, imported_mime=None):
+    formats = ['JPEG', 'PNG', 'WEBP']
+    if imported_mime == 'image/gif':
+        formats.append('GIF')
+    elif imported_mime == 'image/avif':
+        if 'AVIF' not in Image.OPEN:
+            import pillow_avif  # noqa: F401 - registers the decoder on Pillow 10
+        formats.append('AVIF')
     try:
-        with Image.open(BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP']) as image:
+        with Image.open(BytesIO(raw), formats=formats) as image:
             if image.width * image.height > 16000000:
                 abort(413)
             image = ImageOps.exif_transpose(image).convert('RGB')

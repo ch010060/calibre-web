@@ -89,6 +89,18 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertEqual(self.build()['written'], 1)
         self.assertEqual(json.loads(self.rows()['g1']['sources']), {'3': 'uuid3'})
 
+    def test_versioned_catalog_uses_shared_manual_choices(self):
+        versioned = self.root / 'creators.v2.db'
+        versioned.write_bytes(self.catalog.read_bytes())
+        with closing(sqlite3.connect(self.edits)) as cx, cx:
+            cx.execute('CREATE TABLE edits(key TEXT, banner BLOB)')
+            cx.execute("INSERT INTO edits VALUES ('a1', ?)", (b'manual',))
+            cx.execute('CREATE TABLE banner_choices(key TEXT, mode TEXT, book_id INTEGER)')
+            cx.execute("INSERT INTO banner_choices VALUES ('g1', 'single', 3)")
+        build_creator_banners(versioned, self.root, self.output)
+        self.assertNotIn('a1', self.rows())
+        self.assertEqual(self.rows()['g1']['requested_book'], 3)
+
     def test_invalid_sources(self):
         self.build()
         with closing(sqlite3.connect(self.root / 'metadata.db')) as cx, cx:
