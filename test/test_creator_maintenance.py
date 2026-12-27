@@ -86,6 +86,22 @@ class CreatorMaintenanceTest(TestCase):
         with self.assertRaises(ValueError):
             jobs.ignore_pair(self.state, 'a2', 'g1')
 
+    def test_pause_between_books_stops_ocr_and_external_requests(self):
+        paused = False
+
+        def scan(*args, pause, **kwargs):
+            nonlocal paused
+            self.assertIsNone(pause())
+            paused = True
+            return {'checked': 1, 'paused': pause()}
+
+        with patch.object(jobs, 'discover', side_effect=scan), patch.object(jobs, 'foreground', return_value=None), \
+                patch.object(jobs, 'refresh_sources') as sources:
+            report = jobs.run_daily(self.catalog, self.root, self.edits, self.state, guard=lambda: None,
+                                    pause=lambda: 'paused' if paused else None)
+            self.assertEqual(report['discovery'], {'checked': 1, 'paused': 'paused'})
+            sources.assert_not_called()
+
     def test_budget_concurrency_and_source_errors(self):
         def scan(*args, **kwargs):
             self.assertEqual(self.run_daily(), {'busy': True})

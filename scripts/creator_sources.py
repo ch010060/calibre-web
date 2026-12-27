@@ -159,7 +159,7 @@ def _stage(db, catalog, target, row, changes, now):
     return count
 
 
-def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=None):
+def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=None, pause=None):
     """Check the oldest eligible accounts; only stage changes for later review."""
     stats = dict(checked=0, staged=0, failed=0, unchanged=0, protected=0)
     metadata = library / 'metadata.db'
@@ -201,6 +201,9 @@ def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=
                 continue
             if site == 'Pixiv' and ('*' in retry or account in retry):
                 continue
+            if pause and (reason := pause()):
+                stats['paused'] = reason
+                break
             if guard:
                 guard()
             with db:

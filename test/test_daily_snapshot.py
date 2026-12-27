@@ -98,7 +98,7 @@ class DailySnapshotTest(TestCase):
     def test_discovery_opt_in_and_catalog_guard(self):
         from cps import creator_directory
 
-        def changed(*args, guard):
+        def changed(*args, guard, pause):
             self.config.schedule_auto_maintenance = False
             guard()
 
@@ -130,6 +130,29 @@ class DailySnapshotTest(TestCase):
             self.assertIn("coverage", self.order)
             self.assertEqual(self.task.latest["state"], "deferred")
             self.assertEqual(self.task.latest["creator_paused"], "paused")
+
+    def test_pause_during_discovery_leaves_art_pending_and_preserves_first_result(self):
+        from cps import creator_directory
+
+        def scan(*args, guard, pause):
+            self.assertIsNone(pause())
+            admin.return_value = "paused"
+            self.assertEqual(pause(), "paused")
+            return {"discovery": {"checked": 1, "paused": "paused"}}
+
+        with NamedTemporaryFile() as file, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', return_value=Path(file.name)), \
+                patch.object(daily.maintenance_events, 'pause_reason', return_value=None) as admin, \
+                patch('scripts.creator_maintenance.artwork_requests', return_value=('a1',)) as requests, \
+                patch('scripts.creator_maintenance.run_daily', side_effect=scan), \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv', return_value={}), \
+                patch('scripts.creator_banners.build_creator_banners') as banners:
+            self.task.start(None)
+            banners.assert_not_called()
+            requests.assert_called_once_with(Path(file.name))
+            self.assertEqual(self.task.latest["state"], "deferred")
+            self.assertEqual(self.task.latest["creator_discovery"]["discovery"]["checked"], 1)
 
     def test_busy_foreground_keeps_art_requests_pending(self):
         from cps import creator_directory

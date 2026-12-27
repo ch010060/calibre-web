@@ -248,7 +248,7 @@ class DailyMaintenance(CalibreTask):
                         from scripts.creator_pixiv import refresh_creator_pixiv
                         report[phase] = refresh_creator_pixiv(
                             creator_directory.location(), catalog.parent, creator_directory.sidecar('edits'),
-                            creator_directory.sidecar('pixiv'), guard=guard)
+                            creator_directory.sidecar('pixiv'), guard=guard, pause=paused_by_admin)
                     except dbm.MaintenanceError:
                         raise
                     except Exception as exc:
@@ -261,7 +261,8 @@ class DailyMaintenance(CalibreTask):
                     try:
                         from scripts.creator_maintenance import run_daily
                         report[phase] = run_daily(creator_directory.location(), catalog.parent,
-                                                  creator_directory.sidecar('edits'), state, paths[0], guard=guard)
+                                                  creator_directory.sidecar('edits'), state, paths[0], guard=guard,
+                                                  pause=paused_by_admin)
                     except dbm.MaintenanceError:
                         raise
                     except Exception as exc:
