@@ -94,7 +94,8 @@ class MaintenanceCenterTest(unittest.TestCase):
         self.data["maintenance"].update(
             daily=[dict(id="a", job="daily", started=start, duration=30, counts=dict(covers=0, pages=1, repaired=0),
                         state="partial", steps=[dict(name=phase, state="failed", duration=30,
-                                                    parts=dict(discovery=dict(state="failed", duration=20)))])],
+                                                    parts=dict(discovery=dict(state="failed", duration=20),
+                                                               sources=dict(state="ok", duration=8, counts=dict(identity=2))))])],
             retry=[dict(id="b", job="retry", parent="a", started="2026-12-27T04:14:03+08:00", phase=phase,
                         state="unchanged", steps=[dict(name=phase, state="unchanged", duration=2)], counts={})],
             tags=[dict(id="c", job="tags", started="2026-12-27T05:30:00+08:00", counts=dict(inferred=0),
@@ -107,6 +108,7 @@ class MaintenanceCenterTest(unittest.TestCase):
         self.assertEqual(self.panel.locator("[data-retry]").count(), 0)
         self.panel.locator("#dc-events summary").click()
         self.assertIn("探索與 OCR", self.panel.inner_text())
+        self.assertIn("身分待核對 2", self.panel.inner_text())
         self.assertIn("閱讀中", self.panel.inner_text())
         self.panel.locator("#dc-run").select_option(index=2)
         self.assertIn("04:14:03", self.panel.locator("#dc-stages").text_content())

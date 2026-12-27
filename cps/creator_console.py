@@ -36,6 +36,7 @@ def _runs():
         scan = result.get('discovery', {})
         errors = sum('error' in v for v in result.values() if isinstance(v, dict))
         yield dict(time=day['time'], checked=scan.get('checked', 0) + sources.get('checked', 0),
+                   identity=sources.get('identity', 0),
                    failed=scan.get('failed', 0) + sources.get('failed', 0) + errors + int('error' in result),
                    staged=scan.get('candidates', 0) + sources.get('staged', 0), queued=scan.get('queued', 0),
                    retired=result.get('photos', {}).get('retired', 0),

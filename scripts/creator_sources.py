@@ -159,9 +159,9 @@ def _stage(db, catalog, target, row, changes, now):
     return count
 
 
-def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=None, pause=None):
+def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=None, pause=None, retry_only=False):
     """Check the oldest eligible accounts; only stage changes for later review."""
-    stats = dict(checked=0, staged=0, failed=0, unchanged=0, protected=0)
+    stats = dict(checked=0, staged=0, failed=0, unchanged=0, protected=0, identity=0)
     metadata = library / 'metadata.db'
     if limit <= 0:
         return stats
@@ -185,19 +185,23 @@ def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=
         session.trust_env = False
         session.headers.update({'User-Agent': 'Calibre-Web/creator-review-1.0', 'Accept-Encoding': 'identity'})
         _prepare(db)
-        with db:
-            for who, field, site, account, old in db.execute(
-                    'SELECT key,field,site,account,original FROM source_candidates').fetchall():
-                if (who, site, account) not in targets or old != (rows[who].get(field) or ''):
-                    db.execute('DELETE FROM source_candidates WHERE key=? AND site=? AND field=?', (who, site, field))
-                    db.execute('DELETE FROM source_checks WHERE key=? AND site=? AND account=?', (who, site, account))
+        if not retry_only:
+            with db:
+                for who, field, site, account, old in db.execute(
+                        'SELECT key,field,site,account,original FROM source_candidates').fetchall():
+                    if (who, site, account) not in targets or old != (rows[who].get(field) or ''):
+                        db.execute('DELETE FROM source_candidates WHERE key=? AND site=? AND field=?', (who, site, field))
+                        db.execute('DELETE FROM source_checks WHERE key=? AND site=? AND account=?', (who, site, account))
         checks = {tuple(item[:3]): item[3:] for item in db.execute(
-            'SELECT key,site,account,after_time,stamps FROM source_checks')}
+            'SELECT key,site,account,after_time,stamps,status FROM source_checks')}
         for target in sorted(targets, key=lambda t: (checks.get(t, (0,))[0], t)):
             who, site, account = target
             if stats['checked'] >= limit:
                 break
             if (key and key != who) or checks.get(target, (0,))[0] > now:
+                continue
+            # A retry must not advance the daily queue or override identity checks.
+            if retry_only and (target not in checks or checks[target][2] in ('ok', 'identity', 'protected')):
                 continue
             if site == 'Pixiv' and ('*' in retry or account in retry):
                 continue
@@ -243,12 +247,14 @@ def refresh_sources(catalog, library, edits, state, *, limit=6, guard=None, key=
                         status = 'protected'
                 staged = _stage(db, reader, target, row, changes, now)
                 stats['staged'] += staged
-                stats['failed'] += status not in ('ok', 'protected')
+                stats['identity'] += status == 'identity'
+                stats['failed'] += status not in ('ok', 'protected', 'identity')
                 stats['unchanged'] += not staged and status == 'ok'
                 delay = 30 if status in ('ok', '404', 'identity') else 1
                 db.execute('UPDATE source_checks SET checked=?,after_time=?,status=?,stamps=? '
                            'WHERE key=? AND site=? AND account=?',
                            (now, now + delay * pixiv._DAY, status, json.dumps(stamps), *target))
-        with db:
-            db.execute('DELETE FROM source_photos WHERE hash NOT IN (SELECT hash FROM source_candidates)')
+        if not retry_only:
+            with db:
+                db.execute('DELETE FROM source_photos WHERE hash NOT IN (SELECT hash FROM source_candidates)')
     return stats

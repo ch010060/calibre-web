@@ -41,7 +41,9 @@
     {% for run in health.runs %}
       <div class="cr-line">
         <strong>{{ run.time }}</strong>
-        <span>已檢查 {{ run.checked }}　新增建議 {{ run.staged }}　待處理 {{ run.queued }}　回收 {{ run.retired }}</span>
+        <span>已檢查 {{ run.checked }}　新增建議 {{ run.staged }}　待處理 {{ run.queued }}　回收 {{ run.retired }}
+          {% if run.identity %}<strong class="cr-attention">身分待核對 {{ run.identity }}</strong>{% endif %}
+        </span>
         <span class="{{ 'cr-attention' if run.deferred or run.failed else 'cr-good' }}">{{ '延後續跑' if run.deferred else '失敗 ' ~ run.failed if run.failed else '已完成' }}</span>
       </div>
     {% else %}<p>尚無作者探索紀錄。首次維護完成後即可查看。</p>{% endfor %}

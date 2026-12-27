@@ -58,6 +58,60 @@ class ArchiveIdentityTest(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, self.first.read_bytes())
 
+    def test_reselect_older_file_checks_proof_before_timestamp(self):
+        c = self.case
+        original = c.path
+        c.path = original.with_name("another.cbz")
+        c.book.data[0].name = c.path.stem
+        c.replace(["lime", "red"])
+        self.assertEqual(c.generate(), (2, 0, 0))
+        self.assertGreater(c.color(160)[1], 240)
+        c.path = original
+        c.book.data[0].name = original.stem
+        version = c.client.get("/toc").json["revision"]
+        with c.client.get("/toc?page=1&v=" + version) as response:
+            self.assertEqual(response.status_code, 204)
+        self.assertEqual(c.generate(), (2, 0, 0))
+        self.assertGreater(c.color(160)[0], 240)
+        self.assertEqual(c.generate(), (0, 2, 0))
+
+    def test_reselect_before_worker_keeps_new_page_out_of_old_edition(self):
+        self._preview_shorter_edition()
+
+    def test_unseeded_layout_protects_pages_during_preview(self):
+        (self.case.folder / thumbs.ARCHIVE_PROOF).rename(self.case.folder / "saved-proof")
+        self._preview_shorter_edition()
+
+    def _preview_shorter_edition(self):
+        c = self.case
+        original = c.path
+        c.path = original.with_name("short.cbz")
+        c.book.data[0].name = c.path.stem
+        c.replace(["lime"])
+        self.assertEqual(c.client.get("/count").json["count"], 1)
+        self.assertGreater(c.color(160)[1], 240)
+        c.path = original
+        c.book.data[0].name = original.stem
+        self.assertEqual(c.client.get("/count").json["count"], 2)
+        self.assertGreater(c.color(160)[0], 240)
+
+    def test_legacy_previews_cannot_override_restored_pages(self):
+        c = self.case
+        original = c.path
+        c.path = original.with_name("green.cbz")
+        c.book.data[0].name = c.path.stem
+        pages = c.replace(["lime", "red"])
+        self.assertEqual(c.generate(), (2, 0, 0))
+        (c.folder / thumbs.content_original_key(17, 1, "png")).write_bytes(pages[0])
+        (c.folder / thumbs.content_thumb_key(17, 1, 512, "png")).write_bytes(self.first.read_bytes())
+        # Simulate a library whose layout exists but the digest has not been backfilled.
+        (c.folder / thumbs.ARCHIVE_PROOF).rename(c.folder / "saved-proof")
+        c.path = original
+        c.book.data[0].name = original.stem
+        self.assertEqual(c.generate(), (2, 0, 0))
+        self.assertGreater(c.color(512)[0], 240)
+        self.assertGreater(c.color(320)[0], 240)
+
     def test_intervening_thumbnail_write_is_not_certified_by_an_old_digest(self):
         c = self.case
         original = c.path.read_bytes()
