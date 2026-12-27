@@ -175,6 +175,31 @@ class CreatorBackdropTests(unittest.TestCase):
         self.assertEqual(self.build()['written'], 1)
         self.assertEqual(json.loads(self.rows()['a']['sources']), {'1': 'uid'})
 
+    def test_last_work_removes_shared_front_analysis_only_after_last_reference(self):
+        front = art((960, 720), 'orange')
+        self.pages(front)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE directory SET value=? WHERE key='profiles'",
+                       (json.dumps({'a': {'books': [1]}, 'g': {'books': [1]}}),))
+        self.build()
+        digest = hashlib.sha256(front).hexdigest()
+        with closing(sqlite3.connect(self.output)) as db, db:
+            db.execute('CREATE TABLE vision_v2(sha256 TEXT PRIMARY KEY, boxes TEXT)')
+            db.execute("INSERT INTO vision_v2 VALUES (?, '{}')", (digest,))
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE directory SET value=? WHERE key='profiles'",
+                       (json.dumps({'g': {'books': [1]}}),))
+        with patch.object(backdrop, 'front_art', side_effect=AssertionError):
+            self.assertEqual(self.build()['removed'], 1)
+        with backdrop.read_only(self.output) as db:
+            self.assertEqual(db.execute('SELECT sha256 FROM vision_v2').fetchall(), [(digest,)])
+        with closing(sqlite3.connect(self.root / 'metadata.db')) as db, db:
+            db.execute('DELETE FROM books')
+        self.assertEqual(self.build()['removed'], 1)
+        with backdrop.read_only(self.output) as db:
+            self.assertFalse(db.execute('SELECT * FROM vision_v2').fetchall())
+            self.assertFalse(db.execute('SELECT * FROM vision_sources').fetchall())
+
     def test_cache_reuse_and_changed_source(self):
         banners = self.root / 'creators.banners.db'
         with closing(sqlite3.connect(banners)) as db, db:

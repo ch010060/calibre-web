@@ -21,11 +21,11 @@ except ImportError:
 if __package__:
     from .creator_banners import banner_settings, cover_bytes, read_only
     from .creator_composition import cover_score, crop_center
-    from .creator_vision import analyze
+    from .creator_vision import analyze, prune_vision
 else:
     from creator_banners import banner_settings, cover_bytes, read_only
     from creator_composition import cover_score, crop_center
-    from creator_vision import analyze
+    from creator_vision import analyze, prune_vision
 
 SIZES = ((1920, 1080), (1280, 960), (900, 900))
 # Only inspect front matter on explicitly classified reference or non-H books.
@@ -212,6 +212,11 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
         out.execute('CREATE TABLE IF NOT EXISTS backdrops(key TEXT PRIMARY KEY, fingerprint TEXT, sources TEXT, '
                     'desktop BLOB, tablet BLOB, mobile BLOB, mode TEXT, requested_mode TEXT, requested_book INTEGER, native TEXT)')
         previous = dict(out.execute('SELECT key,fingerprint FROM backdrops'))
+        # Keep every candidate's digest, including unselected CBZ pages. Unchanged
+        # profiles can then protect shared geometry without reopening archives.
+        out.execute('CREATE TABLE IF NOT EXISTS vision_sources(key TEXT PRIMARY KEY, digests TEXT NOT NULL)')
+        references = dict(out.execute('SELECT key,digests FROM vision_sources'))
+        live = set()
         plans, paths, covers, pages = [], {}, {}, {}
         kept = 0
 
@@ -255,7 +260,8 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
             # must not invalidate an existing panorama with unchanged source art.
             signature = fingerprint(['D2.2', choice, inputs])
             old, _, winner = previous.pop(key, '').partition(':')
-            if old == signature:
+            if old == signature and key in references:
+                live.update(json.loads(references[key]))
                 kept += 1
                 continue
             if native:
@@ -279,6 +285,9 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
         written = 0
         for key, choice, signature, old, candidates, native in plans:
             book, digest, mode = choose(candidates, choice[1], paths, boxes, scores, leads.get(key))
+            digests = sorted({d for _, d, _ in candidates})
+            live.update(digests)
+            out.execute('INSERT OR REPLACE INTO vision_sources VALUES (?,?)', (key, json.dumps(digests)))
             if choice[0] == 'color':
                 mode = 'color'
             sources = {str(book): books[book][0]} if book else {}
@@ -306,6 +315,8 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
                         (key, token, json.dumps(sources), *pics, mode, *choice, native))
             written += 1
         out.executemany('DELETE FROM backdrops WHERE key=?', ((k,) for k in previous))
+        out.execute('DELETE FROM vision_sources WHERE key NOT IN (SELECT key FROM backdrops)')
+        prune_vision(out, live)
     return dict(written=written, unchanged=kept, removed=len(previous))
 
 
