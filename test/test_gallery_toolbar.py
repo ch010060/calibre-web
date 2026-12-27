@@ -16,8 +16,11 @@ ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
 def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None,
-              languages=(), series=(), custom=()):
+              languages=(), series=(), custom=(), creator_rows=()):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+    if creator_rows:
+        from cps.creator_directory import monogram
+        env.globals.update(creator_gallery=lambda entry: creator_rows, creator_monogram=monogram)
     if hub:
         env.globals.update(gallery_summary=hub, page_favorites_url="/favorites",
                            gallery_tags=dict(tags=[dict(id="4", group="Season", label="Summer")]))

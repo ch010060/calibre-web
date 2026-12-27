@@ -1,0 +1,22 @@
+{% macro monogram(key, name, kind='作者', size=54) -%}
+  {% set mark = creator_monogram(key, name, kind) %}
+  <svg class="cd-face" width="{{ size }}" height="{{ size }}" viewBox="0 0 100 100" aria-hidden="true"
+       style="background:{{ mark.background }};color:{{ mark.color }};text-shadow:none;{% if size == 28 %}border-radius:50%;vertical-align:middle{% endif %}">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" opacity=".77">
+      {% if mark.shape == 'circle' %}
+        <path d="M50 6 94 50 50 94 6 50Z"/><path d="M42 12h16M42 88h16" stroke-width="4"/>
+      {% elif mark.shape == 'press' %}
+        <rect x="17" y="17" width="66" height="66" rx="13"/><path d="M35 11h30M35 89h30" stroke-width="3"/>
+      {% else %}
+        <g transform="rotate({{ mark.rotation }} 50 50)">
+          <circle cx="50" cy="50" r="42" stroke-dasharray="188 13 50 13"/>
+          <circle cx="50" cy="8" r="3.5" fill="currentColor"/>
+        </g>
+      {% endif %}
+    </g>
+    <path d="M38 5 Q50 2 62 5" transform="rotate({{ mark.angle }} 50 50)" fill="none"
+          stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+    <text fill="currentColor" x="50" y="{{ 62 if mark.text|length == 2 else 65 }}" text-anchor="middle"
+          font-weight="700" font-family="system-ui,sans-serif" font-size="{{ 33 if mark.text|length == 2 else 42 }}">{{ mark.text }}</text>
+  </svg>
+{%- endmacro %}

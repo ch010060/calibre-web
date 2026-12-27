@@ -83,6 +83,7 @@ class CreatorTest(unittest.TestCase):
         app.jinja_loader = ChoiceLoader([DictLoader({'layout.html': '{% block body %}{% endblock %}'}),
                                         FileSystemLoader(str(Path(directory.__file__).parent / 'templates'))])
         app.jinja_env.globals['csrf_token'] = lambda: 'test'
+        app.jinja_env.globals['creator_monogram'] = directory.monogram
         app.add_url_rule('/creators', 'web.creator_directory', directory.response)
         from cps import creator_review
         app.add_url_rule('/creators/review', 'web.creator_review', creator_review.queue)
@@ -95,6 +96,33 @@ class CreatorTest(unittest.TestCase):
         app.add_url_rule('/book/<book_id>', 'web.show_book', lambda book_id: '')
         app.add_url_rule('/cover/<book_id>', 'web.get_cover', lambda book_id: '')
         self.client = app.test_client()
+
+    def test_local_monogram_is_decorative_and_yields_to_an_image(self):
+        mark = directory.monogram('a1', '「Ｋａ」編集部', '作者')
+        self.assertEqual((mark['text'], mark['shape']), ('KA', 'press'))
+        self.assertEqual(mark, directory.monogram('a1', 'Ka編輯部', '作者'))
+        self.assertEqual(directory.monogram('a1', '白鳳', '作者')['text'], '白')
+        self.assertEqual(directory.monogram('a1', '<&>', '作者')['text'], '文')
+        self.assertEqual(directory.monogram('g1', '出版社', '社團')['shape'], 'circle')
+        for path in ('/creators?who=a1', '/creators?q=Alpha&density=list'):
+            html = self.client.get(path).get_data(as_text=True)
+            self.assertIn('<svg class="cd-face"', html)
+            self.assertIn('viewBox="0 0 100 100" aria-hidden="true"', html)
+            self.assertNotIn('/creators/a1/portrait', html)
+        self.add_candidates()
+        page = self.client.get('/creators?q=Alpha').get_data(as_text=True)
+        self.assertIn('/creators/a1/portrait', page)
+        self.assertNotIn('<svg class="cd-face"', page)
+        self.assertEqual(self.decision('reject').status_code, 303)
+        page = self.client.get('/creators?q=Alpha').get_data(as_text=True)
+        self.assertNotIn('/creators/a1/portrait', page)
+        self.assertIn('<svg class="cd-face"', page)
+
+    def test_missing_authors_without_review_metadata(self):
+        page = self.client.get('/creators/review?tab=missing').get_data(as_text=True)
+        self.assertIn('who=a1', page)
+        self.assertIn('who=a2', page)
+        self.assertNotIn('who=g1', page)
 
     def test_directory(self):
         self.assertEqual(directory.matches('ＡＬＰＨＡ'), [('a1', 'A')])
