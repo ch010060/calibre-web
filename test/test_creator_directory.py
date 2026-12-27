@@ -124,6 +124,21 @@ class CreatorTest(unittest.TestCase):
         self.assertIn('who=a2', page)
         self.assertNotIn('who=g1', page)
 
+    def test_retired_author_links_require_a_visible_merged_credit(self):
+        data = directory.catalog()
+        data['profiles']['a1']['ids'] = [1, 3]
+        data['original'].update({'2': 'a1', '3': 'a1', '4': 'a1'})
+        with patch.object(directory, 'catalog', return_value=data):
+            result = self.client.get('/creators?who=a3&density=list')
+            self.assertEqual(result.status_code, 302)
+            self.assertTrue(result.location.endswith('/creators?who=a1&density=list'))
+            self.assertEqual(self.client.get(result.location).status_code, 200)
+            self.assertEqual(self.client.get('/creators?who=a2').status_code, 200)
+            for key in ('g3', 'a4', 'a99'):
+                self.assertEqual(self.client.get('/creators?who=' + key).status_code, 404)
+            self.visible.clear()
+            self.assertEqual(self.client.get('/creators?who=a3').status_code, 404)
+
     def test_directory(self):
         self.assertEqual(directory.matches('ＡＬＰＨＡ'), [('a1', 'A')])
         page = self.client.get('/creators?q=作者：ＡＬＰＨＡ').get_data(as_text=True)
