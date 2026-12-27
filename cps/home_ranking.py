@@ -79,7 +79,11 @@ class Index:
             if seq[1]:
                 self.by_number[seq].append(key)
 
-            self.authors[key] = authors - _GENERIC
+            # Display names can collide. Only a per-book credit or a Calibre ID links works.
+            if 'author_ids' in book:
+                self.authors[key] = set(book.get('author_keys') or (f'a{i}' for i in book['author_ids']))
+            else:
+                self.authors[key] = authors - _GENERIC
             self.publishers[key] = {p for p in publishers - _GENERIC if not p.endswith('代理')}
             self.tags[key] = {t for t in tags if not t.startswith(_METADATA)}
             self.types[key] = types | {t for t in tags if t.startswith(_FORMAT)}

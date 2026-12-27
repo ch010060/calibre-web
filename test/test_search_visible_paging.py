@@ -100,6 +100,41 @@ class VisibleSearchTest(unittest.TestCase):
             self.assertEqual(self.page(), ([4, 2], 3))
             self.assertLessEqual(request.call_count, 3)
 
+    def test_exact_creator_appends_before_paging_and_preserves_rank(self):
+        keys = [4, 1]
+        with patch.object(fixture.search.creator_identity, "book_ids", return_value=frozenset([8, 4, 2, 3])), \
+                patch.object(self.engine, "search", return_value=response(keys)), \
+                patch.object(self.engine, "ai_hybrid_search", return_value=(keys, len(keys))), \
+                patch.object(fixture.search, "_ai_rerank_ids", side_effect=lambda term, ids: ids[::-1]):
+            self.assertEqual(self.page(), ([4, 1], 4))
+            self.assertEqual(self.page(ai="1"), ([1, 4], 4))
+            self.assertEqual(self.page(2), ([3, 2], 4))
+            self.assertEqual(self.page(2, ai="1"), ([3, 2], 4))
+            self.assertEqual(self.page(stars="5"), ([3], 1))
+
+    def test_creator_sql_and_suggestions_respect_visibility(self):
+        with patch.object(fixture.search.creator_identity, "book_ids", return_value=frozenset([3, 8])), \
+                patch.object(self.engine, "search", return_value=None) as keyword, \
+                patch.object(fixture.search, "url_for", return_value="/"), \
+                self.app.test_request_context("/ajax/suggest?q=別名&limit=2"):
+            result = fixture.search.render_search_results("別名", 0, None, 2)
+            self.assertEqual([row.Books.id for row in result["entries"]], [3])
+            self.assertTrue(result["search_degraded"])
+            self.assertEqual([b["id"] for b in fixture.search.suggest.__wrapped__().json["suggestions"]], [3])
+            keyword.return_value = response([1, 8])
+            self.assertEqual([b["id"] for b in fixture.search.suggest.__wrapped__().json["suggestions"]], [1, 3])
+
+    def test_merge_revision_invalidates_ranked_replay(self):
+        self.addCleanup(search_cache.clear)
+        with self.app.test_request_context("/"), \
+                patch.object(fixture.search.creator_identity, "revision", return_value="before") as revision:
+            fixture.web.g.user = fixture.web.current_user
+            token = search_cache.save_ranking(fixture.search._rank_scope("alias"), [3])
+            with self.app.test_request_context("/", query_string={"rank": token}):
+                self.assertEqual(fixture.search.ranked_ids("alias"), [3])
+                revision.return_value = "after"
+                self.assertIsNone(fixture.search.ranked_ids("alias"))
+
     def test_default_window_uses_one_request(self):
         ids = list(range(101, 1098)) + [4, 2, 1]
         with patch.object(self.engine, "search", side_effect=lambda q, o, n: response(ids[o:o+n])) as request:

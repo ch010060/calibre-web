@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 from flask import has_request_context, request
 from flask_login import current_user
-from sqlalchemy import Float, Integer, case, cast, func, or_
+from sqlalchemy import Float, Integer, and_, case, cast, func, or_
 from sqlalchemy.orm import selectinload
 
 from . import db, ub
@@ -107,6 +107,8 @@ def apply_filters(query, read_column):
 
 def apply_list_filters(query, read_column, values):
     """Apply the same intersection to request parameters or a persisted filter."""
+    from .creator_identity import book_ids
+
     books = db.Books
     language = values.get("book_lang")
     if language:
@@ -119,18 +121,28 @@ def apply_list_filters(query, read_column, values):
             query = query.filter(~books.languages.any(code != ""))
     # Bound the number of expressions for pasted text. Keep the remainder as
     # a single phrase. INSTR treats % and _ literally, unlike LIKE.
-    for part in _fold(values.get("quick", "")).strip().split(None, 7):
+    quick = _fold(values.get("quick", "")).strip()
+    parts = quick.split(None, 7)
+    clauses = []
+    for part in parts:
         def matches(column):
             return func.instr(func.cw_fold(column), part) > 0
 
         series = db.Series.name + " (" + func.printf("%g", books.series_index) + ")"
-        query = query.filter(or_(
+        raw = or_(
             matches(books.title),
             books.authors.any(matches(func.replace(db.Authors.name, "|", ","))),
             books.publishers.any(matches(db.Publishers.name)),
             books.series.any(matches(series)),
             books.tags.any(matches(db.Tags.name)),
-        ))
+        )
+        # The enclosing list decides whether this is an archive or a regular shelf.
+        aliases = book_ids(part, include_archived=True)
+        clauses.append(or_(raw, books.id.in_(aliases)) if aliases else raw)
+    if parts:
+        # A complete alias can itself contain spaces, unlike a list of independent keywords.
+        phrase = book_ids(quick, include_archived=True) if len(parts) > 1 else None
+        query = query.filter(or_(and_(*clauses), books.id.in_(phrase)) if phrase else and_(*clauses))
     state = {"unread": 0, "reading": 1, "read": 2}.get(values.get("read_state"))
     if state is not None:
         query = query.filter(_read_order(query.session, read_column) == state)

@@ -88,7 +88,8 @@ def catalog():
         return None
     path = location()
     try:
-        version = path.stat().st_mtime_ns
+        stat = path.stat()
+        version = (stat.st_dev, stat.st_ino, stat.st_mtime_ns)
         edits = sidecar('edits')
         if not edits.is_file():
             return snapshot(path, version)
@@ -273,8 +274,9 @@ def work_metadata(ids, preview):
     return result
 
 
-def visible(data, keys=None):
-    q = calibre_db.session.query(db.Books.id, db.Books.uuid, db.Books.title).filter(calibre_db.common_filters())
+def visible(data, keys=None, *, include_archived=False):
+    filters = calibre_db.common_filters(True) if include_archived else calibre_db.common_filters()
+    q = calibre_db.session.query(db.Books.id, db.Books.uuid, db.Books.title).filter(filters)
     scope = set(keys) if keys is not None else None
     if scope is not None and len(scope) <= 800:
         q = q.filter(db.Books.id.in_(scope))

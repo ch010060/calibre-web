@@ -12,7 +12,7 @@ from .library_query import LIST_FILTERS, apply_list_filters
 
 _FIELDS = {"tag": "標籤", "serie": "類型", "shelf": "書架", "language": "語言", "extension": "格式"}
 MULTI = tuple(prefix + field for field in _FIELDS for prefix in ("include_", "exclude_"))
-_TEXT = {"book_title": "書名", "author_name": "作者", "publisher": "出版社", "comment": "簡介",
+_TEXT = {"book_title": "書名", "author_name": "作者", "publisher": "社團／出版社", "comment": "簡介",
          "publishstart": "出版晚於", "publishend": "出版早於", "ratinghigh": "評分 ≥", "ratinglow": "評分 ≤"}
 _FLAGS = {"favorite": "我的收藏", "later": "想讀", "pages_saved": "有收藏頁面", "multi_author": "多位作者"}
 _BOUNDS = {"min_pages": "至少 {} 頁", "max_pages": "最多 {} 頁", "added_days": "近 {} 天入庫",
@@ -285,6 +285,24 @@ def preview_query(raw):
     return _query(rules, labels), _summary(rules, selected, labels)
 
 
+def author_condition(match, exact, aliases):
+    """Keep new books but drop original credits explicitly reassigned to another author."""
+    from . import creator_identity
+    data = creator_identity.catalog()
+    if data:
+        rows = (calibre_db.session.query(db.Books.id, db.Books.uuid, db.Authors.id)
+                .select_from(db.Books).join(db.Books.authors).filter(exact, calibre_db.common_filters()))
+        reassigned = set()
+        for book_id, uuid, author_id in rows:
+            original = data["original"].get(str(author_id))
+            keys = creator_identity.author_keys(book_id, uuid, data)
+            if original and keys and original not in keys:
+                reassigned.add(book_id)
+        if reassigned:
+            match = match & ~db.Books.id.in_(reassigned)
+    return or_(match, db.Books.id.in_(aliases)) if aliases else match
+
+
 def _query(rules, labels):
     from .search import advanced_query, adv_search_read_status
 
@@ -294,7 +312,11 @@ def _query(rules, labels):
     kind = source.get("kind")
     if kind in _SOURCES:
         _label, model, _link, relation = _SOURCES[kind]
-        q = q.filter(~relation.any() if source["id"] == -1 else relation.any(model.id == source["id"]))
+        match = ~relation.any() if source["id"] == -1 else relation.any(model.id == source["id"])
+        if kind == "author":
+            from .creator_identity import author_book_ids
+            match = author_condition(match, model.id == source["id"], author_book_ids(source["id"]))
+        q = q.filter(match)
     if kind in ("read", "unread"):
         q = q.filter(adv_search_read_status(str(kind == "read")))
     books = db.Books

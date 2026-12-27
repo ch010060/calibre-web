@@ -891,6 +891,8 @@ class CalibreDB:
             .filter(and_(Books.authors.any(and_(*q)), func.lower(Books.title).ilike("%" + title + "%"))).first()
 
     def search_query(self, term, config, *join):
+        from . import creator_identity
+
         term.strip().lower()
         self.session.connection().connection.connection.create_function("lower", 1, lcase)
         q = list()
@@ -914,6 +916,9 @@ class CalibreDB:
                              Books.authors.any(and_(*q)),
                              Books.publishers.any(func.lower(Publishers.name).ilike("%" + term + "%")),
                              func.lower(Books.title).ilike("%" + term + "%")]
+        creator_ids = creator_identity.book_ids(term, include_archived=True)
+        if creator_ids:
+            filter_expression.append(Books.id.in_(creator_ids))
         if term == "中文" or any(term in label for label in search_language.LEGACY):
             filter_expression.append(Books.languages.any(search_language.is_chinese(Languages.lang_code)))
         for c in cc:

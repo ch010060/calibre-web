@@ -4,7 +4,7 @@ from datetime import datetime
 from flask import url_for
 from flask_login import current_user
 
-from . import advanced_preferences, collections_view, config, home_history, home_ranking, personal_home, ub
+from . import advanced_preferences, collections_view, config, creator_identity, home_history, home_ranking, personal_home, ub
 from .cover_cache import cover_version
 from .language_badges import enabled_languages, selected_language
 
@@ -68,13 +68,18 @@ def related(book):
     blocked = {r.book_id for r in ub.session.query(ub.HomeSignal).filter_by(user_id=current_user.id)
                if r.dismissed or r.reduced or r.hidden}
     blocked.add(book.id)
-    names = {a.id: a.name.replace("|", ",") for a in book.authors if not home_ranking.is_generic_author(a.name)}
+    credits = visible[book.id]["author_keys"]
+    directory = creator_identity.catalog() if credits else None
+    if directory:
+        names = {k: directory["profiles"][k]["name"] for k in credits if k in directory["profiles"]}
+    else:
+        names = {a.id: a.name.replace("|", ",") for a in book.authors if not home_ranking.is_generic_author(a.name)}
     groups = {key: [] for key in names}
     others = []
     for key, item in visible.items():
         if key in blocked:
             continue
-        authors = names.keys() & set(item["author_ids"])
+        authors = {author for author in names if (author if directory else f"a{author}") in index.authors[key]}
         for author in authors:
             groups[author].append(key)
         if not authors:

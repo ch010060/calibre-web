@@ -11,7 +11,7 @@ from flask_babel import gettext as _
 from flask_login import current_user
 from sqlalchemy import func, text
 
-from . import calibre_db, config, db, home_history, personal_shelves, ub
+from . import calibre_db, config, creator_identity, db, home_history, personal_shelves, ub
 from .cover_cache import cover_version
 from .helper import edit_book_read_status
 from .home_ranking import Index, is_generic_author
@@ -125,16 +125,18 @@ def _stamp(path):
 
 
 @lru_cache(maxsize=1)
-def _catalog(engine, stamp, wal):
+def _catalog(engine, stamp, wal, creator_revision):
     """Build once per library revision. No archive, image or per-book queries."""
     books = {}
+    creators = creator_identity.catalog() if creator_revision else None
     with engine.connect() as connection:
-        for key, title, folder, modified, fmt in connection.execute(text(
-                "SELECT b.id, b.title, b.path, b.last_modified, d.format FROM books b JOIN data d ON b.id=d.book "
+        for key, uuid, title, folder, modified, fmt in connection.execute(text(
+                "SELECT b.id, b.uuid, b.title, b.path, b.last_modified, d.format FROM books b JOIN data d ON b.id=d.book "
                 "WHERE d.format IN ('CBZ','CBR','CBT') ORDER BY b.timestamp DESC,b.id DESC,d.format DESC")):
             if key not in books:
                 books[key] = dict(title=title, formats=[], authors=[], publishers=[], tags=[], types=[],
-                                  author_ids=[], languages=[], path=folder, modified=modified)
+                                  author_ids=[], languages=[], path=folder, modified=modified, uuid=uuid,
+                                  author_keys=creator_identity.author_keys(key, uuid, creators) if creators else ())
             books[key]["formats"].append(fmt.lower())
         for table, field, attr in (("authors", "author", "authors"), ("publishers", "publisher", "publishers"),
                                    ("tags", "tag", "tags"), ("series", "series", "types")):
@@ -157,7 +159,7 @@ def _catalog(engine, stamp, wal):
 
 def _visible():
     path = os.path.join(config.config_calibre_dir, "metadata.db")
-    books, ranking = _catalog(calibre_db.engine, _stamp(path), _stamp(path + "-wal"))
+    books, ranking = _catalog(calibre_db.engine, _stamp(path), _stamp(path + "-wal"), creator_identity.revision())
     # Reapply account limits and archive visibility even when the index is warm.
     visible = {row[0] for row in calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters())}
     return {k: v for k, v in books.items() if k in visible}, ranking, books.keys() - visible
@@ -191,6 +193,12 @@ class _Home:
         finished = row.get("finished", False)
         page = row.get("page")
         author = book["author_ids"]
+        keys = book["author_keys"]
+        author_url = None
+        if keys:
+            author_url = url_for("web.creator_directory", who=keys[0])
+        elif author:
+            author_url = url_for("web.books_list", data="author", sort_param="stored", book_id=author[0])
         return dict(id=key, title=book["title"], author="、".join(book["authors"]).replace("|", ","),
                     publisher="、".join(book["publishers"]), type="、".join(book["types"]),
                     language=selected_language(book["languages"], self.badges),
@@ -199,8 +207,7 @@ class _Home:
                     gallery=url_for("web.show_book", book_id=key),
                     reader=url_for("web.read_book", book_id=key, book_format=fmt,
                                    p=1 if finished else None) if current_user.role_viewer() else None,
-                    authorUrl=url_for("web.books_list", data="author", sort_param="stored",
-                                      book_id=author[0]) if author else None,
+                    authorUrl=author_url,
                     page=page, total=row.get("total"), finished=finished, hidden=key in self.hidden,
                     when=date.isoformat() + "Z" if date else None, reason=reason)
 

@@ -29,7 +29,7 @@ from sqlalchemy.sql.expression import func, and_, or_, text
 from sqlalchemy.sql.functions import coalesce
 
 from . import logger, db, calibre_db, config, ub
-from . import advanced_preferences, search_aliases, search_history, smart_filters
+from . import advanced_preferences, creator_identity, search_aliases, search_history, smart_filters
 from .search_language import search_tags
 from .cover_cache import cover_version
 from . import search_breaker, search_cache, search_meilisearch as meili
@@ -315,9 +315,27 @@ def advanced_query(term):
     calibre_db.session.connection().connection.create_function("lower", 1, db.lcase)
     q = calibre_db.generate_linked_query(config.config_read_column, db.Books)
     q = q.filter(calibre_db.common_filters())
-    author = term.get("author_name", "").lower().replace(",", "|")
-    if author:
-        q = q.filter(db.Books.authors.any(func.lower(db.Authors.name).ilike("%" + author + "%")))
+    for field, kind, relation, name in (
+            ("author_name", "作者", db.Books.authors, db.Authors.name),
+            ("publisher", "社團", db.Books.publishers, db.Publishers.name)):
+        value = term.get(field, "").strip()
+        if not value:
+            continue
+        raw = value.replace(",", "|") if field == "author_name" else value
+        if raw.startswith("="):
+            q = q.filter(relation.any(name.collate("BINARY") == raw[1:].strip()))
+            continue
+        aliases = creator_identity.book_ids(value, kind)
+        if creator_identity.ambiguous(value, kind):
+            match = relation.any(name == raw)
+        else:
+            # The custom lower() transliterates Japanese names. Keep the original script searchable.
+            match = relation.any(or_(func.instr(name, raw) > 0, func.lower(name).ilike("%" + raw.lower() + "%")))
+        if field == "author_name":
+            match = smart_filters.author_condition(match, name == raw, aliases)
+        elif aliases:
+            match = or_(match, db.Books.id.in_(aliases))
+        q = q.filter(match)
     if term.get("book_title"):
         q = q.filter(func.lower(db.Books.title).ilike("%" + term["book_title"].lower() + "%"))
     if term.get("publishstart"):
@@ -326,9 +344,6 @@ def advanced_query(term):
         q = q.filter(func.datetime(db.Books.pubdate) < func.datetime(term["publishend"]))
     if term.get("read_status"):
         q = q.filter(adv_search_read_status(term["read_status"]))
-    if term.get("publisher"):
-        q = q.filter(db.Books.publishers.any(func.lower(db.Publishers.name).ilike(
-            "%" + term["publisher"].lower() + "%")))
     if term.get("comment"):
         q = q.filter(db.Books.comments.any(func.lower(db.Comments.text).ilike("%" + term["comment"] + "%")))
     if term.get("include_tag") or term.get("exclude_tag"):
@@ -786,13 +801,19 @@ def _keyword_ids(term, suggestion_limit=None, status=None):
     return visible
 
 
+def _with_creator_matches(term, ids):
+    # Preserve engine order and supplement only exact bylines or circle aliases.
+    extra = creator_identity.book_ids(term, include_archived=True).difference(ids)
+    return ids + _visible_ranked_ids(sorted(extra, reverse=True)) if extra else ids
+
+
 def _rank_scope(term):
     user = g.get("user")
     if not user or not user.is_authenticated or user.is_anonymous:
         return None
     library = (getattr(config, "config_calibre_uuid", None), getattr(config, "config_calibre_dir", None))
     return (user.id, library, term, request.args.get("ai") == "1", config.config_books_per_page,
-            tuple(request.args.get(key, "") for key in LIST_FILTERS))
+            tuple(request.args.get(key, "") for key in LIST_FILTERS), creator_identity.revision())
 
 
 def ranked_ids(term):
@@ -907,6 +928,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
                     ids = list(dict.fromkeys(top + ids[window:]))
 
                 scope = _rank_scope(term)
+                ids = _with_creator_matches(term, ids)
                 rank = search_cache.save_ranking(scope, ids) if scope and not status["degraded"] else None
                 return ranked_page(ids, rank)
         except Exception as ex:
@@ -948,14 +970,19 @@ def suggest():
         if meili.is_enabled():
             ids = _keyword_ids(q, suggestion_limit=limit)
             if ids:
+                if len(ids) < limit:
+                    ids = _with_creator_matches(q, ids)[:limit]
                 books = query.filter(db.Books.id.in_(ids)).all()
                 by_id = {b.id: b for b in books}
                 suggestions = [by_id[i] for i in ids if i in by_id]
         # Fallback to SQL (or when Meili returns no hits)
         if not suggestions:
-            if q:
-                term = f"%{q.lower()}%"
-                query = query.filter(func.lower(db.Books.title).ilike(term))
+            title = func.lower(db.Books.title).ilike(f"%{q.lower()}%")
+            matches = creator_identity.book_ids(q, include_archived=True)
+            if matches:
+                query = query.filter(or_(title, db.Books.id.in_(matches))).order_by(title.desc())
+            else:
+                query = query.filter(title)
             suggestions = query.order_by(db.Books.timestamp.desc()).limit(limit).all()
         suggestions = [_suggestion(b) for b in suggestions]
     except Exception as ex:

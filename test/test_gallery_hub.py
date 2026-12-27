@@ -32,6 +32,7 @@ class GalleryHubTest(unittest.TestCase):
                          series=[dict(id=12, name="Coast")])
         html = html.replace("<body", '<meta name="personal-shelves-url" data-csrf="test"><body')
         related = dict(title="Winter", id=9, url="/book/9", status="new", cover="/web.get_cover")
+        author_id = 2
 
         def serve(route):
             path = urlsplit(route.request.url).path
@@ -47,7 +48,7 @@ class GalleryHubTest(unittest.TestCase):
             if path == "/web.gallery_status":
                 return route.fulfill(json=state)
             if path == "/web.gallery_related":
-                return route.fulfill(json=dict(authors=[dict(id=2, name="Writer", count=2, books=[related])], similar=[]))
+                return route.fulfill(json=dict(authors=[dict(id=author_id, name="Writer", count=2, books=[related])], similar=[]))
             if path == "/web.reader_next":
                 return route.fulfill(json=dict(items=[dict(id=i, title=str(i), gallery=f"/book/{i}",
                                                            cover="/web.get_cover") for i in [7, 8]]))
@@ -159,11 +160,15 @@ class GalleryHubTest(unittest.TestCase):
         page.go_back()
         gallery.locator(".gh-back").tap()
         page.wait_for_url("http://gallery.test/")
+        author_id = "a2"
         html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer",
                          creator_rows=[("a1", "Writer", "portrait"), ("a2", "KA編集部", "")])
         page.goto("http://gallery.test/book/7")
         page.wait_for_selector(".gh-active")
         self.assertEqual(page.locator(".gh-author svg text").text_content(), "KA")
+        page.tap(".gh-more")
+        self.assertEqual(page.get_attribute(".gh-dialog h3 a", "href"), "http://gallery.test/creators?who=a2")
+        page.keyboard.press("Escape")
         for width in (1440, 1024, 390, 320):
             page.set_viewport_size(dict(width=width, height=900))
             for selector in (".gh-author img", ".gh-author svg"):
