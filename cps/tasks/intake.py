@@ -70,6 +70,7 @@ class Batch:
             if prior == signature and not previous.get("retry"):
                 continue
             if self.baseline:
+                same = False
                 row = {"kind": "baseline"}
                 if cache and current["fmt"] in ("cbz", "zip") and current["revision"]:
                     folder = thumbs.content_book_dir(cache, book, create=False)
@@ -101,7 +102,7 @@ class Batch:
                                size_status=_comparison(current["expected_size"], previous["size"]),
                                sha256=previous["sha256"], checked_pages=0, reused=True)
                 self.items[book] = row
-            self.pending[book] = (signature, receipt, row, path, current["revision"])
+            self.pending[book] = (signature, receipt, row, path, current["revision"], same)
         self.removed = list(old)
         if book is None:
             raise MaintenanceError("empty")
@@ -128,13 +129,13 @@ class Batch:
         report = dict(batch=self.batch, baseline=len(self.pending) if self.baseline else 0,
                       checked=len(self.items), new=0, ok=0, issues=0, removed=len(self.removed))
         updates = []
-        for book, (signature, prior, row, path, revision) in self.pending.items():
+        for book, (signature, prior, row, path, revision, same) in self.pending.items():
             if not self.baseline:
                 if _revision(path) != revision:
                     raise MaintenanceError("changed")
                 previous = json.loads(prior)
                 if "processing" in previous and row["move"]:
-                    if row.get("reused") or previous.get("revision") == revision:
+                    if same or row.get("reused"):
                         row["processing"] = previous["processing"]
                     elif previous["processing"].get("tags") == "done":
                         row["processing"] = {"tags": "changed"}

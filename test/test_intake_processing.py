@@ -136,6 +136,16 @@ class ProcessingTest(unittest.TestCase):
         daily.daily(self.args)
         self.assertNotEqual(self.read()['processing']['tags'], 'done')
 
+    def test_baseline_metadata_change_keeps_committed_result_before_tag_job(self):
+        daily.daily(self.args)
+        self.case.db.execute("UPDATE books SET has_cover=0 WHERE id=10")
+        self.case.db.commit()
+        batch = self.case.plan()
+        self.assertEqual(batch.items[10]['kind'], 'metadata')
+        self.case.complete(batch)
+        batch.finish(lambda: None)
+        self.assertEqual(self.read()['processing'], {'tags': 'done', 'proposals': 0})
+
     def test_lock_is_shared_and_released(self):
         with intake_status.worker_lock(self.args.app):
             with self.assertRaises(BlockingIOError), intake_status.worker_lock(self.args.app):
