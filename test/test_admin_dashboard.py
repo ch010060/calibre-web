@@ -11,7 +11,7 @@ else:
     from test_library_controls import ROOT, SITE, serve_library, sync_playwright
 
 
-def dashboard_page(locale="zh_Hant_TW", **overrides):
+def dashboard_page(locale="zh_Hant_TW", template="admin.html", **overrides):
     def url_for(endpoint, **kwargs):
         return "/static/" + kwargs["filename"] if endpoint == "static" else "/" + endpoint
 
@@ -49,7 +49,7 @@ def dashboard_page(locale="zh_Hant_TW", **overrides):
                    history=history, commit="demo")
     context.update(overrides)
     context["daily_report"] = context["history"][-1] if context["history"] else None
-    return env.get_template("admin.html").render(**context)
+    return env.get_template(template).render(**context)
 
 
 def serve_dashboard(route, html, responses=None):

@@ -1,0 +1,140 @@
+{% extends 'layout.html' %}
+{% block header %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin-dashboard.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin-intake.css') }}">
+{% endblock %}
+{% block body %}
+{% set tw = g.user.locale in ('zh_Hant_TW','zh_TW','zh-Hant-TW') %}
+{% macro tr(zh, en) %}{{ zh if tw else _(en) }}{% endmacro %}
+{% from 'admin_heading.html' import icon, heading with context %}
+{% set labels = {
+  'archive':tr('原始檔案','Archive'), 'pages_status':tr('頁數','Page count'), 'size_status':tr('容量','File size'),
+  'cover':tr('封面縮圖','Cover'), 'thumbnails':tr('內頁縮圖','Thumbnails'), 'index':tr('搜尋索引','Index'),
+  'vector':tr('AI 向量','Vectors'), 'tags':tr('AI 標籤','AI tags'), 'creator':tr('作者關聯','Credits'),
+  'discovery':tr('作者探索','Discovery')} %}
+{% set states = {'done':tr('已完成','Complete'), 'waiting':tr('等待處理','Waiting'), 'review':tr('待確認','Review'),
+  'error':tr('異常','Errors'), 'baseline':tr('既有紀錄','Baseline'), 'removed':tr('已移除','Removed'),
+  'replaced':tr('已換檔','Replaced')} %}
+{% set reasons = {
+  'ok':states.done, 'done':states.done, 'queued':tr('已排程','Queued'), 'pending':states.waiting,
+  'failed':tr('失敗','Failed'), 'blocked':tr('等待檔案驗收','Awaiting file check'), 'changed':tr('檔案已變動','Changed'),
+  'unknown':tr('缺少比對資料','No reference'), 'mismatch':tr('與書目不符','Mismatch'), 'disabled':tr('未啟用','Disabled'),
+  'manual':tr('手動設定','Manual'),
+  'stale':tr('尚未同步','Out of date'), 'unavailable':tr('無法驗證','Unavailable'), 'missing':tr('缺漏','Missing'),
+  'bad_source':tr('來源異常','Bad source'), 'bad_zip':tr('封裝損毀','Bad ZIP'), 'crc':tr('CRC 錯誤','CRC error'),
+  'read_error':tr('讀取失敗','Read error'), 'decode':tr('解碼失敗','Decode error'), 'empty':tr('無內頁','No pages'),
+  'duplicate':tr('檔名重複','Duplicate entry'), 'encrypted':tr('加密','Encrypted'), 'incomplete':tr('檢查中斷','Incomplete'),
+  'unsigned':tr('未署名','Unsigned'), 'baseline':tr('未逐本驗收','Not checked'), 'not_applicable':tr('不適用','N/A')} %}
+{% macro link(filter=state, compact=dense, number=1) -%}
+{{ url_for('admin.intake_dashboard',batch=intake.selected,state=filter or none,dense=1 if compact else none,p=number if number>1 else none) }}
+{%- endmacro %}
+{% macro retry(book, title) %}
+<form method="post" action="{{ url_for('admin.intake_dashboard') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="batch" value="{{ intake.selected }}">
+  <input type="hidden" name="token" value="{{ intake.retry }}">
+  <button class="ad-button" name="book" value="{{ book }}">{{ icon('history') }}{{ title }}</button>
+</form>
+{% endmacro %}
+<main id="admin-dashboard">
+  {{ heading(true) }}
+  <section class="imports{% if dense %} compact{% endif %}">
+    <div class="in-tools">
+      <h2>{{ icon('task') }}{{ tr('新書處理','New books') }}</h2>
+      {% if intake and intake.batches %}
+      <form method="get">
+        {% if dense %}<input type="hidden" name="dense" value="1">{% endif %}
+        <select name="batch" aria-label="{{ tr('批次歷史','Batch history') }}">
+        {% for key, label, count, old in intake.batches %}
+          <option value="{{ key }}"{% if key==intake.selected %} selected{% endif %}>{{ tr('加入日','Added') if old else tr('驗收','Checked') }} {{ label }} · {{ count }}</option>
+        {% endfor %}
+        </select>
+        <button class="ad-button">{{ tr('查看','View') }}</button>
+      </form>
+      <a class="ad-button" href="{{ link(compact=not dense) }}">{{ icon('grid') }}{{ tr('一般','Regular') if dense else tr('密集','Compact') }}</a>
+      {% endif %}
+    </div>
+    {% if intake is none %}
+    <p>{{ tr('無法讀取這批紀錄。請確認書庫連線或重新載入。','Batch unavailable. Check the library or reload.') }}
+      <a href="{{ url_for('admin.intake_dashboard') }}">{{ tr('重新載入','Reload') }}</a></p>
+    {% elif not intake.batches %}
+    <p>{{ tr('尚無匯入紀錄。首次每日維護完成後會在這裡顯示。','No records yet. Check again after daily maintenance.') }}</p>
+    {% else %}
+    {% if not enabled %}<p>{{ tr('每日維護未啟用，暫停接受重試。','Daily maintenance is paused. Retries are unavailable.') }}</p>{% endif %}
+    <div class="in-summary">
+      <div class="in-total">
+        <small>{{ tr('依加入日分組','Grouped by date added') if intake.baseline else tr('本批驗收','Batch size') }}</small>
+        <div><b>{{ intake.total }}</b> {{ tr('本','books') }}</div>
+        <small>{{ tr('僅列出已記錄的檢查結果','Recorded checks only') if intake.baseline else tr('保留最近 90 批','Latest 90 batches') }}</small>
+      </div>
+      <div class="in-meters">
+        {% for key, (passed,total) in intake.meters.items() %}
+        <div><span>{{ labels[key] }}</span>
+          {% if total %}<b>{{ passed }} / {{ total }}</b>
+          <meter min="0" max="{{ total }}" value="{{ passed }}" aria-label="{{ labels[key] }}"></meter>
+          {% else %}<small>—</small>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% if intake.baseline %}<small>{{ tr('既有書籍沿用原紀錄，未補跑全庫驗收。「—」表示沒有適用的逐本結果。','Existing records were not rescanned. A dash means no applicable per-book results.') }}</small>{% endif %}
+    <div class="in-tools">
+      <nav aria-label="{{ tr('處理狀態','Status') }}">
+      {% for key, label in [('',tr('全部','All'))] + states.items()|list %}
+        {% if not key or intake.counts[key] %}
+        <a data-status="{{ key }}" href="{{ link(key) }}"{% if key==state %} aria-current="page"{% endif %}>{{ label }} <b>{{ intake.counts[key] if key else intake.total }}</b></a>
+        {% endif %}
+      {% endfor %}
+      </nav>
+      {% if enabled and intake.retry %}
+        {{ retry('all',tr('下次維護重試全批異常','Retry batch failures next run') ~ ' · ' ~ intake.eligible|length) }}
+      {% endif %}
+    </div>
+    <div class="in-list">
+      {% for r in intake.rows %}
+      <details>
+        <summary>
+          <span class="in-title"><small>#{{ r.book }}</small> {{ r.title or states[r.state] }}</span>
+          <strong data-status="{{ r.state }}">{{ states[r.state] }}</strong>
+          <span class="in-strip">
+            {% for key, value in r.checks.items() %}
+            <i class="check-{{ value }}" title="{{ labels[key] }} · {{ reasons.get(value,value) }}"></i>
+            {% endfor %}
+          </span>
+          <span class="in-hint">{% if r.bad_page %}{{ tr('第 ','Page ') }}{{ r.bad_page }}{{ tr(' 頁','') }} · {% endif %}
+            {% if r.retry_requested and not r.history_end %}{{ tr('已排入重試','Retry queued') }}
+            {% elif r.hint %}{{ labels[r.hint] }} · {{ reasons.get(r.checks[r.hint],r.checks[r.hint]) }}
+            {% elif r.event=='source' %}{{ tr('更新檔案','File update') }}{% else %}{{ (r.fmt or '')|upper }}{% endif %}
+          </span>
+        </summary>
+        <div class="in-body">
+          <div class="in-tools">
+            {% if r.title %}<a href="{{ url_for('web.show_book', book_id=r.book) }}">{{ r.title }} ↗</a>{% endif %}
+            <small>{{ (r.fmt or '')|upper }}{% if r.checked %} · {{ tr('驗收','Checked') }} {{ r.checked }}{% endif %}</small>
+            {% if r.can_retry and enabled %}{{ retry(r.book,tr('下次維護重試此書','Retry this book next run')) }}
+            {% elif not r.history_end and (r.retry or r.checks.tags=='failed' or r.checks.discovery=='failed') %}<small>{{ tr('排程自動重試','Automatic retry') }}</small>{% endif %}
+          </div>
+          <dl>{% for key,v in r.checks.items() %}
+            <div><dt>{{ labels[key] }}</dt><dd>{{ reasons.get(v,v) }}
+              {% if key=='pages_status' and r.pages is defined %} · {{ r.pages }} / {{ r.expected_pages or '—' }}
+              {% elif key=='size_status' and r.size is number %} · {{ r.size }} / {{ r.expected_size or '—' }} B
+              {% elif key=='thumbnails' and r.missing_pages %} · {{ r.missing_pages }}
+              {% elif key=='cover' and r.missing_covers %} · {{ r.missing_covers }}
+              {% elif key=='tags' and v=='done' and r.processing.proposals is defined %} · {{ r.processing.proposals }}{% endif %}
+            </dd></div>
+          {% endfor %}</dl>
+        </div>
+      </details>
+      {% else %}<p>{{ tr('沒有符合條件的書籍。','No matching books.') }}</p>{% endfor %}
+    </div>
+    {% if intake.pages>1 %}
+      <nav class="in-pager" aria-label="{{ tr('分頁','Pages') }}">
+        {% if intake.page>1 %}<a class="ad-button" href="{{ link(number=intake.page-1) }}">{{ tr('上一頁','Previous') }}</a>{% endif %}
+        {{ intake.page }} / {{ intake.pages }}
+        {% if intake.page<intake.pages %}<a class="ad-button" href="{{ link(number=intake.page+1) }}">{{ tr('下一頁','Next') }}</a>{% endif %}
+      </nav>
+    {% endif %}
+    {% endif %}
+  </section>
+</main>
+{% endblock %}
