@@ -550,6 +550,8 @@ def edit(key):
     for field in ('face', 'banner', 'background'):
         mode = request.form.get(field + '_mode', 'keep')
         file = request.files.get(field)
+        if row.get('skip_banner') and field != 'face' and (file or mode != 'keep'):
+            abort(400)
         if file and mode == 'keep':
             changes[field] = upload(file, field != 'face')
         elif not file and mode in ('reset', 'hide'):

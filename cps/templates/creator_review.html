@@ -89,23 +89,26 @@
 {% endmacro %}
 {% macro banner(person) %}
   <div class="cr-background">
+    {% if not person.skip_banner %}
     <h3>全景背景 · {{ {'manual':'管理員指定', 'hidden':'已隱藏'}.get(person.background, '跟隨橫幅設定') }}</h3>
     {% if person.background_url %}{{ photo(person.background_url, '全景背景', 'cr-art') }}
     {% elif not person.background %}<small>尚無獨立背景，作者頁沿用現有橫幅或底色。</small>{% endif %}
+    {% endif %}
     <form action="{{ url_for('web.edit_creator', key=person.key) }}" method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="revision" value="{{ person.edit_revision }}">
-      {{ upload('background', '全景背景') }}
-      <details><summary>編輯橫幅、頭像與別名</summary>
-        {{ upload('banner', '橫幅') }}
+      {% if not person.skip_banner %}{{ upload('background', '全景背景') }}{% endif %}
+      <details{% if person.skip_banner %} open{% endif %}><summary>編輯{% if not person.skip_banner %}橫幅、{% endif %}頭像與別名</summary>
+        {% if not person.skip_banner %}{{ upload('banner', '橫幅') }}{% endif %}
         {{ upload('face', '頭像') }}
         <label>別名（每行一個）<textarea rows="4" name="aliases">{{ person.aliases|join('\n') }}</textarea></label>
         <label><input type="checkbox" name="reset_aliases" value="1"> 還原匯入的別名</label>
       </details>
-      <small>JPEG、PNG 或 WebP，每張最多 5 MiB、1,600 萬像素。指定背景優先於橫幅，每日維護會保留設定。</small>
-      <button type="submit" class="cr-ok">儲存背景與作者資料</button>
+      <small>JPEG、PNG 或 WebP，每張最多 5 MiB、1,600 萬像素。{% if not person.skip_banner %}指定背景優先於橫幅，每日維護會保留設定。{% endif %}</small>
+      <button type="submit" class="cr-ok">儲存{% if not person.skip_banner %}背景與{% endif %}作者資料</button>
     </form>
   </div>
+  {% if not person.skip_banner %}
   <div class="cr-banner">
     <h3>目前橫幅 · {{ strategies.get(person.strategy, strategies.auto) }}</h3>
     {% if person.banner_url %}{{ photo(person.banner_url, '目前橫幅', 'cr-art') }}
@@ -138,6 +141,7 @@
       <small>自動混合優先使用原生橫幅。作品封面與配色於每日維護時更新。</small>
     {% endcall %}
   </div>
+  {% endif %}
 {% endmacro %}
 
 {% block body %}
@@ -203,7 +207,7 @@
       </nav>
       <article class="cr-panel cr-detail">
         <div class="cr-step">
-          <strong>{{ '橫幅設定' if tab == 'banners' else states[selected.status] }}</strong>
+          <strong>{{ '作者資料' if selected.skip_banner else '橫幅設定' if tab == 'banners' else states[selected.status] }}</strong>
           {% set position = items.index(selected) %}
           <nav aria-label="本頁逐筆核對">
             {% if position %}<a href="{{ href(items[position-1].key) }}" aria-label="上一筆">‹</a>{% endif %}

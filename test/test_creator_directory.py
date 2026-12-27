@@ -232,6 +232,20 @@ class CreatorTest(unittest.TestCase):
         for text in ['候選', '頭像審核', '設定橫幅', '編輯作者資料', 'csrf_token']:
             self.assertNotIn(text, html)
 
+    def test_profile_without_artwork_can_still_edit_portrait_and_aliases(self):
+        directory.catalog()['profiles']['a1']['skip_banner'] = True
+        html = self.client.get('/creators/review?tab=banners&who=a1').get_data(as_text=True)
+        for field in ['/creators/a1/edit', 'name="face"', 'name="aliases"']:
+            self.assertIn(field, html)
+        for field in ['name="banner"', 'name="background"', '儲存橫幅設定']:
+            self.assertNotIn(field, html)
+        edit = '/creators/a1/edit'
+        self.assertEqual(self.client.post(edit, data=dict(revision='', background_mode='hide')).status_code, 400)
+        form = dict(revision='', aliases='Writer', face_mode='hide')
+        self.assertEqual(self.client.post(edit, data=form).status_code, 303)
+        self.assertEqual(directory.matches('Writer'), [('a1', 'A')])
+        self.assertEqual(directory.catalog()['profiles']['a1']['decision'], 'hidden')
+
     def test_responsive_background_permissions_and_overrides(self):
         endpoint = '/creators/a1/banner?variant=background-'
         path = directory.sidecar('backdrops')
