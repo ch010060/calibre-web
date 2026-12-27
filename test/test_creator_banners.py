@@ -15,6 +15,11 @@ from scripts.creator_banners import build_creator_banners
 
 class CreatorBannersTest(unittest.TestCase):
     def setUp(self):
+        vision = patch('scripts.creator_banners.analyze',
+                       side_effect=lambda paths, cache: {
+                           d: dict(rects=[], text=[], faces=[]) for d in paths})
+        self.vision = vision.start()
+        self.addCleanup(vision.stop)
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -51,10 +56,10 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertEqual(self.output.stat().st_mode & 0o077, 0)
         rows = self.rows()
         self.assertEqual({k: row['mode'] for k, row in rows.items()},
-                         {'a1': 'single', 'a2': 'collage', 'g1': 'collage'})
+                         {'a1': 'single', 'a2': 'hybrid', 'g1': 'hybrid'})
         self.assertEqual(json.loads(rows['g1']['sources']), {'1': 'uuid1', '2': 'uuid2', '3': 'uuid3'})
         for row in rows.values():
-            for column, size in [('desktop', (1200, 300)), ('mobile', (720, 540))]:
+            for column, size in [('desktop', (1800, 504)), ('mobile', (900, 536))]:
                 with Image.open(BytesIO(row[column])) as result:
                     result.load()
                     self.assertEqual((result.format, result.size), ('WEBP', size))
@@ -62,8 +67,10 @@ class CreatorBannersTest(unittest.TestCase):
         self.profiles['g1']['name'] = 'Changed'
         with closing(sqlite3.connect(self.catalog)) as cx, cx:
             cx.execute("UPDATE directory SET value=? WHERE key='profiles'", (json.dumps(self.profiles),))
+        self.vision.reset_mock()
         with patch('PIL.Image.open', side_effect=AssertionError):
             self.assertEqual(self.build(), dict(written=0, unchanged=3, removed=0))
+        self.vision.assert_not_called()
         self.assertEqual(self.output.stat().st_mtime_ns, modified)
 
         Image.new('RGB', (160, 240), 'yellow').save(self.root / '3' / 'cover.jpg')
@@ -84,6 +91,10 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertEqual(list(json.loads(rows['g1']['sources'])), ['3', '1', '2'])
         self.assertEqual(rows['a3']['mode'], 'color')
         self.assertEqual(json.loads(rows['a3']['sources']), {'1': 'uuid1'})
+        self.assertEqual(rows['g1']['mode'], 'collage')
+        before = self.edits.read_bytes()
+        self.assertEqual(self.build()['written'], 0)
+        self.assertEqual(before, self.edits.read_bytes())
         with closing(sqlite3.connect(self.edits)) as cx, cx:
             cx.execute("UPDATE banner_choices SET mode='single' WHERE key='g1'")
         self.assertEqual(self.build()['written'], 1)
@@ -126,6 +137,28 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertEqual(self.build()['written'], 3)
         self.assertEqual(list(json.loads(self.rows()['a2']['sources'])), ['1'])
         self.assertEqual(list(json.loads(self.rows()['g1']['sources'])), ['1', '2', '3'])
+        extra = self.root / '4' / 'cover.jpg'
+        image = Image.new('RGB', (120, 240), 'white')
+        image.save(extra)
+        with patch('scripts.creator_banners.compose', side_effect=AssertionError):
+            self.assertEqual(self.build()['written'], 0)
+        image.paste('navy', (20, 0, 100, 240))
+        image.save(extra)
+        self.assertEqual(self.build()['written'], 1)
+        self.assertEqual(next(iter(json.loads(self.rows()['g1']['sources']))), '4')
+        with closing(sqlite3.connect(self.edits)) as cx, cx:
+            cx.execute("INSERT INTO banner_choices VALUES ('g1','auto',2)")
+        self.assertEqual(self.build()['written'], 1)
+        self.assertEqual(next(iter(json.loads(self.rows()['g1']['sources']))), '2')
+
+    def test_vision_failure_keeps_previous_art(self):
+        self.build()
+        before = self.output.read_bytes()
+        Image.new('RGB', (160, 240), 'yellow').save(self.root / '3' / 'cover.jpg')
+        self.vision.side_effect = RuntimeError('unavailable')
+        with self.assertRaises(RuntimeError):
+            self.build()
+        self.assertEqual(before, self.output.read_bytes())
 
     def test_invalid_sources(self):
         self.build()

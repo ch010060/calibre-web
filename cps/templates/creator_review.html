@@ -5,7 +5,7 @@
 {% set tabs = {'portraits':'候選頭像', 'missing':'缺少頭像', 'banners':'作品橫幅', 'history':'審核紀錄'} %}
 {% set states = {'suggested':'建議確認', 'pending':'待核對', 'suspect':'建議撤下', 'missing':'缺少頭像',
                  'accepted':'已確認', 'rejected':'已拒絕', 'uploaded':'已換圖', 'hidden':'已隱藏'} %}
-{% set strategies = {'manual':'保留目前上傳', 'auto':'自動', 'native':'原生橫幅', 'collage':'封面拼接', 'single':'單張封面', 'color':'純色', 'none':'隱藏'} %}
+{% set strategies = {'manual':'保留目前橫幅', 'auto':'自動混合', 'native':'原生橫幅', 'collage':'多封面拼接', 'single':'單冊裁切', 'color':'作品配色', 'none':'隱藏'} %}
 {% set dense = density == 'list' and tab != 'banners' %}
 
 {% macro href(who=None, p=number, mode=density, endpoint='web.creator_review') -%}
@@ -79,7 +79,7 @@
 {% endmacro %}
 {% macro banner(person) %}
   <div class="cr-banner">
-    <h3>目前橫幅 · {{ strategies.get(person.strategy, '自動') }}</h3>
+    <h3>目前橫幅 · {{ strategies.get(person.strategy, strategies.auto) }}</h3>
     {% if person.banner_url %}{{ photo(person.banner_url, '目前橫幅', 'cr-art') }}
     {% else %}<small>目前沒有橫幅</small>{% endif %}
     {% if person.native_url %}
@@ -107,7 +107,7 @@
         </select>
       </label>
       <button type="submit" class="cr-ok" name="action" value="banner">儲存橫幅設定</button>
-      <small>封面拼接、單張封面及純色將於每日維護時套用。</small>
+      <small>自動混合優先使用原生橫幅。作品封面與配色於每日維護時更新。</small>
     {% endcall %}
   </div>
 {% endmacro %}

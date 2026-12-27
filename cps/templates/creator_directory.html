@@ -21,7 +21,7 @@
     <a class="cd-button" href="{{ href(key,query_text,number,not compact) }}">{{ '縮圖' if compact else '密集' }}</a>
   </div>
   {% if focus %}
-  <section class="cd-hero{% if focus.smart or (focus.banner and not focus.badge) %} cd-art{% endif %}">
+  <section class="cd-hero{% if focus.smart %} cd-art cd-smart{% elif focus.banner and not focus.badge %} cd-art{% endif %}">
     {% if focus.smart or (focus.banner and not focus.badge) %}
     <div class="cd-banner">
       {% if focus.smart %}
@@ -31,8 +31,8 @@
       </picture>
       {% else %}
       <img src="{{ url_for('web.creator_banner', key=key) }}" alt="" decoding="async" style="object-position:{{ focus.focus|default('50% 40%') }}">
-      {% endif %}
       <span>{{ focus.platform }}</span>
+      {% endif %}
     </div>
     {% endif %}
     <div class="cd-info">

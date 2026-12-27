@@ -178,9 +178,18 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(self.client.get(path + 'mobile').data, b'small')
         self.assertEqual(self.client.get(path + 'desktop').data, b'wide')
         self.assertEqual(self.client.get(path + 'other').status_code, 404)
+        for density in ('', '&density=list'):
+            html = self.client.get('/creators?who=a1' + density).get_data(as_text=True)
+            self.assertIn('cd-art cd-smart', html)
+            self.assertIn(path + 'mobile', html)
+            self.assertIn(path + 'desktop', html)
+        review = self.client.get('/creators/review?tab=banners&who=a1').get_data(as_text=True)
+        self.assertIn('value="auto" selected>自動混合', review)
+        self.assertIn('value="collage">多封面拼接', review)
         self.assertEqual(self.decision('banner', tab='banners', strategy='single', book_id=2).status_code, 400)
         self.assertEqual(self.decision('banner', tab='banners', strategy='native').status_code, 303)
         self.assertEqual(self.client.get(path + 'desktop').status_code, 404)
+        self.assertNotIn(b'cd-smart', self.client.get('/creators?who=a1').data)
         native = self.client.get('/creators/a1/banner').data
         self.assertTrue(native.startswith(b'\xff\xd8'))
         self.assertEqual(self.decision('reject').status_code, 303)
