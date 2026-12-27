@@ -218,10 +218,16 @@ class DailyMaintenance(CalibreTask):
                 state = (creator_directory.sidecar('discovery')
                          if getattr(creator_directory.cli_param, 'settings_path', None) else None)
 
+                def paused_by_admin():
+                    reason = maintenance_events.pause_reason(paths[0], paths[2])
+                    if reason:
+                        report["creator_paused"] = reason
+                    return reason
+
                 def allow_artwork():
                     if not state or report["errors"]:
                         return False
-                    paused = intake_status.foreground() or report.get("creator_discovery", {}).get(
+                    paused = paused_by_admin() or intake_status.foreground() or report.get("creator_discovery", {}).get(
                         "sources", {}).get("paused")
                     if paused:
                         report["creator_paused"] = paused
@@ -248,7 +254,7 @@ class DailyMaintenance(CalibreTask):
                     except Exception as exc:
                         # An optional remote source must not prevent local artwork or history updates.
                         report[phase] = {"error": type(exc).__name__}
-                if state and state.is_file() and not state.is_symlink():
+                if state and state.is_file() and not state.is_symlink() and not paused_by_admin():
                     phase = 'creator_discovery'
                     timing.begin(phase)
                     guard()

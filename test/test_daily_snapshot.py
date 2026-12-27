@@ -59,7 +59,7 @@ class DailySnapshotTest(TestCase):
                 self.assertTrue(self.task.is_cancellable)
                 self.task.stat = STAT_ENDED
                 self.assertEqual(child.stat, STAT_ENDED)
-        child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, start=run)
+        child = Mock(stat=STAT_FINISH_SUCCESS, generated=3, failed=0, skipped=0, start=run)
         return child
 
     def test_interactive_endpoints_signal_without_database_heartbeats(self):
@@ -110,6 +110,26 @@ class DailySnapshotTest(TestCase):
             self.task.start(None)
             job.assert_called_once()
             self.assertIn('creator_discovery/changed', self.task.latest['errors'])
+
+    def test_timed_pause_protects_backup_and_leaves_manual_requests_pending(self):
+        from cps import creator_directory
+        with NamedTemporaryFile() as file, \
+                patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar', return_value=Path(file.name)), \
+                patch.object(daily.maintenance_events, 'pause_reason', return_value="paused"), \
+                patch('scripts.creator_maintenance.artwork_requests', return_value=('a1',)) as requests, \
+                patch('scripts.creator_maintenance.run_daily') as discover, \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv') as pixiv, \
+                patch('scripts.creator_banners.build_creator_banners') as banners, \
+                patch('scripts.creator_backdrops.build_creator_backdrops') as backdrops:
+            self.task.start(None)
+            for job in (discover, pixiv, banners, backdrops):
+                job.assert_not_called()
+            self.assertFalse(any("completed" in call.kwargs for call in requests.call_args_list))
+            self.assertIn("backup", self.order)
+            self.assertIn("coverage", self.order)
+            self.assertEqual(self.task.latest["state"], "deferred")
+            self.assertEqual(self.task.latest["creator_paused"], "paused")
 
     def test_busy_foreground_keeps_art_requests_pending(self):
         from cps import creator_directory

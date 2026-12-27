@@ -141,6 +141,9 @@ def _apply(args, batches, store, result, pending, journal, counts):
     (args.output / 'raw').mkdir(mode=0o700, exist_ok=True)
 
     def pause():
+        reason = maintenance_events.pause_reason(args.app, store.library)
+        if reason:
+            return reason
         with closing(local_tags_stage._open(args.app.resolve())) as db:
             return intake_status.pressure(db)
 

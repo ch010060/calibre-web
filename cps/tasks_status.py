@@ -75,8 +75,10 @@ def monitor():
     if admin and request.args.get("maintenance") == "1":
         from . import config
         from scripts import maintenance_events as events
+        from .tasks.maintenance_controls import controls
         scope = task_monitor.scope()
-        jobs = data["maintenance"] = {job: events.recent(*scope, job) for job in ("daily", "tags")}
+        jobs = data["maintenance"] = {job: events.recent(*scope, job) for job in ("daily", "tags", "retry")}
+        data["controls"] = controls(scope, jobs)
         data["schedule"] = {
             "daily": events.schedule_status(jobs["daily"], config.schedule_start_time, 0,
                                             grace=config.schedule_duration)

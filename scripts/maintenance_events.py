@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 from statistics import median
 from time import monotonic
 from uuid import uuid4
@@ -15,6 +16,9 @@ from uuid import uuid4
 _log = logging.getLogger(__name__)
 _CODE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]{0,63}")
 _LIMIT = 500
+PHASES = ("covers", "pages", "coverage", "search", "creator_pixiv", "creator_discovery",
+          "creator_banners", "creator_backdrops")
+_RETRY = ("failed", "partial", "deferred", "interrupted")
 
 
 def _now():
@@ -34,6 +38,68 @@ def _path(app):
 
 def _counts(values):
     return {k: v for k, v in values.items() if type(v) is int and v >= 0 and _CODE.fullmatch(k)}
+
+
+def retryable(jobs):
+    """Only the latest daily attempt can be retried, once per failed step and revision."""
+    if not jobs.get("daily"):
+        return []
+    daily = jobs["daily"][0]
+    if daily.get("state") not in _RETRY or not daily.get("id"):
+        return []
+    latest = {}
+    for row in jobs.get("retry", ()):
+        if row.get("parent") == daily["id"] and row.get("phase") in PHASES:
+            latest.setdefault(row["phase"], row)
+    options = []
+    for step in daily["steps"]:
+        phase = step["name"]
+        if phase not in PHASES or step.get("state") not in _RETRY:
+            continue
+        prior = latest.get(phase)
+        if not prior or (prior.get("id") and prior.get("state") in _RETRY):
+            options.append(dict(phase=phase, attempt=(prior or daily)["id"]))
+    return options
+
+
+def _version(library):
+    # Bind the first form to its library even before the first control row exists.
+    from hashlib import sha256
+    return sha256(str(library).encode()).hexdigest()[:32]
+
+
+def control(app, library):
+    version, until = _version(library), 0
+    path = _path(app)
+    if library and path and path.is_file():
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pauses'").fetchone():
+                version, until = db.execute("SELECT version,until FROM pauses WHERE library=?",
+                                            (library,)).fetchone() or (version, until)
+    return dict(version=version, paused_until=datetime.fromtimestamp(until).astimezone().isoformat()
+                if until > time.time() else None)
+
+
+def change_pause(app, library, version, minutes):
+    path = _path(app)
+    if not path or not library or minutes not in (0, 15, 60, 180):
+        return False
+    with closing(sqlite3.connect(path, timeout=0.3)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS pauses(library TEXT PRIMARY KEY, version TEXT, until INTEGER)")
+        current = db.execute("SELECT version FROM pauses WHERE library=?", (library,)).fetchone()
+        if version != (current[0] if current else _version(library)):
+            return False
+        db.execute("INSERT OR REPLACE INTO pauses VALUES(?,?,?)",
+                   (library, uuid4().hex, int(time.time()) + 60 * minutes))
+        return True
+
+
+def pause_reason(app, library):
+    try:
+        return "paused" if control(app, library)["paused_until"] else None
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, OverflowError, TypeError):
+        return "unavailable"
 
 
 def outcome(values):
@@ -85,12 +151,14 @@ def alerts(row, previous):
 class Journal:
     """No transaction spans the monitored work. Persist at phase boundaries only."""
 
-    def __init__(self, app, library, job):
+    def __init__(self, app, library, job, *, parent=None, phase=None):
         self.app, self.library = app, library
         self.start = monotonic()
         self.row = dict(id=uuid4().hex, job=job, started=_now(), pid=os.getpid(),
                         source="web" if job == "daily" else "local_tags_daily",
                         state="running", steps=[], counts={}, reason="")
+        if job == "retry":
+            self.row.update(source="manual", parent=parent, phase=phase)
         self._save()
 
     def _save(self):
@@ -99,6 +167,7 @@ class Journal:
         try:
             path = _path(self.app)
             if not path:
+                self.library = None
                 return
             row = self.row
             row.update(updated=_now(), duration=monotonic() - self.start)
@@ -153,7 +222,7 @@ def _alive(pid):
         return True
 
 
-def recent(app, library, job):
+def recent(app, library, job, *, strict=False):
     """Newest first. Old installations need no migration until a worker actually runs."""
     rows = []
     try:
@@ -169,11 +238,12 @@ def recent(app, library, job):
                 try:
                     row = json.loads(payload)
                     pid = row.pop("pid")
-                    if not isinstance(row["counts"], dict) or not isinstance(row["steps"], list):
-                        continue
+                    if (not isinstance(row["counts"], dict) or not isinstance(row["steps"], list)
+                            or not row.get("id") or row.get("job") != job):
+                        raise ValueError("Malformed attempt")
                     row["counts"] = _counts(row["counts"])
                     if not all(isinstance(s, dict) and isinstance(s.get("name"), str) for s in row["steps"]):
-                        continue
+                        raise ValueError("Malformed step")
                     datetime.fromisoformat(row["started"])
                     if row["state"] == "running" and not _alive(pid):
                         row["state"] = "interrupted"
@@ -181,10 +251,14 @@ def recent(app, library, job):
                             row["steps"][-1]["state"] = "interrupted"
                     rows.append(row)
                 except (TypeError, ValueError, KeyError, OverflowError, AttributeError, RecursionError):
+                    if strict:
+                        raise ValueError("Incomplete maintenance history")
                     _log.warning("Skipping unreadable maintenance attempt")
         for i, row in enumerate(rows):
             row["alerts"] = alerts(row, rows[i+1:]) if row["state"] != "running" else []
     except (OSError, sqlite3.Error, TypeError, ValueError, RuntimeError, KeyError, AttributeError):
+        if strict:
+            raise RuntimeError("Retry history unavailable")
         _log.warning("Could not read maintenance attempts")
         return []
     return rows

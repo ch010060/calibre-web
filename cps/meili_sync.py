@@ -378,7 +378,15 @@ def _intake_vectors(intake, client, current, target, status, gaps):
             row["vector"] = ("ok" if automatic else "manual") if present else "missing"
 
 
-def reconcile(action="scan", approved=None, *, intake=None):
+def retry_safe(result):
+    """Exclude deletion, unowned documents and full index/vector recovery from a retry."""
+    pending = result["missing"] + result["changed"] + result["vector_repairable"]
+    return (result["indexed"] > 0 and not result["stale"] and not result["unknown"]
+            and not result["needs_confirmation"] and pending < result["library"]
+            and result["vector_status"] != "unavailable")
+
+
+def reconcile(action="scan", approved=None, *, intake=None, retry_guard=None):
     """Return counts and a preview fingerprint. Optionally fill private per-book intake rows."""
     intake = intake or {}
     for row in intake.values():
@@ -419,10 +427,18 @@ def reconcile(action="scan", approved=None, *, intake=None):
         return result, plan
     if approved is not None and approved != plan:
         raise MaintenanceError("changed")
+    if retry_guard is not None:
+        if action != "sync" or approved is None or not retry_safe(result):
+            raise MaintenanceError("confirmation")
+        # After an upload, coverage may change. Never repair a newly discovered gap
+        # or request a second embedding for a document we are about to upload.
+        approved_gaps = {key for key in gaps if current[key] == remote[key]}
     if action in ("rebuild", "repair") and approved is None:
         raise MaintenanceError("confirmation")
 
     def guard():
+        if retry_guard is not None:
+            retry_guard()
         if (library != config.config_calibre_uuid or not meili.is_enabled() or target != _vector_target()
                 or config.config_use_google_drive
                 or path != (Path(config.config_calibre_dir) / "metadata.db").resolve(strict=True)
@@ -513,6 +529,8 @@ def reconcile(action="scan", approved=None, *, intake=None):
     result.update(indexed=len(expected), uploaded=len(upload), missing=0, changed=0)
     if upload or result["removed"]:
         gaps = _coverage(client, identity, expected, current, embedded, target, result)
+        if retry_guard is not None:
+            gaps = {key: value for key, value in gaps.items() if key in approved_gaps}
     identity, gaps = repair(expected, identity, gaps)
     if aliases.changed:
         report("sync_aliases", aliases_changed=aliases.changed)

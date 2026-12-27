@@ -121,7 +121,7 @@ def _pause(app, deadline):
         return pressure(db)
 
 
-def run_daily(catalog, library, edits, state, app=None, *, guard):
+def run_daily(catalog, library, edits, state, app=None, *, guard, retry_only=False):
     import fcntl
 
     if state.is_symlink() or not state.is_file() or state.stat().st_nlink != 1 or any(
@@ -142,11 +142,13 @@ def run_daily(catalog, library, edits, state, app=None, *, guard):
             return {'busy': True}
         for phase, action in (
                 ('photos', lambda: recycle(catalog, state, int(time.time()), check)),
-                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=None,
+                ('discovery', lambda: discover(catalog, library, state, edits=edits, limit=None, retry_only=retry_only,
                                                guard=check, pause=lambda: _pause(app, deadline))),
-                ('registration', lambda: register(catalog, library, edits, state, guard=check)),
+                ('registration', lambda: register(catalog, library, edits, state, guard=check, cleanup=not retry_only)),
                 ('merges', lambda: merge_counts(state, edits)),
                 ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check))):
+            if phase == 'photos' and retry_only:
+                continue
             started = time.perf_counter()
             try:
                 check()

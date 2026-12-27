@@ -4,10 +4,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/snapshots.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/library-maintenance.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/admin-dashboard.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/maintenance-center.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/task-monitor.css') }}">
 {% endblock %}
 {% block js %}
 <script src="{{ url_for('static', filename='js/admin-dashboard.js') }}"></script>
+<script src="{{ url_for('static', filename='js/maintenance-center.js') }}"></script>
 {% if pk_enabled and g.user.role_admin() %}
 <script src="{{ url_for('static', filename='js/admin-pin-networks.js') }}"></script>
 {% endif %}
@@ -31,6 +33,7 @@
       data-duration="{{ config.schedule_duration }}" data-history="{{ history|tojson|forceescape }}"
       data-local="{{ 0 if config.config_use_google_drive else 1 }}">
   {% include 'admin_dashboard.html' %}
+  {% include 'maintenance_center.html' %}
   <section data-panel="maintenance">
     {% if directory_enabled and g.user.role_admin() %}
     <a class="btn btn-default" href="{{ url_for('web.creator_review', tab='overview') }}">{{ tr('作者素材管理', 'Manage creator artwork') }}</a>

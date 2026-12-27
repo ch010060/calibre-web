@@ -119,7 +119,7 @@ def banner_row(key, fingerprint, candidates, library, books, choice, boxes, rend
     return key, fingerprint, json.dumps(sources), *rendered[signature], mode, requested, favorite
 
 
-def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()):
+def build_creator_banners(catalog, library, output, edits=None, *, regenerate=(), cleanup=True, guard=None):
     library = library.resolve()
     if edits is None:
         edits = (catalog.with_name('creators.edits.db') if catalog.name == 'creators.v2.db'
@@ -142,7 +142,9 @@ def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()
         pending, paths = [], {}
         live = set()
         kept = 0
-        for key, profile in data['profiles'].items():
+        for index, (key, profile) in enumerate(data['profiles'].items()):
+            if guard and index % 32 == 0:
+                guard()
             choice = choices.get(key, ('auto', None))
             native = profile.get('banner') and not profile.get('badge')
             if (key in manual or profile.get('skip_banner') or (native and choice[0] == 'auto')
@@ -166,10 +168,14 @@ def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()
         boxes, rendered = {}, {}
         items = list(paths.items())
         for pos in range(0, len(items), 200):
+            if guard:
+                guard()
             boxes.update(analyze(dict(items[pos:pos + 200]), output))
         changes, refreshed = [], []
         repeated = 0
         for key, digest, candidates, choice, last in pending:
+            if guard:
+                guard()
             row = banner_row(key, digest, candidates, library, books, choice, boxes, rendered, last)
             if len(row) == 2:
                 refreshed.append(row)
@@ -179,11 +185,14 @@ def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()
                                        (key, row[3], row[4])).fetchone():
                     repeated += 1
         # Publish all replacements and retire stale entries in one short transaction.
+        if guard:
+            guard()
         cx.executemany('INSERT OR REPLACE INTO banners VALUES (?,?,?,?,?,?,?,?)', changes)
         cx.executemany('UPDATE banners SET fingerprint=? WHERE key=?', refreshed)
-        cx.executemany('DELETE FROM banners WHERE key=?', ((k,) for k in previous))
-        prune_vision(cx, live)
-    result = dict(written=len(changes), unchanged=kept + len(refreshed), removed=len(previous))
+        if cleanup:
+            cx.executemany('DELETE FROM banners WHERE key=?', ((k,) for k in previous))
+            prune_vision(cx, live)
+    result = dict(written=len(changes), unchanged=kept + len(refreshed), removed=len(previous) if cleanup else 0)
     if repeated:
         result['repeated'] = repeated
     return result

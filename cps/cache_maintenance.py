@@ -126,7 +126,7 @@ def _cover_height(source):
     raise OSError("Cover thumbnails require Pillow or Wand")
 
 
-def _coverage(connection, cache, library, intake=None):
+def _coverage(connection, cache, library, intake=None, retry_guard=None):
     intake = intake or {}
     report("scan_covers")
     result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
@@ -143,6 +143,8 @@ def _coverage(connection, cache, library, intake=None):
     cover_count = connection.execute("SELECT count(*) FROM catalog.books WHERE has_cover=1").fetchone()[0]
     sources = connection.execute("SELECT id, path FROM catalog.books WHERE has_cover=1")
     for index, (bid, folder) in enumerate(sources):
+        if retry_guard:
+            retry_guard()
         report("scan_covers", index, cover_count, "books", missing=result["missing_covers"],
                failed=result["bad_sources"])
         try:
@@ -173,6 +175,8 @@ def _coverage(connection, cache, library, intake=None):
         "WHERE upper(d.format) IN ('CBZ','ZIP','CBR','RAR','CBT','TAR')")
     books = task._books_from_archive_rows(rows)
     for index, book in enumerate(books):
+        if retry_guard:
+            retry_guard()
         report("scan_pages", index, len(books), "books", pages=result["pages"],
                missing=result["missing_pages"], failed=result["bad_archives"])
         missing, bad = result["missing_pages"], result["bad_archives"]
@@ -250,7 +254,7 @@ def _remove(connection, plan, check, total_files):
 
 
 def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False, *,
-                   coverage_only=False, intake=None):
+                   coverage_only=False, intake=None, retry_guard=None):
     if not all((app_path, library_path, expected, cache_dir)):
         raise MaintenanceError("library")
     app = Path(app_path).resolve(strict=True)
@@ -276,7 +280,7 @@ def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, s
         _verify(connection, "catalog")
         if coverage_only:
             # After generation we need a fresh, read-only verification, not a second cleanup plan.
-            result = _coverage(connection, _ReadCache(root), catalog.parent, intake=intake)
+            result = _coverage(connection, _ReadCache(root), catalog.parent, intake=intake, retry_guard=retry_guard)
             check()
             if _identity(connection, catalog, expected) != count:
                 raise MaintenanceError("changed")
