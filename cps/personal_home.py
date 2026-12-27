@@ -142,6 +142,8 @@ def _catalog(engine, stamp, wal):
             sql = (f"SELECT l.book, a.id, a.name FROM books_{table}_link l "
                    f"JOIN {table} a ON l.{field}=a.id")
             for key, item_id, name in connection.execute(text(sql)):
+                if attr == "authors" and name == "Unknown":
+                    continue
                 if key in books and name:
                     books[key][attr].append(name)
                     if attr == "authors" and not is_generic_author(name):

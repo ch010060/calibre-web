@@ -1,0 +1,18 @@
+{% macro book_credit(book, short=false, limit=g.config_authors_max) -%}
+  {% for author in book.authors if author.name != 'Unknown' %}
+    {% set hidden = limit and loop.index > limit %}
+    {% if not loop.first %}
+      <span{% if hidden %} class="author-hidden-divider"{% endif %}>&amp;</span>
+    {% endif %}
+    {% set name = author.name.replace('|', ',') %}
+    <a class="author-name{% if hidden %} author-hidden{% endif %}" href="{{ url_for('web.books_list', data='author', sort_param='stored', book_id=author.id) }}">{{ name|shortentitle(30) if short else name }}</a>
+    {% if hidden and loop.last %}
+      <a href="#" class="author-expand" data-authors-max="{{ limit }}" data-collapse-caption="({{ _('reduce') }})">(...)</a>
+    {% endif %}
+  {% else %}
+    {% if book.publishers %}
+      {% set publisher = book.publishers[0] %}
+      <a href="{{ url_for('web.books_list', data='publisher', sort_param='stored', book_id=publisher.id) }}">{{ publisher.name|shortentitle(30) if short else publisher.name }}</a>
+    {% endif %}
+  {% endfor %}
+{%- endmacro %}

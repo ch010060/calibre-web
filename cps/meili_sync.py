@@ -43,6 +43,8 @@ def _documents(db, schema, *, legacy=False):
         for key, value in db.execute(
                 f"SELECT l.book, v.name FROM {schema}.books_{table}_link l "
                 f"JOIN {schema}.{table} v ON v.id = l.{link} ORDER BY {order}"):
+            if not legacy and field == "authors" and value == "Unknown":
+                continue
             docs[key][field].append(value)
     for key, comment in db.execute(f"SELECT book, text FROM {schema}.comments"):
         docs[key]["comments"] = comment or ""
@@ -52,7 +54,7 @@ def _documents(db, schema, *, legacy=False):
 
 
 def _snapshot_digests(db, keys=None):
-    """A snapshot can predate language projection. Require an exact digest either way."""
+    """Match exact documents from before language projection or unsigned author filtering."""
     docs = _documents(db, "main", legacy=True)
     selected = docs.keys() if keys is None else docs.keys() & keys
     digests = {key: {_document_digest(docs[key])} for key in selected}
@@ -60,6 +62,9 @@ def _snapshot_digests(db, keys=None):
         project_documents(db, "main", docs)
         for key in selected:
             digests[key].add(_document_digest(docs[key]))
+            if "Unknown" in docs[key]["authors"]:
+                docs[key]["authors"] = [name for name in docs[key]["authors"] if name != "Unknown"]
+                digests[key].add(_document_digest(docs[key]))
     return digests
 
 

@@ -106,8 +106,8 @@
 
   <div class="sm2-playlist-wrapper">
     <ul class="sm2-playlist-bd">
-      <li><a href="{{ url_for('web.serve_book', book_id=mp3file,book_format=audioformat)}}"><b>{% for author in entry.ordered_authors %}{{author.name.replace('|',',')}}
-        {% if not loop.last %} & {% endif %} {% endfor %}</b> - {{entry.title}}</a></li>
+      {% set credits = entry.ordered_authors|rejectattr('name', 'equalto', 'Unknown')|list or entry.publishers %}
+      <li><a href="{{ url_for('web.serve_book', book_id=mp3file,book_format=audioformat)}}">{% if credits %}<b>{{ credits|map(attribute='name')|join(' & ')|replace('|', ',') }}</b> - {% endif %}{{entry.title}}</a></li>
     </ul>
   </div>
 

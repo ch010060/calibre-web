@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+{% from 'book_credit.html' import book_credit with context %}
 <html lang="{{ g.user.locale }}">
   <head>
     <title>{{instance}} | {{title}}</title>
@@ -37,12 +38,7 @@
       <div class="meta">
         <p title="{{entry.Books.title}}" class="title">{{entry.Books.title|shortentitle}}</p>
         <p class="author">
-          {% for author in entry.Books.authors %}
-            <a href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id) }}">{{author.name.replace('|',',')}}</a>
-            {% if not loop.last %}
-              &amp;
-            {% endif %}
-          {% endfor %}
+          {{ book_credit(entry.Books, limit=0) }}
         </p>
         {% if entry.Books.series.__len__() > 0 %}
         <p class="series">

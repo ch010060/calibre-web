@@ -184,6 +184,7 @@ def creator_helpers():
     if not directory.allowed() or not directory.location().is_file():
         return {}
     return {'directory_enabled': True, 'creator_gallery': directory.gallery,
+            'book_credit_mode': directory.book_credit_mode,
             'creator_matches': directory.matches}
 
 log = logger.create()
@@ -1780,10 +1781,12 @@ def author_list():
             order_no = 1
         authors = (calibre_db.session.query(db.Authors.id, db.Authors.name, db.Authors.sort, func.count())
                    .join(db.books_authors_link).join(db.Books).filter(calibre_db.common_filters())
+                   .filter(db.Authors.name != 'Unknown')
                    .group_by(db.books_authors_link.c.author).order_by(order))
         entries = [(_ListItem(author_id, name.replace('|', ','), sort_name), count)
                    for author_id, name, sort_name, count in authors]
-        char_list = query_char_list(db.Authors.sort, db.books_authors_link)
+        char_list = [(letter,) for letter in sorted({(item.sort or item.name)[:1].upper()
+                                                     for item, _ in entries})]
         return render_title_template('list.html', entries=entries, folder='web.books_list', charlist=char_list,
                                      title=u"Authors", page="authorlist", data='author', order=order_no)
     else:

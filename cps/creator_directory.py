@@ -112,14 +112,36 @@ def edited_catalog(path, version, edits, edit_version):
         return dict(data, profiles=profiles)
 
 
-def gallery(book):
+def _book_record(book):
     data = catalog()
     if not data:
-        return None
+        return None, None
     row = data['books'].get(str(book.id))
     if not row or row['uuid'] != book.uuid:
+        return None, None
+    return data, row
+
+
+def book_credit_mode(book):
+    """Limit a curated byline without hiding metadata on ordinary books."""
+    _, row = _book_record(book)
+    if not row or not row.get('single_credit'):
+        return ''
+    if any(a.name != 'Unknown' for a in book.ordered_authors):
+        return 'author'
+    return 'publisher' if book.publishers else 'blank'
+
+
+def gallery(book):
+    data, row = _book_record(book)
+    if not row:
         return None
-    return [(key, label, data['profiles'][key]['image']) for key, label in row['credits']]
+    if row.get('single_credit'):
+        names = [a.name.replace('|', ',') for a in book.ordered_authors if a.name != 'Unknown']
+        if names != [label for _, label in row['credits']]:
+            return None  # The live byline changed after the last directory import.
+    return [(key, label, data['profiles'][key]['image']) for key, label in row['credits']
+            if label != 'Unknown']
 
 
 def public_link(item):

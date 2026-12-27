@@ -31,6 +31,27 @@ class VisibilityTest(unittest.TestCase):
                     directory.portrait('a1', banner)
 
 
+class BylineTest(unittest.TestCase):
+    def test_explicit_single_byline_requires_matching_book_and_current_credit(self):
+        row = dict(uuid='same', credits=[['a1', 'A']])
+        data = dict(books={'1': row}, profiles={'a1': {'image': 'image'}})
+        book = SimpleNamespace(id=1, uuid='same', ordered_authors=[SimpleNamespace(name='A')],
+                               publishers=[SimpleNamespace(name='Press')])
+        with patch.object(directory, 'catalog', return_value=data):
+            self.assertEqual(directory.book_credit_mode(book), '')
+            row['single_credit'] = True
+            self.assertEqual(directory.book_credit_mode(book), 'author')
+            self.assertEqual(directory.gallery(book), [('a1', 'A', 'image')])
+            book.ordered_authors[0].name = 'Unknown'
+            self.assertIsNone(directory.gallery(book))
+            self.assertEqual(directory.book_credit_mode(book), 'publisher')
+            book.publishers = []
+            self.assertEqual(directory.book_credit_mode(book), 'blank')
+            book.uuid = 'replacement'
+            self.assertEqual(directory.book_credit_mode(book), '')
+            self.assertIsNone(directory.gallery(book))
+
+
 class CreatorTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

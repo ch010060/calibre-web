@@ -34,14 +34,16 @@
         {% if detail_language is defined %}{{ language_flag(detail_language(entry, g.user)) }}{% endif %}
       </div>
       {% endset %}
-      {% set creator_rows = creator_gallery(entry) if creator_gallery is defined and not is_xhr else none %}
+      {% set credit_mode = book_credit_mode(entry) if book_credit_mode is defined else '' %}
+      {% set authors = entry.ordered_authors|rejectattr('name', 'equalto', 'Unknown')|list if credit_mode not in ('publisher', 'blank') else [] %}
+      {% set creator_rows = creator_gallery(entry) if authors and creator_gallery is defined and not is_xhr else none %}
       {% set authors_markup %}
           {% if creator_rows %}
-          {% for key, label, image in creator_rows %}
+          {% for key, label, image in creator_rows if label != 'Unknown' %}
             <a href="{{ url_for('web.creator_directory', who=key) }}">{% if image %}<img width="28" height="28" loading="lazy" decoding="async" alt="" style="border-radius:50%;object-fit:cover" src="{{ url_for('web.creator_portrait', key=key) }}"> {% endif %}{{ label }}</a>{{ '、' if not loop.last }}
           {% endfor %}
           {% else %}
-          {% for author in entry.ordered_authors %}
+          {% for author in authors %}
             <a href="{{url_for('web.books_list',  data='author', sort_param='stored', book_id=author.id ) }}">{{author.name.replace('|',',')}}</a>
             {% if not loop.last %}
               &amp;
@@ -277,7 +279,7 @@
       </div>
       {% endif %}
 
-      {% if not hub_enabled and entry.publishers|length > 0 %}
+      {% if not hub_enabled and entry.publishers and credit_mode not in ('author', 'blank') %}
       <div class="publishers">
         <p>
           <span>{{_('Publisher')}}:

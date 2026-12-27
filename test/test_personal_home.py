@@ -131,6 +131,18 @@ class HomeTest(TestCase):
         self.assertEqual(self.post("unhide", id=1).status_code, 200)
         self.assertEqual(self.payload()["shelves"]["reading"][0]["page"], 7)
 
+    def test_cards_hide_only_the_unsigned_author(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE authors SET name='Unknown' WHERE id=32"))
+            conn.execute(text("UPDATE authors SET name='Unknown Artist' WHERE id=31"))
+            conn.execute(text("INSERT INTO books_authors_link VALUES(31,32)"))
+            conn.execute(text("INSERT INTO publishers VALUES(1,'Press')"))
+            conn.execute(text("INSERT INTO books_publishers_link VALUES(32,1)"))
+        unsigned, mixed = self.payload()["shelves"]["added"][:2]
+        self.assertEqual((unsigned["author"], unsigned["authorUrl"], unsigned["publisher"]), ("", None, "Press"))
+        self.assertEqual(mixed["author"], "Unknown Artist")
+        self.assertEqual(mixed["authorUrl"], "/author/stored?book_id=31")
+
     def test_language_badges_are_account_scoped_with_a_warm_catalog(self):
         with self.engine.begin() as conn:
             conn.execute(text("INSERT INTO languages VALUES (1,'zho'), (2,'jpn')"))

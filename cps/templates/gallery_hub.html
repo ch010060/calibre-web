@@ -46,13 +46,13 @@
   <div class="gh-title">
     <h2 id="title">{{ entry.title }}</h2>
     <div class="gh-byline">
-      {% if entry.ordered_authors %}
+      {% if authors_markup|trim %}
       <span class="gh-author">{% if not creator_rows %}<i class="glyphicon glyphicon-pencil" aria-hidden="true"></i>{% endif %}{{ authors_markup }}</span>
       {% endif %}
       {% if entry.series %}
       <span class="gh-series"><i class="glyphicon glyphicon-book" aria-hidden="true"></i><a href="{{ url_for('web.books_list', data='series', sort_param='stored', book_id=entry.series[0].id) }}">{{ entry.series[0].name }}</a> · {{ '第 ' if chinese else '#' }}{{ entry.series_index|formatfloat(2) }}{{ ' 卷' if chinese }}</span>
       {% endif %}
-      {% if entry.publishers %}
+      {% if entry.publishers and credit_mode not in ('author', 'blank') %}
       <span class="gh-publisher"><i class="glyphicon glyphicon-tower" aria-hidden="true"></i><a href="{{ url_for('web.books_list', data='publisher', sort_param='stored', book_id=entry.publishers[0].id) }}">{{ entry.publishers[0].name }}</a></span>
       {% endif %}
     </div>
