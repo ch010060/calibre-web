@@ -151,6 +151,23 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(checked, [91,50,30,0])
         self.assertEqual(self.sync()['books'], 0)
 
+    def test_slow_scans_leave_time_for_registration(self):
+        for book in range(2, 6):
+            self.add(book, [(1, 'User')])
+            self.db.execute("INSERT INTO data VALUES(?,'CBZ','file')", (book,))
+        self.db.commit()
+        (self.root / 'file.cbz').touch()
+        with patch.object(jobs.time, 'monotonic', return_value=0) as clock, \
+                patch.object(jobs, 'refresh_sources', return_value={}):
+            def slow_scan(path):
+                clock.return_value += 30
+                return {}
+            with patch('scripts.creator_discovery._ocr', side_effect=slow_scan):
+                result = jobs.run_daily(self.catalog, self.root, self.edits, self.state, guard=lambda: None)
+        self.assertEqual(result['registration']['books'], 4)
+        self.assertEqual(result['discovery']['paused'], 'time')
+        self.assertEqual(result['discovery']['queued'], 1)
+
     def test_registration_is_atomic_on_library_change_during_commit(self):
         self.add(2, [(2,'Alias')])
         discover(self.catalog,self.root,self.state)

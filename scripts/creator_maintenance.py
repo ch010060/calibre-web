@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .creator_banners import read_only
-from .creator_discovery import discover
+from .creator_discovery import OCR_TIMEOUT, discover
 from .creator_pixiv import _protected
 from .creator_registration import register
 from .creator_sources import refresh_sources
@@ -111,8 +111,8 @@ class _Deferred(Exception):
 
 
 def _pause(app, deadline):
-    # Leave time for registration and source checks, even with a large queue.
-    if time.monotonic() >= deadline - 20:
+    # Reserve a full Swift timeout plus time for image preparation and registration.
+    if time.monotonic() >= deadline - OCR_TIMEOUT - 10:
         return 'time'
     if not app:
         return None

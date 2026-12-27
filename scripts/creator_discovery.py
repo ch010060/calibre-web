@@ -16,6 +16,8 @@ from pathlib import Path
 from .creator_backdrops import LIMIT, fingerprint, read_art
 from .creator_banners import read_only
 
+OCR_TIMEOUT = 30
+
 
 def _ocr(path):
     images = {}
@@ -41,7 +43,7 @@ def _ocr(path):
     if not images:
         raise ValueError('No usable page for local OCR')
     job = subprocess.run(['/usr/bin/swift', str(Path(__file__).with_suffix('.swift'))],
-                         input=json.dumps(images), text=True, capture_output=True, timeout=30, check=True)
+                         input=json.dumps(images), text=True, capture_output=True, timeout=OCR_TIMEOUT, check=True)
     return json.loads(job.stdout)
 
 
