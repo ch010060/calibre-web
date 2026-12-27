@@ -3,6 +3,10 @@
 {% set filtering = request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state') or request.args.get('book_lang')) %}
 {% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined) %}
 {% block body %}
+{% if directory_enabled and query and page == 'search' and not g.get('prefetch_page') and not g.get('prefetch_covers') %}
+<a class="btn btn-default" href="{{ url_for('web.creator_directory', q=query) }}">搜尋作者與社團別名</a>
+{% for key, name in creator_matches(query) %}<a class="btn btn-default" href="{{ url_for('web.creator_directory', who=key) }}">{{ name }}</a>{% endfor %}
+{% endif %}
 <div class="discover{% if library_controls %} library-results{% endif %}">
     {% if search_notice %}<div class="alert alert-warning" role="status">{{ search_notice }}</div>{% endif %}
     {% if library_controls %}

@@ -126,6 +126,45 @@ def add_security_headers(resp):
 
 web = Blueprint('web', __name__)
 
+
+@web.route('/creators')
+@login_required_if_no_ano
+def creator_directory():
+    from . import creator_directory as directory
+    return directory.response()
+
+
+@web.route('/creators/<key>/portrait')
+@login_required_if_no_ano
+def creator_portrait(key):
+    from . import creator_directory as directory
+    return directory.portrait(key)
+
+
+@web.route('/creators/<key>/banner')
+@login_required_if_no_ano
+def creator_banner(key):
+    from . import creator_directory as directory
+    return directory.portrait(key, banner=True)
+
+
+@web.route('/creators/<key>/edit', methods=['POST'])
+@login_required_if_no_ano
+def edit_creator(key):
+    from . import creator_directory as directory
+    return directory.edit(key)
+
+
+@web.app_context_processor
+def creator_helpers():
+    if request.blueprint not in ('web', 'search'):
+        return {}
+    from . import creator_directory as directory
+    if not directory.allowed() or not directory.location().is_file():
+        return {}
+    return {'directory_enabled': True, 'creator_gallery': directory.gallery,
+            'creator_matches': directory.matches}
+
 log = logger.create()
 
 
@@ -1709,6 +1748,9 @@ _ListItem = namedtuple("_ListItem", "id name sort")
 @login_required_if_no_ano
 def author_list():
     if current_user.check_visibility(constants.SIDEBAR_AUTHOR):
+        from . import creator_directory as directory
+        if not request.args and directory.catalog():
+            return redirect(url_for('web.creator_directory'))
         if current_user.get_view_property('author', 'dir') == 'desc':
             order = db.Authors.sort.desc()
             order_no = 0
