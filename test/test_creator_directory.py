@@ -16,6 +16,21 @@ from PIL import Image
 from cps import creator_directory as directory
 
 
+class VisibilityTest(unittest.TestCase):
+    def test_large_hidden_profile_cannot_use_an_unrelated_visible_book(self):
+        data = {'books': {'1': {'uuid': 'visible'}, '2': {'uuid': 'hidden'}},
+                'profiles': {'a1': {'books': list(range(2, 803)), 'image': 'face', 'banner': 'art'}}}
+        with patch.object(directory, 'calibre_db') as library, patch.object(directory, 'catalog', return_value=data):
+            library.session.query.return_value.filter.return_value = [(1, 'visible', 'Book')]
+            self.assertEqual(directory.visible(data), {1: 'Book'})
+            self.assertFalse(directory.visible(data, range(2, 803)))
+            self.assertEqual(directory.visible(data, range(1, 803)), {1: 'Book'})
+            from werkzeug.exceptions import NotFound
+            for banner in (True, False):
+                with self.assertRaises(NotFound):
+                    directory.portrait('a1', banner)
+
+
 class CreatorTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

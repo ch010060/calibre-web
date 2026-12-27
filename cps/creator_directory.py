@@ -100,9 +100,11 @@ def public_link(item):
 
 def visible(data, keys=None):
     q = calibre_db.session.query(db.Books.id, db.Books.uuid, db.Books.title).filter(calibre_db.common_filters())
-    if keys is not None and len(keys) <= 800:
-        q = q.filter(db.Books.id.in_(keys))
-    return {b: title for b, uuid, title in q if data['books'].get(str(b), {}).get('uuid') == uuid}
+    scope = set(keys) if keys is not None else None
+    if scope is not None and len(scope) <= 800:
+        q = q.filter(db.Books.id.in_(scope))
+    return {b: title for b, uuid, title in q if (scope is None or b in scope)
+            and data['books'].get(str(b), {}).get('uuid') == uuid}
 
 
 def matches(term):
