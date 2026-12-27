@@ -73,5 +73,13 @@ class GalleryLayoutTest(TestCase):
         replacement.write_bytes(self.path.read_bytes())
         replacement.replace(self.path)
         self.assertEqual(jinjia.gallery_page_layout(self.book), '')
-        self.assertEqual(self.task.create_book_content_thumbnails(self.book), (3, 0, 0))
+        # A byte-identical copy needs a new layout header but no new thumbnails.
+        self.assertEqual(self.task.create_book_content_thumbnails(self.book), (0, 3, 0))
         self.assertEqual(jinjia.gallery_page_layout(self.book), '011')
+        with ZipFile(replacement, 'w') as archive:
+            for number, page in enumerate(reversed(self.pages), 1):
+                archive.writestr(str(number) + '.jpg', page)
+        replacement.replace(self.path)
+        self.assertEqual(jinjia.gallery_page_layout(self.book), '')
+        self.assertEqual(self.task.create_book_content_thumbnails(self.book), (3, 0, 0))
+        self.assertEqual(jinjia.gallery_page_layout(self.book), '110')

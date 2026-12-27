@@ -38,6 +38,7 @@ from ..content_thumbs import content_book_dir, content_cache_file_path, content_
     migrated_content_key, legacy_content_thumb_key, parse_legacy_content_key, write_cached_page_count, comic_page_names
 from ..content_thumbs import cache_file_is_current, magick_thumbnail, publish_thumbnail, read_cached_page_count, \
     cache_page_layout, isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
+from ..content_thumbs import ARCHIVE_PROOF, check_archive_move, record_archive_pages
 
 try:
     from wand.exceptions import WandException
@@ -519,6 +520,8 @@ class TaskGenerateContentThumbnails(CalibreTask):
         self.skipped = 0
         self.failed = 0
         self._completed_books = self._book_count = 0
+        # Bound first-time fingerprinting of already warm libraries per maintenance run.
+        self._backfill_bytes = 4 * 1024 ** 3
 
     def run(self, worker_thread):
         if self.stat in (STAT_CANCELLED, STAT_ENDED):
@@ -617,6 +620,10 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 return 0, 0, 1
             generated = skipped = failed = 0
             thumb_paths = []
+            proof_path = None
+            if fmt in ('cbz', 'zip'):
+                proof_path = content_cache_file_path(self.cache, book.id, ARCHIVE_PROOF)
+                previous = check_archive_move(proof_path, *self._source)
             try:
                 if read_cached_page_count(self.cache, book.id, archive_path) != len(image_names):
                     write_cached_page_count(self.cache, book.id, len(image_names), *self._source)
@@ -667,6 +674,12 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 except OSError as ex:
                     self.log.warning('Could not isolate surplus pages for book %s: %s', book.id, ex)
                     failed += 1
+                if proof_path and not failed and (generated or 'pages' not in previous):
+                    size = self._source[1][3]
+                    if generated or previous or self._backfill_bytes > 0:
+                        if not generated and not previous:
+                            self._backfill_bytes -= size
+                        record_archive_pages(proof_path, *self._source, previous, thumb_paths)
                 if use_PIL and not failed:
                     try:
                         cache_page_layout(self.cache, book.id, thumb_paths, *self._source)
