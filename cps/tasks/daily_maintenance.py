@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from scripts import intake_status
+from scripts import intake_status, maintenance_events
 from .. import constants, database_maintenance as dbm, household, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import _ReadCache, maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
@@ -44,14 +44,23 @@ class DailyMaintenance(CalibreTask):
         return ub.app_DB_path, self.settings.config_calibre_dir, self.settings.config_calibre_uuid
 
     def run(self, worker_thread):
-        with intake_status.worker_lock(ub.app_DB_path):
-            self._run_locked(worker_thread)
+        journal = maintenance_events.Journal(ub.app_DB_path, self.settings.config_calibre_uuid, "daily")
+        journal.begin("wait_lock")
+        try:
+            with intake_status.worker_lock(ub.app_DB_path):
+                self._run_locked(worker_thread, journal)
+        except BaseException as exc:
+            if journal.row["state"] == "running":
+                waiting = journal.row["steps"][-1]["name"] == "wait_lock"
+                state = "deferred" if waiting and isinstance(exc, BlockingIOError) else "interrupted"
+                journal.finish(state, {}, type(exc).__name__)
+            raise
 
-    def _run_locked(self, worker_thread):
+    def _run_locked(self, worker_thread, journal):
         cfg = self.settings
         paths = self._paths()
         report = dict(time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), errors=[])
-        timing = maintenance_history.Run(paths[0], paths[2], report)
+        timing = maintenance_history.Run(paths[0], paths[2], report, journal)
         phase = "database"
         task_progress.phase(phase)
         try:
@@ -86,8 +95,10 @@ class DailyMaintenance(CalibreTask):
             passkeys.prune(paths[0])
             batch = None
             if data.get("books"):
+                timing.begin("inventory")
                 try:
                     batch = intake.Batch(*paths, _ReadCache(Path(constants.CACHE_DIR)))
+                    report["inventory"] = len(batch.items)
                 except Exception as exc:
                     report["errors"].append("intake/" + type(exc).__name__)
             options = {"intake": batch.items} if batch and batch.items else {}
@@ -153,6 +164,8 @@ class DailyMaintenance(CalibreTask):
                     task_progress.phase(phase, state="partial" if processed else "failed")
                 if hasattr(child, "generated"):
                     report[phase] = child.generated
+                    timing.metrics[phase] = dict(generated=child.generated, reused=getattr(child, "skipped", 0),
+                                                 failed=getattr(child, "failed", 0))
             phase = "coverage"
             self.message = phase
             timing.begin(phase)
@@ -179,6 +192,7 @@ class DailyMaintenance(CalibreTask):
                 task_progress.phase(phase, state="failed")
             if batch:
                 phase = "intake"
+                timing.begin(phase)
                 for row in batch.items.values():
                     if not search:
                         row.update(index="disabled", vector="disabled")
@@ -193,6 +207,7 @@ class DailyMaintenance(CalibreTask):
                 retention = snapshots.prune(paths[0], paths[2])
                 report["retired"] = retention["removed"]
                 if retention.get("skipped"):
+                    timing.metrics[phase] = {"skipped": True}
                     task_progress.phase(phase, state="skipped")
             else:
                 task_progress.phase("retention", state="skipped")
@@ -221,6 +236,7 @@ class DailyMaintenance(CalibreTask):
                         report['creator_requests'] = {'error': type(exc).__name__}
                 if allow_artwork() and creator_directory.sidecar('pixiv').is_file():
                     phase = "creator_pixiv"
+                    timing.begin(phase)
                     guard()
                     try:
                         from scripts.creator_pixiv import refresh_creator_pixiv
@@ -234,6 +250,7 @@ class DailyMaintenance(CalibreTask):
                         report[phase] = {"error": type(exc).__name__}
                 if state and state.is_file() and not state.is_symlink():
                     phase = 'creator_discovery'
+                    timing.begin(phase)
                     guard()
                     try:
                         from scripts.creator_maintenance import run_daily
@@ -246,22 +263,26 @@ class DailyMaintenance(CalibreTask):
                     guard()
                 if allow_artwork() and creator_directory.sidecar('banners').is_file():
                     phase = "creator_banners"
+                    timing.begin(phase)
                     guard()
                     from scripts.creator_banners import build_creator_banners
                     summary = build_creator_banners(creator_directory.location(), catalog.parent,
                                                     creator_directory.sidecar('banners'),
                                                     creator_directory.sidecar('edits'), regenerate=regenerate)
+                    timing.metrics[phase] = summary
                     report[phase] = summary['written']
                 # A manual refresh is acknowledged only after both assets have been written.
                 if ((regenerate and 'creator_banners' in report or allow_artwork())
                         and creator_directory.sidecar('backdrops').is_file()):
                     phase = "creator_backdrops"
+                    timing.begin(phase)
                     guard()
                     from scripts.creator_backdrops import build_creator_backdrops
                     summary = build_creator_backdrops(creator_directory.location(), catalog.parent,
                                                       creator_directory.sidecar('backdrops'),
                                                       creator_directory.sidecar('edits'),
                                                       creator_directory.sidecar('banners'), regenerate=regenerate)
+                    timing.metrics[phase] = summary
                     report[phase] = summary['written']
                 if regenerate and 'creator_banners' in report and 'creator_backdrops' in report:
                     guard()
@@ -269,6 +290,7 @@ class DailyMaintenance(CalibreTask):
             if batch:
                 from .. import creator_directory
                 phase = "processing"
+                timing.begin(phase)
                 guard()
                 report[phase] = batch.processing(creator_directory, guard)
         except Exception as exc:
@@ -278,6 +300,8 @@ class DailyMaintenance(CalibreTask):
             report["errors"].append(phase + "/" + reason)
             task_progress.phase(phase, state="failed")
         if not report["errors"]:
+            if batch or "creator_discovery" in report:
+                timing.begin("catalog")
             catalog_changes.record(paths[0], paths[2], catalog, report)
         DailyMaintenance.latest = report
         timing.finish()

@@ -5,15 +5,17 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sqlite3
 import time
 
 if __package__:
-    from . import intake_status, local_tags_batch as batch, local_tags_plan, local_tags_stage
+    from . import intake_status, local_tags_batch as batch, local_tags_plan, local_tags_stage, maintenance_events
 else:
     import intake_status
     import local_tags_batch as batch
     import local_tags_plan
     import local_tags_stage
+    import maintenance_events
 
 
 def _committed(baseline, batches):
@@ -33,7 +35,7 @@ def additions(library, baseline, batches):
     return [book for book in batch.books(library) if book[:2] not in done]
 
 
-def _store(args):
+def _intake(args):
     app = args.app.resolve()
     path = app.with_name('.' + app.name + '.intake.db')
     if not path.exists() and not path.is_symlink():
@@ -46,7 +48,14 @@ def _store(args):
                 or db.execute('SELECT uuid FROM library_id').fetchall() != [(uid,)]):
             raise ValueError('Intake library mismatch')
     if enabled:
-        return intake_status.Store(path, uid)
+        return path, uid
+
+
+def _store(args):
+    # Reload after the lock. The web worker may have accepted new books while we waited.
+    intake = _intake(args)
+    if intake:
+        return intake_status.Store(*intake)
 
 
 def _eligible(store, root, book):
@@ -92,7 +101,7 @@ def _publish(store, done, books, failed, pending=()):
     return store.publish(updates)
 
 
-def daily(args):
+def daily(args, *, journal=None, counts=None):
     batches = args.output / 'daily'
     done = _committed(args.baseline, batches)
     books = batch.books(args.library)
@@ -101,9 +110,12 @@ def daily(args):
     if not args.apply:
         return result
     store = _store(args)
+    if counts is None:
+        counts = dict(inferred=0, repeated=0)
     if store:
         queue = [book for book in queue if _eligible(store, args.library.parent, book)]
         result['deferred'] = result['new'] - len(queue)
+    counts.update(new=result['new'], deferred=result.get('deferred', 0))
     if not queue:
         if store:
             result['processing'] = _publish(store, done, books, set())
@@ -111,8 +123,9 @@ def daily(args):
     args.ids = [book[0] for book in queue]
     pending = set()
     try:
-        ready = _apply(args, batches, store, result, pending)
+        ready = _apply(args, batches, store, result, pending, journal, counts)
     except Exception:
+        counts['failed'] = len(args.ids) - len(pending)
         if store:
             store.publish({key: dict(tags='pending' if key in pending else 'failed') for key in args.ids})
         raise
@@ -123,7 +136,7 @@ def daily(args):
     return result
 
 
-def _apply(args, batches, store, result, pending):
+def _apply(args, batches, store, result, pending, journal, counts):
     batches.mkdir(mode=0o700, exist_ok=True)
     (args.output / 'raw').mkdir(mode=0o700, exist_ok=True)
 
@@ -131,12 +144,25 @@ def _apply(args, batches, store, result, pending):
         with closing(local_tags_stage._open(args.app.resolve())) as db:
             return intake_status.pressure(db)
 
-    stats = batch.run(args, pause=pause if store else None)
+    def on_infer(key):
+        # Only eligible books reach inference. Count actual attempts, never checkpoint hits.
+        counts['inferred'] += 1
+        if store.receipts[key].get('processing', {}).get('tags') == 'done':
+            counts['repeated'] += 1
+
+    if journal:
+        journal.begin('inference', dict(new=counts['new'], deferred=counts['deferred']),
+                      'deferred' if counts['deferred'] else 'ok')
+    stats = batch.run(args, pause=pause if store else None, on_infer=on_infer if journal and store else None)
     pending.update(stats.get('pending', ()))
     if pending:
         result.update(paused=stats['paused'], deferred=result['deferred'] + len(pending))
+    counts.update(reused=stats.get('reused', 0), pages=stats.get('pages', 0),
+                  failed=stats['failed'], deferred=result.get('deferred', 0))
     ready = stats['ready']
     if ready:
+        if journal:
+            journal.begin('commit', counts, 'partial' if stats['failed'] else 'deferred' if pending else 'ok')
         folder = batches / str(time.time_ns())
         local_tags_plan.write_plan(args.library, args.output, args.policy, folder, ready)
         plan = folder / 'plan.jsonl'
@@ -145,9 +171,56 @@ def _apply(args, batches, store, result, pending):
             if any(key not in current or not _eligible(store, args.library.parent, current[key]) for key in ready):
                 raise ValueError('Intake changed during inference')
         result.update(local_tags_stage.stage_batch(args.app, args.library, plan=plan, apply=folder/'backup'))
+        counts.update(written=result.get('changes', 0), candidates=result.get('candidates', 0))
         plan.rename(folder/'committed.jsonl')
+        counts['completed'] = len(ready)
     result['failed'] = stats['failed']
     return ready
+
+
+def _journal(args):
+    if not args.apply:
+        return None
+    try:
+        intake = _intake(args)
+        if intake and not intake[0].is_symlink() and intake[0].is_file() and intake[0].stat().st_nlink == 1:
+            return maintenance_events.Journal(args.app.resolve(), intake[1], 'tags')
+    except (OSError, sqlite3.Error, ValueError):
+        # Only the locked worker's validation is authoritative.
+        return None
+
+
+def _run(args):
+    journal = _journal(args)
+    counts = dict(inferred=0, repeated=0, reused=0, written=0, completed=0, failed=0, deferred=0)
+    if journal:
+        journal.begin('wait_lock')
+    try:
+        with (args.output / 'run.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with intake_status.worker_lock(args.app if args.apply else None, wait=True):
+                if journal:
+                    journal.begin('intake')
+                result = daily(args, journal=journal, counts=counts)
+    except BaseException as exc:
+        if journal:
+            state = 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed'
+            if isinstance(exc, BlockingIOError) and journal.row['steps'][-1]['name'] == 'wait_lock':
+                state = 'deferred'
+            journal.finish(state, counts, type(exc).__name__)
+        raise
+    if journal:
+        counts['updated'] = result.get('processing', {}).get('updated', 0)
+        if counts['failed']:
+            state, reason = ('partial' if counts['completed'] else 'failed'), 'book_error'
+        elif counts['deferred']:
+            state, reason = 'deferred', result.get('paused', 'intake')
+        elif counts['repeated']:
+            state, reason = 'partial', 'repeated'
+        else:
+            state, reason = ('ok' if counts['completed'] or counts['updated'] else 'unchanged'), ''
+        journal.finish(state, counts, reason)
+    return result
 
 
 def main():
@@ -162,10 +235,7 @@ def main():
     if args.output.is_relative_to(args.library.parent):
         parser.error('Keep output outside the library')
     os.umask(0o077)
-    with (args.output / 'run.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with intake_status.worker_lock(args.app if args.apply else None, wait=True):
-            result = daily(args)
+    result = _run(args)
     print(json.dumps(result))
     return int(bool(result.get('failed')))
 

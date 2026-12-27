@@ -147,6 +147,7 @@ def run_daily(catalog, library, edits, state, app=None, *, guard):
                 ('registration', lambda: register(catalog, library, edits, state, guard=check)),
                 ('merges', lambda: merge_counts(state, edits)),
                 ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check))):
+            started = time.perf_counter()
             try:
                 check()
                 if phase == 'sources':
@@ -160,4 +161,6 @@ def run_daily(catalog, library, edits, state, app=None, *, guard):
                 break
             except (sqlite3.Error, OSError, ValueError, KeyError, TypeError) as exc:
                 report[phase] = {'error': type(exc).__name__}
+            finally:
+                report.setdefault('durations', {})[phase] = time.perf_counter() - started
     return report

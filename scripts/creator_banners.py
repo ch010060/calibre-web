@@ -168,18 +168,25 @@ def build_creator_banners(catalog, library, output, edits=None, *, regenerate=()
         for pos in range(0, len(items), 200):
             boxes.update(analyze(dict(items[pos:pos + 200]), output))
         changes, refreshed = [], []
+        repeated = 0
         for key, digest, candidates, choice, last in pending:
             row = banner_row(key, digest, candidates, library, books, choice, boxes, rendered, last)
             if len(row) == 2:
                 refreshed.append(row)
             else:
                 changes.append(row)
+                if last and cx.execute('SELECT 1 FROM banners WHERE key=? AND desktop=? AND mobile=?',
+                                       (key, row[3], row[4])).fetchone():
+                    repeated += 1
         # Publish all replacements and retire stale entries in one short transaction.
         cx.executemany('INSERT OR REPLACE INTO banners VALUES (?,?,?,?,?,?,?,?)', changes)
         cx.executemany('UPDATE banners SET fingerprint=? WHERE key=?', refreshed)
         cx.executemany('DELETE FROM banners WHERE key=?', ((k,) for k in previous))
         prune_vision(cx, live)
-    return dict(written=len(changes), unchanged=kept + len(refreshed), removed=len(previous))
+    result = dict(written=len(changes), unchanged=kept + len(refreshed), removed=len(previous))
+    if repeated:
+        result['repeated'] = repeated
+    return result
 
 
 if __name__ == '__main__':

@@ -161,10 +161,16 @@ class AdminDashboardTest(unittest.TestCase):
                    for i in range(3, -1, -1)]
         history[-1].update(backup_status="verified_unchanged", backup_verified_at=history[-1]["time"])
         history[-1]["disk_free"] = dict(library=42 * 1024 ** 3)
+        for i, run in enumerate(history):
+            run["steps"].append(dict(name="pages", duration=71 if i == 3 else 17, start=1))
+        history[-1].update(creator_pixiv=dict(cooldown=35), phase_states=dict(creator_pixiv="cooldown"))
+        history[-1]["steps"].append(dict(name="creator_pixiv", duration=1, start=72))
         page = self.dashboard(390, history=history)
         page.locator('#ad-health[data-state="warn"]').wait_for()
         self.assertIn("連續三次修復向量", page.locator("#ad-health").inner_text())
         self.assertIn("7,323", page.locator("#ad-peak").inner_text())
+        self.assertIn("內頁補齊偏慢", page.locator("#ad-peak").inner_text())
+        self.assertNotIn("[object Object]", page.locator("#ad-log").text_content())
         self.assertIn("連續 4 天無變更", page.locator("#ad-verification").inner_text())
         self.assertIn("完整驗證", page.locator("#ad-verification").inner_text())
         heights = page.locator(".ad-stack").evaluate_all("nodes => nodes.map(n => n.offsetHeight)")

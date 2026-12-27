@@ -215,3 +215,17 @@ class TaskMonitorTest(TestCase):
                 data = status.monitor.__wrapped__().get_json()
                 self.assertEqual(["queued"], [r["state"] for r in data["tasks"]])
                 self.assertFalse(data["history"] or data["activities"])
+
+    def test_maintenance_attempts_are_admin_only_and_opt_in(self):
+        from scripts.maintenance_events import Journal
+        Journal(*self.scope, "tags").finish("unchanged", {"written": 0})
+        app = Flask(__name__)
+        thread = SimpleNamespace(tasks=[], is_alive=lambda: True)
+        with patch.object(worker.WorkerThread, "get_instance", return_value=thread):
+            for user, url in ((self.owner, "/?maintenance=1"), (self.admin, "/")):
+                with patch.object(status, "current_user", user), app.test_request_context(url):
+                    self.assertNotIn("maintenance", status.monitor.__wrapped__().get_json())
+            with patch.object(status, "current_user", self.admin), app.test_request_context("/?maintenance=1"):
+                response = status.monitor.__wrapped__()
+                self.assertTrue(response.cache_control.no_store)
+                self.assertEqual(response.get_json()["maintenance"]["tags"][0]["counts"], {"written": 0})

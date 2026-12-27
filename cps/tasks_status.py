@@ -72,6 +72,18 @@ def monitor():
         history = sorted(by_id.values(), key=lambda r: r.get("ended_at") or r.get("added_at") or "", reverse=True)
     data = dict(tasks=rows, history=history, activities=activities, worker_alive=worker.is_alive(),
                 daily=maintenance_history.history(*task_monitor.scope()) if admin else [])
+    if admin and request.args.get("maintenance") == "1":
+        from . import config
+        from scripts import maintenance_events as events
+        scope = task_monitor.scope()
+        jobs = data["maintenance"] = {job: events.recent(*scope, job) for job in ("daily", "tags")}
+        data["schedule"] = {
+            "daily": events.schedule_status(jobs["daily"], config.schedule_start_time, 0,
+                                            grace=config.schedule_duration)
+            if getattr(config, "schedule_auto_maintenance", False) else "disabled",
+            # shortcut: the companion launchd job has a fixed local slot until configurable scheduling.
+            "tags": events.schedule_status(jobs["tags"], 5, 30)
+        }
     if admin and live:
         from . import config, search_breaker, search_cache
         data["search_cache"] = search_cache.stats()

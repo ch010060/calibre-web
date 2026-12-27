@@ -29,7 +29,13 @@ PR = (
     "creator_directory creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "
     "creator_discovery creator_sources creator_maintenance creator_merges creator_console creator_backup creator_restore "
     "archive_identity archive_check intake intake_search intake_processing intake_creators creator_registration "
-    "intake_dashboard"
+    "intake_dashboard maintenance_events tag_telemetry "
+    "nf_return nf_navigation external_library_changes "
+    "cover_replacement.CoverReplacementTest archive_replacement.ArchiveReplacementTest"
+)
+# Keep native codec checks strict without requiring host libraries on the PR runner.
+NATIVE = (
+    "cover_replacement.WandCoverReplacementTest archive_replacement.AvifArchiveReplacementTest"
 )
 
 
@@ -50,7 +56,7 @@ def run_tests(modules):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("quick", "pr"))
+    parser.add_argument("stage", choices=("quick", "pr", "native"))
     args = parser.parse_args()
     os.chdir(ROOT)
     with TemporaryDirectory() as temp:
@@ -65,6 +71,8 @@ def main():
                 raise SystemExit("No JavaScript tests found")
             subprocess.run(["node", "--test", *files], check=True)
             run_tests(QUICK)
+        elif args.stage == "native":
+            run_tests(NATIVE)
         else:
             # This module initializes the app's argument parser and has standalone assertions.
             subprocess.run([sys.executable, "test/test_content_thumbnail_task.py"], check=True)

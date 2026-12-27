@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlite3
 from time import monotonic
 
+from scripts import maintenance_events
+
 
 _DAYS = 30
 _latest = None
@@ -73,13 +75,43 @@ def history(app, library):
     return [days[day] for day in sorted(days)]
 
 
+def _result(name, report, metrics):
+    fields = {
+        "database": ("rows", "unknown"), "search": ("library", "uploaded", "index", "repaired",
+                                                    "aliases_updated", "vector_missing"),
+        "cache": ("files",), "retention": ("retired",), "inventory": ("inventory",),
+    }
+    values = metrics.get(name, report.get(name))
+    if name == "catalog":
+        values = report.get("catalog_changes")
+    if not isinstance(values, dict):
+        values = {k: report[k] for k in fields.get(name, ()) if k in report}
+    error = next((e for e in report["errors"] if e.startswith(name + "/")), None)
+    if name == "inventory" and any(e.startswith("intake/") for e in report["errors"]):
+        return "failed", values
+    if error:
+        return ("interrupted" if error.endswith("/stopped") else "failed"), values
+    if values.get("skipped") is True:
+        return "skipped", values
+    if name in ("database", "coverage", "catalog", "reconnect"):
+        return "ok", values
+    if name == "processing":
+        # Existing per-book totals aren't failures incurred by this attempt.
+        values = {"updated": values.get("updated", 0)}
+    if any(values.get(k) for k in ("index", "files", "inventory")):
+        return "ok", values
+    return maintenance_events.outcome(values), values
+
+
 class Run:
     """One local worker executes scheduled tasks sequentially."""
 
-    def __init__(self, app, library, report):
+    def __init__(self, app, library, report, journal=None):
         global _latest
         self.key = app, library
         self.report = report
+        self.journal = journal
+        self.metrics = {}
         self.phases = []
         self.end = None
         self.start = monotonic()
@@ -89,7 +121,55 @@ class Run:
         _store(self.key, dict(time=report["time"], errors=["interrupted"], steps=[], duration=0))
 
     def begin(self, phase):
+        if self.journal:
+            state, counts = self._last()
+            self.journal.begin(phase, counts, state)
         self.phases.append((phase, monotonic() - self.start))
+
+    def _last(self):
+        if not self.phases:
+            return "ok", {}
+        name = self.phases[-1][0]
+        state, counts = _result(name, self.report, self.metrics)
+        self.report.setdefault("phase_states", {})[name] = state
+        return state, counts
+
+    def _publish(self):
+        last, values = self._last()
+        report = self.report
+        states = set(report["phase_states"].values())
+        if report.get("backup_status") == "skipped" and "database/disabled" in report["errors"]:
+            state = "skipped"
+        elif "interrupted" in states:
+            state = "interrupted"
+        elif report["errors"]:
+            state = "partial" if "rows" in report else "failed"
+        elif "partial" in states or report.get("creator_requests", {}).get("error"):
+            state = "partial"
+        elif report.get("creator_paused") or "deferred" in states:
+            state = "deferred"
+        elif (report.get("backup_status") == "verified_unchanged" and not report.get("rows")
+              and not any(v == "ok" for k, v in report["phase_states"].items()
+                          if k not in ("database", "inventory", "coverage", "catalog", "reconnect"))):
+            state = "unchanged"
+        else:
+            state = "ok"
+        report.update(attempt=self.journal.row["id"], state=state)
+        keys = ("rows", "files", "library", "uploaded", "index", "repaired", "covers", "pages",
+                "creator_banners", "creator_backdrops")
+        counts = {k: report[k] for k in keys if k in report}
+        counts.update({k: report["intake"][k] for k in ("new", "checked", "issues") if k in report.get("intake", {})})
+        counts["repeated_assets"] = sum(self.metrics.get(k, {}).get("repeated", 0)
+                                        for k in ("creator_banners", "creator_backdrops"))
+        if counts["repeated_assets"]:
+            report["repeated_assets"] = counts["repeated_assets"]
+        # Keep raw error strings, account names and paths out of shared telemetry.
+        reason = report.get("creator_paused", "")
+        if report["errors"]:
+            reason = report["errors"][0].split("/")[0]
+        elif not reason:
+            reason = next((k for k, v in report["phase_states"].items() if v in ("partial", "deferred")), "")
+        self.journal.finish(state, counts, reason, last_state=last, last_counts=values)
 
     def snapshot(self):
         end = self.end
@@ -103,4 +183,6 @@ class Run:
 
     def finish(self):
         self.end = monotonic()
+        if self.journal:
+            self._publish()
         _store(self.key, self.snapshot())

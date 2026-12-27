@@ -71,6 +71,14 @@ class CreatorBackdropTests(unittest.TestCase):
             cbz.writestr('2.jpg', self.cover)
             cbz.writestr('3.jpg', img)
 
+    def test_equal_output_is_counted_only_for_automatic_rebuilds(self):
+        self.build()
+        with closing(sqlite3.connect(self.output)) as db, db:
+            db.execute("UPDATE backdrops SET fingerprint='prior:prior' WHERE key='g'")
+        self.assertEqual(self.build().get('repeated'), 1)
+        manual = backdrop.build_creator_backdrops(self.catalog, self.root, self.output, regenerate=('g',))
+        self.assertNotIn('repeated', manual)
+
     def test_native_cover_fronts_and_idempotence(self):
         self.pages(art((970, 650), 'orange'))
         self.assertEqual(self.build(), dict(written=2, unchanged=0, removed=0))

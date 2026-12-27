@@ -285,6 +285,7 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None, 
         boxes = vision_boxes(paths, output, banners) if paths else {}
         scores, rendered = {}, {}
         written = 0
+        repeated = 0
         for key, choice, signature, old, candidates, native in plans:
             book, digest, mode = choose(candidates, choice[1], paths, boxes, scores, leads.get(key))
             digests = sorted({d for _, d, _ in candidates})
@@ -313,13 +314,19 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None, 
                     image = read_art(raw)
                 pics = [render(image, boxes.get(digest), mode, size, shift) for size in SIZES]
                 rendered[pair] = key
+            if old and out.execute('SELECT 1 FROM backdrops WHERE key=? AND desktop=? AND tablet=? AND mobile=?',
+                                   (key, *pics)).fetchone():
+                repeated += 1
             out.execute('INSERT OR REPLACE INTO backdrops VALUES (?,?,?,?,?,?,?,?,?,?)',
                         (key, token, json.dumps(sources), *pics, mode, *choice, native))
             written += 1
         out.executemany('DELETE FROM backdrops WHERE key=?', ((k,) for k in previous))
         out.execute('DELETE FROM vision_sources WHERE key NOT IN (SELECT key FROM backdrops)')
         prune_vision(out, live)
-    return dict(written=written, unchanged=kept, removed=len(previous))
+    result = dict(written=written, unchanged=kept, removed=len(previous))
+    if repeated:
+        result['repeated'] = repeated
+    return result
 
 
 if __name__ == '__main__':
