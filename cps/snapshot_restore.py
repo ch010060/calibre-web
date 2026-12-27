@@ -1,4 +1,4 @@
-"""Offline pair restore. Only the one-shot restart ticket can arm a pending job."""
+"""Offline database restore. Only the one-shot restart ticket can arm a pending job."""
 from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import json
@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 from types import SimpleNamespace
 
-from . import database_maintenance as dbm, snapshots
+from . import creator_backup, database_maintenance as dbm, snapshots
 from .database_maintenance import MaintenanceError
 
 
@@ -86,17 +86,30 @@ def _paths(app, library):
     return paths
 
 
-def _digest(db):
+def _digest(db, creator=False):
     # File timestamps and WAL checkpoints can change during shutdown without a data change.
     digest = hashlib.sha256()
-    for row in dbm._contents(db, "main"):
+    for row in dbm._contents(db, "main", raw=creator):
+        if creator and isinstance(row, tuple):
+            # Keep large portraits out of repr(). SQLite scalar columns cannot contain tuples.
+            row = tuple(("blob", hashlib.sha256(v).digest()) if isinstance(v, bytes) else v for v in row)
         digest.update(repr(row).encode("utf-8"))
         digest.update(b"\n")
     return digest.hexdigest()
 
 
-def _copy_paths(folder):
-    return tuple(folder / name for name in _NAMES)
+def _copy_paths(folder, names):
+    return tuple(folder / name for name in (*_NAMES, *names))
+
+
+def _destinations(app, library, names):
+    live = creator_backup.paths(app)
+    if sorted(live) != names:
+        raise MaintenanceError("creator_mismatch")
+    paths = (*_paths(app, library), *(live[k] for k in names))
+    if len(set(paths)) != len(paths):
+        raise MaintenanceError("library")
+    return paths
 
 
 def _catalog(db):
@@ -157,10 +170,22 @@ def _inspect(app, library, expected, label):
         elif (not saved_path or Path(saved_path).resolve() != catalog.parent or
               current.execute("PRAGMA user_version").fetchone() != old.execute("PRAGMA user_version").fetchone()):
             reason = "incompatible"
+        names = pair["creator_files"]
+        live = creator_backup.paths(app)
         hashes = [_digest(account), _digest(current)]
+        if sorted(live) != names:
+            reason = reason or "creator_mismatch"
+        elif not reason:
+            for name in names:
+                with closing(dbm._connect(live[name])) as db:
+                    db.execute("BEGIN")
+                    hashes.append(_digest(db, creator=True))
         identity = [label, expected, str(app), str(catalog), pair["hashes"], hashes]
+        if live:
+            identity.append({name: str(path) for name, path in live.items()})
         fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         result = dict(books=len(saved), current=len(books), skipped=len(skipped), added=len(added),
+                      creator_count=len(names),
                       missing_files=missing, ready=not reason, reason=reason, fingerprint=fingerprint)
         return result, hashes, skipped, books, formats, pair["hashes"]
 
@@ -189,9 +214,10 @@ def _stage(folder, paths, job, skipped, books, formats, expected_hashes):
     from . import calibre_db, config_sql
     from .snapshot_filter import filter_deleted
 
-    staged = _copy_paths(folder)
+    names = job["creators"]
+    staged = _copy_paths(folder, names)
     source = snapshots.snapshot_folder(paths[0], job["id"])
-    for src, dst in zip(_copy_paths(source), staged):
+    for src, dst in zip(_copy_paths(source, names), staged):
         # Only a verified, standalone snapshot can be staged as raw bytes.
         # Check the private copies before running any of their SQL triggers.
         snapshots._regular(src)
@@ -200,7 +226,7 @@ def _stage(folder, paths, job, skipped, books, formats, expected_hashes):
             raise MaintenanceError("changed")
     with closing(dbm._connect(paths[0])) as live:
         automatic = live.execute("SELECT schedule_auto_maintenance FROM settings").fetchone()[0]
-    filter_deleted(*staged, skipped, auto_maintenance=bool(automatic))
+    filter_deleted(*staged[:2], skipped, auto_maintenance=bool(automatic))
     # A path update can fire Calibre's sort trigger before the ORM has loaded settings.
     with closing(dbm._connect(staged[0])) as account:
         pattern = config_sql._Settings.config_title_regex.default.arg
@@ -247,28 +273,31 @@ def _hashes(paths):
     # These are closed standalone copies. Even mode=ro can create WAL sidecars
     # and make the guard fail the next startup's snapshot verification.
     hashes = []
-    for path in paths:
+    for index, path in enumerate(paths):
         wal = Path(str(path) + "-wal")
         if wal.exists() and wal.stat().st_size:
             raise MaintenanceError("integrity")
         with closing(snapshots._open(path)) as db:
             dbm._verify(db)
-            hashes.append(_digest(db))
+            hashes.append(_digest(db, creator=index >= 2))
     return hashes
 
 
 def _rollback(app, job, targets):
-    """Do not boot with half a pair, or overwrite a third-party edit after a crash."""
-    snapshots.verify_pair(app, job["expected"], job["backup"])
-    old = _copy_paths(snapshots.snapshot_folder(app, job["backup"]))
-    actual = [_digest(db) for db in targets]
-    if (_hashes(old) != job["before"] or
+    """Do not boot with mixed versions, or overwrite a third-party edit after a crash."""
+    guard = snapshots.verify_pair(app, job["expected"], job["backup"])
+    names = job.get("creators", [])
+    if guard["creator_files"] != names:
+        raise MaintenanceError("rollback")
+    old = _copy_paths(snapshots.snapshot_folder(app, job["backup"]), names)
+    actual = [_digest(db, creator=i >= 2) for i, db in enumerate(targets)]
+    if (len(actual) != len(job["after"]) or _hashes(old) != job["before"] or
             any(value not in (a, b) for value, a, b in zip(actual, job["before"], job["after"]))):
         raise MaintenanceError("rollback")
-    for db, source, value, expected in zip(targets, old, actual, job["before"]):
+    for i, (db, source, value, expected) in enumerate(zip(targets, old, actual, job["before"])):
         if value != expected:
             _publish(source, db)
-        if _digest(db) != expected:
+        if _digest(db, creator=i >= 2) != expected:
             raise MaintenanceError("rollback")
 
 
@@ -277,23 +306,28 @@ def _restore(app, job):
     report, before, skipped, books, formats, hashes = _inspect(app, library, expected, label)
     if not report["ready"] or report["fingerprint"] != job["fingerprint"]:
         raise MaintenanceError(report["reason"] or "changed")
-    paths = _paths(app, library)
+    names = job["creators"] = sorted(hashes.keys() - set(_NAMES))
+    paths = _destinations(app, library, names)
     with TemporaryDirectory(dir=app.parent) as work:
         staged = _stage(Path(work), paths, job, skipped, books, formats, hashes)
         after = _hashes(staged)
-        job["backup"] = dbm.backup_pair(*paths, expected, kind="restore")
-        guard = _copy_paths(snapshots.snapshot_folder(app, job["backup"]))
-        if _hashes(guard) != before:
+        job["backup"] = dbm.backup_pair(*paths[:2], expected, kind="restore")
+        guard = _copy_paths(snapshots.snapshot_folder(app, job["backup"]), names)
+        if _hashes(guard) != before or paths != _destinations(app, library, names):
             raise MaintenanceError("changed")
         with _exclusive(paths) as targets:
-            if [_digest(db) for db in targets] != before or _missing(paths[1].parent, books, formats):
+            if ([_digest(db, creator=i >= 2) for i, db in enumerate(targets)] != before
+                    or _missing(paths[1].parent, books, formats)):
                 raise MaintenanceError("changed")
-            job.update(status="publishing", before=before, after=after)
+            job.update(status="publishing", before=before, after=after,
+                       creator_paths=[str(p) for p in paths[2:]])
             _write(app, job)
             try:
-                for db, source, checksum in zip(targets, staged, after):
+                for i, (db, source, checksum) in enumerate(zip(targets, staged, after)):
+                    if i >= 2 and before[i] == checksum:
+                        continue
                     _publish(source, db)
-                    if _digest(db) != checksum:
+                    if _digest(db, creator=i >= 2) != checksum:
                         raise MaintenanceError("integrity")
                 _finish(app, job)
             except Exception:
@@ -309,7 +343,10 @@ def recover(app, ticket=None):
         if not job or job["status"] not in ("pending", "publishing"):
             return
         if job["status"] == "publishing":
-            with _exclusive(_paths(app, job["library"])) as targets:
+            paths = _destinations(app, job["library"], job.get("creators", []))
+            if [str(p) for p in paths[2:]] != job.get("creator_paths", []):
+                raise MaintenanceError("creator_mismatch")
+            with _exclusive(paths) as targets:
                 _rollback(app, job, targets)
                 _finish(app, job, "interrupted")
             return

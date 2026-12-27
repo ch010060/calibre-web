@@ -18,7 +18,8 @@ PR = (
     "reader_preferences page_favorites page_gallery spread_storage home_history library_progress reading_activity book_cleanup "
     "passkeys household pin_login pin_reauth pk_access view_settings "
     "personal_shelves personal_home shelf_center shelf_groups collections_view collections_ui shelf_home smart_filters "
-    "database_maintenance snapshots snapshot_restore metadata_backup meili_sync daily_snapshot task_monitor "
+    "database_maintenance snapshots snapshot_restore snapshot_admin snapshot_ui snapshot_filter "
+    "metadata_backup meili_sync daily_snapshot task_monitor "
     "admin_health catalog_changes admin_dashboard search_breaker_admin maintenance_history "
     "reader_preferences_ui table_settings language_preferences search_webkit interface_image_cache_static pwa "
     "pwa_progress pwa_return pwa_insets pwa_app reader_end reader_completion "
@@ -26,7 +27,7 @@ PR = (
     "navigation_stability library_stability home_stability gallery_stability "
     "gallery_context gallery_tags gallery_hub gallery_scroll gallery_density gallery_layout book_stream ai_tags ai_advanced "
     "creator_directory creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "
-    "creator_discovery creator_sources creator_maintenance creator_merges creator_console"
+    "creator_discovery creator_sources creator_maintenance creator_merges creator_console creator_backup creator_restore"
 )
 
 

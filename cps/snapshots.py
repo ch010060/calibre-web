@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import RLock
 
-from . import database_maintenance as dbm, library_history
+from . import creator_backup, database_maintenance as dbm, library_history
 from .task_progress import report
 
 lock = RLock()
@@ -102,12 +102,13 @@ def _store(folder, data):
     temp.replace(folder / _INFO)
 
 
-def write_manifest(folder, label, expected, books, kind):
+def write_manifest(folder, label, expected, books, kind, creators=()):
     if kind not in _KINDS:
         raise dbm.MaintenanceError("invalid")
-    files = {name: _regular(folder / name) for name in _PAIR}
-    _store(folder, dict(version=1, id=label, library=expected, kind=kind, books=books, pinned=False,
-                        files=files, hashes={name: _sha(folder / name, total_bytes=files[name][2]) for name in _PAIR}))
+    files = {name: _regular(folder / name) for name in (*_PAIR, *creators)}
+    _store(folder, dict(version=2 if creators else 1, id=label, library=expected, kind=kind, books=books,
+                        pinned=False, files=files, hashes={n: _sha(folder / n, total_bytes=f[2])
+                                                           for n, f in files.items()}))
 
 
 def _manifest(folder, expected):
@@ -121,11 +122,14 @@ def _manifest(folder, expected):
     data = json.loads(path.read_bytes())
     if (not isinstance(data, dict)
             or set(data) != {"version", "id", "library", "kind", "books", "pinned", "files", "hashes"}
-            or data.get("version") != 1 or data.get("id") != folder.name
+            or data.get("version") not in (1, 2) or data.get("id") != folder.name
             or data.get("library") != expected or data.get("kind") not in _KINDS
             or type(data.get("pinned")) is not bool or type(data.get("books")) is not int or data["books"] < 0
             or not isinstance(data.get("files"), dict) or not isinstance(data.get("hashes"), dict)
-            or set(data["files"]) != set(_PAIR) or set(data["hashes"]) != set(_PAIR)
+            or data["files"].keys() != data["hashes"].keys()
+            or not set(_PAIR) <= data["files"].keys() <= set(_PAIR) | creator_backup.NAMES
+            or (data["version"] == 1) != (len(data["files"]) == len(_PAIR))
+            or set(creator_backup.PRIMARY) <= data["files"].keys()
             or any(not isinstance(h, str) or not re.fullmatch("[0-9a-f]{64}", h) for h in data["hashes"].values())
             or any(not isinstance(s, list) or len(s) != 4 or any(type(n) is not int for n in s)
                    for s in data["files"].values())):
@@ -139,24 +143,30 @@ def _inspect(folder, expected, verify):
     try:
         if not expected or folder.is_symlink():
             raise dbm.MaintenanceError("library")
-        extra = {p.name for p in folder.iterdir()} - _FILES
+        data = _manifest(folder, expected)
+        names = tuple(data["files"]) if data else _PAIR
+        extra = {p.name for p in folder.iterdir()} - set(names) - {_INFO}
+        if extra & creator_backup.NAMES:
+            raise dbm.MaintenanceError("integrity")
         row["protected"] = bool(extra)
         for name in extra:
             # Historical read-only checks could leave a shared index and an empty WAL.
             # Never ignore a pending journal or allow automatic cleanup of sidecars.
-            if name.startswith(_PAIR):
+            if name.startswith(names):
                 size = _regular(folder / name)[2]
                 if not (name.endswith("-shm") or (name.endswith("-wal") and not size)):
                     raise dbm.MaintenanceError("backup")
-        files = {name: list(_regular(folder / name)) for name in _PAIR}
+        files = {name: list(_regular(folder / name)) for name in names}
         row["bytes"] = sum(f[2] for f in files.values())
-        data = _manifest(folder, expected)
+        creators = sorted(creator_backup.NAMES.intersection(names))
+        row.update(creator_count=len(creators), creator_files=creators,
+                   creator_bytes=sum(files[n][2] for n in creators))
         if data:
             row.update(kind=data["kind"], books=data["books"], pinned=data["pinned"])
             if data["files"] == files:
                 row["valid"] = True
         if verify:
-            hashes = {name: _sha(folder / name) for name in _PAIR}
+            hashes = {name: _sha(folder / name) for name in names}
             if data and hashes != data["hashes"]:
                 raise dbm.MaintenanceError("integrity")
             with closing(_open(folder / "app.db")) as db:
@@ -170,7 +180,10 @@ def _inspect(folder, expected, verify):
                 raise dbm.MaintenanceError("library")
             if data and books != data["books"]:
                 raise dbm.MaintenanceError("integrity")
-            if files != {name: list(_regular(folder / name)) for name in _PAIR}:
+            for name in creators:
+                with closing(_open(folder / name)) as db:
+                    dbm._verify(db)
+            if files != {name: list(_regular(folder / name)) for name in names}:
                 raise dbm.MaintenanceError("changed")
             row.update(books=books, valid=True, hashes=hashes, files=files)
         if row["books"] == 0:
@@ -211,7 +224,8 @@ def set_pin(app, expected, label, pinned):
     with lock:
         folder = snapshot_folder(app, label)
         row = _inspect(folder, expected, True)
-        _store(folder, dict(version=1, library=expected, id=label, kind=row["kind"], books=row["books"],
+        _store(folder, dict(version=2 if row["creator_count"] else 1, library=expected, id=label,
+                            kind=row["kind"], books=row["books"],
                             pinned=pinned, files=row["files"], hashes=row["hashes"]))
 
 
@@ -240,6 +254,9 @@ def _retention(rows, now):
 def list_snapshots(app, expected):
     with lock:
         rows = [_inspect(folder, expected, False) for folder in _folders(app)]
+        current = sorted(creator_backup.paths(Path(app).resolve()))
+        for row in rows:
+            row["creator_match"] = row.get("creator_files") == current
         return _retention(rows, datetime.now(timezone.utc))
 
 
@@ -248,11 +265,12 @@ def _retire(app, expected, row):
     directory = folder.lstat()
     signature = _regular(folder / _INFO)
     data = _manifest(folder, expected)
+    managed = _FILES.union(row["creator_files"])
 
     def unchanged(path):
-        return (not path.is_symlink() and {p.name for p in path.iterdir()} == _FILES
+        return (not path.is_symlink() and {p.name for p in path.iterdir()} == managed
                 and signature == _regular(path / _INFO)
-                and row["files"] == {name: list(_regular(path / name)) for name in _PAIR})
+                and row["files"] == {name: list(_regular(path / name)) for name in row["files"]})
 
     if (not data or data["pinned"] or row["hashes"] != data["hashes"]
             or row["kind"] != data["kind"] or not unchanged(folder)):
@@ -278,12 +296,12 @@ def _retire(app, expected, row):
         try:
             if not os.path.samestat(directory, os.fstat(fd)):
                 raise dbm.MaintenanceError("changed")
-            for name in _FILES:
+            for name in managed:
                 os.unlink(name, dir_fd=fd)
         finally:
             os.close(fd)
     else:
-        for name in _FILES:
+        for name in managed:
             (retiring / name).unlink()
     retiring.rmdir()
 

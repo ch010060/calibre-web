@@ -28,6 +28,7 @@
         conflict: text("書籍編號、路徑或格式不符，無法還原。", "Book identity, path or format changed. Restore blocked."),
         files: text("在庫書籍缺少原檔，請先檢查書庫。", "Files are missing for current books. Check the library first."),
         incompatible: text("資料庫版本不符，無法還原。", "Incompatible database version."),
+        ["creator_mismatch"]: text("快照與目前的作者資料庫清單不同。為保護人工設定，請改選清單相符的快照。", "Creator databases differ. Choose a matching snapshot to protect manual edits."),
         library: text("快照與目前書庫不符，請確認書庫位置。", "Snapshot belongs to another library. Check the library path."),
         integrity: text("資料庫完整性檢查未通過。", "Database integrity check failed."),
         unsupported: text("目前環境不支援此操作。", "This operation is unavailable in this environment."),
@@ -130,18 +131,31 @@
         time.append(type);
         const info = tr.insertCell();
         info.textContent = item.books === null ? "—" : item.books.toLocaleString() + text(" 本", " books");
+        if (item.valid !== false && Number.isInteger(item.creator_count)) {
+            const scope = document.createElement("small");
+            scope.textContent = item.creator_count ? text("作者資料庫 × ", "Creator DBs × ") + item.creator_count :
+                text("僅帳號與書庫", "Accounts and catalog only");
+            info.append(scope);
+        }
         const size = document.createElement("small");
-        size.textContent = (item.bytes / 1048576).toFixed(1) + " MiB";
+        size.textContent = item.bytes < 1048576 ? (item.bytes / 1024).toFixed(1) + " KiB" :
+            (item.bytes / 1048576).toFixed(1) + " MiB";
         info.append(size);
         const status = tr.insertCell();
         status.textContent = item.valid === null ? text("待驗證", "Unverified") :
-            item.valid ? text("已驗證", "Verified") : text("驗證失敗", "Invalid");
+            item.valid ? text("檔案資訊相符", "Manifest matches") : text("驗證失敗", "Invalid");
         if (item.valid === true) status.className = "snap-ok";
         if (item.valid === false || item.expires) status.className = "snap-warning";
         const policy = document.createElement("small");
         if (item.expires) policy.textContent = text("待淘汰", "Expiring");
         else if (item.protected) policy.textContent = text("受保護", "Protected");
         status.append(policy);
+        if (item.valid !== false && item.creator_match === false) {
+            const mismatch = document.createElement("small");
+            mismatch.textContent = text("作者範圍不符", "Creator scope differs");
+            status.className = "snap-warning";
+            status.append(mismatch);
+        }
         const actions = tr.insertCell();
         const pin = document.createElement("button");
         pin.type = "button";
@@ -201,6 +215,7 @@
                 get("[data-" + key + "]").textContent = data[key].toLocaleString();
             }
             token = data.ready && data.token;
+            get("[data-creator-restore]").hidden = !data.creator_count;
             confirm.hidden = get("[data-ready]").hidden = !token;
             if (!token) {
                 let detail = errors[data.reason] || errors.unavailable;
