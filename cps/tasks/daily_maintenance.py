@@ -222,6 +222,18 @@ class DailyMaintenance(CalibreTask):
                     except Exception as exc:
                         # An optional remote source must not prevent local artwork or history updates.
                         report[phase] = {"error": type(exc).__name__}
+                if state and state.is_file() and not state.is_symlink():
+                    phase = 'creator_discovery'
+                    guard()
+                    try:
+                        from scripts.creator_maintenance import run_daily
+                        report[phase] = run_daily(creator_directory.location(), catalog.parent,
+                                                  creator_directory.sidecar('edits'), state, paths[0], guard=guard)
+                    except dbm.MaintenanceError:
+                        raise
+                    except Exception as exc:
+                        report[phase] = {'error': type(exc).__name__}
+                    guard()
                 if getattr(creator_directory.cli_param, 'settings_path', None) and creator_directory.sidecar('banners').is_file():
                     phase = "creator_banners"
                     guard()
@@ -240,21 +252,9 @@ class DailyMaintenance(CalibreTask):
                                                       creator_directory.sidecar('edits'),
                                                       creator_directory.sidecar('banners'), regenerate=regenerate)
                     report[phase] = summary['written']
-                if state:
-                    if state.is_file() and not state.is_symlink():
-                        phase = 'creator_discovery'
-                        guard()
-                        try:
-                            from scripts.creator_maintenance import run_daily
-                            if regenerate and 'creator_banners' in report and 'creator_backdrops' in report:
-                                artwork_requests(state, completed=regenerate)
-                            report[phase] = run_daily(creator_directory.location(), catalog.parent,
-                                                      creator_directory.sidecar('edits'), state, guard=guard)
-                        except dbm.MaintenanceError:
-                            raise
-                        except Exception as exc:
-                            report[phase] = {'error': type(exc).__name__}
-                        guard()
+                if regenerate and 'creator_banners' in report and 'creator_backdrops' in report:
+                    guard()
+                    artwork_requests(state, completed=regenerate)
             if batch:
                 from .. import creator_directory
                 phase = "processing"

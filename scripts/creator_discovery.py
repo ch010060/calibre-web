@@ -16,6 +16,8 @@ from pathlib import Path
 from .creator_backdrops import LIMIT, fingerprint, read_art
 from .creator_banners import read_only
 
+OCR_TIMEOUT = 30
+
 
 def _ocr(path):
     images = {}
@@ -41,7 +43,7 @@ def _ocr(path):
     if not images:
         raise ValueError('No usable page for local OCR')
     job = subprocess.run(['/usr/bin/swift', str(Path(__file__).with_suffix('.swift'))],
-                         input=json.dumps(images), text=True, capture_output=True, timeout=30, check=True)
+                         input=json.dumps(images), text=True, capture_output=True, timeout=OCR_TIMEOUT, check=True)
     return json.loads(job.stdout)
 
 
@@ -197,12 +199,13 @@ def _reconcile(cx, original, names, owners):
     # Profile edits can resolve a suggestion without changing the scanned archive.
     stale = []
     for rowid, key, kind, value, proof in cx.execute(
-            "SELECT rowid,key,kind,value,evidence FROM discovery_candidates WHERE key<>''"):
+            # Circle evidence belongs to the work even after its pen name resolves.
+            "SELECT rowid,key,kind,value,evidence FROM discovery_candidates WHERE key<>'' AND kind<>'circle'"):
         if original.get(key[1:], key) != key:
             stale.append((rowid,))
         elif kind == 'merge':
             match = json.loads(proof)['match']
-            if original.get(value[1:], value) != value or owners.get(_fold(match)) != {value}:
+            if original.get(value[1:], value) != value or owners.get(_fold(match), set()) - {key} != {value}:
                 stale.append((rowid,))
         elif kind == 'account' and key in owners.get(value, ()):
             stale.append((rowid,))
@@ -211,7 +214,7 @@ def _reconcile(cx, original, names, owners):
     cx.executemany('DELETE FROM discovery_candidates WHERE rowid=?', stale)
 
 
-def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None):
+def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=None, pause=None):
     """Scan new/changed books, or explicitly requested IDs. Keep only structured hints."""
     library = library.resolve()
     if state.is_symlink() or (state.exists() and any(state.samefile(other) for other in
@@ -243,8 +246,15 @@ def discover(catalog, library, state, *, limit=3, guard=None, rescan=(), edits=N
             _reconcile(cx, data['original'], names, owners)
         pending = cx.execute("SELECT book,fingerprint FROM discovery_books WHERE status IN ('queued','failed') "
                              "AND retry_after<=? ORDER BY retry_after,book DESC LIMIT ?",
-                             (int(time.time()), max(0, limit))).fetchall()
+                             (int(time.time()), 101 if limit is None else max(0, limit))).fetchall()
+        if limit is None:
+            limit = 91 if len(pending) > 100 else 50 if len(pending) > 50 else 30
+            pending = pending[:limit]
         for book, digest in pending:
+            reason = pause and pause()
+            if reason:
+                report['paused'] = reason
+                break
             if guard:
                 guard()
             if book not in inventory or inventory[book][1] != digest:

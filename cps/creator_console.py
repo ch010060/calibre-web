@@ -123,6 +123,12 @@ def proposals(path, people, titles, data):
                         reason = f'#{book} 第 {page} 頁' if page else f'#{book} 書目'
                         pairs[tuple(sorted((key, value)))] = _pair(people, key, value, reason)
                     continue
+                record = data['books'].get(str(book), {})
+                if kind == 'new_author' and key.startswith('a') and key[1:] in data['original']:
+                    continue
+                if kind == 'circle' and any(directory.fold(value) in data['profiles'][group]['terms']
+                                            for group in record.get('circles', ()) if group in data['profiles']):
+                    continue
                 if kind in ('alias', 'rename', 'new_author') and row and directory.fold(value) in row['terms']:
                     continue
                 if kind == 'account' and (not directory.public_link([value]) or
