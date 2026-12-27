@@ -16,7 +16,7 @@ else:
 from cps import cache_maintenance, jinjia
 
 
-class CoverReplacementTest(TestCase):
+class _CoverFixture(TestCase):
     def setUp(self):
         setup = fixture.ThumbnailGenerationTest()
         self.addCleanup(setup.doCleanups)
@@ -53,6 +53,21 @@ class CoverReplacementTest(TestCase):
             finally:
                 response.close()
 
+
+class WandCoverReplacementTest(_CoverFixture):
+    def test_wand_only_worker_keeps_valid_jpegs_and_repairs_corruption(self):
+        if not hasattr(fixture.thumbnail, 'Image'):
+            self.skipTest('Wand not available')
+        with patch.object(fixture.thumbnail, 'use_PIL', False), patch.object(fixture.thumbnail, 'use_IM', True):
+            self.book.last_modified = datetime.utcnow()
+            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+            row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=1).one()
+            self.setup.cache_path(row).write_bytes(b'invalid')
+            self.assertEqual(self.setup.covers()[1:], (1, 2, 0))
+            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+
+
+class CoverReplacementTest(_CoverFixture):
     def test_same_length_and_time_refreshes_all_sizes_once(self):
         before = self.source.stat()
         self.replace('blue')
@@ -128,17 +143,6 @@ class CoverReplacementTest(TestCase):
             self.assertTrue(fixture.thumbnail.cover_is_current(cache, self.book, row))
             self.book.last_modified = row.generated_at + timedelta(seconds=1)
             self.assertFalse(fixture.thumbnail.cover_is_current(cache, self.book, row))
-
-    def test_wand_only_worker_keeps_valid_jpegs_and_repairs_corruption(self):
-        if not hasattr(fixture.thumbnail, 'Image'):
-            self.skipTest('Wand not available')
-        with patch.object(fixture.thumbnail, 'use_PIL', False), patch.object(fixture.thumbnail, 'use_IM', True):
-            self.book.last_modified = datetime.utcnow()
-            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
-            row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=1).one()
-            self.setup.cache_path(row).write_bytes(b'invalid')
-            self.assertEqual(self.setup.covers()[1:], (1, 2, 0))
-            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
 
     def test_http_refreshes_without_waiting_for_next_job(self):
         version = jinjia.book_last_modified(self.book)

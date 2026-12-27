@@ -28,6 +28,10 @@
         cache: t("縮圖快取清理", "Cache cleanup"), reconnect: t("重新連線", "Reconnect"),
         covers: t("封面補齊", "Covers"), pages: t("內頁補齊", "Pages"),
         coverage: t("縮圖驗證", "Verify thumbnails"),
+        inventory: t("匯入盤點", "Inventory"), intake: t("新書驗收", "Intake"),
+        creator_pixiv: t("Pixiv 補抓", "Pixiv"), creator_discovery: t("作者探索", "Creator discovery"),
+        creator_banners: t("作者橫幅", "Banners"), creator_backdrops: t("全景背景", "Backdrops"),
+        processing: t("處理進度", "Processing"), catalog: t("書庫異動", "Catalog changes"),
         series: t("系列封面", "Series"), retention: t("快照淘汰", "Retention")
     };
     let history = JSON.parse(root.dataset.history);
@@ -133,7 +137,18 @@
         }
         if (failed(run, name)) return t("失敗", "Failed");
         if (run.running && run.steps[run.steps.length - 1].name === name) return t("執行中", "Running");
+        const status = {
+            deferred: t("已延後", "Deferred"), cooldown: t("冷卻中", "Cooling down"),
+            partial: t("部分異常", "Partial failure"), skipped: t("略過", "Skipped")
+        }[run.phase_states?.[name]];
+        if (status) return status;
         const values = {
+            inventory: t("盤點 ", "Scanned ") + (run.inventory ?? "—"),
+            intake: t("驗收 ", "Checked ") + (run.intake?.checked ?? "—"),
+            processing: t("更新 ", "Updated ") + (run.processing?.updated ?? "—"),
+            creator_pixiv: t("檢查 ", "Checked ") + (run.creator_pixiv?.checked ?? "—"),
+            creator_discovery: t("完成", "Completed"),
+            catalog: catalogSummary(run),
             database: backupLabels[backupStatus(run)] +
                 (Number.isInteger(run.rows) ? t(" · 移除紀錄 ", " · Removed ") + run.rows : ""),
             search: [t("更新 ", "Updated ") + run.uploaded + t(" · 移除 ", " · Removed ") + run.index,
@@ -142,13 +157,13 @@
             retention: t("淘汰快照 ", "Retired ") + run.retired
         };
         if (values[name]) return values[name];
-        return name in run ? t("產生 ", "Generated ") + run[name] : t("完成", "Completed");
+        return Number.isInteger(run[name]) ? t("產生 ", "Generated ") + run[name] : t("完成", "Completed");
     };
     function runState(run) {
         if (!run) return "idle";
         if (run.errors.length) return "error";
         if (run.running) return "busy";
-        return run.unknown || run.backup_previous_invalid || run.backup_status === "failed" ||
+        return ["partial", "deferred"].includes(run.state) || run.unknown || run.backup_previous_invalid || run.backup_status === "failed" ||
             run.catalog_changes?.status === "unavailable" || run.aliases_changed > 0 || run.aliases_recoverable ||
             ["missing", "unavailable"].includes(run.vector_status) ? "warn" : "ok";
     }
@@ -207,9 +222,11 @@
     function variations(run) {
         if (!run || run.running || run.errors.length) return [];
         const notes = [];
-        const prior = history.filter((r) => r.time < run.time && !r.running && !r.errors.length).slice(-7);
-        const median = (field) => {
-            const values = prior.map((r) => r[field]).filter(Number.isFinite).sort((a, b) => a - b);
+        const prior = history.filter((r) => r.time < run.time && !r.running && !r.errors.length &&
+            !["partial", "deferred"].includes(r.state)).slice(-7);
+        const median = (field, step = false) => {
+            const values = prior.map((r) => step ? r.steps.find((s) => s.name === field)?.duration : r[field])
+                .filter(Number.isFinite).sort((a, b) => a - b);
             const half = Math.floor(values.length / 2);
             return values.length < 3 ? null : (values[half] + values[values.length - 1 - half]) / 2;
         };
@@ -218,7 +235,15 @@
             notes.push(t("耗時為近期中位數的 ", "Duration vs median × ") +
                 (run.duration / typical).toFixed(1) + t(" 倍", ""));
         }
+        for (const step of run.steps) {
+            const baseline = median(step.name, true);
+            if (baseline !== null && step.duration > 3 * baseline && step.duration - baseline >= 15) {
+                notes.push((phases[step.name] || step.name) + t("偏慢", " slow") + " · " + duration(step.duration));
+            }
+        }
+        if (run.repeated_assets) notes.push(t("素材內容相同 ", "Identical assets ") + run.repeated_assets);
         for (const [key, label] of [["covers", t("產生封面", "Covers")], ["pages", t("產生內頁", "Pages")],
+            ["creator_banners", phases.creator_banners], ["creator_backdrops", phases.creator_backdrops],
             ["uploaded", t("上傳索引", "Uploads")], ["index", t("移除索引", "Removals")]]) {
             if (run[key] >= Math.max(100, (run.library || 0) * 0.2, 3 * (median(key) || 0))) {
                 notes.push(label + " " + run[key].toLocaleString());

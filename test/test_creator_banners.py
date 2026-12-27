@@ -51,6 +51,14 @@ class CreatorBannersTest(unittest.TestCase):
             cx.row_factory = sqlite3.Row
             return {row['key']: row for row in cx.execute('SELECT * FROM banners')}
 
+    def test_equal_output_is_counted_only_for_automatic_rebuilds(self):
+        self.build()
+        with closing(sqlite3.connect(self.output)) as db, db:
+            db.execute("UPDATE banners SET fingerprint='prior:prior' WHERE key='a1'")
+        self.assertEqual(self.build().get('repeated'), 1)
+        manual = build_creator_banners(self.catalog, self.root, self.output, regenerate=('a1',))
+        self.assertNotIn('repeated', manual)
+
     def test_incremental(self):
         self.assertEqual(self.build(), dict(written=3, unchanged=0, removed=0))
         self.assertEqual(self.output.stat().st_mode & 0o077, 0)

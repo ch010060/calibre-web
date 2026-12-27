@@ -110,7 +110,7 @@ def infer(net, path):
     return dict(raw=np.stack(rows), pages=pages, count=len(names))
 
 
-def run(args, *, pause=None):
+def run(args, *, pause=None, on_infer=None):
     root = args.library.parent
     queue = books(args.library)
     if args.ids:
@@ -151,6 +151,8 @@ def run(args, *, pause=None):
                     raise SystemExit('Insufficient disk space')
                 while not pause and psutil.virtual_memory().available < 1100 * 1024**2:
                     time.sleep(5)
+                if on_infer:
+                    on_infer(book[0])
                 data = infer(net, path)
                 if revision(root, book) != (path, identity):
                     raise ValueError('Source changed during inference')

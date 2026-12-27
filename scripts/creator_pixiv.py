@@ -174,7 +174,11 @@ def refresh_creator_pixiv(catalog, library, edits, cache, *, limit=12, guard=Non
         state.execute('CREATE TABLE IF NOT EXISTS retry(uid TEXT PRIMARY KEY, after_time INTEGER)')
         retry = dict(state.execute('SELECT uid,after_time FROM retry'))
         if retry.get('*', 0) > now:
+            report['cooldown'] = len(targets)
             return report
+        cooling = sum(retry.get(uid, 0) > now for uid in targets.values())
+        if cooling:
+            report['cooldown'] = cooling
         for key, uid in sorted(targets.items(), key=lambda item: (retry.get(item[1], 0), item[0])):
             if report['checked'] >= limit or time.monotonic() > deadline or retry.get(uid, 0) > now:
                 break

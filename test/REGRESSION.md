@@ -12,6 +12,13 @@ python scripts/regression.py quick
 This checks Python and JavaScript syntax, runs the Node test files and runs
 the small standard-library Python suite. It needs no application dependencies.
 
+## Local image codecs
+
+Run `python scripts/regression.py native` with Wand and an AVIF-capable
+ImageMagick 7 installation. These two codec checks require the native
+dependencies and fail if skipped. The other replacement, navigation and
+external catalog checks run in the regular PR suite.
+
 ## Pull requests
 
 Use a fresh virtual environment with Google Chrome installed.

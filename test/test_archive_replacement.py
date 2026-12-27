@@ -21,7 +21,7 @@ with NamedTemporaryFile() as mapping, patch.object(cps.cli_param, "gd_path", map
     from cps.tasks import thumbnail
 
 
-class ArchiveReplacementTest(TestCase):
+class _ArchiveFixture(TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -76,6 +76,8 @@ class ArchiveReplacementTest(TestCase):
             with Image.open(BytesIO(response.data)) as image:
                 return image.getpixel((0, 0))
 
+
+class ArchiveReplacementTest(_ArchiveFixture):
     def test_same_length_same_mtime_in_place_and_atomic_replacement(self):
         self.replace(["red"])
         size = self.path.stat().st_size
@@ -145,6 +147,8 @@ class ArchiveReplacementTest(TestCase):
             thumbs.write_cached_page_count(self.task.cache, 17, 2, self.path, revision)
         self.assertEqual((self.folder / "_page_count.txt").read_bytes(), b"1")
 
+
+class AvifArchiveReplacementTest(_ArchiveFixture):
     @skipUnless(shutil.which("magick"), "Optional AVIF encoder")
     def test_real_avif_reorder_refreshes_worker_gallery_and_reader(self):
         images = []
