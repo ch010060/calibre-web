@@ -65,7 +65,7 @@ def _eligible(store, root, book):
         return False
 
 
-def _publish(store, done, books, failed):
+def _publish(store, done, books, failed, pending=()):
     updates = {}
     for book in books:
         key, uid = book[:2]
@@ -78,7 +78,7 @@ def _publish(store, done, books, failed):
             continue
         plan = done.get((key, uid))
         if plan is None:
-            updates[key] = dict(tags='failed' if key in failed else 'blocked')
+            updates[key] = dict(tags='pending' if key in pending else 'failed' if key in failed else 'blocked')
             continue
         previous = receipt.get('processing', {})
         rev = signature['revision']
@@ -109,23 +109,32 @@ def daily(args):
             result['processing'] = _publish(store, done, books, set())
         return result
     args.ids = [book[0] for book in queue]
+    pending = set()
     try:
-        ready = _apply(args, batches, store, result)
+        ready = _apply(args, batches, store, result, pending)
     except Exception:
         if store:
-            store.publish({key: dict(tags='failed') for key in args.ids})
+            store.publish({key: dict(tags='pending' if key in pending else 'failed') for key in args.ids})
         raise
     if store:
         if ready:
             done = _committed(args.baseline, batches)
-        result['processing'] = _publish(store, done, books, set(args.ids) - set(ready))
+        result['processing'] = _publish(store, done, books, set(args.ids) - set(ready), pending)
     return result
 
 
-def _apply(args, batches, store, result):
+def _apply(args, batches, store, result, pending):
     batches.mkdir(mode=0o700, exist_ok=True)
     (args.output / 'raw').mkdir(mode=0o700, exist_ok=True)
-    stats = batch.run(args)
+
+    def pause():
+        with closing(local_tags_stage._open(args.app.resolve())) as db:
+            return intake_status.pressure(db)
+
+    stats = batch.run(args, pause=pause if store else None)
+    pending.update(stats.get('pending', ()))
+    if pending:
+        result.update(paused=stats['paused'], deferred=result['deferred'] + len(pending))
     ready = stats['ready']
     if ready:
         folder = batches / str(time.time_ns())

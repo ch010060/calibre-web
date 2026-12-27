@@ -138,9 +138,54 @@ class CreatorDiscoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 discovery.discover(self.catalog, self.library, path)
 
-    @patch('subprocess.run')
+    def test_slow_stdin_consumer_receives_all_images(self):
+        import subprocess
+        import sys
+        launch = subprocess.Popen
+
+        def delayed_reader(command, **kwargs):
+            code = ('import sys,json,time; time.sleep(.25); '
+                    'print(json.dumps(len(json.load(sys.stdin)["1"])))')
+            return launch([sys.executable, '-c', code], **kwargs)
+
+        with patch.object(subprocess, 'Popen', side_effect=delayed_reader), \
+                patch.object(discovery, 'OCR_TIMEOUT', 4):
+            self.assertEqual(discovery._vision({'1': 'a' * 2000000}), 2000000)
+
+    def test_foreground_interrupt_keeps_pending_work_and_retries_once(self):
+        from scripts import intake_status, creator_maintenance
+        import subprocess
+        from threading import Event
+        stopped = Event()
+        jpg = BytesIO()
+        Image.new('RGB', (40, 40), 'white').save(jpg, 'JPEG')
+        with zipfile.ZipFile(self.archive, 'w') as book:
+            book.writestr('1.jpg', jpg.getvalue())
+
+        def busy(*args, **kwargs):
+            intake_status.note_activity('search')
+            stopped.wait(2)
+            return '', ''
+
+        with patch.object(intake_status, '_activity', {}), patch.object(subprocess, 'Popen') as spawn:
+            process = spawn.return_value
+            process.communicate.side_effect = busy
+            process.kill.side_effect = stopped.set
+            result = self.scan(rescan=(1,))
+            self.assertEqual((result['paused'], result['failed'], result['queued']), ('search', 0, 1))
+            process.kill.assert_called_once()
+            process.__exit__.assert_called_once()
+            intake_status.note_activity('reading')
+            self.assertEqual(creator_maintenance._pause(None, float('inf')), 'reading')
+        with patch.object(discovery, '_ocr', return_value={}) as ocr:
+            self.assertEqual(self.scan()['checked'], 1)
+            self.assertEqual(self.scan()['checked'], 0)
+            ocr.assert_called_once()
+
+    @patch('subprocess.Popen')
     def test_bounded_colophon_pages(self, run):
-        run.return_value.stdout = '{}'
+        run.return_value.communicate.return_value = ('{}', '')
+        run.return_value.returncode = 0
         jpg = BytesIO()
         Image.new('RGB', (40, 40), 'white').save(jpg, 'JPEG')
         with zipfile.ZipFile(self.archive, 'w') as book:
@@ -148,8 +193,9 @@ class CreatorDiscoveryTests(unittest.TestCase):
                 book.writestr('%s.jpg' % n, jpg.getvalue())
             book.writestr('__MACOSX/1.jpg', jpg.getvalue())
         self.assertEqual(0, self.scan(rescan=(1,))['failed'])
-        self.assertEqual({'2', '9', '10', '11', '12'}, set(json.loads(run.call_args.kwargs['input'])))
-        self.assertEqual(30, run.call_args.kwargs['timeout'])
+        payload = run.return_value.communicate.call_args.args[0]
+        self.assertEqual({'2', '9', '10', '11', '12'}, set(json.loads(payload)))
+        self.assertEqual(30, discovery.OCR_TIMEOUT)
 
     @patch.object(discovery, '_ocr', return_value={'7': [['作者：Two', '筆名：Pen'], []]})
     def test_reconcile_manual_aliases_and_merged_credits_without_ocr(self, ocr):

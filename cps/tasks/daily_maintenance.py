@@ -135,6 +135,7 @@ class DailyMaintenance(CalibreTask):
                 child = factory()
                 if phase == "pages" and batch:
                     child.intake = batch.items
+                    child.intake_checkpoint = batch.checkpoint
                 self._child = child
                 try:
                     child.start(worker_thread)
@@ -197,10 +198,20 @@ class DailyMaintenance(CalibreTask):
                 task_progress.phase("retention", state="skipped")
             if search and getattr(cfg, "ai_search_enabled", False):
                 search_warmup.warm_async()
-            if not report["errors"]:
+            if all(error.startswith("search/") for error in report["errors"]):
                 from .. import creator_directory
                 state = (creator_directory.sidecar('discovery')
                          if getattr(creator_directory.cli_param, 'settings_path', None) else None)
+
+                def allow_artwork():
+                    if not state or report["errors"]:
+                        return False
+                    paused = intake_status.foreground() or report.get("creator_discovery", {}).get(
+                        "sources", {}).get("paused")
+                    if paused:
+                        report["creator_paused"] = paused
+                    return "creator_paused" not in report
+
                 regenerate = ()
                 if state and state.is_file() and not state.is_symlink():
                     try:
@@ -208,8 +219,7 @@ class DailyMaintenance(CalibreTask):
                         regenerate = artwork_requests(state)
                     except Exception as exc:
                         report['creator_requests'] = {'error': type(exc).__name__}
-                if (getattr(creator_directory.cli_param, 'settings_path', None)
-                        and creator_directory.sidecar('pixiv').is_file()):
+                if allow_artwork() and creator_directory.sidecar('pixiv').is_file():
                     phase = "creator_pixiv"
                     guard()
                     try:
@@ -234,7 +244,7 @@ class DailyMaintenance(CalibreTask):
                     except Exception as exc:
                         report[phase] = {'error': type(exc).__name__}
                     guard()
-                if getattr(creator_directory.cli_param, 'settings_path', None) and creator_directory.sidecar('banners').is_file():
+                if allow_artwork() and creator_directory.sidecar('banners').is_file():
                     phase = "creator_banners"
                     guard()
                     from scripts.creator_banners import build_creator_banners
@@ -242,7 +252,8 @@ class DailyMaintenance(CalibreTask):
                                                     creator_directory.sidecar('banners'),
                                                     creator_directory.sidecar('edits'), regenerate=regenerate)
                     report[phase] = summary['written']
-                if (getattr(creator_directory.cli_param, 'settings_path', None)
+                # A manual refresh is acknowledged only after both assets have been written.
+                if ((regenerate and 'creator_banners' in report or allow_artwork())
                         and creator_directory.sidecar('backdrops').is_file()):
                     phase = "creator_backdrops"
                     guard()

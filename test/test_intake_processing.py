@@ -105,6 +105,33 @@ class ProcessingTest(unittest.TestCase):
             fresh.publish({10: {'creator': 'ok'}}, guard=lambda: (_ for _ in ()).throw(OSError()))
         self.assertEqual(self.read()['processing'], {'tags': 'done', 'proposals': 0})
 
+    def test_reading_defers_tags_without_marking_failure_or_loading_model(self):
+        self.case.add(11)
+        batch = self.case.plan()
+        self.case.complete(batch)
+        batch.finish(lambda: None)
+        with closing(sqlite3.connect(self.args.app)) as db, db:
+            db.execute("CREATE TABLE comic_history(updated_at)")
+            db.execute("INSERT INTO comic_history VALUES(datetime('now'))")
+        with patch.object(daily.batch, 'session', side_effect=AssertionError('unexpected model')):
+            result = daily.daily(self.args)
+        self.assertEqual((result['paused'], result['deferred'], result['failed']), ('reading', 1, 0))
+        self.assertEqual(self.read(11)['processing']['tags'], 'pending')
+
+    def test_stage_failure_does_not_fail_unstarted_books(self):
+        for book in (11, 12):
+            self.case.add(book)
+        batch = self.case.plan()
+        self.case.complete(batch)
+        batch.finish(lambda: None)
+        result = dict(ready=[11], failed=0, pending=[12], paused='reading')
+        with patch.object(daily.batch, 'run', return_value=result), \
+                patch.object(daily.local_tags_plan, 'write_plan', side_effect=ValueError('plan')), \
+                self.assertRaises(ValueError):
+            daily.daily(self.args)
+        self.assertEqual(self.read(11)['processing']['tags'], 'failed')
+        self.assertEqual(self.read(12)['processing']['tags'], 'pending')
+
     def test_crash_and_recovery_then_replacement_protects_decisions(self):
         path = self.case.add(11)
         batch = self.case.plan()

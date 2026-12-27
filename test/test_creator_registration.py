@@ -151,6 +151,18 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(checked, [91,50,30,0])
         self.assertEqual(self.sync()['books'], 0)
 
+    def test_busy_reader_does_not_block_catalogue_or_create_a_false_failure(self):
+        from scripts import intake_status
+        self.add(2, [(3, 'New')], ['社團:New circle'])
+        with patch.object(intake_status, '_activity', {}), patch.object(jobs, 'refresh_sources', return_value={}):
+            intake_status.note_activity('reading')
+            result = jobs.run_daily(self.catalog, self.root, self.edits, self.state, guard=lambda: None)
+        self.assertEqual(result['registration']['books'], 1)
+        self.assertEqual(result['discovery']['paused'], 'reading')
+        self.assertEqual(result['discovery']['queued'], 1)
+        self.assertEqual(result['discovery']['failed'], 0)
+        self.assertEqual(result['sources'], {'paused': 'reading'})
+
     def test_slow_scans_leave_time_for_registration(self):
         for book in range(2, 6):
             self.add(book, [(1, 'User')])
