@@ -703,7 +703,7 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
             return data, mimetype
 
 
-def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path, min_mtime_ns=None):
+def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_width, archive_path):
     probes = (
         ('avif', 'image/webp'),
         ('jpg', 'image/jpeg'),
@@ -713,8 +713,6 @@ def _send_cached_content_thumbnail_if_available(cache, book_id, page, thumb_widt
         legacy_key = legacy_content_thumb_key(book_id, page, thumb_width, source_ext)
         found_key, found_dir, path = existing_content_cache(cache, book_id, key, legacy_key, archive_path)
         if found_key:
-            if min_mtime_ns is not None and os.stat(path).st_mtime_ns < min_mtime_ns:
-                continue
             return send_cached_image_from_directory(
                 found_dir,
                 found_key,
@@ -879,8 +877,10 @@ def reader_thumbnails(book_id, book_format):
         abort(404)
     path = _comic_archive_path(book, book_format)
     try:
-        stat = os.stat(path)
-        revision = '{}-{}'.format(PAGE_ORDER_VERSION, archive_version(path))
+        version = archive_version(path)
+        if not version:
+            return "", 204
+        revision = '{}-{}'.format(PAGE_ORDER_VERSION, version)
         if "page" not in request.args:
             names, _extract = _open_comic_archive(book, book_format)
             if not names or len(set(names)) != len(names):
@@ -892,8 +892,10 @@ def reader_thumbnails(book_id, book_format):
         if page < 1 or request.args.get("v") != revision:
             abort(404)
         from .fs import FileSystem
-        hit = _send_cached_content_thumbnail_if_available(FileSystem(), book_id, page, 160, path,
-                                                          min_mtime_ns=stat.st_mtime_ns)
+        hit = _send_cached_content_thumbnail_if_available(FileSystem(), book_id, page, 160, path)
+        if hit and archive_version(path) != version:
+            hit.close()
+            abort(404)
         return hit if hit else ("", 204)
     except (OSError, zipfile.BadZipFile) as ex:
         log.debug("Cannot access reader thumbnails for book %s: %s", book_id, ex)

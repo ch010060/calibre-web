@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -24,7 +25,8 @@ except ImportError:
 # Page numbers depend on both metadata filtering and the optional natural sorter.
 PAGE_ORDER_VERSION = 'v2s' if sort is sorted else 'v2n'
 PAGE_LAYOUT_FILE = '_page_layout.txt'
-PAGE_METADATA_FILES = frozenset(('_page_count.txt', PAGE_LAYOUT_FILE))
+ARCHIVE_PROOF = '_cbz_v1.json'
+PAGE_METADATA_FILES = frozenset(('_page_count.txt', PAGE_LAYOUT_FILE, ARCHIVE_PROOF))
 
 # Share the same lock between the HTTP renderer and the scheduled cache job.
 # Stripes bound lock storage independently of library size.
@@ -268,16 +270,84 @@ def _legacy_order_matches(archive_path, revision):
     return sorted(files)[:len(pages)] == pages and sort(files)[:len(pages)] == pages
 
 
+def _archive_digest(path, revision):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    if source_revision(path) != revision:
+        raise OSError('Archive changed during fingerprinting')
+    return digest.hexdigest()
+
+
+@lru_cache(maxsize=128)
+def _read_proof(path, stamp):
+    with open(path, encoding='ascii') as stream:
+        data = json.load(stream)
+    if (not isinstance(data, dict) or not isinstance(data.get('pages'), dict)
+            or not re.fullmatch('[0-9a-f]{64}', str(data.get('sha256')))
+            or data.get('order') != PAGE_ORDER_VERSION or source_revision(path) != stamp):
+        raise ValueError('Invalid thumbnail proof')
+    return data
+
+
+def _proof(path):
+    try:
+        return _read_proof(path, source_revision(path))
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _save_proof(path, archive, revision, digest, pages):
+    data = dict(order=PAGE_ORDER_VERSION, revision=revision, sha256=digest, pages=pages)
+    publish_thumbnail(path, json.dumps(data, separators=(',', ':')).encode('ascii'), archive, revision)
+
+
+def check_archive_move(path, archive, revision):
+    """Worker only. Rebind exactly the thumbnails recorded for identical archive bytes."""
+    previous = _proof(path)
+    if not previous or previous.get('revision') == list(revision):
+        return previous
+    digest = _archive_digest(archive, revision)
+    if previous['sha256'] == digest:
+        _save_proof(path, archive, revision, digest, previous['pages'])
+        return previous
+    return {'sha256': digest}
+
+
+def record_archive_pages(path, archive, revision, previous, paths):
+    digest = previous.get('sha256') or _archive_digest(archive, revision)
+    pages = {os.path.basename(p): source_revision(p) for p in paths
+             if os.path.dirname(p) == os.path.dirname(path)}
+    _save_proof(path, archive, revision, digest, pages)
+
+
+def _thumbnail_current(path, archive):
+    if cache_file_is_current(path, archive):
+        return True
+    # Never extend freshness to full-size pages, or to files overwritten by a
+    # request for an intermediate edition. No archive reads on the HTTP path.
+    name = os.path.basename(path)
+    if not archive or '_w160.' not in name or not os.path.isfile(path):
+        return False
+    try:
+        proof = _proof(os.path.join(os.path.dirname(path), ARCHIVE_PROOF))
+        return (proof.get('revision') == list(source_revision(archive))
+                and proof['pages'].get(name) == list(source_revision(path)))
+    except OSError:
+        return False
+
+
 def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=None):
     directory = content_book_dir(cache, book_id, create=False)
     path = os.path.join(directory, key)
-    if cache_file_is_current(path, archive_path):
+    if _thumbnail_current(path, archive_path):
         return key, directory, path
     if not archive_path or not legacy_key:
         return None, None, None
     old_key = key.partition('_')[2]
     old_path = os.path.join(directory, old_key)
-    if not cache_file_is_current(old_path, archive_path):
+    if not _thumbnail_current(old_path, archive_path):
         old_key = legacy_key
         old_path = cache.get_cache_file_path(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS)
         if not cache_file_is_current(old_path, archive_path):
