@@ -101,6 +101,32 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertNotIn('a1', self.rows())
         self.assertEqual(self.rows()['g1']['requested_book'], 3)
 
+    def test_bad_first_cover_does_not_consume_a_slot(self):
+        with closing(sqlite3.connect(self.edits)) as cx, cx:
+            cx.execute('CREATE TABLE banner_choices(key TEXT, mode TEXT, book_id INTEGER)')
+            cx.execute("INSERT INTO banner_choices VALUES ('a2', 'single', 1)")
+        self.profiles['g1']['books'].append(4)
+        (self.root / '4').mkdir()
+        Image.new('RGB', (120, 240), 'yellow').save(self.root / '4' / 'cover.jpg')
+        with closing(sqlite3.connect(self.root / 'metadata.db')) as cx, cx:
+            cx.execute("INSERT INTO books VALUES (4, 'uuid4', '4', 1)")
+        with closing(sqlite3.connect(self.catalog)) as cx, cx:
+            books = json.loads(cx.execute("SELECT value FROM directory WHERE key='books'").fetchone()[0])
+            books['4'] = {'uuid': 'uuid4'}
+            cx.execute("UPDATE directory SET value=? WHERE key='books'", (json.dumps(books),))
+            cx.execute("UPDATE directory SET value=? WHERE key='profiles'", (json.dumps(self.profiles),))
+        first = self.root / '1' / 'cover.jpg'
+        first.write_bytes(b'broken')
+        self.build()
+        self.assertEqual(list(json.loads(self.rows()['a2']['sources'])), ['2'])
+        self.assertEqual(list(json.loads(self.rows()['g1']['sources'])), ['2', '3', '4'])
+        with patch('PIL.Image.open', side_effect=AssertionError):
+            self.assertEqual(self.build()['unchanged'], 3)
+        Image.new('RGB', (120, 240), 'red').save(first)
+        self.assertEqual(self.build()['written'], 3)
+        self.assertEqual(list(json.loads(self.rows()['a2']['sources'])), ['1'])
+        self.assertEqual(list(json.loads(self.rows()['g1']['sources'])), ['1', '2', '3'])
+
     def test_invalid_sources(self):
         self.build()
         with closing(sqlite3.connect(self.root / 'metadata.db')) as cx, cx:

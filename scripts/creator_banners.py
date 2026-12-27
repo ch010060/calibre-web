@@ -98,10 +98,7 @@ def render_banner(images, mode, focus, mobile):
     return output.getvalue()
 
 
-def banner_row(key, profile, books, library, choice, previous):
-    requested, favorite = choice
-    limit = 1 if requested in ('single', 'color') else 3
-    sources, covers, hashes = {}, [], []
+def cover_candidates(profile, books, library, favorite):
     seen = set()
     for book in sorted(profile['books'], key=lambda b: b != favorite):
         if book not in books:
@@ -114,16 +111,32 @@ def banner_row(key, profile, books, library, choice, previous):
         if digest in seen:
             continue
         seen.add(digest)
-        hashes.append((book, uuid, digest))
-        covers.append(raw)
-        if len(covers) == limit:
-            break
-    fingerprint = hashlib.sha256(json.dumps(['D1', choice, hashes]).encode()).hexdigest()
-    if fingerprint == previous:
-        return None
+        yield (book, uuid, digest), raw
 
-    images = []
-    for (book, uuid, _), raw in zip(hashes, covers):
+
+def banner_row(key, profile, books, library, choice, previous):
+    requested, favorite = choice
+    limit = 1 if requested in ('single', 'color') else 3
+
+    def fingerprint(hashes):
+        return hashlib.sha256(json.dumps(['D1', choice, hashes]).encode()).hexdigest()
+
+    if previous:
+        old, used = previous
+        # Include skipped inputs so fixing a bad cover invalidates the cache. If the
+        # previous selection was full, later works cannot affect that selection.
+        hashes = []
+        for identity, _ in cover_candidates(profile, books, library, favorite):
+            hashes.append(identity)
+            if len(used) == limit and str(identity[0]) == next(reversed(used)):
+                break
+        if fingerprint(hashes) == old:
+            return None
+
+    sources, images, hashes = {}, [], []
+    for identity, raw in cover_candidates(profile, books, library, favorite):
+        book, uuid, _ = identity
+        hashes.append(identity)
         try:
             with Image.open(BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP']) as cover:
                 if cover.width * cover.height > 40000000 or min(cover.size) < 32:
@@ -131,13 +144,15 @@ def banner_row(key, profile, books, library, choice, previous):
                 cover.thumbnail((1200, 1600))
                 images.append(ImageOps.exif_transpose(cover).convert('RGB'))
                 sources[str(book)] = uuid
+                if len(images) == limit:
+                    break
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
             continue
     mode = 'color' if requested == 'color' or not images else 'single' if len(images) == 1 else 'collage'
     focus = focus_y(images[0]) if len(images) in (1, 3) and mode != 'color' else None
     desktop = render_banner(images, mode, focus, False)
     mobile = render_banner(images, mode, focus, True)
-    return key, fingerprint, json.dumps(sources), desktop, mobile, mode, requested, favorite
+    return key, fingerprint(hashes), json.dumps(sources), desktop, mobile, mode, requested, favorite
 
 
 def build_creator_banners(catalog, library, output, edits=None):
@@ -159,7 +174,8 @@ def build_creator_banners(catalog, library, output, edits=None):
     with closing(sqlite3.connect(output)) as cx, cx:
         cx.execute('CREATE TABLE IF NOT EXISTS banners(key TEXT PRIMARY KEY, fingerprint TEXT, sources TEXT, '
                    'desktop BLOB, mobile BLOB, mode TEXT, requested_mode TEXT, requested_book INTEGER)')
-        previous = dict(cx.execute('SELECT key,fingerprint FROM banners'))
+        previous = {key: (digest, json.loads(sources)) for key, digest, sources in
+                    cx.execute('SELECT key,fingerprint,sources FROM banners')}
         changes = []
         kept = 0
         for key, profile in data['profiles'].items():
