@@ -12,6 +12,13 @@ from .archive_check import _comparison
 from . import intake_creators
 
 
+HISTORY_BATCHES = 90
+
+
+def _event(row):
+    return row["kind"] == "new" or (row["kind"] == "source" and not row.get("reused"))
+
+
 def _revision(path):
     try:
         return list(thumbs.source_revision(path)) if path else None
@@ -65,6 +72,8 @@ class Batch:
                 "SELECT book,signature,pages,sha256 FROM intake_archives WHERE library=?", (library,))}
             old = {book: (sig, receipt) for book, sig, receipt in db.execute(
                 "SELECT book,signature,receipt FROM intake WHERE library=?", (library,))}
+            self.migrate = not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                          "AND name='intake_history'").fetchone()
         self.baseline = not old
         book = None
         for book, path, current in _books(self.directory, library):
@@ -112,7 +121,7 @@ class Batch:
                                    sha256=sha, checked_pages=0, reused=sha == row["previous_sha256"])
                 self.items[book] = row
             self.pending[book] = (signature, receipt, row, path, current["revision"], same)
-        self.removed = list(old)
+        self.removed = old
         if book is None:
             raise MaintenanceError("empty")
 
@@ -144,15 +153,43 @@ class Batch:
         guard()
         return store.publish(changes, guard=guard)
 
+    def _publish_history(self, db, events, ended):
+        if self.migrate:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE intake_history (library TEXT, batch TEXT, book INTEGER, kind TEXT, "
+                       "receipt TEXT, PRIMARY KEY(library,batch,book))")
+            db.execute("CREATE UNIQUE INDEX intake_current ON intake_history(library,book) WHERE receipt IS NULL")
+            for library, key, raw in db.execute("SELECT library,book,receipt FROM intake"):
+                record = json.loads(raw)
+                if _event(record):
+                    db.execute("INSERT INTO intake_history VALUES (?,?,?,?,NULL)",
+                               (library, record["batch"], key, record["kind"]))
+        # Active history reads the live receipt, including later tag and creator updates.
+        db.executemany("UPDATE intake_history SET receipt=? WHERE library=? AND book=? AND receipt IS NULL",
+                       ((json.dumps(snapshot), self.library, key) for snapshot, key in ended))
+        db.executemany("INSERT INTO intake_history VALUES (?,?,?,?,NULL)", events)
+        if events or self.migrate:
+            db.execute("DELETE FROM intake_history WHERE library=? AND batch IN "
+                       "(SELECT DISTINCT batch FROM intake_history WHERE library=? "
+                       "ORDER BY batch DESC LIMIT -1 OFFSET ?)", (self.library, self.library, HISTORY_BATCHES))
+
     def finish(self, guard):
         report = dict(batch=self.batch, baseline=len(self.pending) if self.baseline else 0,
                       checked=len(self.items), new=0, ok=0, issues=0, removed=len(self.removed))
         updates = []
+        events = []
+        ended = [(dict(json.loads(raw), history_end="removed"), book)
+                 for book, (_, raw) in self.removed.items()]
         for book, (signature, prior, row, path, revision, same) in self.pending.items():
             if not self.baseline:
                 if _revision(path) != revision:
                     raise MaintenanceError("changed")
                 previous = json.loads(prior)
+                if row["batch"] == self.batch and _event(row):
+                    events.append((self.library, self.batch, book, row["kind"]))
+                    if previous:
+                        reason = "removed" if row["kind"] == "new" else "replaced"
+                        ended.append((dict(previous, history_end=reason), book))
                 if "processing" in previous and row["move"]:
                     if same or row.get("reused"):
                         row["processing"] = previous["processing"]
@@ -168,12 +205,15 @@ class Batch:
                                 or (row["archive"] in ("ok", "not_applicable")
                                     and (any(value in retryable for value in checks[4:])
                                          or (bool(row["has_cover"]) and row["cover"] != "ok"))))
+                last_check = previous.pop("checked_at", self.batch)
+                row["checked_at"] = last_check if previous == row else self.batch
             encoded = json.dumps(row, sort_keys=True)
             if encoded != prior or self.baseline:
                 updates.append((self.library, book, signature, encoded))
         guard()
-        if updates or self.removed or self.archives:
+        if updates or self.removed or self.archives or self.migrate:
             with closing(sqlite3.connect(self.path)) as db, db:
+                self._publish_history(db, events, ended)
                 if self.archives:
                     db.execute("DELETE FROM intake_archives WHERE library=?", (self.library,))
                 db.executemany("DELETE FROM intake WHERE library=? AND book=?",

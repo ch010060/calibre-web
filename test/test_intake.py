@@ -1,4 +1,6 @@
 """Daily batch state is independent of Calibre timestamps and index availability."""
+from contextlib import closing
+import json
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -101,6 +103,137 @@ class IntakeTest(TestCase):
         batch = self.plan()
         self.complete(batch)
         self.assertEqual(batch.finish(lambda: None)["ok"], 1)
+
+    def test_baseline_origin_survives_metadata_corrections_until_replacement(self):
+        from cps.intake_dashboard import report
+        self.db.execute("ALTER TABLE books ADD COLUMN title TEXT")
+        self.db.execute("ALTER TABLE books ADD COLUMN timestamp TEXT")
+        for pages in (3, 2):
+            with self.db:
+                self.db.execute("UPDATE custom_column_7 SET value=?", (pages,))
+            batch = self.plan()
+            self.complete(batch)
+            batch.finish(lambda: None)
+            self.assertTrue(report(self.app, self.root, "lib")["baseline"])
+        (self.root / "10.cbz").write_bytes(b"diff")
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[10].update(sha256="b" * 64, reused=False)
+        batch.finish(lambda: None)
+        self.assertFalse(report(self.app, self.root, "lib")["baseline"])
+
+    def test_history_tracks_imports_not_metadata_and_freezes_superseded_receipts(self):
+        source = self.add(1)
+        self.add(2)
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[2].update(archive="crc", bad_page=2)
+        batch.finish(lambda: None)
+        with closing(sqlite3.connect(batch.path)) as db:
+            def history():
+                return db.execute("SELECT batch,book,kind,receipt FROM intake_history "
+                                  "WHERE library='lib' ORDER BY batch,book").fetchall()
+
+            initial = [(batch.batch, book, "new", None) for book in (1, 2)]
+            self.assertEqual(history(), initial)
+            with self.db:
+                self.db.execute("UPDATE custom_column_7 SET value=3 WHERE book IN (10,1)")
+            more = self.plan()
+            self.complete(more)
+            more.finish(lambda: None)
+            self.assertEqual(history(), initial)
+            source.write_bytes(b"same")
+            moved = self.plan()
+            self.complete(moved)
+            moved.items[1]["reused"] = True
+            moved.finish(lambda: None)
+            self.assertEqual(history(), initial)
+            source.write_bytes(b"edit")
+            with self.db:
+                self.db.execute("DELETE FROM books WHERE id=2")
+            changed = self.plan()
+            self.complete(changed)
+            changed.items[1]["sha256"] = "b" * 64
+            changed.finish(lambda: None)
+            first, second, third = history()
+            self.assertEqual(json.loads(first[3])["history_end"], "replaced")
+            self.assertEqual(json.loads(second[3])["history_end"], "removed")
+            self.assertEqual(json.loads(second[3])["bad_page"], 2)
+            self.assertEqual(third, (changed.batch, 1, "source", None))
+            with self.db:
+                self.db.execute("UPDATE books SET uuid='new' WHERE id=1")
+            new = self.plan()
+            self.complete(new)
+            new.finish(lambda: None)
+            self.assertEqual(json.loads(history()[-2][3])["history_end"], "removed")
+            self.assertEqual(history()[-1], (new.batch, 1, "new", None))
+
+    def test_history_migration_and_retry_keep_the_original_batch(self):
+        self.add(1)
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[1]["index"] = "unavailable"
+        batch.finish(lambda: None)
+        self.app = self.root / "legacy.db"
+        self.app.touch()
+        with closing(sqlite3.connect(self.root / ".legacy.db.intake.db")) as db:
+            db.execute("ATTACH DATABASE ? AS fixture", (str(batch.path),))
+            db.execute("CREATE TABLE intake (library,book,signature,receipt,PRIMARY KEY(library,book))")
+            with db:
+                db.execute("INSERT INTO intake SELECT * FROM fixture.intake")
+            for _ in range(2):
+                again = self.plan()
+                self.complete(again)
+                again.items[1]["index"] = "unavailable"
+                again.finish(lambda: None)
+                self.assertEqual(db.execute("SELECT batch FROM intake_history").fetchall(), [(batch.batch,)])
+            stamp = again.path.stat().st_mtime_ns
+            again = self.plan()
+            self.complete(again)
+            again.items[1]["index"] = "unavailable"
+            again.finish(lambda: None)
+            self.assertEqual(again.path.stat().st_mtime_ns, stamp)
+            fixed = self.plan()
+            self.complete(fixed)
+            fixed.finish(lambda: None)
+            row = json.loads(db.execute("SELECT receipt FROM intake WHERE book=1").fetchone()[0])
+            self.assertEqual((row["batch"], row["checked_at"]), (batch.batch, fixed.batch))
+            self.assertEqual(db.execute("SELECT batch FROM intake_history").fetchall(), [(batch.batch,)])
+
+    def test_history_bounds_whole_batches_and_never_evicts_live_receipts(self):
+        with patch("cps.tasks.intake.HISTORY_BATCHES", 2):
+            for first in (1, 3, 5):
+                self.add(first)
+                self.add(first + 1)
+                batch = self.plan()
+                self.complete(batch)
+                batch.finish(lambda: None)
+        with closing(sqlite3.connect(batch.path)) as db:
+            self.assertEqual(db.execute("SELECT book FROM intake_history ORDER BY book").fetchall(),
+                             [(3,), (4,), (5,), (6,)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM intake").fetchone(), (7,))
+
+    def test_manual_retry_rechecks_corrupt_pages_within_same_batch(self):
+        self.add(1)
+        batch = self.plan()
+        self.complete(batch)
+        batch.items[1].update(archive="crc", bad_page=2)
+        batch.finish(lambda: None)
+        with closing(sqlite3.connect(batch.path)) as db:
+            with db:
+                row = json.loads(db.execute("SELECT receipt FROM intake WHERE book=1").fetchone()[0])
+                row.update(retry=True, retry_requested=True)
+                db.execute("UPDATE intake SET receipt=? WHERE book=1", (json.dumps(row),))
+            retry = self.plan()
+            self.assertTrue(retry.items[1]["check_archive"])
+            self.complete(retry)
+            retry.finish(lambda: None)
+            row = json.loads(db.execute("SELECT receipt FROM intake WHERE book=1").fetchone()[0])
+            self.assertEqual(db.execute("SELECT batch FROM intake_history").fetchall(), [(batch.batch,)])
+            self.assertEqual(row["checked_at"], retry.batch)
+            self.assertFalse(row["retry"])
+            self.assertNotIn("retry_requested", row)
+            self.assertNotIn("bad_page", row)
 
     def test_resume_only_completed_archives_with_unchanged_identity(self):
         files = {book: self.add(book) for book in range(1, 6)}
@@ -219,6 +352,8 @@ class IntakeTest(TestCase):
         with self.assertRaises(MaintenanceError):
             batch.finish(guard)
         self.assertEqual(self.plan().items[7]["kind"], "new")
+        with closing(sqlite3.connect(batch.path)) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM intake_history").fetchone())
 
     def test_wrong_library_and_empty_catalog_do_not_forget_books(self):
         with self.assertRaises(MaintenanceError):

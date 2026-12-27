@@ -247,6 +247,14 @@ def search_cache_action():
     return jsonify(search_cache.stats())
 
 
+@admi.route("/admin/intake", methods=["GET", "POST"])
+@login_required
+@admin_required
+def intake_dashboard():
+    from .intake_dashboard import endpoint
+    return endpoint(ub.app_DB_path, config)
+
+
 @admi.route("/admin/orphan-review", methods=["GET", "POST"])
 @login_required
 @admin_required
