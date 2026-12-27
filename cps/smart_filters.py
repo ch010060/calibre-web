@@ -337,9 +337,12 @@ def _query(rules, labels, *, include_archived=False):
         else:
             visible = calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters())
             exact = search_exact.resolve(source["term"], lambda: visible, source["ai_tags"])
-            ids = list(exact.ids)
+            ids = set(exact.ids)
             if not exact.strict:
-                ids.extend(search_exact.literal_tail(source["term"], visible, set(ids)))
+                # Include SQL-only matches (notably configured text columns) and engine literal hits.
+                catalog = calibre_db.search_query(source["term"], config).with_entities(db.Books.id)
+                ids.update(key for key, in catalog)
+                ids.update(search_exact.literal_tail(source["term"], visible, ids))
             q = q.filter(db.Books.id.in_(ids))
     if kind in ("read", "unread"):
         q = q.filter(adv_search_read_status(str(kind == "read")))

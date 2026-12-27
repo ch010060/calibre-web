@@ -104,6 +104,17 @@ class SearchPanelTest(unittest.TestCase):
                 source = dict(kind="search", term=term, ai_tags=True)
                 self.assertEqual({book.id for book in smart_filters.query(dict(source=source))}, expected)
 
+    def test_shelf_keeps_sql_only_hits_and_respects_visibility(self):
+        # Simulate a searchable custom column on a visible book and a restricted book.
+        books = library.db.Books
+        sql = self.library.session.query(books).filter(books.id.in_([4, 8]))
+        with self.app.test_request_context("/"), patch.object(self.library, "search_query", return_value=sql):
+            search.g.user = library.web.current_user
+            source = dict(kind="search", term="custom-only", ai_tags=True)
+            self.assertEqual(smart_filters.query(dict(source=source)).one().id, 4)
+            source["term"] = "原作:Missing"
+            self.assertEqual(smart_filters.query(dict(source=source)).count(), 0)
+
     def test_reject_invalid_filters(self):
         for params in (dict(tag="2"), dict(tag="999"), dict(min_pages=20, max_pages=2),
                        dict(tag=list(range(1, 27))), dict(ai_tags="no"), dict(later="2")):
