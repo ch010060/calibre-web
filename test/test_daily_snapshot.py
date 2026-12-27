@@ -66,12 +66,25 @@ class DailySnapshotTest(TestCase):
         from cps import creator_directory
         with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
                 patch.object(creator_directory, 'sidecar') as sidecar, \
-                patch('scripts.creator_banners.build_creator_banners', return_value={'written': 0}) as build:
+                patch('scripts.creator_banners.build_creator_banners', return_value={'written': 0}) as build, \
+                patch('scripts.creator_backdrops.build_creator_backdrops', return_value={'written': 0}) as backgrounds:
             sidecar.return_value.is_file.return_value = True
             self.task.start(None)
             build.assert_called_once()
             self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
             self.assertEqual(self.task.latest['creator_banners'], 0)
+            backgrounds.assert_called_once()
+            self.assertEqual(self.task.latest['creator_backdrops'], 0)
+
+    def test_no_backdrop_installation_does_not_start_generation(self):
+        from cps import creator_directory
+        with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar') as sidecar, \
+                patch('scripts.creator_backdrops.build_creator_backdrops') as build:
+            sidecar.return_value.is_file.return_value = False
+            self.task.start(None)
+            build.assert_not_called()
+            self.assertNotIn('creator_backdrops', self.task.latest)
 
     def test_auth_cleanup_runs_after_backup(self):
         from cps import access, passkeys

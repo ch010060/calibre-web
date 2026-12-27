@@ -32,6 +32,13 @@
 .cr-root :is(.cr-btn,button,select):hover{border-color:var(--gold);text-decoration:none}
 .cr-root button[value=reject]:hover{color:#ffad9e;border-color:#ffad9e}
 .cr-root button.cr-ok{background:#91e7bf;border-color:transparent;color:#0c2e22;font-weight:600}
+.cr-background{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:18px}
+.cr-background form{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.cr-background details[open] > label{display:block;margin-block:10px}
+.cr-background textarea{display:block;width:100%;background:#15181e;color:#fff;border:1px solid #737b8a}
+.cr-background input[type=file]{max-width:100%}
+.cr-background .cr-ok{justify-self:start}
+.cr-root .cr-background .cr-art img{aspect-ratio:16/9}
 .cr-root button.cr-ok:hover{background:#b4ffdc}
 .cr-head,.cr-tools,.cr-tools form,.cr-actions,.cr-step,.cr-root nav,.cr-id,.cr-alt{
     display:flex;gap:10px;align-items:center;flex-wrap:wrap;

@@ -118,6 +118,10 @@ def queue():
             item['books'] = [dict(id=b, title=titles[b], cover=url_for('web.get_cover', book_id=b, resolution='sm'))
                              for b in (books if item is selected else books[:2])]
         if item is selected and context['tab'] == 'banners':
+            version = directory.backdrop(data, key, row, titles)
+            item.update(edit_revision=row.get('revision', ''), background=row.get('background'),
+                        background_url=url_for('web.creator_banner', key=key, variant='background-desktop',
+                                               v=version) if version else None)
             if directory.smart_banner(data, key, row, titles):
                 item['banner_url'] = url_for('web.creator_banner', key=key, variant='desktop')
             elif row.get('banner'):
