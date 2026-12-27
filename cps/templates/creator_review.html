@@ -1,0 +1,234 @@
+{% extends "layout.html" %}
+{% block header %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/creator-review.css') }}">
+{% endblock %}
+{% set tabs = {'portraits':'候選頭像', 'missing':'缺少頭像', 'banners':'作品橫幅', 'history':'審核紀錄'} %}
+{% set states = {'suggested':'建議確認', 'pending':'待核對', 'suspect':'建議撤下', 'missing':'缺少頭像',
+                 'accepted':'已確認', 'rejected':'已拒絕', 'uploaded':'已換圖', 'hidden':'已隱藏'} %}
+{% set strategies = {'manual':'保留目前橫幅', 'auto':'自動混合', 'native':'原生橫幅', 'collage':'多封面拼接', 'single':'單冊裁切', 'color':'作品配色', 'none':'隱藏'} %}
+{% set dense = density == 'list' and tab != 'banners' %}
+
+{% macro href(who=None, p=number, mode=density, endpoint='web.creator_review') -%}
+  {{ url_for(endpoint, tab=tab, q=q or None, source=source or None, page=p, who=who, density=mode or None) }}
+{%- endmacro %}
+{% macro post(person) %}
+  <form class="cr-actions" action="{{ href(person.key, endpoint='web.review_creator') }}" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="key" value="{{ person.key }}">
+    <input type="hidden" name="revision" value="{{ person.revision }}">
+    {{ caller() }}
+  </form>
+{% endmacro %}
+{% macro photo(url, label, style, original=None) -%}
+  <a class="cr-zoom {{ style }}" href="{{ original or url }}" aria-label="放大{{ label }}">
+    <img src="{{ url }}" loading="lazy" decoding="async" alt="{{ label }}">
+  </a>
+{%- endmacro %}
+{% macro face(person, zoom=False) -%}
+  {% if zoom and person.face_url %}
+    {{ photo(person.face_url, person.name ~ '的頭像', 'cr-face') }}
+  {% elif person.face_url %}
+    <img class="cr-face" loading="lazy" decoding="async" src="{{ person.face_url }}" alt="">
+  {% else %}
+    <span class="cr-face" aria-hidden="true">{{ person.name[:1] }}</span>
+  {% endif %}
+{%- endmacro %}
+{% macro identity(person) %}
+  <div class="cr-id">
+    {{ face(person, True) }}
+    <div>
+      <h2><a href="{{ url_for('web.creator_directory', who=person.key) }}">{{ person.name }}</a></h2>
+      <small>{{ person.kind }} · {{ person.count }} 本
+        {% if tab != 'banners' and person.url %}<a href="{{ person.url }}" target="_blank" rel="noopener noreferrer">{{ person.source or '查看來源' }} ↗</a>
+        {% elif person.source and tab != 'banners' %} · {{ person.source }}{% endif %}
+      </small>
+    </div>
+  </div>
+{% endmacro %}
+{% macro alternative(person) %}
+  {{ photo(person.alternative_url, '替代頭像', 'cr-face') }}
+  <div>
+    <strong>替代頭像</strong>
+    {% if person.alternative_link %}
+      <a href="{{ person.alternative_link }}" target="_blank" rel="noopener noreferrer">{{ person.alternative_source or '查看來源' }} ↗</a>
+    {% elif person.alternative_source %}<small>{{ person.alternative_source }}</small>{% endif %}
+  </div>
+{% endmacro %}
+{% macro works(person) %}
+  <div class="cr-books">
+    {% for book in person.books[:2 if dense else 3] %}
+      <div>
+        {{ photo(book.cover, '《' ~ book.title ~ '》封面', 'cr-cover', url_for('web.get_cover', book_id=book.id, resolution='og')) }}
+        {% if not dense %}<a href="{{ url_for('web.show_book', book_id=book.id) }}">{{ book.title }}</a>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+{% endmacro %}
+{% macro decisions(person) %}
+  {% call post(person) %}
+    {% if person.alternative_url %}
+      <button type="submit" class="cr-ok" name="action" value="replace">改用新圖</button>
+    {% elif tab == 'portraits' and person.face_url and person.status != 'suspect' %}
+      <button type="submit" class="cr-ok" name="action" value="accept">確認</button>
+    {% endif %}
+    {% if tab == 'portraits' %}<button type="submit" name="action" value="reject">拒絕</button>{% endif %}
+    {% if tab in ('portraits', 'missing') %}<button type="submit" name="action" value="skip">略過</button>{% endif %}
+    {% if tab == 'history' and person.can_undo %}<button type="submit" name="action" value="undo">復原</button>{% endif %}
+    {% if dense %}<a class="cr-btn" href="{{ href(person.key, mode='') }}">詳情</a>{% endif %}
+  {% endcall %}
+{% endmacro %}
+{% macro banner(person) %}
+  <div class="cr-banner">
+    <h3>目前橫幅 · {{ strategies.get(person.strategy, strategies.auto) }}</h3>
+    {% if person.banner_url %}{{ photo(person.banner_url, '目前橫幅', 'cr-art') }}
+    {% else %}<small>目前沒有橫幅</small>{% endif %}
+    {% if person.native_url %}
+      <h3>候選原圖
+        {% if person.native_link %}<a target="_blank" rel="noopener noreferrer" href="{{ person.native_link }}">{{ person.native_source or '查看來源' }} ↗</a>
+        {% else %}{{ person.native_source }}{% endif %}
+      </h3>
+      {{ photo(person.native_url, '候選原生橫幅', 'cr-art') }}
+    {% endif %}
+    {% if person.native_note %}<p>{{ person.native_note }}</p>{% endif %}
+    {% call post(person) %}
+      <label>橫幅來源與樣式
+        <select name="strategy">
+          {% for value, label in strategies.items() if (value != 'native' or person.native_url) and (value != 'manual' or person.strategy == 'manual') %}
+            <option value="{{ value }}"{% if person.strategy == value %} selected{% endif %}>{{ '確認使用原生橫幅' if value == 'native' else label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>代表作品
+        <select name="book_id">
+          <option value="">自動選擇</option>
+          {% for book in person.books %}
+            <option value="{{ book.id }}"{% if person.book_id == book.id %} selected{% endif %}>#{{ book.id }}　{{ book.title }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="cr-ok" name="action" value="banner">儲存橫幅設定</button>
+      <small>自動混合優先使用原生橫幅。作品封面與配色於每日維護時更新。</small>
+    {% endcall %}
+  </div>
+{% endmacro %}
+
+{% block body %}
+<div class="cr-root">
+  <div class="cr-head">
+    <div><a href="{{ url_for('web.creator_directory') }}">作者與社團</a>
+      <h1>{{ tabs[tab] }} <small>{{ counts[tab] }} 筆</small></h1>
+    </div>
+    {% if tab != 'banners' %}
+    <nav aria-label="顯示方式">
+      <a class="cr-btn" href="{{ href(selected.key if selected else None, mode='') }}"{% if not dense %} aria-current="true"{% endif %}>清單與詳情</a>
+      <a class="cr-btn" href="{{ href(selected.key if selected else None, mode='list') }}"{% if dense %} aria-current="true"{% endif %}>密集清單</a>
+    </nav>
+    {% endif %}
+  </div>
+  <nav class="cr-tabs" aria-label="審核類別">
+    {% for value, label in tabs.items() %}
+      <a href="{{ url_for('web.creator_review', tab=value, q=q or None, density=density or None) }}"{% if tab == value %} aria-current="page"{% endif %}>{{ label }} <small>{{ counts[value] }}</small></a>
+    {% endfor %}
+  </nav>
+  <div class="cr-tools">
+    <form action="{{ url_for('web.creator_review') }}" method="get" role="search">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      {% if dense %}<input type="hidden" name="density" value="list">{% endif %}
+      <input type="search" name="q" value="{{ q }}" maxlength="120" aria-label="搜尋署名或別名" placeholder="搜尋署名或別名">
+      <select name="source" aria-label="篩選來源">
+        <option value="">全部來源</option>
+        {% for label in sources %}<option value="{{ label }}"{% if source == label %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button type="submit">搜尋</button>
+      {% if q or source %}<a href="{{ url_for('web.creator_review', tab=tab, density=density or None) }}">重置</a>{% endif %}
+    </form>
+    {% if undo and tab != 'history' %}
+      {% call post(undo) %}
+        <small>{{ undo.name }}</small><button type="submit" name="action" value="undo">復原</button>
+      {% endcall %}
+    {% endif %}
+  </div>
+  {% if not items %}
+    <p class="cr-panel cr-empty">{{ '沒有符合篩選條件的項目' if q or source else '目前沒有項目' }}</p>
+  {% elif dense %}
+    <div class="cr-panel cr-dense">
+      {% for person in items %}
+      <article>
+        <div>{{ identity(person) }}<small>{{ states[person.status] }}</small></div>
+        {% if person.alternative_url %}
+          <div class="cr-replacement">{{ alternative(person) }}</div>
+        {% else %}{{ works(person) }}{% endif %}
+        <small>{{ person.note or (person.books[0].title if person.books else '') }}</small>
+        {{ decisions(person) }}
+      </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="cr-split">
+      <nav class="cr-panel cr-list" aria-label="署名清單">
+        {% for person in items %}
+          <a href="{{ href(person.key) }}"{% if person.key == selected.key %} aria-current="true"{% endif %}>
+            {{ face(person) }}
+            <span><strong>{{ person.name }}</strong><small>{{ strategies.get(person.strategy, '自動') if tab == 'banners' else states[person.status] }} · {{ person.count }} 本</small></span>
+          </a>
+        {% endfor %}
+      </nav>
+      <article class="cr-panel cr-detail">
+        <div class="cr-step">
+          <strong>{{ '橫幅設定' if tab == 'banners' else states[selected.status] }}</strong>
+          {% set position = items.index(selected) %}
+          <nav aria-label="本頁逐筆核對">
+            {% if position %}<a href="{{ href(items[position-1].key) }}" aria-label="上一筆">‹</a>{% endif %}
+            <small>{{ position+1 }} / {{ items|length }}</small>
+            {% if position+1 < items|length %}<a href="{{ href(items[position+1].key) }}" aria-label="下一筆">›</a>{% endif %}
+          </nav>
+        </div>
+        {% if tab == 'banners' %}
+          {{ identity(selected) }}
+          {{ banner(selected) }}
+        {% else %}
+          <div class="cr-evidence">
+            <div>
+              {{ identity(selected) }}
+              {% if selected.aliases %}<small>別名　{{ selected.aliases|join(' ／ ') }}</small>{% endif %}
+              {% if selected.note %}<p>{{ selected.note }}</p>{% endif %}
+              {% if selected.url %}<small>{{ selected.url }}</small>{% endif %}
+            </div>
+            <div>
+              {% if selected.alternative_url %}
+                <div class="cr-alt">{{ alternative(selected) }}</div>
+              {% endif %}
+              <h3>書庫作品</h3>
+              {{ works(selected) }}
+            </div>
+          </div>
+          <details{% if tab == 'missing' %} open{% endif %}>
+            <summary>上傳新頭像</summary>
+            {% call post(selected) %}
+              <label>JPEG、PNG 或 WebP，最多 5 MiB、1,600 萬像素
+                <input type="file" name="face" accept="image/jpeg,image/png,image/webp" required>
+              </label>
+              <button type="submit" name="action" value="replace">上傳換圖</button>
+            {% endcall %}
+          </details>
+          {{ decisions(selected) }}
+        {% endif %}
+      </article>
+    </div>
+  {% endif %}
+  {% if pages > 1 %}
+    <nav class="cr-pages" aria-label="審核清單翻頁">
+      {% if number > 1 %}<a class="cr-btn" href="{{ href(p=number-1) }}">上一頁</a>{% endif %}
+      第 {{ number }} / {{ pages }} 頁
+      {% if number < pages %}<a class="cr-btn" href="{{ href(p=number+1) }}">下一頁</a>{% endif %}
+    </nav>
+  {% endif %}
+  <dialog aria-label="圖片預覽">
+    <form method="dialog"><button type="submit" autofocus>關閉</button></form>
+    <img alt="">
+  </dialog>
+</div>
+{% endblock %}
+{% block js %}
+<script src="{{ url_for('static', filename='js/creator-review.js') }}"></script>
+{% endblock %}

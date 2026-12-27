@@ -38,7 +38,8 @@
 .cd-editor div label:first-child{width:auto}
 .cd-art{display:grid;position:relative;overflow:hidden;padding:0;background:#20232b;gap:0;grid-template-columns:minmax(0,1fr)}
 .cd-banner{position:absolute;inset:0 0 0 32%}
-.cd-banner img{width:100%;height:100%;object-fit:cover;display:block;mask-image:linear-gradient(90deg,transparent,#000 55%)}
+.cd-banner picture{display:block;width:100%;height:100%}
+.cd-root .cd-banner img{width:100%;height:100%;max-width:none;object-fit:cover;display:block;mask-image:linear-gradient(90deg,transparent,#000 55%)}
 .cd-banner span{position:absolute;right:10px;bottom:10px;background:#101018cc;border-radius:4px;padding:4px 8px;font-size:12px}
 .cd-art .cd-info{position:relative;width:52%;padding:clamp(18px,2.4vw,32px);min-height:clamp(225px,22vw,370px);align-content:center}
 .cd-badge{display:block;margin-top:15px;max-width:100%;height:auto}
@@ -46,14 +47,40 @@
 .cd-dense .cd-banner{left:52%}
 .cd-dense .cd-art .cd-info{width:66%;min-height:170px;padding:18px}
 .cd-dense h1{font-size:24px}
+/* Keep the full offline composition visible, including the outermost cover. */
+.cd-smart .cd-banner{position:relative;inset:auto;grid-area:1/1;place-self:center end;width:min(100%,1380px);aspect-ratio:1800/504}
+.cd-root .cd-smart .cd-banner img{position:absolute;inset:0;mask-image:none}
+.cd-smart .cd-banner:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#20232b,#161821ec 20%,#1e1f2ab5 34%,transparent 61%);pointer-events:none}
+.cd-root .cd-smart .cd-info{grid-area:1/1;align-self:center;min-height:0;width:46%;text-shadow:0 2px 8px #101115}
+.cd-smart .cd-lead h1{font-size:clamp(22px,2.4vw,34px);line-height:1.3}
+.cd-smart .cd-lead .cd-face{width:clamp(68px,7.6vw,104px);height:clamp(68px,7.6vw,104px)}
+.cd-smart .cd-platforms:empty{display:none}
+@media(min-width:1001px){
+    .cd-dense .cd-smart .cd-banner{width:min(72%,1100px)}
+    .cd-dense .cd-smart .cd-info{width:58%}
+    .cd-dense .cd-smart .cd-lead h1{font-size:24px}
+    .cd-dense .cd-smart .cd-face{width:64px;height:64px}
+}
+@media(min-width:761px) and (max-width:1000px){
+    .cd-smart .cd-lead{gap:12px}
+    .cd-smart .cd-lead h1{font-size:20px}
+    .cd-root .cd-smart .cd-info{padding:18px;width:48%}
+}
 @media(max-width:760px){
     .cd-tools form{order:3;flex-basis:100%}
     .cd-tools{justify-content:space-between}
     .cd-root .cd-button{font-size:14px;padding:9px}
     .cd-root .cd-banner{position:relative;inset:auto;aspect-ratio:1620/580}
-    .cd-banner img{position:absolute;inset:0;mask-image:linear-gradient(#000 65%,transparent)}
+    .cd-root .cd-banner img{position:absolute;inset:0;mask-image:linear-gradient(#000 65%,transparent)}
     .cd-root .cd-art .cd-info{width:100%;min-height:0;padding:14px 16px}
     .cd-art .cd-lead{align-items:start}
     .cd-art .cd-face{margin-top:-38px}
+    .cd-root .cd-smart .cd-banner{grid-area:auto;aspect-ratio:900/536}
+    .cd-smart .cd-banner:after{background:linear-gradient(transparent 65%,#20232b)}
+    .cd-root .cd-smart .cd-info{grid-area:auto;width:100%;padding:0 16px 14px}
+    .cd-root .cd-smart .cd-lead h1{font-size:21px}
+    .cd-smart .cd-lead{gap:14px}
+    .cd-smart .cd-lead .cd-face{width:60px;height:60px;margin-top:-28px}
+    .cd-smart .cd-platforms{margin:10px 0 0 74px}
     .cd-dense article{flex-wrap:wrap}
 }

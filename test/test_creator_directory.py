@@ -62,6 +62,10 @@ class CreatorTest(unittest.TestCase):
                                         FileSystemLoader(str(Path(directory.__file__).parent / 'templates'))])
         app.jinja_env.globals['csrf_token'] = lambda: 'test'
         app.add_url_rule('/creators', 'web.creator_directory', directory.response)
+        from cps import creator_review
+        app.add_url_rule('/creators/review', 'web.creator_review', creator_review.queue)
+        app.add_url_rule('/creators/review', 'web.review_creator', creator_review.submit, methods=['POST'])
+        app.add_url_rule('/creators/review/<key>/<field>', 'web.creator_candidate', creator_review.candidate)
         app.add_url_rule('/creators/<key>/edit', 'web.edit_creator', directory.edit, methods=['POST'])
         app.add_url_rule('/creators/<key>/portrait', 'web.creator_portrait', directory.portrait)
         app.add_url_rule('/creators/<key>/banner', 'web.creator_banner', lambda key: directory.portrait(key, True))
@@ -89,6 +93,109 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(self.client.get('/creators?who=a1').status_code, 404)
         self.user.is_authenticated = False
         self.assertEqual(self.client.get('/creators').status_code, 404)
+
+    def add_candidates(self, ref='original', fmt='WEBP'):
+        pic = BytesIO()
+        Image.new('RGB', (80, 80), 'red' if ref == 'original' else 'blue').save(pic, fmt)
+        with closing(sqlite3.connect(self.path)) as cx, cx:
+            profiles = json.loads(cx.execute("SELECT value FROM directory WHERE key='profiles'").fetchone()[0])
+            profiles['a1'].update(image=ref, candidate=True, review=dict(
+                status='suggested', face=ref, banner=ref, url='javascript:invalid', source='Site'))
+            profiles['a2'].update(review=dict(status='suspect', face=ref, alternative=ref))
+            cx.execute("UPDATE directory SET value=? WHERE key='profiles'", (json.dumps(profiles),))
+            cx.execute('CREATE TABLE IF NOT EXISTS photos(hash TEXT PRIMARY KEY, mime TEXT, image BLOB)')
+            cx.execute('INSERT INTO photos VALUES (?,?,?)', (ref, Image.MIME[fmt], pic.getvalue()))
+        directory.snapshot.cache_clear()
+
+    def decision(self, action, key='a1', tab='portraits', **kw):
+        from cps.creator_review import revision
+        row = directory.catalog()['profiles'][key]
+        values = dict(key=key, revision=revision(key, row), action=action)
+        values.update(kw)
+        return self.client.post('/creators/review?tab=' + tab, data=values)
+
+    def test_imported_formats_do_not_expand_upload_permissions(self):
+        import pillow_avif  # noqa: F401
+        for fmt in ('GIF', 'AVIF'):
+            with self.subTest(fmt=fmt):
+                self.add_candidates(fmt, fmt)
+                pic = self.client.get('/creators/review/a1/face')
+                self.assertEqual(pic.mimetype, Image.MIME[fmt])
+                self.assertEqual(self.decision('replace', face=(BytesIO(pic.data), 'photo.' + fmt)).status_code, 400)
+                self.assertEqual(self.decision('accept').status_code, 303)
+                self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+                self.assertEqual(self.decision('replace', 'a2').status_code, 303)
+                self.assertEqual(self.decision('undo', 'a2', tab='history').status_code, 303)
+                self.assertEqual(self.decision('banner', tab='banners', strategy='native').status_code, 303)
+                self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+
+    def test_review_guards_and_undo(self):
+        from cps.creator_review import revision
+        self.add_candidates()
+        stale = revision('a1', directory.catalog()['profiles']['a1'])
+        for query in ('', '?density=list', '?tab=banners', '?tab=missing', '?tab=history'):
+            response = self.client.get('/creators/review' + query)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(b'javascript:', response.data)
+            self.assertIn('no-store', response.headers['Cache-Control'])
+        self.assertEqual(self.decision('skip').status_code, 303)
+        self.assertEqual(self.decision('accept', 'a2').status_code, 400)
+        self.assertFalse(directory.sidecar('edits').exists())
+        self.assertEqual(self.decision('accept').status_code, 303)
+        self.assertEqual(self.decision('reject', tab='history', revision=stale).status_code, 409)
+        accepted = self.client.get('/creators/a1/portrait').data
+        self.assertTrue(accepted.startswith(b'\xff\xd8'))
+        self.add_candidates('new')
+        self.assertEqual(accepted, self.client.get('/creators/a1/portrait').data)
+        self.assertNotIn(b'who=a1', self.client.get('/creators/review').data)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+        self.assertEqual(self.decision('reject').status_code, 303)
+        self.assertEqual(self.client.get('/creators/a1/portrait').status_code, 404)
+        self.assertEqual(self.decision('replace', 'a2').status_code, 303)
+        self.assertEqual(self.client.get('/creators/a2/portrait').status_code, 200)
+        self.user.role_admin = lambda: False
+        self.assertEqual(self.client.get('/creators/review').status_code, 403)
+        self.assertEqual(self.client.get('/creators/review/a1/face').status_code, 403)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 403)
+        self.user.role_admin = lambda: True
+        self.visible.clear()
+        self.assertEqual(self.client.get('/creators/review/a1/face').status_code, 404)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 404)
+
+    def test_banner_visibility_and_manual_priority(self):
+        self.add_candidates()
+        path = '/creators/a1/banner?variant='
+        with closing(sqlite3.connect(directory.sidecar('banners'))) as cx, cx:
+            cx.execute('CREATE TABLE banners(key, sources, mode, desktop, mobile, requested_mode, requested_book)')
+            cx.execute("INSERT INTO banners VALUES ('a1',?, 'single', ?, ?, 'auto', NULL)",
+                       (json.dumps({'1': 'x', '2': 'hidden'}), b'wide', b'small'))
+            cx.commit()
+            self.assertEqual(self.client.get(path + 'desktop').status_code, 404)
+            cx.execute('UPDATE banners SET sources=?', (json.dumps({'1': 'wrong'}),))
+            cx.commit()
+            self.assertEqual(self.client.get(path + 'desktop').status_code, 404)
+            cx.execute('UPDATE banners SET sources=?', (json.dumps({'1': 'x'}),))
+        self.assertEqual(self.client.get(path + 'mobile').data, b'small')
+        self.assertEqual(self.client.get(path + 'desktop').data, b'wide')
+        self.assertEqual(self.client.get(path + 'other').status_code, 404)
+        for density in ('', '&density=list'):
+            html = self.client.get('/creators?who=a1' + density).get_data(as_text=True)
+            self.assertIn('cd-art cd-smart', html)
+            self.assertIn(path + 'mobile', html)
+            self.assertIn(path + 'desktop', html)
+        review = self.client.get('/creators/review?tab=banners&who=a1').get_data(as_text=True)
+        self.assertIn('value="auto" selected>自動混合', review)
+        self.assertIn('value="collage">多封面拼接', review)
+        self.assertEqual(self.decision('banner', tab='banners', strategy='single', book_id=2).status_code, 400)
+        self.assertEqual(self.decision('banner', tab='banners', strategy='native').status_code, 303)
+        self.assertEqual(self.client.get(path + 'desktop').status_code, 404)
+        self.assertNotIn(b'cd-smart', self.client.get('/creators?who=a1').data)
+        native = self.client.get('/creators/a1/banner').data
+        self.assertTrue(native.startswith(b'\xff\xd8'))
+        self.assertEqual(self.decision('reject').status_code, 303)
+        self.assertEqual(self.client.get('/creators/a1/banner').data, native)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+        self.assertEqual(self.client.get('/creators/a1/banner').data, native)
 
     def test_edit(self):
         def save(**values):

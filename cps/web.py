@@ -134,6 +134,27 @@ def creator_directory():
     return directory.response()
 
 
+@web.route('/creators/review')
+@login_required_if_no_ano
+def creator_review():
+    from .creator_review import queue
+    return queue()
+
+
+@web.route('/creators/review', methods=['POST'])
+@login_required_if_no_ano
+def review_creator():
+    from .creator_review import submit
+    return submit()
+
+
+@web.route('/creators/review/<key>/<field>')
+@login_required_if_no_ano
+def creator_candidate(key, field):
+    from .creator_review import candidate
+    return candidate(key, field)
+
+
 @web.route('/creators/<key>/portrait')
 @login_required_if_no_ano
 def creator_portrait(key):
@@ -157,7 +178,7 @@ def edit_creator(key):
 
 @web.app_context_processor
 def creator_helpers():
-    if request.blueprint not in ('web', 'search'):
+    if request.blueprint not in ('web', 'search', 'admin'):
         return {}
     from . import creator_directory as directory
     if not directory.allowed() or not directory.location().is_file():

@@ -29,7 +29,18 @@ def allowed():
 
 def location():
     override = os.getenv('CALIBRE_WEB_CREATORS')
-    return Path(override).resolve() if override else Path(cli_param.settings_path).resolve().with_name('creators.db')
+    if override:
+        return Path(override).resolve()
+    path = Path(cli_param.settings_path).resolve().with_name('creators.db')
+    updated = path.with_name('creators.v2.db')
+    return updated if updated.is_file() else path
+
+
+def sidecar(name):
+    path = location()
+    if path.name == 'creators.v2.db':
+        path = path.with_name('creators.db')
+    return path.with_suffix('.' + name + '.db')
 
 
 def terms(row):
@@ -52,30 +63,53 @@ def catalog():
         return None
     path = location()
     try:
-        data = snapshot(path, path.stat().st_mtime_ns)
-        edits = path.with_suffix('.edits.db')
+        version = path.stat().st_mtime_ns
+        edits = sidecar('edits')
         if not edits.is_file():
-            return data
+            return snapshot(path, version)
+        stat = edits.stat()
+        if edits.with_name(edits.name + '-wal').exists():
+            return edited_catalog.__wrapped__(path, version, edits, None)
+        return edited_catalog(path, version, edits, (stat.st_ino, stat.st_mtime_ns))
+    except (OSError, sqlite3.Error, KeyError, ValueError):
+        return None
+
+
+@lru_cache(maxsize=1)
+def edited_catalog(path, version, edits, edit_version):
+    data = snapshot(path, version)
+    with closing(sqlite3.connect(edits.as_uri() + '?mode=ro', uri=True)) as cx:
+        cx.execute('BEGIN')
         # Never mutate the cached snapshot. The small editorial overlay survives a new import.
         profiles = data['profiles'].copy()
-        with closing(sqlite3.connect(edits.as_uri() + '?mode=ro', uri=True)) as cx:
-            for key, aliases, face, banner, revision in cx.execute(
-                    'SELECT key, aliases, length(face), length(banner), revision FROM edits'):
+        if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edits'").fetchone():
+            choices = {}
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='banner_choices'").fetchone():
+                choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u))
+                           for k, m, b, d, s, u in cx.execute(
+                               'SELECT c.key, c.mode, c.book_id, c.decision, c.source, u.key '
+                               'FROM banner_choices c LEFT JOIN creator_undo u ON c.key=u.key')}
+            for key, aliases, face, banner, revision, position in cx.execute(
+                    'SELECT key, aliases, length(face), length(banner), revision, rowid FROM edits'):
                 if key not in profiles:
                     continue
-                row = profiles[key] = dict(profiles[key], revision=revision)
+                row = profiles[key] = dict(profiles[key], revision=revision, **choices.get(key, {}))
                 if aliases is not None:
                     row['aliases'] = json.loads(aliases)
                     row['terms'] = terms(row)
                 if face is not None:
                     row['image'] = 'manual' if face else ''
                     row['candidate'] = False
-                    row['portrait_source'] = '管理員上傳' if face else ''
+                    row['portrait_source'] = (row.get('source_label') or '管理員上傳') if face else ''
+                    if not row.get('decision'):
+                        row['decision'] = 'uploaded' if face else 'hidden'
                 if banner is not None:
-                    row.update(banner='manual' if banner else '', badge=False, platform='管理員上傳', banner_url='')
+                    label = '已確認橫幅' if row.get('strategy') == 'native' else '管理員上傳'
+                    row.update(banner='manual' if banner else '', badge=False, platform=label, banner_url='',
+                               banner_override=True)
+                    row['strategy'] = 'manual' if banner else 'none'
+                row['edit_order'] = position
         return dict(data, profiles=profiles)
-    except (OSError, sqlite3.Error, KeyError, ValueError):
-        return None
 
 
 def gallery(book):
@@ -120,6 +154,27 @@ def matches(term):
     return [(k, x['name']) for k, x in found if any(b in titles for b in x['books'])]
 
 
+def smart_banner(data, key, row, titles, variant=None):
+    mode = row.get('strategy', 'auto')
+    if row.get('banner_override') or row.get('skip_banner') or (
+            mode == 'auto' and row.get('banner') and not row.get('badge')):
+        return None
+    path = sidecar('banners')
+    if not path.is_file():
+        return None
+    column = {None: 'mode', 'desktop': 'desktop', 'mobile': 'mobile'}[variant]
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as cx:
+            pic = cx.execute('SELECT sources, ' + column + ' FROM banners WHERE key=? '
+                             'AND requested_mode=? AND requested_book IS ?',
+                             (key, mode, row.get('book_id'))).fetchone()
+        if pic and all(int(b) in titles and int(b) in row['books'] and data['books'][b]['uuid'] == uuid
+                       for b, uuid in json.loads(pic[0]).items()):
+            return pic[1]
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def response():
     data = catalog()
     if not data:
@@ -157,6 +212,9 @@ def response():
         work_ids = ids(focus)
         if not work_ids:
             abort(404)
+        art = smart_banner(data, chosen, focus, titles)
+        if art:
+            focus = dict(focus, smart=True, platform='作品配色' if art == 'color' else '作品封面')
         for key in focus['related']:
             row = profiles[key]
             # The display count is limited to this author's visible works with this circle.
@@ -199,23 +257,35 @@ def profile(key):
 
 
 def portrait(key, banner=False):
+    if banner and request and 'variant' in request.args:
+        variant = request.args['variant']
+        data = catalog()
+        row = data and data['profiles'].get(key)
+        if not row or variant not in ('desktop', 'mobile'):
+            abort(404)
+        titles = visible(data, row['books'])
+        return image_response(('image/webp', titles and smart_banner(data, key, row, titles, variant)))
     ref = profile(key).get('banner' if banner else 'image')
     if not ref:
         abort(404)
     path = location()
     if ref == 'manual':
-        path = path.with_suffix('.edits.db')
+        path = sidecar('edits')
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as cx:
         if ref == 'manual':
             column = 'banner' if banner else 'face'
             pic = cx.execute("SELECT 'image/jpeg', " + column + " FROM edits WHERE key=?", (key,)).fetchone()
         else:
             pic = cx.execute('SELECT mime, image FROM photos WHERE hash=?', (ref,)).fetchone()
+    return image_response(pic)
+
+
+def image_response(pic):
     if not pic or not pic[1] or pic[0] not in ('image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/gif'):
         abort(404)
     result = make_response(pic[1])
     result.headers.update({'Content-Type': pic[0], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-cache'})
-    result.set_etag(hashlib.sha256(pic[1]).hexdigest() if ref == 'manual' else ref)
+    result.set_etag(hashlib.sha256(pic[1]).hexdigest())
     return result.make_conditional(request)
 
 
@@ -224,8 +294,19 @@ def upload(file, banner):
     raw = file.stream.read(limit + 1)
     if len(raw) > limit:
         abort(413)
+    return prepare_image(raw, banner)
+
+
+def prepare_image(raw, banner, imported_mime=None):
+    formats = ['JPEG', 'PNG', 'WEBP']
+    if imported_mime == 'image/gif':
+        formats.append('GIF')
+    elif imported_mime == 'image/avif':
+        if 'AVIF' not in Image.OPEN:
+            import pillow_avif  # noqa: F401 - registers the decoder on Pillow 10
+        formats.append('AVIF')
     try:
-        with Image.open(BytesIO(raw), formats=['JPEG', 'PNG', 'WEBP']) as image:
+        with Image.open(BytesIO(raw), formats=formats) as image:
             if image.width * image.height > 16000000:
                 abort(413)
             image = ImageOps.exif_transpose(image).convert('RGB')
@@ -238,6 +319,46 @@ def upload(file, banner):
             return output.getvalue()
     except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         abort(400, '圖片無法讀取，請使用 JPEG、PNG 或 WebP。')
+
+
+def save_edit(key, revision, changes, review=False, undo=False):
+    # Store the reviewed image itself. A later snapshot may retire or replace that candidate.
+    path = sidecar('edits')
+    if not path.exists():
+        path.touch(mode=0o600, exist_ok=True)
+    with closing(sqlite3.connect(path)) as cx, cx:
+        cx.execute('BEGIN IMMEDIATE')
+        cx.execute('CREATE TABLE IF NOT EXISTS edits(key TEXT PRIMARY KEY, aliases TEXT, '
+                   'face BLOB, banner BLOB, revision TEXT NOT NULL)')
+        cx.execute('CREATE TABLE IF NOT EXISTS banner_choices(key TEXT PRIMARY KEY, mode TEXT, '
+                   'book_id INTEGER, decision TEXT, source TEXT)')
+        cx.execute('CREATE TABLE IF NOT EXISTS creator_undo(key TEXT PRIMARY KEY, face BLOB, banner BLOB, '
+                   'mode TEXT, book_id INTEGER, decision TEXT, source TEXT)')
+        old = cx.execute('SELECT revision, aliases, face, banner, mode, book_id, decision, source FROM edits '
+                         'LEFT JOIN banner_choices USING(key) WHERE key=?', (key,)).fetchone()
+        if revision != (old[0] if old else ''):
+            abort(409, '資料已更新，請重新載入後再編輯。')
+        fields = ('face', 'banner', 'mode', 'book_id', 'decision', 'source')
+        values = dict(zip(fields, old[2:] if old else ()), aliases=old[1] if old else None)
+        if undo:
+            previous = cx.execute('SELECT face, banner, mode, book_id, decision, source FROM creator_undo '
+                                  'WHERE key=?', (key,)).fetchone()
+            if not previous:
+                abort(409)
+            values.update(zip(fields, previous))
+        elif review:
+            cx.execute('INSERT OR REPLACE INTO creator_undo VALUES (?,?,?,?,?,?,?)',
+                       (key, *(values.get(f) for f in fields)))
+        if undo or (not review and ('face' in changes or 'banner' in changes)):
+            cx.execute('DELETE FROM creator_undo WHERE key=?', (key,))
+        values.update(changes)
+        cx.execute('INSERT OR REPLACE INTO banner_choices VALUES (?,?,?,?,?)',
+                   (key, values.get('mode') or 'auto', values.get('book_id'), values.get('decision'), values.get('source')))
+        token = secrets.token_hex(16)
+        cx.execute('INSERT OR REPLACE INTO edits VALUES (?,?,?,?,?)',
+                   (key, values['aliases'], values.get('face'), values.get('banner'), token))
+    edited_catalog.cache_clear()
+    return token
 
 
 def edit(key):
@@ -270,17 +391,11 @@ def edit(key):
             abort(400)
 
     if changes:
-        with closing(sqlite3.connect(location().with_suffix('.edits.db'))) as cx, cx:
-            cx.execute('CREATE TABLE IF NOT EXISTS edits(key TEXT PRIMARY KEY, aliases TEXT, '
-                       'face BLOB, banner BLOB, revision TEXT NOT NULL)')
-            cx.execute('BEGIN IMMEDIATE')
-            current = cx.execute('SELECT aliases, face, banner, revision FROM edits WHERE key=?', (key,)).fetchone()
-            if request.form.get('revision') != (current[3] if current else ''):
-                abort(409, '資料已更新，請重新載入後再編輯。')
-            values = dict(zip(('aliases', 'face', 'banner'), current or ()))
-            values.update(changes)
-            cx.execute('INSERT OR REPLACE INTO edits VALUES (?,?,?,?,?)',
-                       (key, values.get('aliases'), values.get('face'), values.get('banner'), secrets.token_hex(16)))
+        if 'face' in changes:
+            changes.update(decision=None, source=None)
+        if 'banner' in changes:
+            changes.update(mode='auto', book_id=None)
+        save_edit(key, request.form.get('revision'), changes)
         flash('已更新作者與社團資料。', 'success')
     return redirect(url_for('web.creator_directory', who=key,
                             density='list' if request.form.get('density') == 'list' else None), code=303)
