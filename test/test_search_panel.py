@@ -65,6 +65,25 @@ class SearchPanelTest(unittest.TestCase):
                 source = dict(kind="search", term=term, ai_tags=True)
                 self.assertEqual(smart_filters.query(dict(source=source)).one().id, 1)
 
+    def test_explicit_identity_and_literal_shelf_replay(self):
+        from sqlalchemy import text
+        from cps import db
+        with self.library.session.bind.begin() as con:
+            con.execute(text("PRAGMA query_only=OFF"))
+            con.execute(db.Tags.__table__.insert(), [dict(id=7, name="地點：海岸"), dict(id=8, name="系列:City 10")])
+            con.execute(db.books_tags_link.insert(), [dict(tag=7, book=2), dict(tag=8, book=5)])
+            con.execute(db.Books.__table__.update().where(db.Books.id == 6).values(title="City 10 guide"))
+            con.execute(text("PRAGMA query_only=ON"))
+        for term, expected in (("標籤:地點：海岸", [2]), ("標籤:地點:海岸", [1, 4, 3]),
+                               ("系列:City 10", [4, 3, 2, 1]), ("標籤:系列:City 10", [5])):
+            with self.subTest(term=term):
+                self.assertEqual(self.page(term)[0], expected)
+        with self.app.test_request_context("/"):
+            search.g.user = library.web.current_user
+            for term, expected in (("系列:City 10", {1, 2, 3, 4}), ("City 10", {1, 2, 3, 4, 5, 6})):
+                source = dict(kind="search", term=term, ai_tags=True)
+                self.assertEqual({book.id for book in smart_filters.query(dict(source=source))}, expected)
+
     def test_reject_invalid_filters(self):
         for params in (dict(tag="2"), dict(tag="999"), dict(min_pages=20, max_pages=2),
                        dict(tag=list(range(1, 27))), dict(ai_tags="no"), dict(later="2")):

@@ -89,6 +89,14 @@ def _tag_ids(query, keys, include_ai):
     return tuple(i for i, in matches)
 
 
+def _explicit_keys(session, model, keys, raw):
+    if len(keys) < 2:
+        return keys
+    # Calibre permits names that collapse under NFKC. A suggestion carries the original spelling.
+    rows = session.query(model.id).filter(model.id.in_(keys), model.name.collate("BINARY") == raw.strip())
+    return [key for key, in rows]
+
+
 def resolve(term, visible, include_ai=True):
     """Require a complete expression. A word inside a description is not a filter."""
     value = label_key(term)
@@ -120,10 +128,13 @@ def resolve(term, visible, include_ai=True):
     if label in _TYPES and (label in tags or language):
         return Matches(True, _tag_ids(query, tags.get(label, []), include_ai))
     if value.startswith("標籤:"):
-        return Matches(True, _tag_ids(query, full_tags.get(value[3:].strip(), []), include_ai))
+        keys = full_tags.get(value[3:].strip(), [])
+        raw = re.split("[:：]", term, maxsplit=1)[-1]
+        return Matches(True, _tag_ids(query, _explicit_keys(query.session, db.Tags, keys, raw), include_ai))
     explicit_series = value.startswith("系列:")
-    if ":" in value and (value in full_tags or value.startswith("原作:")):
-        return Matches(True, _tag_ids(query, full_tags.get(value, []), include_ai))
+    if not explicit_series and ":" in value and (value in full_tags or value.startswith("原作:")):
+        keys = _explicit_keys(query.session, db.Tags, full_tags.get(value, []), term)
+        return Matches(True, _tag_ids(query, keys, include_ai))
 
     creators = () if explicit_series else creator_identity.unique_book_ids(term)
     if creators:
@@ -132,6 +143,8 @@ def resolve(term, visible, include_ai=True):
     # Unqualified names can also be book titles. Keep the other results available.
     if explicit_series or value in series:
         keys = series.get(value[3:].strip() if explicit_series else value, [])
+        if explicit_series:
+            keys = _explicit_keys(query.session, db.Series, keys, re.split("[:：]", term, maxsplit=1)[-1])
         rows = query.filter(db.Books.series.any(db.Series.id.in_(keys)))
         ordered = rows.order_by(db.Books.series_index.cast(Float), db.Books.id)
         return Matches(explicit_series, tuple(i for i, in ordered))
