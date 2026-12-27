@@ -59,7 +59,7 @@ class GalleryHubTest(unittest.TestCase):
             if path.startswith("/read/"):
                 reads.append(route.request.url)
                 return route.fulfill(content_type="text/html", body=scripts + "<p>Reader</p>")
-            if path.startswith("/web.page_thumb") or path == "/web.get_cover":
+            if path.startswith("/web.page_thumb") or path in ("/web.get_cover", "/web.creator_portrait"):
                 return route.fulfill(content_type="image/svg+xml", body=(
                     '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="460"/>'))
             return route.fulfill(status=204)
@@ -159,4 +159,14 @@ class GalleryHubTest(unittest.TestCase):
         page.go_back()
         gallery.locator(".gh-back").tap()
         page.wait_for_url("http://gallery.test/")
+        html = book_page(["cbz"], thumbnails=True, hub=state, title="Summer",
+                         creator_rows=[("a1", "Writer", "portrait"), ("a2", "KA編集部", "")])
+        page.goto("http://gallery.test/book/7")
+        page.wait_for_selector(".gh-active")
+        self.assertEqual(page.locator(".gh-author svg text").text_content(), "KA")
+        for width in (1440, 1024, 390, 320):
+            page.set_viewport_size(dict(width=width, height=900))
+            for selector in (".gh-author img", ".gh-author svg"):
+                bounds = page.locator(selector).bounding_box()
+                self.assertEqual((bounds["width"], bounds["height"]), (28, 28))
         self.assertEqual(errors, [])

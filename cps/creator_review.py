@@ -71,7 +71,7 @@ def listing():
             continue
         if state in PENDING:
             tabs['portraits'].append(item)
-        elif state == 'missing' and row['kind'] == '作者' and check:
+        elif state == 'missing' and row['kind'] == '作者':
             tabs['missing'].append(item)
         if item['can_undo'] or row.get('decision') or row.get('banner_override') or state == 'uploaded':
             tabs['history'].append(item)

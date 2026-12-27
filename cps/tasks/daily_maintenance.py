@@ -177,6 +177,20 @@ class DailyMaintenance(CalibreTask):
                 search_warmup.warm_async()
             if not report["errors"]:
                 from .. import creator_directory
+                if (getattr(creator_directory.cli_param, 'settings_path', None)
+                        and creator_directory.sidecar('pixiv').is_file()):
+                    phase = "creator_pixiv"
+                    guard()
+                    try:
+                        from scripts.creator_pixiv import refresh_creator_pixiv
+                        report[phase] = refresh_creator_pixiv(
+                            creator_directory.location(), catalog.parent, creator_directory.sidecar('edits'),
+                            creator_directory.sidecar('pixiv'), guard=guard)
+                    except dbm.MaintenanceError:
+                        raise
+                    except Exception as exc:
+                        # An optional remote source must not prevent local artwork or history updates.
+                        report[phase] = {"error": type(exc).__name__}
                 if getattr(creator_directory.cli_param, 'settings_path', None) and creator_directory.sidecar('banners').is_file():
                     phase = "creator_banners"
                     guard()

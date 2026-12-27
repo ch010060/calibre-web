@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import unicodedata
@@ -16,6 +17,30 @@ from flask_login import current_user
 from PIL import Image, ImageOps
 from . import calibre_db, cli_param, constants, db
 from .render_template import render_title_template
+
+
+_MONOGRAM_COLORS = (
+    ('#102b39', '#91e9dc'), ('#372338', '#ffc6d2'), ('#3d3023', '#ffdaa0'),
+    ('#232a49', '#bcd0ff'), ('#302345', '#e0ccff'), ('#1a3633', '#bcf1c2'),
+)
+
+
+def monogram(key, name, kind):
+    """Derive decorative initials only at render time, never as a stored portrait."""
+    name = unicodedata.normalize('NFKC', name)
+    letters = re.sub(r'[\W_]', '', name)
+    initials = re.match(r'[A-Za-z0-9]{2}', letters)
+    if kind == '社團':
+        shape = 'circle'
+    elif kind in ('機構', '出版社') or re.search('公司|編集|編輯|出版社|委員[会會]|株式会社', name):
+        shape = 'press'
+    else:
+        shape = 'person'
+    seed = hashlib.sha256(key.encode('utf-8')).digest()
+    background, color = _MONOGRAM_COLORS[seed[0] % len(_MONOGRAM_COLORS)]
+    return dict(text=initials.group().upper() if initials else letters[:1] or '文',
+                shape=shape, background=background, color=color, rotation=seed[1] % 8 * 45,
+                angle=int.from_bytes(seed[2:4], 'big') % 360)
 
 
 def fold(value):

@@ -1,8 +1,9 @@
 {% extends "layout.html" %}
+{% from 'creator_monogram.html' import monogram with context %}
 {% block header %}<link rel="stylesheet" href="{{ url_for('static', filename='css/creator-directory.css') }}">{% endblock %}
 {% macro portrait(k, x, lazy=true) -%}
   {% if x.image %}<img class="cd-face" width="54" height="54" decoding="async"{% if lazy %} loading="lazy"{% endif %} src="{{ url_for('web.creator_portrait', key=k) }}" alt="">
-  {% else %}<span class="cd-face" aria-hidden="true">{{ x.name[:1] }}</span>{% endif %}
+  {% else %}{{ monogram(k, x.name, x.kind) }}{% endif %}
 {%- endmacro %}
 {% macro tile(x) -%}
   <a href="{{ href(x.key) }}" class="cd-tile">{{ portrait(x.key, x) }}<span><b>{{ x.name }}</b>

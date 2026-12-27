@@ -66,10 +66,17 @@ class DailySnapshotTest(TestCase):
         from cps import creator_directory
         with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
                 patch.object(creator_directory, 'sidecar') as sidecar, \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv', return_value={'written': 1}) as refresh, \
                 patch('scripts.creator_banners.build_creator_banners', return_value={'written': 0}) as build, \
                 patch('scripts.creator_backdrops.build_creator_backdrops', return_value={'written': 0}) as backgrounds:
             sidecar.return_value.is_file.return_value = True
+            jobs = Mock()
+            jobs.attach_mock(refresh, 'pixiv')
+            jobs.attach_mock(build, 'banners')
+            jobs.attach_mock(backgrounds, 'backdrops')
             self.task.start(None)
+            self.assertEqual([call[0] for call in jobs.mock_calls], ['pixiv', 'banners', 'backdrops'])
+            self.assertEqual(self.task.latest['creator_pixiv'], {'written': 1})
             build.assert_called_once()
             self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
             self.assertEqual(self.task.latest['creator_banners'], 0)
@@ -80,11 +87,29 @@ class DailySnapshotTest(TestCase):
         from cps import creator_directory
         with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
                 patch.object(creator_directory, 'sidecar') as sidecar, \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv') as refresh, \
                 patch('scripts.creator_backdrops.build_creator_backdrops') as build:
             sidecar.return_value.is_file.return_value = False
             self.task.start(None)
+            refresh.assert_not_called()
             build.assert_not_called()
             self.assertNotIn('creator_backdrops', self.task.latest)
+
+    def test_optional_lookup_failure_keeps_local_media_and_change_history(self):
+        from cps import creator_directory
+        with patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                patch.object(creator_directory, 'sidecar') as sidecar, \
+                patch('scripts.creator_pixiv.refresh_creator_pixiv', side_effect=OSError('private detail')), \
+                patch('scripts.creator_banners.build_creator_banners', return_value={'written': 1}) as build, \
+                patch('scripts.creator_backdrops.build_creator_backdrops', return_value={'written': 1}) as art, \
+                patch.object(daily.catalog_changes, 'record') as record:
+            sidecar.return_value.is_file.return_value = True
+            self.task.start(None)
+            self.assertEqual(self.task.latest['creator_pixiv'], {'error': 'OSError'})
+            build.assert_called_once()
+            art.assert_called_once()
+            record.assert_called_once()
+            self.assertEqual(self.task.stat, STAT_FINISH_SUCCESS)
 
     def test_auth_cleanup_runs_after_backup(self):
         from cps import access, passkeys

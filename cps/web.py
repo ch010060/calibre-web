@@ -184,6 +184,7 @@ def creator_helpers():
     if not directory.allowed() or not directory.location().is_file():
         return {}
     return {'directory_enabled': True, 'creator_gallery': directory.gallery,
+            'creator_monogram': directory.monogram,
             'book_credit_mode': directory.book_credit_mode,
             'creator_matches': directory.matches}
 
