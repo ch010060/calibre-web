@@ -27,3 +27,7 @@ python scripts/local_tags_daily.py --library "$LIB" --app "$APP" --model "$MODEL
 ```
 
 Add `--apply` for the scheduled run. Preserve the baseline and daily committed plans. New book ID and UUID pairs qualify once. Changed archives under the same identity require explicit manual reprocessing. Failures return a nonzero status. Check the log before retrying. Keep the original app backup if the process stops after commit but before marking completion. A retry skips existing rows.
+
+With daily maintenance enabled and an existing intake database, the scheduled runner waits for the web worker's lock. New arrivals after the daily scan and unverified replacement files wait for the next archive check. Keep page thumbnail generation enabled for that check. The preview still counts all new identities before deferral.
+
+The intake receipt's `processing` field records tag status, creator linkage and discovery separately. A committed plan with zero suggestions counts as done. The web job reads the current creator catalogue and discovery receipts without requesting scans. A baseline discovery entry does not imply that OCR was performed. Missing author data and unsuccessful tag jobs do not trigger archive, thumbnail or index retries.

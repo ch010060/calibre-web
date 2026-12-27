@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 import sqlite3
 
+from scripts.intake_status import Store
 from .. import content_thumbs as thumbs
 from ..database_maintenance import MaintenanceError, _connect
 from .archive_check import _comparison
+from . import intake_creators
 
 
 def _revision(path):
@@ -51,6 +53,7 @@ class Batch:
         if self.path.is_symlink() or (self.path.exists() and self.path.stat().st_nlink != 1):
             raise MaintenanceError("library")
         self.library = library
+        self.directory = Path(directory).resolve(strict=True)
         self.batch = datetime.now(timezone.utc).isoformat()
         self.items, self.pending = {}, {}
         with closing(sqlite3.connect(self.path)) as db:
@@ -60,13 +63,14 @@ class Batch:
                 "SELECT book,signature,receipt FROM intake WHERE library=?", (library,))}
         self.baseline = not old
         book = None
-        for book, path, current in _books(Path(directory).resolve(strict=True), library):
+        for book, path, current in _books(self.directory, library):
             signature = json.dumps(current)
             prior, receipt = old.pop(book, (None, "{}"))
             previous = json.loads(receipt)
             if prior == signature and not previous.get("retry"):
                 continue
             if self.baseline:
+                same = False
                 row = {"kind": "baseline"}
                 if cache and current["fmt"] in ("cbz", "zip") and current["revision"]:
                     folder = thumbs.content_book_dir(cache, book, create=False)
@@ -98,19 +102,43 @@ class Batch:
                                size_status=_comparison(current["expected_size"], previous["size"]),
                                sha256=previous["sha256"], checked_pages=0, reused=True)
                 self.items[book] = row
-            self.pending[book] = (signature, receipt, row, path, current["revision"])
+            self.pending[book] = (signature, receipt, row, path, current["revision"], same)
         self.removed = list(old)
         if book is None:
             raise MaintenanceError("empty")
+
+    def processing(self, creators, guard):
+        store = Store(self.path, self.library)
+        if getattr(creators.cli_param, "settings_path", None):
+            changes = intake_creators.collect(creators.location(), creators.sidecar("discovery"), store.books,
+                                             library=self.directory, edits=creators.sidecar("edits"))
+        else:
+            changes = {key: dict(creator="unavailable", discovery="unavailable") for key in store.books}
+        for key, change in changes.items():
+            receipt = store.receipts[key]
+            if store.books[key]["fmt"] != "cbz":
+                change["tags"] = "not_applicable"
+            elif receipt["kind"] != "baseline" and receipt.get("archive") != "ok":
+                change["tags"] = "blocked"
+            elif receipt.get("processing", {}).get("tags") in (None, "blocked"):
+                change["tags"] = "pending"
+        guard()
+        return store.publish(changes, guard=guard)
 
     def finish(self, guard):
         report = dict(batch=self.batch, baseline=len(self.pending) if self.baseline else 0,
                       checked=len(self.items), new=0, ok=0, issues=0, removed=len(self.removed))
         updates = []
-        for book, (signature, prior, row, path, revision) in self.pending.items():
+        for book, (signature, prior, row, path, revision, same) in self.pending.items():
             if not self.baseline:
                 if _revision(path) != revision:
                     raise MaintenanceError("changed")
+                previous = json.loads(prior)
+                if "processing" in previous and row["move"]:
+                    if same or row.get("reused"):
+                        row["processing"] = previous["processing"]
+                    elif previous["processing"].get("tags") == "done":
+                        row["processing"] = {"tags": "changed"}
                 report["new"] += int(row["kind"] == "new" and row["batch"] == self.batch)
                 fields = ("archive", "size_status", "pages_status", "cover", "thumbnails", "index", "vector")
                 checks = [row.get(key, "unavailable") for key in fields]

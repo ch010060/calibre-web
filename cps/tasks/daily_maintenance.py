@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
+from scripts import intake_status
 from .. import constants, database_maintenance as dbm, household, meili_sync, search_warmup, snapshots, task_progress, ub
 from ..cache_maintenance import _ReadCache, maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
@@ -43,6 +44,10 @@ class DailyMaintenance(CalibreTask):
         return ub.app_DB_path, self.settings.config_calibre_dir, self.settings.config_calibre_uuid
 
     def run(self, worker_thread):
+        with intake_status.worker_lock(ub.app_DB_path):
+            self._run_locked(worker_thread)
+
+    def _run_locked(self, worker_thread):
         cfg = self.settings
         paths = self._paths()
         report = dict(time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), errors=[])
@@ -250,6 +255,11 @@ class DailyMaintenance(CalibreTask):
                         except Exception as exc:
                             report[phase] = {'error': type(exc).__name__}
                         guard()
+            if batch:
+                from .. import creator_directory
+                phase = "processing"
+                guard()
+                report[phase] = batch.processing(creator_directory, guard)
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             if phase == "database" and "rows" not in report:
@@ -261,7 +271,7 @@ class DailyMaintenance(CalibreTask):
         DailyMaintenance.latest = report
         timing.finish()
         self.message = ", ".join(f"{key}={value}" for key, value in report.items()
-                                 if key not in ("errors", "coverage", "catalog_changes", "disk_free")
+                                 if key not in ("errors", "coverage", "catalog_changes", "disk_free", "processing")
                                  and not key.startswith("backup_"))
         if report["errors"]:
             if "rows" in report:  # The database pass completed before a later failure.
