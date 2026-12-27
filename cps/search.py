@@ -32,11 +32,11 @@ from . import logger, db, calibre_db, config, ub
 from . import advanced_preferences, creator_identity, search_aliases, search_history, smart_filters
 from .search_language import search_tags
 from .cover_cache import cover_version
-from . import search_breaker, search_cache, search_meilisearch as meili
+from . import search_breaker, search_cache, search_exact, search_meilisearch as meili, search_panel
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
 from .pagination import Pagination
-from .library_query import LIST_FILTERS, apply_filters, has_list_filters, load_search_relations
+from .library_query import apply_filters, has_list_filters, load_search_relations
 
 search = Blueprint('search', __name__)
 
@@ -53,10 +53,11 @@ def simple_search():
     if request.method == 'POST' and 'ai' not in values:
         ai = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
     if term:
-        if request.method == 'POST':
+        filters = search_panel.parameters(values)
+        if request.method == 'POST' and not filters:
             search_history.submit(term, 'ai' if ai else 'keyword')
         return redirect(url_for('web.books_list', data="search", sort_param='stored',
-                                query=term, ai=1 if ai else None), 303 if request.method == 'POST' else 302)
+                                query=term, ai=1 if ai else None, **filters), 303 if request.method == 'POST' else 302)
     else:
         return render_title_template('search.html',
                                      searchterm="",
@@ -310,11 +311,11 @@ def extend_search_term(term, selected, labels):
     return " + ".join(filter(None, parts))
 
 
-def advanced_query(term):
+def advanced_query(term, *, include_archived=False):
     """Build the same authorized book selection for live searches and smart shelves."""
     calibre_db.session.connection().connection.create_function("lower", 1, db.lcase)
     q = calibre_db.generate_linked_query(config.config_read_column, db.Books)
-    q = q.filter(calibre_db.common_filters())
+    q = q.filter(calibre_db.common_filters(True) if include_archived else calibre_db.common_filters())
     for field, kind, relation, name in (
             ("author_name", "作者", db.Books.authors, db.Authors.name),
             ("publisher", "社團", db.Books.publishers, db.Publishers.name)):
@@ -325,7 +326,8 @@ def advanced_query(term):
         if raw.startswith("="):
             q = q.filter(relation.any(name.collate("BINARY") == raw[1:].strip()))
             continue
-        aliases = creator_identity.book_ids(value, kind)
+        aliases = (creator_identity.book_ids(value, kind, include_archived=True) if include_archived
+                   else creator_identity.book_ids(value, kind))
         if creator_identity.ambiguous(value, kind):
             match = relation.any(name == raw)
         else:
@@ -350,7 +352,8 @@ def advanced_query(term):
         q = adv_search_tag(q, term.get("include_tag", []), term.get("exclude_tag", []), term.get("ai_tags") == "1")
     for key, predicate in (("serie", adv_search_serie), ("shelf", adv_search_shelf),
                            ("extension", adv_search_extension), ("language", adv_search_language)):
-        q = predicate(q, term.get("include_" + key, []), term.get("exclude_" + key, []))
+        if term.get("include_" + key) or term.get("exclude_" + key):
+            q = predicate(q, term.get("include_" + key, []), term.get("exclude_" + key, []))
     q = adv_search_ratings(q, term.get("ratinglow"), term.get("ratinghigh"))
     if any(key.startswith("custom_column_") for key in term):
         cc = calibre_db.get_cc_columns(config, filter_config_custom_read=True)
@@ -656,7 +659,7 @@ def _apply_external_rerank(term, ids):
 
 
 def _visible_search_query():
-    if has_list_filters():
+    if has_list_filters() and "search_selection" not in g:
         query = calibre_db.generate_linked_query(config.config_read_column, db.Books.id)
         query = apply_filters(query, config.config_read_column).with_entities(db.Books.id)
     else:
@@ -798,6 +801,10 @@ def _keyword_ids(term, suggestion_limit=None, status=None):
             break
         offset += len(hits)
         batch_size = 1024
+    # A short batch alone is not evidence of truncation. Only supplement the
+    # default capped response, never ordinary pages or larger configured windows.
+    if not suggestion_limit and len(seen) == 1000 and response.get("estimatedTotalHits") == 1000:
+        visible.extend(search_exact.literal_tail(term, _visible_search_query(), seen))
     return visible
 
 
@@ -807,20 +814,35 @@ def _with_creator_matches(term, ids):
     return ids + _visible_ranked_ids(sorted(extra, reverse=True)) if extra else ids
 
 
-def _rank_scope(term):
+def _rank_scope(term, exact=None):
     user = g.get("user")
     if not user or not user.is_authenticated or user.is_anonymous:
         return None
     library = (getattr(config, "config_calibre_uuid", None), getattr(config, "config_calibre_dir", None))
-    return (user.id, library, term, request.args.get("ai") == "1", config.config_books_per_page,
-            tuple(request.args.get(key, "") for key in LIST_FILTERS), creator_identity.revision())
+    if exact is None:
+        exact = search_exact.resolve(term, _visible_search_query, request.args.get("ai_tags") != "0")
+    return (user.id, library, term, exact, request.args.get("ai") == "1", config.config_books_per_page,
+            search_panel.parameters(request.args), creator_identity.revision())
 
 
 def ranked_ids(term):
     """Reject changed visibility instead of shifting books across an already displayed boundary."""
+    try:
+        search_panel.selection()
+    except ValueError:
+        return None
     scope = _rank_scope(term)
     ids = search_cache.ranking(scope, request.args.get("rank")) if scope else None
-    return ids if ids and _visible_ranked_ids(ids) == ids else None
+    return ids if ids and search_panel.refine(_visible_ranked_ids(ids)) == ids else None
+
+
+@search.route("/ajax/search-facets")
+@login_required_if_no_ano
+def search_facets():
+    ids = ranked_ids(request.args.get("query", "")) if request.args.get("rank") else None
+    if not ids:
+        return _private_json(expired=True), 409
+    return _private_json(**search_panel.facets(ids))
 
 
 def render_search_results(term, offset=None, order=None, limit=None):
@@ -828,13 +850,16 @@ def render_search_results(term, offset=None, order=None, limit=None):
     mode = 'ai' if use_ai else 'keyword'
     background = g.get("prefetch_page")
     token = request.args.get("rank")
-    submitted = not (background or token) and search_history.consume(term, mode, offset) and not has_list_filters()
+    filters = search_panel.parameters(request.args)
+    submitted = not (background or token or filters) and search_history.consume(term, mode, offset)
     ai_available = getattr(config, 'ai_search_enabled', False) and meili.is_enabled()
     ai_mode = use_ai and ai_available
     status = {'degraded': use_ai and not ai_mode}
     order_name = order[1] if order else 'new'
 
-    def finish(entries, result_count, pagination, **options):
+    def finish(entries, result_count, pagination, ids=None, error="", **options):
+        if g.get("current_theme") == 1 and not background and not g.get("prefetch_covers"):
+            options["search_panel"] = search_panel.context(term, options.get("rank"), ids, error)
         notice = None
         if status['degraded']:
             tw = getattr(current_user, 'locale', '') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW')
@@ -852,7 +877,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
             if submitted:
                 flash(notice, 'warning')
         rendered = render_title_template('search.html', searchterm=term, query=term, adv_searchterm=term,
-                                         ai_available=ai_available, active_ai=ai_mode,
+                                         ai_available=ai_available, active_ai=ai_mode, search_filtered=bool(filters),
                                          search_degraded=status['degraded'], search_notice=None if submitted else notice,
                                          pagination=pagination, entries=entries, result_count=result_count,
                                          title=_(u"Search"), page="search", **options)
@@ -860,7 +885,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
             search_history.record(term, mode, result_count, entries)
         return rendered
 
-    def ranked_page(ids, rank):
+    def ranked_page(ids, rank, error="", *, relevance=True):
         off = max(0, int(offset or 0))
         lim = max(1, int(limit or config.config_books_per_page))
         pagination = Pagination(off // lim + 1, lim, len(ids))
@@ -869,20 +894,35 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 .filter(calibre_db.common_filters(True), db.Books.id.in_(ordered_ids)).all())
         by_id = {row[0].id: row for row in rows}
         ordered = [by_id[key] for key in ordered_ids if key in by_id]
-        if not rank and not background and not has_list_filters():
+        if not rank and not background and not filters:
             ub.store_combo_ids(ordered)
         load_search_relations(calibre_db.session, ordered)
         entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
         g.search_rank = rank
-        return finish(entries, len(ids), pagination, relevance_order=True, order=order_name, rank=rank)
+        return finish(entries, len(ids), pagination, ids, error, relevance_order=relevance, order=order_name, rank=rank)
 
-    if token and not status["degraded"] and meili.is_enabled():
+    if token and not status["degraded"]:
         cached = ranked_ids(term)
         if cached:
             return ranked_page(cached, token)
     if background:
         # Never combine a newly computed ranking with a partially displayed one.
         return "", 409
+
+    try:
+        search_panel.selection()
+    except ValueError as ex:
+        return ranked_page([], None, str(ex))
+    exact = search_exact.resolve(term, _visible_search_query, request.args.get("ai_tags") != "0")
+
+    def show_ranked(ids):
+        ids = search_panel.refine(ids)
+        scope = _rank_scope(term, exact)
+        rank = search_cache.save_ranking(scope, ids) if scope and not status["degraded"] else None
+        return ranked_page(ids, rank)
+
+    if exact.strict:
+        return show_ranked(list(exact.ids))
 
     # Prefer Meilisearch if configured, fall back to SQL LIKE search
     if meili.is_enabled():
@@ -909,7 +949,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
                 ids = list(dict.fromkeys(top + ids))
             else:
                 ids = _keyword_ids(term, status=status)
-            if ids:
+            if ids or (exact.ids and not status["degraded"]):
                 # When AI search is enabled, improve stability for tag-set matches
                 # by re-ranking results so books matching *all* query tag tokens
                 # appear before partial matches.
@@ -927,10 +967,9 @@ def render_search_results(term, offset=None, order=None, limit=None):
                         pass
                     ids = list(dict.fromkeys(top + ids[window:]))
 
-                scope = _rank_scope(term)
-                ids = _with_creator_matches(term, ids)
-                rank = search_cache.save_ranking(scope, ids) if scope and not status["degraded"] else None
-                return ranked_page(ids, rank)
+                if not exact.creator:
+                    ids = _with_creator_matches(term, ids)
+                return show_ranked(exact.prioritize(ids) if exact.ids else ids)
         except Exception as ex:
             status['degraded'] = True
             log.error_or_exception(ex)
@@ -940,13 +979,20 @@ def render_search_results(term, offset=None, order=None, limit=None):
     if status['degraded']:
         ai_mode = False
     join = db.books_series_link, db.Books.id == db.books_series_link.c.book, db.Series
-    entries, result_count, pagination = calibre_db.get_search_results(term,
-                                                                      config,
-                                                                      offset,
-                                                                      order,
-                                                                      limit,
-                                                                      *join)
-    return finish(entries, result_count, pagination, order=order_name)
+    if exact.ids or filters:
+        query = calibre_db.search_query(term, config, *join)
+        rows = query.with_entities(db.Books.id)
+        ordering = order[0] if order else [db.Books.sort]
+        ids = exact.prioritize([key for key, in rows.order_by(*ordering)])
+        if not exact.ids:
+            # Refinements alone do not turn a sortable SQL result into a relevance snapshot.
+            return ranked_page(search_panel.refine(ids), None, relevance=False)
+        return show_ranked(ids)
+    # Reuse the full SQL selection before paging, including when Meilisearch is offline.
+    ids = [] if g.get("current_theme") == 1 else None
+    entries, result_count, pagination = calibre_db.get_search_results(
+        term, config, offset, order, limit, *join, result_ids=ids)
+    return finish(entries, result_count, pagination, ids, order=order_name)
 
 
 @search.route("/ajax/suggest", methods=["GET"])
@@ -962,6 +1008,8 @@ def suggest():
     limit = max(1, min(limit, 20))
 
     suggestions = []
+    grouped = request.args.get('groups') == '1'
+    unavailable = False
 
     try:
         query = calibre_db.session.query(db.Books).options(selectinload(db.Books.authors)) \
@@ -989,5 +1037,16 @@ def suggest():
         log.error_or_exception(ex)
         # Do not fail the UI; just return empty suggestions
         suggestions = []
+        unavailable = True
 
-    return jsonify({'suggestions': suggestions})
+    if not grouped:
+        return _private_json(suggestions=suggestions)
+    try:
+        from .search_suggestions import categories
+        groups = categories(q, calibre_db)
+    except Exception as ex:
+        # Keep book navigation and direct search available if a sidecar is missing.
+        log.error_or_exception(ex)
+        groups = {}
+        unavailable = True
+    return _private_json(suggestions=suggestions, groups=groups, unavailable=unavailable)

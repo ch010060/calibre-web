@@ -243,7 +243,7 @@
     }
     {# A ranked search with URL filters must apply its page-local predicate
        in library.js before the browser paints any matching rows. #}
-    {% if not (relevance_order and filtering) %}
+    {% if refine_search or not (relevance_order and filtering) %}
     showLibraryView();
     {% endif %}
 </script>

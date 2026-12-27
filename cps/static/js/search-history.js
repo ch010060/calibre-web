@@ -145,12 +145,54 @@
         return link;
     }
 
-    function showSuggestions(term, books) {
-        const list = element("div", "sh-scroll");
-        books.forEach((book) => list.append(bookLink(book, "suggest-item")));
+    function creatorLink(item) {
+        const link = element("a", "suggest-item sh-creator");
+        link.href = item.href;
+        const portrait = element("span", "sh-portrait", Array.from(item.name)[0]);
+        portrait.setAttribute("aria-hidden", "true");
+        if (item.portrait) {
+            const img = document.createElement("img");
+            img.alt = "";
+            img.addEventListener("error", () => img.remove());
+            img.src = item.portrait;
+            portrait.append(img);
+        }
+        const kind = item.kind === "社團" ? tr("社團", "Circle") : tr("作者", "Author");
+        link.append(portrait, element("span", "sh-term", item.name),
+            element("span", "sh-kind", kind + " · " + item.count),
+            element("span", "glyphicon glyphicon-menu-right"));
+        return link;
+    }
+
+    function showSuggestions(term, data) {
+        const books = data.suggestions || [];
+        const { creators = [], tags = [], series = [] } = data.groups || {};
+        const list = element("div", "sh-scroll sh-categories");
+        function group(title, cls, rows) {
+            if (!rows.length) return;
+            const section = element("div", cls);
+            section.append(...rows);
+            list.append(element("div", "sh-heading", title), section);
+        }
+        function choice(item) {
+            const el = button("suggest-item sh-filter", "", () => submit(item.query, "keyword"));
+            el.append(element("span", "sh-term", item.name), element("span", "sh-kind", String(item.count)));
+            return el;
+        }
+        group(tr("作者與社團", "Authors and circles"), "sh-people", creators.map(creatorLink));
+        group(tr("相關標籤", "Related tags"), "sh-facets", tags.map(choice));
+        group(tr("系列", "Series"), "sh-facets", series.map(choice));
+        group(tr("書籍", "Books"), "sh-titles", books.map((book) => bookLink(book, "suggest-item")));
+        const total = creators.length + tags.length + series.length + books.length;
+        if (data.unavailable || !total) {
+            list.append(element("p", "sh-note", data.unavailable ?
+                tr("建議未完整載入，仍可直接搜尋。", "Suggestions unavailable. You can still search.") :
+                tr("沒有相符的建議", "No suggestions")));
+        }
         const footer = element("div", "sh-footer");
-        footer.append(button("sh-search", tr("搜尋「" + term + "」", "Search “" + term + "”"), () => submit(term)));
-        show([list, footer], tr("即時搜尋", "Suggestions") + " " + books.length);
+        footer.append(button("sh-search", tr("查看「" + term + "」全部結果", "All results for “" + term + "”"),
+            () => submit(term)));
+        show([list, footer], tr("即時搜尋", "Suggestions") + " " + total);
     }
 
     async function json(url, options) {
@@ -339,9 +381,9 @@
     async function load(term, signal) {
         try {
             if (term) {
-                const url = getPath() + "/ajax/suggest?q=" + encodeURIComponent(term) + "&limit=8";
+                const url = getPath() + "/ajax/suggest?q=" + encodeURIComponent(term) + "&limit=8&groups=1";
                 const data = await json(url, { signal });
-                if (!signal.aborted) showSuggestions(term, data.suggestions);
+                if (!signal.aborted) showSuggestions(term, data);
             } else if (historyURL) {
                 await saving;
                 if (signal.aborted) return;
@@ -350,7 +392,7 @@
             }
         } catch (error) {
             if (signal.aborted) return;
-            if (term) showSuggestions(term, []);
+            if (term) showSuggestions(term, { unavailable: true });
             else show([element("p", "sh-note", unavailable)], unavailable);
         }
     }

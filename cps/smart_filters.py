@@ -142,7 +142,7 @@ def tag_links(include_ai):
     return manual.union_all(session.query(ai.c.book, ai.c.tag, null())).subquery()
 
 
-def _references(term, source, labels):
+def _references(term, source, labels, include_archived):
     """Resolve only selected IDs. Never disclose a hidden book, tag or private shelf."""
     selected = {}
     session = calibre_db.session
@@ -163,7 +163,7 @@ def _references(term, source, labels):
                 raise ValueError("原書架已失效")
         else:
             if visible is None:
-                visible = calibre_db.common_filters()
+                visible = calibre_db.common_filters(True) if include_archived else calibre_db.common_filters()
             if field == "extension":
                 rows = session.query(db.Data.format).join(db.Books).filter(db.Data.format.in_(ids), visible)
                 names = {fmt.upper(): fmt for fmt, in rows.distinct()}
@@ -200,12 +200,14 @@ def _references(term, source, labels):
                 raise ValueError("來源已失效或無權存取")
             name = row[0].replace("|", ",")
         labels["source"] = label + " " + name
+    elif kind == "search":
+        labels["source"] = "書目搜尋 " + source["term"]
     elif kind:
         labels["source"] = _BUILTINS[kind]
     return selected
 
 
-def _resolve(raw):
+def _resolve(raw, *, include_archived=False):
     allowed = set(_FLAGS) | set(_BOUNDS) | set(LIST_FILTERS) | {"source", "advanced"}
     if not isinstance(raw, dict) or raw.keys() - allowed:
         raise ValueError("篩選條件格式無效")
@@ -242,10 +244,18 @@ def _resolve(raw):
             raise ValueError("評分無效")
         rules["stars"] = str(raw["stars"])
     source = raw.get("source", {"kind": "all"})
-    if not isinstance(source, dict) or source.keys() - {"kind", "id"}:
+    if not isinstance(source, dict):
         raise ValueError("來源格式無效")
     kind = _text(source.get("kind"))
-    if kind in _SOURCES:
+    if kind == "search":
+        term = _text(source.get("term"))
+        if (not term or len(term) > 256 or source.keys() - {"kind", "term", "ai_tags"}
+                or type(source.get("ai_tags")) is not bool):
+            raise ValueError("書目搜尋條件無效")
+        rules["source"] = {"kind": kind, "term": term, "ai_tags": source["ai_tags"]}
+    elif source.keys() - {"kind", "id"}:
+        raise ValueError("來源格式無效")
+    elif kind in _SOURCES:
         code = source.get("id")
         rules["source"] = {"kind": kind, "id": -1 if kind != "author" and str(code) == "-1" else _positive(code)}
     elif kind in _BUILTINS:
@@ -253,7 +263,7 @@ def _resolve(raw):
     elif kind not in ("all", "newest"):
         raise ValueError("來源無效")
     term = _advanced(raw.get("advanced", {}), labels)
-    selected = _references(term, rules.get("source", {}), labels)
+    selected = _references(term, rules.get("source", {}), labels, include_archived)
     if term:
         rules["advanced"] = term
     return rules, selected, labels
@@ -303,10 +313,11 @@ def author_condition(match, exact, aliases):
     return or_(match, db.Books.id.in_(aliases)) if aliases else match
 
 
-def _query(rules, labels):
+def _query(rules, labels, *, include_archived=False):
     from .search import advanced_query, adv_search_read_status
 
-    q = advanced_query(rules.get("advanced", {}))
+    advanced = rules.get("advanced", {})
+    q = advanced_query(advanced, include_archived=True) if include_archived else advanced_query(advanced)
     q = apply_list_filters(q, config.config_read_column, rules)
     source = rules.get("source", {})
     kind = source.get("kind")
@@ -317,10 +328,25 @@ def _query(rules, labels):
             from .creator_identity import author_book_ids
             match = author_condition(match, model.id == source["id"], author_book_ids(source["id"]))
         q = q.filter(match)
+    if kind == "search":
+        from . import search_exact
+        # Smart shelves re-evaluate catalog terms locally, never a user's cached semantic ranking.
+        title = search_exact.title_phrase(source["term"])
+        if title:
+            q = q.filter(func.instr(func.cw_fold(db.Books.title), title) > 0)
+        else:
+            visible = calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters())
+            exact = search_exact.resolve(source["term"], lambda: visible, source["ai_tags"])
+            ids = set(exact.ids)
+            if not exact.strict:
+                # Include SQL-only matches (notably configured text columns) and engine literal hits.
+                catalog = calibre_db.search_query(source["term"], config).with_entities(db.Books.id)
+                ids.update(key for key, in catalog)
+                ids.update(search_exact.literal_tail(source["term"], visible, ids))
+            q = q.filter(db.Books.id.in_(ids))
     if kind in ("read", "unread"):
         q = q.filter(adv_search_read_status(str(kind == "read")))
     books = db.Books
-    uid = int(current_user.id)
     now = datetime.utcnow()
     if "added_days" in rules:
         q = q.filter(books.timestamp >= now - timedelta(days=rules["added_days"]))
@@ -328,7 +354,7 @@ def _query(rules, labels):
     later = kind == "personal-later" or rules.get("later") or "later_days" in rules
     favorite = kind == "personal-favorite" or rules.get("favorite")
     if favorite or later:
-        matches = q.session.query(shelf.book_id).filter(shelf.user_id == uid)
+        matches = q.session.query(shelf.book_id).filter(shelf.user_id == int(current_user.id))
         if favorite:
             matches = matches.filter(shelf.favorite_at.isnot(None))
         if later:
@@ -338,7 +364,7 @@ def _query(rules, labels):
         q = q.filter(books.id.in_(matches))
     if rules.get("pages_saved"):
         saved = ub.PageFavorite
-        q = q.filter(q.session.query(saved.id).filter(saved.user_id == uid, saved.book_id == books.id,
+        q = q.filter(q.session.query(saved.id).filter(saved.user_id == int(current_user.id), saved.book_id == books.id,
                                                        saved.book_uuid == books.uuid).exists())
     if "pages" in labels:
         column = labels["pages"]

@@ -2,6 +2,9 @@
 {% set prompt = ('篩選本頁' if zh else _('Filter this page')) if local else
                 ('篩選書名、作者、社團、系列、標籤' if zh else _('Filter titles, authors, publishers, series or tags')) %}
 <div class="library-adjust">
+  {% if refine_search %}
+    {% include 'search_panel.html' %}
+  {% else %}
   <form id="library-filter" role="search" method="get" action="{{ sort_url(order or 'stored', false) }}"
         aria-label="{{ prompt }}" {% if local %}data-local{% endif %}>
     {% if searching %}<input type="hidden" name="query" value="{{ query|default('') }}">{% endif %}
@@ -26,6 +29,7 @@
     <button type="reset">{{ '清除' if zh else _('Clear') }}</button>
     <noscript><button type="submit">{{ _('Filter') }}</button></noscript>
   </form>
+  {% endif %}
   {% include 'cover_density.html' %}
   <label class="library-density"{% if cover_enabled %} hidden{% endif %}>
     <span>{{ ('列高' if zh else _('Row height')) if cover_enabled else ('密度' if zh else _('Density')) }}</span>

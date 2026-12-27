@@ -79,6 +79,8 @@ class LibraryQueryTest(unittest.TestCase):
             (web, "_", lambda msg, **kwargs: msg % kwargs),
             (web, "render_title_template", lambda template, **kwargs: kwargs),
             (search, "calibre_db", self.library), (search, "config", config),
+            (search.smart_filters, "config", config), (search.smart_filters, "calibre_db", self.library),
+            (search.smart_filters, "current_user", user), (search.search_panel, "calibre_db", self.library),
             (search, "_", lambda msg, **kwargs: msg % kwargs),
             (search, "render_title_template", lambda template, **kwargs: kwargs),
             (db, "current_user", user), (library_query, "current_user", user),

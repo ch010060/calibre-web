@@ -23,7 +23,7 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True, degraded=False, offset=0, rank=None):
+                 ai_enabled=True, degraded=False, offset=0, rank=None, search_panel=None):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -41,18 +41,20 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
             path = f"/{values['data']}/{values['sort_param']}"
             if "query" not in values:
                 path += f"/{values.get('book_id', 1)}"
-            args = {k: v for k, v in values.items() if k in ("query", "ai", "quick", "read_state", "stars", "book_lang")
+            args = {k: v for k, v in values.items() if k not in ("data", "sort_param", "book_id")
                     and v is not None}
-            return path + ("?" + urlencode(args) if args else "")
+            return path + ("?" + urlencode(args, doseq=True) if args else "")
         return "/" + endpoint
 
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+    pager_args = search_panel["values"] if search_panel else (
+        {"book_lang": params["book_lang"]} if params and params.get("book_lang") else {})
     env.filters.update(shortentitle=lambda text, length=20: text[:length], last_modified=lambda book: 1,
                        get_cover_srcset=str, get_series_srcset=str, cache_timestamp=str,
                        formatseriesindex=str,
                        url_for_other_page=lambda n: f"/{section}/{order}/{collection_id}/{n}?query=sea%20sky&ai=1" +
                        ("&rank=" + rank if rank else "") +
-                       ("&" + urlencode({"book_lang": params["book_lang"]}) if params and params.get("book_lang") else ""))
+                       ("&" + urlencode(pager_args, doseq=True) if pager_args else ""))
     labels = {"Home": "首頁", "Back": "返回", "Browse": "瀏覽", "Shelves": "書架",
               "Advanced Search": "進階搜尋", "Account": "帳號",
               "Toggle Navigation": "切換側欄", "Create a Shelf": "建立書架", "About": "關於"}
@@ -87,6 +89,8 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     if section == "search":
         search_context = dict(searchterm=query, ai_available=ai_enabled, search_degraded=degraded,
                               active_ai=ai_enabled and not degraded and (params or {}).get("ai") == "1")
+        if search_panel is not None:
+            search_context["search_panel"] = search_panel
     elif section == "advsearch":
         search_context = dict(advanced_values={"book_title": "sea"})
     directory = {"authorlist": "author", "catlist": "category"}.get(section)

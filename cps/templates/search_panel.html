@@ -1,0 +1,120 @@
+{% set selected = search_panel['values'] %}
+{% set sorting = order or 'stored' %}
+{% set clear_url = sort_url(sorting, false) %}
+{% set read_states = {'unread': '未讀' if zh else _('Unread'), 'reading': '閱讀中' if zh else _('Reading'), 'read': '已讀' if zh else _('Read')} %}
+{% set languages = {'zh': '中文' if zh else _('Chinese'), 'ja': '日文' if zh else _('Japanese'), 'unset': '未設定' if zh else _('Not set')} %}
+{% set names = {'quick': '結果內搜尋' if zh else _('Within results'), 'author_name': '作者' if zh else _('Author'),
+                'publisher': '社團／出版社' if zh else _('Publisher'), 'favorite': '收藏' if zh else _('Favorites'),
+                'later': '想讀' if zh else _('Read later'), 'min_pages': '最少頁數' if zh else _('Min. pages'),
+                'max_pages': '最多頁數' if zh else _('Max. pages'), 'ai_tags': '僅自訂標籤' if zh else _('Custom tags only')} %}
+{% macro chip(text, name='', tag='') %}
+  <a class="search-chip" href="{{ sort_url(sorting, omit=name, tag=tag) }}"
+     aria-label="{{ '移除' if zh else _('Remove') }} {{ text }}">{{ text }} <span aria-hidden="true">×</span></a>
+{% endmacro %}
+<button type="button" id="open-refine" aria-haspopup="dialog" aria-controls="search-refine">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <path d="M2 7h6m4 0h10M2 17h10m4 0h6"/><circle cx="10" cy="7" r="2"/><circle cx="14" cy="17" r="2"/>
+  </svg>{{ '篩選' if zh else _('Filter') }}
+</button>
+{% for name, value in selected.items() %}
+  {% if name == 'tag' %}
+    {% for tag in search_panel.tags if tag.id in value %}{{ chip(tag.name, tag=tag.id) }}{% endfor %}
+  {% elif name == 'serie' %}
+    {% for series in search_panel.series if series.id == value %}{{ chip(series.name, name) }}{% endfor %}
+  {% elif name == 'read_state' %}{{ chip(read_states[value], name) }}
+  {% elif name == 'book_lang' %}{{ chip(languages[value], name) }}
+  {% elif name == 'stars' %}{{ chip('★ ' ~ value, name) }}
+  {% elif name in ('favorite','later','ai_tags') %}{{ chip(names[name], name) }}
+  {% else %}{{ chip(names[name] ~ ' · ' ~ value, name) }}{% endif %}
+{% endfor %}
+{% if selected %}<a class="search-clear" href="{{ clear_url }}">{{ '清除' if zh else _('Clear') }}</a>{% endif %}
+{% if directory_enabled and query and not g.get('prefetch_page') and not g.get('prefetch_covers') %}
+  <a class="search-directory" href="{{ url_for('web.creator_directory', q=query) }}">{{ '作者與社團' if zh else _('Creators') }} ›</a>
+  {% if not search_panel.hero %}
+    {% for key, name in creator_matches(query) %}<a class="search-directory" href="{{ url_for('web.creator_directory', who=key) }}">{{ name }}</a>{% endfor %}
+  {% endif %}
+{% endif %}
+{% if personal_nav and search_panel.rules and not search_panel.error %}
+  {% set save = '儲存為智慧書架' if zh else _('Save as smart shelf') %}
+  <button type="button" class="smart-save" data-smart-save="search" data-order="new"
+          data-search-rules="{{ search_panel.rules|tojson|forceescape }}" title="{{ save }}" aria-label="{{ save }}">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+      <path d="M3 4h18l-7 8v7l-4 2v-9zM17 15h5m-2.5-2.5v5"/>
+    </svg><span>{{ save }}</span>
+  </button>
+{% endif %}
+<button type="button" id="search-dense" aria-pressed="false">{{ '密集' if zh else _('Compact') }}</button>
+<dialog id="search-refine" aria-labelledby="refine-title">
+  <form id="library-filter" method="get" action="{{ clear_url }}" data-search-panel="{{ search_panel.facets_url or '' }}">
+    <div class="refine-heading">
+      <strong id="refine-title">{{ '篩選全部搜尋結果' if zh else _('Filter all results') }}</strong>
+      <button type="button" aria-label="{{ '關閉' if zh else _('Close') }}" autofocus>×</button>
+    </div>
+    <input type="hidden" name="query" value="{{ query }}">
+    {% if params.get('ai') == '1' %}<input type="hidden" name="ai" value="1">{% endif %}
+    <div class="refine-fields">
+      {% for key in ('quick','author_name','publisher') %}
+        <label>{{ names[key] }}
+          <input type="search" name="{{ key }}" maxlength="200" value="{{ selected.get(key,'') }}" autocomplete="off">
+        </label>
+      {% endfor %}
+      <div class="refine-pair">
+        <select name="read_state" aria-label="{{ '閱讀狀態' if zh else _('Read Status') }}">
+          <option value="">{{ '全部狀態' if zh else _('All states') }}</option>
+          {% for key, label in read_states.items() %}
+            <option value="{{ key }}" {% if selected.get('read_state') == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        {% include 'library_language.html' %}
+      </div>
+      <div class="refine-pair">
+        <select name="stars" aria-label="{{ '評分' if zh else _('Ratings') }}">
+          <option value="">{{ '全部評分' if zh else _('All ratings') }}</option>
+          {% for stars in range(5, -1, -1) %}
+            <option value="{{ stars }}" {% if selected.get('stars') == stars|string %}selected{% endif %}>
+              {{ '★ ' ~ stars if stars else ('未評分' if zh else _('Unrated')) }}
+            </option>
+          {% endfor %}
+        </select>
+        {% if personal_nav %}
+          {% for key in ('favorite', 'later') %}
+            <label><input type="checkbox" name="{{ key }}" value="1" {% if selected.get(key) %}checked{% endif %}>{{ names[key] }}</label>
+          {% endfor %}
+        {% endif %}
+      </div>
+      {% if search_panel.page_counts %}
+        <div class="refine-pair">
+          {% for key in ('min_pages','max_pages') %}
+            <label>{{ names[key] }}<input type="number" inputmode="numeric" min="1" name="{{ key }}" value="{{ selected.get(key,'') }}"></label>
+          {% endfor %}
+        </div>
+      {% endif %}
+      <div role="status" data-loading="{{ '正在載入系列及標籤…' if zh else _('Loading series and tags…') }}"
+           data-failed="{{ '系列及標籤載入失敗' if zh else _('Could not load series and tags') }}"
+           data-expired="{{ '搜尋結果已過期，請重新整理' if zh else _('Results expired. Reload the page.') }}"></div>
+      <button type="button" id="retry-facets" hidden>{{ '重試' if zh else _('Retry') }}</button>
+      <select name="serie" aria-label="{{ '系列' if zh else _('Series') }}">
+        <option value="">{{ '全部系列' if zh else _('All series') }}</option>
+        {% for item in search_panel.series %}
+          <option value="{{ item.id }}" {% if item.id == selected.get('serie') %}selected{% endif %}>{{ item.name }}{% if item.count is defined %} ({{ item.count }}){% endif %}</option>
+        {% endfor %}
+      </select>
+      <select name="ai_tags" aria-label="{{ '標籤來源' if zh else _('Tag sources') }}">
+        <option value="1">{{ '自訂及 AI 辨識標籤' if zh else _('Custom and AI tags') }}</option>
+        <option value="0" {% if selected.get('ai_tags') == '0' %}selected{% endif %}>{{ names.ai_tags }}</option>
+      </select>
+      <label>{{ '標籤（符合全部）' if zh else _('Tags (match all)') }}
+        <input type="search" id="find-tag" autocomplete="off" placeholder="{{ '尋找標籤' if zh else _('Find tags') }}">
+      </label>
+      <div id="refine-tags">
+        {% for item in search_panel.tags %}
+          <label><input type="checkbox" name="tag" value="{{ item.id }}" {% if item.id in selected.get('tag',[]) %}checked{% endif %}>{{ item.name }}{% if item.count is defined %} ({{ item.count }}){% endif %}</label>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="refine-actions">
+      <a href="{{ clear_url }}">{{ '清除全部' if zh else _('Clear all') }}</a>
+      <button type="submit">{{ '套用篩選' if zh else _('Apply filters') }}</button>
+    </div>
+  </form>
+</dialog>

@@ -13,7 +13,8 @@ QUICK = ("halftone_wasm zipstream_static search_aliases regression check_pr_acti
          "local_tags_batch local_tags_policy local_tags_stage")
 # Explicit suites keep optional hardware and live service probes out of CI.
 PR = (
-    "search_rerank search_recall search_visible_paging search_history search_breaker "
+    "search_rerank search_recall search_exact search_panel search_panel_ui search_suggestions "
+    "search_visible_paging search_history search_breaker "
     "search_breaker_integration search_cache advanced_preferences language_badges "
     "reader_preferences page_favorites page_gallery spread_storage home_history library_progress reading_activity book_cleanup "
     "passkeys household pin_login pin_reauth pk_access view_settings "
