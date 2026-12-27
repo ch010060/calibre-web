@@ -46,6 +46,15 @@ class ConsoleTests(TestCase):
         self.assertEqual(self.post('merge', 'merge').status_code, 403)
         self.assertEqual(self.client.get(self.url + 'overview').status_code, 403)
 
+    def test_identity_mismatch_is_visible_separately_from_fetch_errors(self):
+        history = [dict(time='2026-12-27', creator_discovery=dict(sources=dict(failed=3))),
+                   dict(time='2026-12-28', creator_discovery=dict(sources=dict(checked=4, identity=2, failed=1)))]
+        with patch('cps.tasks.maintenance_history.history', return_value=history):
+            html = self.client.get(self.url + 'overview').get_data(as_text=True)
+        self.assertIn('身分待核對 2', html)
+        self.assertIn('失敗 1', html)
+        self.assertIn('失敗 3', html)
+
     def test_preview_conflict_alias_gate_and_undo(self):
         from cps import creator_merges
         directory.save_edit('a2', '', dict(aliases='["Pen"]'))

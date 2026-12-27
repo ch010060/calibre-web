@@ -31,6 +31,7 @@ PAGE_METADATA_FILES = frozenset(('_page_count.txt', PAGE_LAYOUT_FILE, ARCHIVE_PR
 # Share the same lock between the HTTP renderer and the scheduled cache job.
 # Stripes bound lock storage independently of library size.
 _thumbnail_locks = tuple(threading.Lock() for _ in range(128))
+_proof_lock = threading.Lock()
 render_slots = threading.BoundedSemaphore(3)
 _preview_lock = threading.Lock()
 _previews = OrderedDict()
@@ -180,6 +181,36 @@ def archive_version(path):
     return hashlib.sha256(repr(revision).encode('ascii')).hexdigest()[:24]
 
 
+@lru_cache(maxsize=128)
+def _layout_matches(path, stamp, revision):
+    # Older libraries already have versioned layouts while SHA backfill is pending.
+    version = hashlib.sha256(repr(revision).encode('ascii')).hexdigest()[:24]
+    with open(path, 'rb') as stream:
+        header = stream.read(64).partition(b':')[0]
+    return header == (PAGE_ORDER_VERSION + '-' + version).encode('ascii')
+
+
+def _layout_conflict(directory, revision, *, on_demand=False):
+    layout = os.path.join(directory, PAGE_LAYOUT_FILE)
+    try:
+        stamp = source_revision(layout)
+    except FileNotFoundError:
+        return False
+    return (on_demand or revision[4] <= stamp[2]) and not _layout_matches(layout, stamp, revision)
+
+
+def can_warm_page(path, revision):
+    """Don't overwrite an unverified older edition during an intervening HTTP request."""
+    if not revision:
+        return True
+    directory = os.path.dirname(path)
+    proof = _proof(os.path.join(directory, ARCHIVE_PROOF))
+    if proof:
+        return proof.get('revision') == list(revision) or (
+            '_w160.' in os.path.basename(path) and revision[4] > proof['published'])
+    return not _layout_conflict(directory, revision, on_demand=True)
+
+
 def cache_file_is_current(path, archive_path=None):
     try:
         entry = os.stat(path)
@@ -188,8 +219,25 @@ def cache_file_is_current(path, archive_path=None):
         if not archive_path:
             return True
         # Calibre can preserve the original mtime when importing a replacement.
-        source = os.stat(archive_path)
-        return entry.st_mtime_ns >= max(source.st_mtime_ns, source.st_ctime_ns)
+        revision = source_revision(archive_path)
+        fresh = entry.st_mtime_ns >= max(revision[2], revision[4])
+        if not os.fspath(archive_path).lower().endswith(('.cbz', '.zip')):
+            return fresh
+        directory, name = os.path.split(path)
+        proof = _proof(os.path.join(directory, ARCHIVE_PROOF))
+        if not proof:
+            return fresh and not _layout_conflict(directory, revision)
+        if name != '_page_count.txt' and '_w160.' not in name:
+            return False  # Legacy originals and larger previews have no per-page proof.
+        if proof.get('revision') != list(revision):
+            # A previously imported archive can be older than every page of the
+            # wrong edition. Only a later replacement can have warmed new pages.
+            return fresh and revision[4] > proof['published']
+        if '_w160.' in name:
+            # An HTTP request may have replaced one page between two selections.
+            return proof['pages'].get(name) == [entry.st_dev, entry.st_ino, entry.st_mtime_ns,
+                                                entry.st_size, entry.st_ctime_ns]
+        return fresh
     except OSError:
         return False
 
@@ -205,8 +253,10 @@ def read_cached_page_count(cache, book_id, archive_path=None):
         return None
 
 
-def write_cached_page_count(cache, book_id, count, source=None, revision=None):
+def write_cached_page_count(cache, book_id, count, source=None, revision=None, *, on_demand=False):
     path = content_page_count_path(cache, book_id)
+    if on_demand and not can_warm_page(path, revision):
+        return None
     publish_thumbnail(path, str(int(count)).encode('ascii'), source, revision)
     return path
 
@@ -288,6 +338,7 @@ def _read_proof(path, stamp):
             or not re.fullmatch('[0-9a-f]{64}', str(data.get('sha256')))
             or data.get('order') != PAGE_ORDER_VERSION or source_revision(path) != stamp):
         raise ValueError('Invalid thumbnail proof')
+    data['published'] = stamp[2]
     return data
 
 
@@ -317,40 +368,45 @@ def check_archive_move(path, archive, revision):
 
 def record_archive_pages(path, archive, revision, previous, paths):
     digest = previous.get('sha256') or _archive_digest(archive, revision)
-    pages = {os.path.basename(p): source_revision(p) for p in paths
-             if os.path.dirname(p) == os.path.dirname(path)}
-    _save_proof(path, archive, revision, digest, pages)
+    with _proof_lock:
+        pages = {os.path.basename(p): source_revision(p) for p in paths
+                 if os.path.dirname(p) == os.path.dirname(path)}
+        _save_proof(path, archive, revision, digest, pages)
 
 
-def _thumbnail_current(path, archive):
-    if cache_file_is_current(path, archive):
-        return True
-    # Never extend freshness to full-size pages, or to files overwritten by a
-    # request for an intermediate edition. No archive reads on the HTTP path.
-    name = os.path.basename(path)
-    if not archive or '_w160.' not in name or not os.path.isfile(path):
-        return False
-    try:
-        proof = _proof(os.path.join(os.path.dirname(path), ARCHIVE_PROOF))
-        return (proof.get('revision') == list(source_revision(archive))
-                and proof['pages'].get(name) == list(source_revision(path)))
-    except OSError:
-        return False
+def record_warmed_page(path, archive, revision):
+    """Called under the page lock. Concurrent repairs share one archive proof."""
+    if not revision:
+        return
+    proof_path = os.path.join(os.path.dirname(path), ARCHIVE_PROOF)
+    with _proof_lock:
+        proof = _proof(proof_path)
+        if proof.get('revision') == list(revision):
+            pages = proof['pages'].copy()
+            pages[os.path.basename(path)] = source_revision(path)
+            _save_proof(proof_path, archive, revision, proof['sha256'], pages)
 
 
 def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=None):
     directory = content_book_dir(cache, book_id, create=False)
     path = os.path.join(directory, key)
-    if _thumbnail_current(path, archive_path):
+    if cache_file_is_current(path, archive_path):
         return key, directory, path
     if not archive_path or not legacy_key:
         return None, None, None
     old_key = key.partition('_')[2]
     old_path = os.path.join(directory, old_key)
-    if not _thumbnail_current(old_path, archive_path):
+    if not cache_file_is_current(old_path, archive_path):
         old_key = legacy_key
         old_path = cache.get_cache_file_path(legacy_key, constants.CACHE_TYPE_CONTENT_THUMBS)
         if not cache_file_is_current(old_path, archive_path):
+            return None, None, None
+        try:
+            if os.fspath(archive_path).lower().endswith(('.cbz', '.zip')) and (
+                    _proof(os.path.join(directory, ARCHIVE_PROOF))
+                    or _layout_conflict(directory, source_revision(archive_path))):
+                return None, None, None
+        except OSError:
             return None, None, None
     try:
         if _legacy_order_matches(archive_path, source_revision(archive_path)):

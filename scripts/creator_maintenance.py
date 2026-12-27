@@ -163,7 +163,8 @@ def run_daily(catalog, library, edits, state, app=None, *, guard, retry_only=Fal
                                                guard=check, pause=lambda: (pause and pause()) or _pause(app, deadline))),
                 ('registration', lambda: register(catalog, library, edits, state, guard=check, cleanup=not retry_only)),
                 ('merges', lambda: merge_counts(state, edits)),
-                ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check, pause=pause))):
+                ('sources', lambda: refresh_sources(catalog, library, edits, state, limit=40, guard=check,
+                                                    pause=pause, retry_only=retry_only))):
             if phase == 'photos' and retry_only:
                 continue
             if pause and (reason := pause()):

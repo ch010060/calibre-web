@@ -284,6 +284,9 @@
                     parts.append(node("summary", label(step.name) + t("明細", " details")));
                     for (const [key, part] of Object.entries(step.parts)) {
                         const item = node("p", label(key));
+                        if (key === "sources" && part.counts?.identity) {
+                            add(label(key), t("身分待核對 ", "Identity review needed ") + amount(part.counts.identity), "warn");
+                        }
                         item.append(node("span", state(part.state) + " · " + seconds(part.duration) + t(" 秒", " s")));
                         parts.append(item);
                     }

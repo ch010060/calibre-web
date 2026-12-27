@@ -11,6 +11,7 @@ import requests
 from PIL import Image
 
 from scripts import creator_sources as sources
+from scripts.maintenance_events import outcome
 
 
 def art(width, height, color='white'):
@@ -120,8 +121,28 @@ class CreatorSourceTests(unittest.TestCase):
         self.assertFalse(list(sources._targets({'a1': self.row}, set(), set())))
         self.fan['user']['userId'] = '88'
         self.user['name'] = 'Someone else'
-        self.assertEqual(self.job()['failed'], 2)
+        report = self.job()
+        self.assertEqual((report['identity'], report['failed'], report['staged']), (2, 0, 0))
+        self.assertEqual(outcome({'sources': report}), 'ok')
+        with closing(sqlite3.connect(self.state)) as db, db:
+            self.assertEqual(db.execute("SELECT status,after_time-checked FROM source_checks").fetchall(),
+                             [('identity', 30 * 86400)] * 2)
+            db.execute('UPDATE source_checks SET after_time=0')
+        self.assertEqual(self.job(retry_only=True)['checked'], 0)
         self.assertEqual(len(self.calls), 2)
+
+    def test_retry_only_contacts_due_failed_accounts(self):
+        with patch.object(sources.pixiv, '_get', side_effect=requests.ConnectionError()):
+            self.assertEqual(outcome({'sources': self.job(limit=1)}), 'partial')
+        self.assertEqual(self.job(retry_only=True)['checked'], 0)
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('UPDATE source_checks SET after_time=0')
+        self.assertEqual(self.job(retry_only=True)['checked'], 1)
+        self.assertTrue(all('fanbox' in u for u in self.calls))
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('UPDATE source_checks SET after_time=0')
+        self.assertEqual(self.job(retry_only=True)['checked'], 0)
+        self.assertEqual(self.job()['checked'], 2)
 
     def test_protect_concurrent_edit_and_prune(self):
         self.assertEqual(self.job(limit=1)['staged'], 2)
@@ -134,6 +155,19 @@ class CreatorSourceTests(unittest.TestCase):
                     db.execute("INSERT INTO banner_choices VALUES('a1')")
 
         self.assertEqual(self.job(guard=edit)['protected'], 1)
+        self.assertEqual(self.job()['checked'], 0)
+        with sources.read_only(self.state) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM source_photos').fetchone(), (0,))
+
+    def test_retry_leaves_unrelated_cleanup_to_daily(self):
+        self.assertEqual(self.job(limit=1)['staged'], 2)
+        with closing(sqlite3.connect(self.edits)) as db, db:
+            db.execute('CREATE TABLE banner_choices(key TEXT)')
+            db.execute("INSERT INTO banner_choices VALUES('a1')")
+        self.assertEqual(self.job(retry_only=True)['checked'], 0)
+        with sources.read_only(self.state) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM source_candidates').fetchone(), (2,))
+            self.assertEqual(db.execute('SELECT count(*) FROM source_photos').fetchone(), (2,))
         self.assertEqual(self.job()['checked'], 0)
         with sources.read_only(self.state) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM source_photos').fetchone(), (0,))
