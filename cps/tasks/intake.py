@@ -1,0 +1,134 @@
+"""Book-level receipts from the daily worker. Never enqueue thumbnail or search jobs."""
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+
+from .. import content_thumbs as thumbs
+from ..database_maintenance import MaintenanceError, _connect
+from .archive_check import _comparison
+
+
+def _revision(path):
+    try:
+        return list(thumbs.source_revision(path)) if path else None
+    except FileNotFoundError:
+        return None
+
+
+def _books(directory, library):
+    with closing(_connect(directory / "metadata.db")) as db:
+        if db.execute("SELECT uuid FROM library_id").fetchall() != [(library,)]:
+            raise MaintenanceError("library")
+        column = db.execute("SELECT id FROM custom_columns WHERE label='pages' AND datatype='int'").fetchone()
+        pages = dict(db.execute("SELECT book,value FROM custom_column_%d" % int(column[0]))) if column else {}
+        rows = db.execute("""
+            SELECT b.id,b.uuid,b.path,b.has_cover,d.name,lower(d.format),d.uncompressed_size
+            FROM books b LEFT JOIN data d ON d.book=b.id
+            ORDER BY b.id, CASE lower(d.format) WHEN 'cbz' THEN 0 WHEN 'zip' THEN 1 ELSE 2 END,d.format
+        """)
+        last = None
+        for book, uid, folder, cover, name, fmt, size in rows:
+            if book == last:
+                continue
+            last = book
+            path = None
+            if name and fmt:
+                path = directory / folder / (name + "." + fmt)
+                if not path.resolve().is_relative_to(directory):
+                    raise MaintenanceError("library")
+            yield book, path, dict(uuid=uid, fmt=fmt, revision=_revision(path), has_cover=cover,
+                                   expected_size=size, expected_pages=pages.get(book))
+
+
+class Batch:
+    """One current result per book. Only changed receipts are published after the final guard."""
+
+    def __init__(self, app, directory, library, cache=None):
+        app = Path(app).resolve(strict=True)
+        self.path = app.with_name("." + app.name + ".intake.db")
+        if self.path.is_symlink() or (self.path.exists() and self.path.stat().st_nlink != 1):
+            raise MaintenanceError("library")
+        self.library = library
+        self.batch = datetime.now(timezone.utc).isoformat()
+        self.items, self.pending = {}, {}
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS intake (library TEXT, book INTEGER, signature TEXT, "
+                       "receipt TEXT, PRIMARY KEY(library,book))")
+            old = {book: (sig, receipt) for book, sig, receipt in db.execute(
+                "SELECT book,signature,receipt FROM intake WHERE library=?", (library,))}
+        self.baseline = not old
+        book = None
+        for book, path, current in _books(Path(directory).resolve(strict=True), library):
+            signature = json.dumps(current)
+            prior, receipt = old.pop(book, (None, "{}"))
+            previous = json.loads(receipt)
+            if prior == signature and not previous.get("retry"):
+                continue
+            if self.baseline:
+                row = {"kind": "baseline"}
+                if cache and current["fmt"] in ("cbz", "zip") and current["revision"]:
+                    folder = thumbs.content_book_dir(cache, book, create=False)
+                    proof = thumbs._proof(str(Path(folder) / thumbs.ARCHIVE_PROOF))
+                    if proof.get("revision") == current["revision"]:
+                        row["sha256"] = proof["sha256"]
+            else:
+                before = json.loads(prior) if prior else {}
+                new = not before or before["uuid"] != current["uuid"]
+                same = not new and before["revision"] == current["revision"] and before["fmt"] == current["fmt"]
+                cbz = current["fmt"] in ("cbz", "zip")
+                retry = prior == signature
+                kind = "new" if new else "metadata" if same else "source"
+                if retry:
+                    kind = previous["kind"]
+                row = dict(current, batch=previous["batch"] if retry else self.batch, kind=kind,
+                           cover="unavailable" if current["has_cover"] else "missing",
+                           thumbnails="unavailable" if cbz else "not_applicable",
+                           index="unavailable", vector="unavailable", archive="incomplete" if cbz else "not_applicable",
+                           check_archive=cbz, move=not new, previous_sha256=None if new else previous.get("sha256"))
+                if not cbz:
+                    row["size"] = current["revision"][3] if current["revision"] else None
+                    row["size_status"] = ("missing" if row["size"] is None
+                                          else _comparison(current["expected_size"], row["size"]))
+                    row["pages_status"] = "not_applicable"
+                elif same and previous.get("archive") == "ok":
+                    row.update(check_archive=False, archive="ok", pages=previous["pages"], size=previous["size"],
+                               pages_status=_comparison(current["expected_pages"], previous["pages"]),
+                               size_status=_comparison(current["expected_size"], previous["size"]),
+                               sha256=previous["sha256"], checked_pages=0, reused=True)
+                self.items[book] = row
+            self.pending[book] = (signature, receipt, row, path, current["revision"])
+        self.removed = list(old)
+        if book is None:
+            raise MaintenanceError("empty")
+
+    def finish(self, guard):
+        report = dict(batch=self.batch, baseline=len(self.pending) if self.baseline else 0,
+                      checked=len(self.items), new=0, ok=0, issues=0, removed=len(self.removed))
+        updates = []
+        for book, (signature, prior, row, path, revision) in self.pending.items():
+            if not self.baseline:
+                if _revision(path) != revision:
+                    raise MaintenanceError("changed")
+                report["new"] += int(row["kind"] == "new" and row["batch"] == self.batch)
+                fields = ("archive", "size_status", "pages_status", "cover", "thumbnails", "index", "vector")
+                checks = [row.get(key, "unavailable") for key in fields]
+                ok = all(value in ("ok", "not_applicable") for value in checks)
+                report["ok" if ok else "issues"] += 1
+                retryable = ("unavailable", "stale", "disabled", "missing")
+                row["retry"] = (row["archive"] in ("incomplete", "read_error", "changed", "disabled")
+                                or (row["archive"] in ("ok", "not_applicable")
+                                    and (any(value in retryable for value in checks[4:])
+                                         or (bool(row["has_cover"]) and row["cover"] != "ok"))))
+            encoded = json.dumps(row, sort_keys=True)
+            if encoded != prior or self.baseline:
+                updates.append((self.library, book, signature, encoded))
+        guard()
+        if updates or self.removed:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.executemany("DELETE FROM intake WHERE library=? AND book=?",
+                               ((self.library, book) for book in self.removed))
+                db.executemany("INSERT OR REPLACE INTO intake VALUES (?,?,?,?)", updates)
+                guard()
+        return report

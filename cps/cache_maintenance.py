@@ -126,7 +126,8 @@ def _cover_height(source):
     raise OSError("Cover thumbnails require Pillow or Wand")
 
 
-def _coverage(connection, cache, library):
+def _coverage(connection, cache, library, intake=None):
+    intake = intake or {}
     report("scan_covers")
     result = Counter(covers=0, missing_covers=0, bad_sources=0, pages=0, missing_pages=0, bad_archives=0)
     existing = {}
@@ -152,12 +153,17 @@ def _coverage(connection, cache, library):
                 raise ValueError("Invalid cover height")
         except Exception:  # Pillow and Wand raise different exceptions for an unreadable source.
             result["bad_sources"] += 1
+            if bid in intake:
+                intake[bid]["cover"] = "bad_source"
             continue
         required = {size for size in (1, 2, 3) if height > get_resize_height(size)}
         result["covers"] += len(required)
         available = existing.get(bid, {})
-        result["missing_covers"] += sum(
+        missing = sum(
             size not in available or not thumbnail.local_cover_is_current(stamp, available[size]) for size in required)
+        result["missing_covers"] += missing
+        if bid in intake:
+            intake[bid].update(cover="missing" if missing else "ok", missing_covers=missing)
     if cover_count:
         report("scan_covers", cover_count, cover_count, "books", missing=result["missing_covers"],
                failed=result["bad_sources"])
@@ -169,6 +175,7 @@ def _coverage(connection, cache, library):
     for index, book in enumerate(books):
         report("scan_pages", index, len(books), "books", pages=result["pages"],
                missing=result["missing_pages"], failed=result["bad_archives"])
+        missing, bad = result["missing_pages"], result["bad_archives"]
         try:
             archive = task._first_reader_archive(book)
             if not archive:
@@ -193,6 +200,11 @@ def _coverage(connection, cache, library):
                 close()
         except Exception:
             result["bad_archives"] += 1
+        finally:
+            if book.id in intake:
+                count = result["missing_pages"] - missing
+                status = "bad_source" if result["bad_archives"] != bad else "missing" if count else "ok"
+                intake[book.id].update(thumbnails=status, missing_pages=count)
     if books:
         report("scan_pages", len(books), len(books), "books", pages=result["pages"],
                missing=result["missing_pages"], failed=result["bad_archives"])
@@ -237,7 +249,8 @@ def _remove(connection, plan, check, total_files):
             report("clean_cache", removed, total_files, "files")
 
 
-def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False, *, coverage_only=False):
+def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, scheduled=False, *,
+                   coverage_only=False, intake=None):
     if not all((app_path, library_path, expected, cache_dir)):
         raise MaintenanceError("library")
     app = Path(app_path).resolve(strict=True)
@@ -263,7 +276,7 @@ def maintain_cache(app_path, library_path, expected, cache_dir, approved=None, s
         _verify(connection, "catalog")
         if coverage_only:
             # After generation we need a fresh, read-only verification, not a second cleanup plan.
-            result = _coverage(connection, _ReadCache(root), catalog.parent)
+            result = _coverage(connection, _ReadCache(root), catalog.parent, intake=intake)
             check()
             if _identity(connection, catalog, expected) != count:
                 raise MaintenanceError("changed")

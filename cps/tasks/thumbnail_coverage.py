@@ -58,7 +58,7 @@ def _store(app, library, summary, stamp):
                        (library, json.dumps(summary), stamp))
 
 
-def scan(app, directory, library, cache, *, scheduled=False, guard=None):
+def scan(app, directory, library, cache, *, scheduled=False, guard=None, intake=None):
     global _active
     if not all((app, directory, library, cache)):
         raise MaintenanceError("library")
@@ -68,7 +68,8 @@ def scan(app, directory, library, cache, *, scheduled=False, guard=None):
         stamp = _stamp(directory, cache)
         if guard:
             guard()
-        result, plan = maintain_cache(app, directory, library, cache, coverage_only=scheduled)
+        options = {"intake": intake} if intake else {}
+        result, plan = maintain_cache(app, directory, library, cache, coverage_only=scheduled, **options)
         if guard:
             guard()
         if stamp != _stamp(directory, cache):

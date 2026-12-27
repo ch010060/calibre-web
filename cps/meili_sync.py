@@ -328,8 +328,61 @@ def _write_vectors(client, identity, current, target, keys, value, guard):
     return latest
 
 
-def reconcile(action="scan", approved=None):
-    """Return public counts and a private preview fingerprint. Scans make no changes."""
+def _intake_index(intake, current, remote):
+    for key, row in intake.items():
+        if key not in current:
+            continue
+        if key not in remote:
+            row["index"] = "missing"
+        else:
+            row["index"] = "ok" if remote[key] == current[key] else "stale"
+
+
+def _intake_vectors(intake, client, current, target, status, gaps):
+    """Counts include manual vectors. Inspect just this intake, without attempting repairs."""
+    keys = []
+    for key, row in intake.items():
+        if status in ("disabled", "unavailable"):
+            row["vector"] = status
+        elif row["index"] != "ok":
+            row["vector"] = row["index"]
+        elif key in gaps:
+            row["vector"] = "missing"
+        else:
+            keys.append(key)
+    for start in range(0, len(keys), 32):
+        batch = keys[start:start + 32]
+        params = dict(ids=",".join(map(str, batch)), limit=len(batch), retrieveVectors="true")
+        try:
+            page = client.request("GET", client.prefix + "/documents", params=params)
+            docs = {doc["id"]: doc for doc in page["results"]}
+            if (len(docs) != page["total"] or len(docs) != len(page["results"])
+                    or any(type(key) is not int or key not in batch for key in docs)):
+                continue
+        except (MaintenanceError, OSError, ValueError, TypeError, KeyError):
+            # A failed optional read must not requeue the successful sync.
+            continue
+        for key in batch:
+            row = intake[key]
+            if key not in docs:
+                row.update(index="missing", vector="missing")
+                continue
+            doc = docs[key]
+            if _document_digest({k: v for k, v in doc.items() if k != "_vectors"}) != current[key]:
+                row.update(index="stale", vector="stale")
+                continue
+            try:
+                present, automatic = _vector_state(doc, target)
+            except (MaintenanceError, TypeError, KeyError):
+                continue
+            row["vector"] = ("ok" if automatic else "manual") if present else "missing"
+
+
+def reconcile(action="scan", approved=None, *, intake=None):
+    """Return counts and a preview fingerprint. Optionally fill private per-book intake rows."""
+    intake = intake or {}
+    for row in intake.values():
+        row.update(index="unavailable", vector="unavailable")
     if action not in ("scan", "sync", "rebuild", "repair"):
         raise MaintenanceError("invalid")
     if not meili.is_enabled() or config.config_use_google_drive:
@@ -359,6 +412,8 @@ def reconcile(action="scan", approved=None):
     plan = _digest([client.host, client.uid, identity, library, stamp, current, remote, sorted(stale),
                     target, result["vector_status"], gaps, aliases])
     if action == "scan":
+        _intake_index(intake, current, remote)
+        _intake_vectors(intake, client, current, target, result["vector_status"], gaps)
         report("scan_aliases", checked=len(remote), missing=len(missing), unknown=len(unknown),
                aliases_changed=aliases.changed, aliases_updated=0)
         return result, plan
@@ -379,9 +434,14 @@ def reconcile(action="scan", approved=None):
     guard()
     if client.identity() != identity:
         raise MaintenanceError("changed")
+    _intake_index(intake, current, remote)
+
     def verify(expected):
         snapshot, actual, coverage = client.snapshot("verify_index")
-        if not snapshot or snapshot[0] != identity[0] or actual != expected:
+        if not snapshot or snapshot[0] != identity[0]:
+            raise MaintenanceError("verify")
+        _intake_index(intake, current, actual)
+        if actual != expected:
             raise MaintenanceError("verify")
         guard()
         return snapshot, coverage
@@ -389,7 +449,7 @@ def reconcile(action="scan", approved=None):
     def repair(expected, identity, gaps):
         eligible = sorted(key for key in gaps if current[key] == expected[key])
         if not eligible:
-            return identity
+            return identity, gaps
         report("repair_vectors", 0, len(eligible), "documents")
         # Keep batches below the older Ollama extractor's 40-request buffer.
         for start in range(0, len(eligible), 32):
@@ -406,10 +466,11 @@ def reconcile(action="scan", approved=None):
         if result["vector_missing"] is not None:
             result["repaired"] = len(set(eligible) - remaining.keys())
         report("verify_vectors", repaired=result["repaired"], aliases_changed=aliases.changed, aliases_updated=0)
-        return identity
+        return identity, remaining
 
     if action == "repair":
-        repair(remote, identity, gaps)
+        identity, gaps = repair(remote, identity, gaps)
+        _intake_vectors(intake, client, current, target, result["vector_status"], gaps)
         return result, None
     if identity is None:
         client.create()
@@ -452,10 +513,11 @@ def reconcile(action="scan", approved=None):
     result.update(indexed=len(expected), uploaded=len(upload), missing=0, changed=0)
     if upload or result["removed"]:
         gaps = _coverage(client, identity, expected, current, embedded, target, result)
-    identity = repair(expected, identity, gaps)
+    identity, gaps = repair(expected, identity, gaps)
     if aliases.changed:
         report("sync_aliases", aliases_changed=aliases.changed)
     updated = meili_alias_sync.apply(client, identity, app, library, aliases, guard)
+    _intake_vectors(intake, client, current, target, result["vector_status"], gaps)
     result.update(aliases_changed=0, aliases_updated=updated, aliases_recoverable=0)
     report("verify_index", checked=len(expected), uploaded=len(upload), removed=result["removed"],
            unknown=len(unknown), repaired=result["repaired"], aliases_changed=0, aliases_updated=updated)
