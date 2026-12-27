@@ -172,6 +172,44 @@ class DailySnapshotTest(TestCase):
                 job.assert_not_called()
             self.assertEqual(self.task.latest['creator_paused'], 'search')
 
+    def test_pause_mid_artwork_keeps_request_and_completed_banner(self):
+        from cps import creator_directory
+        from scripts import creator_maintenance as jobs
+
+        def render(*args, guard, **kwargs):
+            guard()
+            admin.return_value = "paused"
+            guard()
+            self.fail("continued after pause")
+
+        for stage in ("banners", "backdrops"):
+            with self.subTest(stage=stage), NamedTemporaryFile() as file, \
+                    patch.object(creator_directory.cli_param, 'settings_path', 'app', create=True), \
+                    patch.object(creator_directory, 'sidecar', return_value=Path(file.name)), \
+                    patch.object(daily.intake_status, 'foreground', return_value=None), \
+                    patch.object(daily.maintenance_events, 'pause_reason', return_value=None) as admin, \
+                    patch('scripts.creator_maintenance.run_daily', return_value={}), \
+                    patch('scripts.creator_pixiv.refresh_creator_pixiv', return_value={}), \
+                    patch('scripts.creator_banners.build_creator_banners', return_value={'written': 1}) as banners, \
+                    patch('scripts.creator_backdrops.build_creator_backdrops', return_value={'written': 1}) as bg:
+                state = Path(file.name)
+                jobs.enqueue(state, "a1")
+                target = banners if stage == "banners" else bg
+                target.side_effect = render
+                task = schedule.get_scheduled_tasks(False)[0][0]()
+                task.start(None)
+                self.assertEqual(task.latest["state"], "deferred")
+                self.assertEqual(task.latest["phase_states"]["creator_" + stage], "deferred")
+                self.assertEqual(jobs.artwork_requests(state), ("a1",))
+                if stage == "banners":
+                    bg.assert_not_called()
+                target.side_effect = None
+                admin.return_value = None
+                schedule.get_scheduled_tasks(False)[0][0]().start(None)
+                self.assertEqual(banners.call_args.kwargs["regenerate"], ("a1",) if stage == "banners" else ())
+                self.assertEqual(bg.call_args.kwargs["regenerate"], ("a1",))
+                self.assertEqual(jobs.artwork_requests(state), ())
+
     def test_manual_artwork_pair_is_scheduled_together(self):
         from cps import creator_directory
         with NamedTemporaryFile() as file, \

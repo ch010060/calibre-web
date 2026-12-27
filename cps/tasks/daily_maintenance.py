@@ -268,29 +268,43 @@ class DailyMaintenance(CalibreTask):
                     except Exception as exc:
                         report[phase] = {'error': type(exc).__name__}
                     guard()
+                class ArtworkPaused(Exception):
+                    pass
+
+                def artwork_guard():
+                    guard()
+                    if paused_by_admin():
+                        raise ArtworkPaused
+
+                def render(builder, *args, keys):
+                    timing.begin(phase)
+                    try:
+                        artwork_guard()
+                        summary = builder(creator_directory.location(), catalog.parent, *args,
+                                          regenerate=keys, guard=artwork_guard)
+                    except ArtworkPaused:
+                        timing.metrics[phase] = {"paused": True}
+                        return
+                    timing.metrics[phase] = summary
+                    report[phase] = summary['written']
+
                 if allow_artwork() and creator_directory.sidecar('banners').is_file():
                     phase = "creator_banners"
-                    timing.begin(phase)
-                    guard()
                     from scripts.creator_banners import build_creator_banners
-                    summary = build_creator_banners(creator_directory.location(), catalog.parent,
-                                                    creator_directory.sidecar('banners'),
-                                                    creator_directory.sidecar('edits'), regenerate=regenerate)
-                    timing.metrics[phase] = summary
-                    report[phase] = summary['written']
+                    from scripts.creator_maintenance import pending_banners
+                    pending = pending_banners(state, regenerate)
+                    render(build_creator_banners, creator_directory.sidecar('banners'),
+                           creator_directory.sidecar('edits'), keys=pending)
+                    if pending and phase in report:
+                        guard()
+                        artwork_requests(state, banners_done=pending)
                 # A manual refresh is acknowledged only after both assets have been written.
-                if ((regenerate and 'creator_banners' in report or allow_artwork())
+                if ((regenerate and 'creator_banners' in report and not paused_by_admin() or allow_artwork())
                         and creator_directory.sidecar('backdrops').is_file()):
                     phase = "creator_backdrops"
-                    timing.begin(phase)
-                    guard()
                     from scripts.creator_backdrops import build_creator_backdrops
-                    summary = build_creator_backdrops(creator_directory.location(), catalog.parent,
-                                                      creator_directory.sidecar('backdrops'),
-                                                      creator_directory.sidecar('edits'),
-                                                      creator_directory.sidecar('banners'), regenerate=regenerate)
-                    timing.metrics[phase] = summary
-                    report[phase] = summary['written']
+                    render(build_creator_backdrops, creator_directory.sidecar('backdrops'),
+                           creator_directory.sidecar('edits'), creator_directory.sidecar('banners'), keys=regenerate)
                 if regenerate and 'creator_banners' in report and 'creator_backdrops' in report:
                     guard()
                     artwork_requests(state, completed=regenerate)

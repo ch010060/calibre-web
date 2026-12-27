@@ -119,4 +119,9 @@ class ConsoleTests(TestCase):
         with closing(sqlite3.connect(self.state)) as db:
             self.assertEqual(db.execute('SELECT * FROM rescan_requests').fetchall(), [(1, 'x')])
         self.assertEqual(jobs.artwork_requests(self.state), ('a1',))
+        self.assertEqual(jobs.pending_banners(self.state, ('a1',)), ('a1',))
+        self.assertEqual(jobs.artwork_requests(self.state, banners_done=('a1',)), ('a1',))
+        self.assertEqual(jobs.pending_banners(self.state, ('a1',)), ())
         self.assertEqual(jobs.artwork_requests(self.state, ('a1',)), ())
+        jobs.enqueue(self.state, 'a1')
+        self.assertEqual(jobs.pending_banners(self.state, jobs.artwork_requests(self.state)), ('a1',))
