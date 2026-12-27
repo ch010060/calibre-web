@@ -174,3 +174,17 @@ class CreatorBannersTest(unittest.TestCase):
         self.assertEqual(self.build(), dict(written=0, unchanged=2, removed=0))
         with self.assertRaises(ValueError):
             build_creator_banners(self.catalog, self.root, self.catalog)
+
+    def test_only_unused_vision_entries_are_retired(self):
+        import hashlib
+        self.build()
+        hashes = [hashlib.sha256((self.root / str(i) / 'cover.jpg').read_bytes()).hexdigest()
+                  for i in (1, 2, 3)]
+        with closing(sqlite3.connect(self.output)) as cx, cx:
+            cx.execute('CREATE TABLE vision_v2(sha256 TEXT PRIMARY KEY, boxes TEXT)')
+            cx.executemany("INSERT INTO vision_v2 VALUES (?, '{}')", [(h,) for h in hashes])
+        with closing(sqlite3.connect(self.root / 'metadata.db')) as cx, cx:
+            cx.execute('DELETE FROM books WHERE id=1')
+        self.assertEqual(self.build()['removed'], 1)
+        with closing(sqlite3.connect(self.output)) as cx:
+            self.assertEqual({h for h, in cx.execute('SELECT sha256 FROM vision_v2')}, set(hashes[1:]))

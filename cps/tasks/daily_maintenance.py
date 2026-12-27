@@ -185,6 +185,16 @@ class DailyMaintenance(CalibreTask):
                                                     creator_directory.sidecar('banners'),
                                                     creator_directory.sidecar('edits'))
                     report[phase] = summary['written']
+                if (getattr(creator_directory.cli_param, 'settings_path', None)
+                        and creator_directory.sidecar('backdrops').is_file()):
+                    phase = "creator_backdrops"
+                    guard()
+                    from scripts.creator_backdrops import build_creator_backdrops
+                    summary = build_creator_backdrops(creator_directory.location(), catalog.parent,
+                                                      creator_directory.sidecar('backdrops'),
+                                                      creator_directory.sidecar('edits'),
+                                                      creator_directory.sidecar('banners'))
+                    report[phase] = summary['written']
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             if phase == "database" and "rows" not in report:

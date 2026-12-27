@@ -9,7 +9,7 @@ from contextlib import closing
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from flask import abort, flash, make_response, redirect, request, url_for
 from flask_login import current_user
@@ -84,6 +84,9 @@ def edited_catalog(path, version, edits, edit_version):
         profiles = data['profiles'].copy()
         if cx.execute("SELECT 1 FROM sqlite_master WHERE name='edits'").fetchone():
             choices = {}
+            backgrounds = {}
+            if cx.execute("SELECT 1 FROM sqlite_master WHERE name='backgrounds'").fetchone():
+                backgrounds = dict(cx.execute('SELECT key, length(image) FROM backgrounds'))
             if cx.execute("SELECT 1 FROM sqlite_master WHERE name='banner_choices'").fetchone():
                 choices = {k: dict(strategy=m, book_id=b, decision=d, source_label=s, can_undo=bool(u))
                            for k, m, b, d, s, u in cx.execute(
@@ -94,6 +97,8 @@ def edited_catalog(path, version, edits, edit_version):
                 if key not in profiles:
                     continue
                 row = profiles[key] = dict(profiles[key], revision=revision, **choices.get(key, {}))
+                if key in backgrounds:
+                    row['background'] = 'manual' if backgrounds[key] else 'hidden'
                 if aliases is not None:
                     row['aliases'] = json.loads(aliases)
                     row['terms'] = terms(row)
@@ -154,6 +159,85 @@ def public_link(item):
         return False
 
 
+def source_links(row):
+    """Keep one direct profile per common platform, independent of review state."""
+    order = ('Pixiv', 'FANBOX', 'X', 'Plurk', '台灣同人誌中心', '官網', 'Bangumi', 'Pixiv Sketch')
+    chosen = {}
+    other = {}
+    seen = set()
+    for name, url in row['primary']:
+        if public_link([url]):
+            chosen.setdefault(name, url)
+            other.setdefault(url, '')
+    for url, label in row['urls']:
+        if not public_link([url]):
+            continue
+        parsed = urlsplit(url)
+        host = parsed.hostname.removeprefix('www.')
+        path = parsed.path.strip('/')
+        name = None
+        if host == 'pixiv.net':
+            if path == 'member.php':
+                path = 'users/' + parse_qs(parsed.query).get('id', [''])[0]
+            if path.startswith('users/') and path[6:].isdigit():
+                name, url = 'Pixiv', 'https://www.pixiv.net/' + path
+        elif host in ('twitter.com', 'x.com') and path and '/' not in path and path not in ('home', 'search', 'intent'):
+            name, url = 'X', 'https://x.com/' + path
+        elif host.endswith('.fanbox.cc') and not path:
+            name = 'FANBOX'
+        elif host == 'plurk.com' and path and '/' not in path:
+            name = 'Plurk'
+        elif host == 'doujin.com.tw' and path.startswith(('authors/info/', 'groups/info/')):
+            name = '台灣同人誌中心'
+        elif host == 'sketch.pixiv.net' and path.startswith('@') and '/' not in path:
+            name = 'Pixiv Sketch'
+        if name and label not in ('歷史', '參考', '佐證'):
+            chosen.setdefault(name, url)
+        other.setdefault(url, label)
+
+    def distinct(url):
+        parsed = urlsplit(url)
+        host = parsed.hostname.removeprefix('www.')
+        if host in ('twitter.com', 'x.com'):
+            identity = ('x.com', parsed.path.rstrip('/').casefold())
+        else:
+            identity = (host, parsed.path.rstrip('/'), parsed.query)
+        if identity in seen:
+            return False
+        seen.add(identity)
+        return True
+
+    priority = sorted(chosen, key=lambda name: order.index(name) if name in order else len(order))
+    primary = [(name, chosen[name]) for name in priority if distinct(chosen[name])]
+    return primary, [(url, label) for url, label in other.items() if distinct(url)]
+
+
+def work_metadata(ids, preview):
+    """Only the visible slice. Never open archives in the directory request."""
+    if not ids:
+        return {}
+    from . import config, language_badges
+    from .library_progress import _page_counts
+    counts = _page_counts(ids)
+    langs = dict(language_badges._language_rows(ids))
+    formats = calibre_db.session.query(db.Data.book, db.Data.format, db.Data.uncompressed_size).filter(
+        db.Data.book.in_(ids)).order_by(db.Data.id)
+    result = {}
+    for bid, fmt, size in formats:
+        if bid in result and fmt != 'CBZ':
+            continue
+        pages = counts.get(bid)
+        samples = []
+        if (preview and pages and fmt == 'CBZ' and current_user.role_viewer()
+                and config.config_content_thumbs_enabled):
+            samples = list(range(3, min(6, pages) + 1))
+        language = langs.get(bid, '')
+        codes = language_badges.language_codes([language])
+        result[bid] = dict(lang={'zh': '中文', 'ja': '日文'}[codes[0]] if codes else language,
+                           format=fmt, pages=pages, size=f'{size / 1000000:.1f} MB' if size else '', preview=samples)
+    return result
+
+
 def visible(data, keys=None):
     q = calibre_db.session.query(db.Books.id, db.Books.uuid, db.Books.title).filter(calibre_db.common_filters())
     scope = set(keys) if keys is not None else None
@@ -197,6 +281,50 @@ def smart_banner(data, key, row, titles, variant=None):
         return None
 
 
+def backdrop(data, key, row, titles, variant=None):
+    """Read the fingerprint or one image, rechecking every source on each request."""
+    if not titles or row.get('skip_banner') or row.get('background') == 'hidden':
+        return None
+    manual = row.get('background') == 'manual'
+    try:
+        if manual or row.get('banner_override'):
+            if not manual and not row.get('banner'):
+                return None
+            if not variant:
+                return row['revision']
+            sql = ('SELECT image FROM backgrounds WHERE key=?' if manual
+                   else 'SELECT banner FROM edits WHERE key=?')
+            with closing(sqlite3.connect(sidecar('edits').as_uri() + '?mode=ro', uri=True)) as cx:
+                pic = cx.execute(sql, (key,)).fetchone()
+            return ('image/jpeg', pic[0]) if pic else None
+        mode = row.get('strategy', 'auto')
+        path = sidecar('backdrops')
+        if mode == 'collage' or not path.is_file():
+            return None
+        column = {None: 'fingerprint', 'desktop': 'desktop', 'tablet': 'tablet', 'mobile': 'mobile'}[variant]
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as cx:
+            pic = cx.execute('SELECT sources, native, mode, ' + column + ' FROM backdrops '
+                             'WHERE key=? AND requested_mode=? AND requested_book IS ?',
+                             (key, mode, row.get('book_id'))).fetchone()
+        if not pic:
+            return None
+        sources, native, origin, value = pic
+        refs = json.loads(sources)
+        if origin in ('spread', 'title'):
+            from . import config
+            if not current_user.role_viewer() or not config.config_content_thumbs_enabled:
+                return None
+        if origin == 'native' and (not native or native != row.get('banner')):
+            return None
+        if not refs and origin not in ('native', 'color'):
+            return None
+        if all(int(b) in titles and int(b) in row['books'] and data['books'][b]['uuid'] == uuid
+               for b, uuid in refs.items()):
+            return ('image/webp', value) if variant else value
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def response():
     data = catalog()
     if not data:
@@ -229,14 +357,21 @@ def response():
 
     items = [card(k, r) for k, r in results if any(i in titles for i in r['books'])]
     items.sort(key=lambda x: (query not in profiles[x['key']]['terms'], -x['count'], x['name']))
-    related, links, works = [], [], []
+    related, links, works, primary = [], [], [], []
     if focus:
         work_ids = ids(focus)
         if not work_ids:
             abort(404)
-        art = smart_banner(data, chosen, focus, titles)
-        if art:
-            focus = dict(focus, smart=True, platform='作品配色' if art == 'color' else '作品封面')
+        background = backdrop(data, chosen, focus, titles)
+        if background:
+            focus = dict(focus, backdrop=background,
+                         backdrop_manual=bool(focus.get('background') or focus.get('banner_override')))
+        elif focus.get('background') == 'hidden':
+            focus = dict(focus, banner='', badge=False)
+        else:
+            art = smart_banner(data, chosen, focus, titles)
+            if art:
+                focus = dict(focus, smart=True, platform='作品配色' if art == 'color' else '作品封面')
         for key in focus['related']:
             row = profiles[key]
             # The display count is limited to this author's visible works with this circle.
@@ -246,8 +381,7 @@ def response():
                 info['count'] = len(overlap)
                 related.append(info)
         related.sort(key=lambda x: (-x['count'], x['name']))
-        links = [link for link in focus['urls'] if public_link(link)]
-        links.sort(key=lambda item: item[1] in ('候選', '歷史', '參考', '佐證'))
+        primary, links = source_links(focus)
         works = [(b, titles[b], data['books'][str(b)]['credits']) for b in work_ids]
     compact = request.args.get('density') == 'list'
     total = len(works or items)
@@ -262,7 +396,8 @@ def response():
     result = render_title_template('creator_directory.html', page='creators', query_text=term,
                                    title=focus['name'] if focus else '作者與社團', focus=focus, key=chosen,
                                    items=items[span], works=works[span], related=related, sources=links,
-                                   primary=[(name, u) for name, u in focus['primary'] if public_link([u])] if focus else [],
+                                   primary=primary, work_meta=work_metadata([w[0] for w in works[span]],
+                                                                           total == 1 and not compact),
                                    can_edit=current_user.role_admin(), compact=compact, href=href, number=page,
                                    total=total, next_page=total > page * size)
     result = make_response(result)
@@ -283,7 +418,11 @@ def portrait(key, banner=False):
         variant = request.args['variant']
         data = catalog()
         row = data and data['profiles'].get(key)
-        if not row or variant not in ('desktop', 'mobile'):
+        if not row:
+            abort(404)
+        if variant in ('background-desktop', 'background-tablet', 'background-mobile'):
+            return image_response(backdrop(data, key, row, visible(data, row['books']), variant[11:]))
+        if variant not in ('desktop', 'mobile'):
             abort(404)
         titles = visible(data, row['books'])
         return image_response(('image/webp', titles and smart_banner(data, key, row, titles, variant)))
@@ -374,6 +513,12 @@ def save_edit(key, revision, changes, review=False, undo=False):
         if undo or (not review and ('face' in changes or 'banner' in changes)):
             cx.execute('DELETE FROM creator_undo WHERE key=?', (key,))
         values.update(changes)
+        if 'background' in changes:
+            cx.execute('CREATE TABLE IF NOT EXISTS backgrounds(key TEXT PRIMARY KEY, image BLOB NOT NULL)')
+            if changes['background'] is None:
+                cx.execute('DELETE FROM backgrounds WHERE key=?', (key,))
+            else:
+                cx.execute('INSERT OR REPLACE INTO backgrounds VALUES (?,?)', (key, changes['background']))
         cx.execute('INSERT OR REPLACE INTO banner_choices VALUES (?,?,?,?,?)',
                    (key, values.get('mode') or 'auto', values.get('book_id'), values.get('decision'), values.get('source')))
         token = secrets.token_hex(16)
@@ -400,13 +545,15 @@ def edit(key):
                 aliases.append(name.strip())
         if len(aliases) > 80 or any(len(s) > 120 for s in aliases):
             abort(400)
-        if aliases != row['aliases']:
+        if names != row['aliases'] and aliases != row['aliases']:
             changes['aliases'] = json.dumps(aliases)
-    for field in ('face', 'banner'):
+    for field in ('face', 'banner', 'background'):
         mode = request.form.get(field + '_mode', 'keep')
         file = request.files.get(field)
+        if row.get('skip_banner') and field != 'face' and (file or mode != 'keep'):
+            abort(400)
         if file and mode == 'keep':
-            changes[field] = upload(file, field == 'banner')
+            changes[field] = upload(file, field != 'face')
         elif not file and mode in ('reset', 'hide'):
             changes[field] = None if mode == 'reset' else b''
         elif file or mode != 'keep':
@@ -419,5 +566,4 @@ def edit(key):
             changes.update(mode='auto', book_id=None)
         save_edit(key, request.form.get('revision'), changes)
         flash('已更新作者與社團資料。', 'success')
-    return redirect(url_for('web.creator_directory', who=key,
-                            density='list' if request.form.get('density') == 'list' else None), code=303)
+    return redirect(url_for('web.creator_review', tab='banners', who=key), code=303)

@@ -72,6 +72,7 @@ class CreatorTest(unittest.TestCase):
                                     check_visibility=lambda flag: True)
         self.visible = {1: 'Book'}
         for name, value in dict(location=lambda: self.path, current_user=self.user,
+                                work_metadata=lambda ids, preview: {},
                                 visible=lambda data, ids=None: self.visible, render_title_template=render_template).items():
             override = patch.object(directory, name, value)
             override.start()
@@ -217,6 +218,85 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(self.client.get('/creators/a1/banner').data, native)
         self.assertEqual(self.decision('undo', tab='history').status_code, 303)
         self.assertEqual(self.client.get('/creators/a1/banner').data, native)
+
+    def test_profile_sources_are_direct_and_distinct(self):
+        row = dict(primary=[['X', 'https://twitter.com/Example']],
+                   urls=[['https://x.com/example/', '候選'], ['https://www.pixiv.net/member.php?id=123', '候選'],
+                         ['https://www.pixiv.net/users/123', '候選'], ['https://sample.fanbox.cc/', '候選'],
+                         ['https://www.plurk.com/author', '個人頁'], ['https://example.org/articles', '參考'],
+                         ['https://bad@www.pixiv.net/users/123', '個人頁'], ['javascript:unsafe', '候選']])
+        primary, other = directory.source_links(row)
+        self.assertEqual([name for name, _ in primary], ['Pixiv', 'FANBOX', 'X', 'Plurk'])
+        self.assertEqual(other, [('https://example.org/articles', '參考')])
+        html = self.client.get('/creators?who=a1').get_data(as_text=True)
+        for text in ['候選', '頭像審核', '設定橫幅', '編輯作者資料', 'csrf_token']:
+            self.assertNotIn(text, html)
+
+    def test_profile_without_artwork_can_still_edit_portrait_and_aliases(self):
+        directory.catalog()['profiles']['a1']['skip_banner'] = True
+        html = self.client.get('/creators/review?tab=banners&who=a1').get_data(as_text=True)
+        for field in ['/creators/a1/edit', 'name="face"', 'name="aliases"']:
+            self.assertIn(field, html)
+        for field in ['name="banner"', 'name="background"', '儲存橫幅設定']:
+            self.assertNotIn(field, html)
+        edit = '/creators/a1/edit'
+        self.assertEqual(self.client.post(edit, data=dict(revision='', background_mode='hide')).status_code, 400)
+        form = dict(revision='', aliases='Writer', face_mode='hide')
+        self.assertEqual(self.client.post(edit, data=form).status_code, 303)
+        self.assertEqual(directory.matches('Writer'), [('a1', 'A')])
+        self.assertEqual(directory.catalog()['profiles']['a1']['decision'], 'hidden')
+
+    def test_responsive_background_permissions_and_overrides(self):
+        endpoint = '/creators/a1/banner?variant=background-'
+        path = directory.sidecar('backdrops')
+        with closing(sqlite3.connect(path)) as cx, cx:
+            cx.execute('CREATE TABLE backdrops(key, fingerprint, sources, desktop, tablet, mobile, '
+                       'mode, requested_mode, requested_book, native)')
+            cx.execute("INSERT INTO backdrops VALUES ('a1','v1',?,?,?,?, 'cover','auto',NULL,NULL)",
+                       (json.dumps({'1': 'x'}), b'desktop', b'tablet', b'mobile'))
+        for size in ['desktop', 'tablet', 'mobile']:
+            pic = self.client.get(endpoint + size)
+            self.assertEqual(pic.data, size.encode())
+            self.assertEqual(pic.mimetype, 'image/webp')
+            self.assertEqual(self.client.get(endpoint + size, headers={'If-None-Match': pic.headers['ETag']}).status_code, 304)
+        self.assertEqual(self.client.get(endpoint + 'bogus').status_code, 404)
+        review = self.client.get('/creators/review?tab=banners&who=a1').get_data(as_text=True)
+        self.assertIn('name="background"', review)
+        self.assertIn('name="aliases"', review)
+        self.visible.clear()
+        self.assertEqual(self.client.get(endpoint + 'desktop').status_code, 404)
+        self.visible[1] = 'Book'
+        with closing(sqlite3.connect(path)) as cx, cx:
+            cx.execute('UPDATE backdrops SET sources=?', (json.dumps({'1': 'old'}),))
+        self.assertEqual(self.client.get(endpoint + 'desktop').status_code, 404)
+        image = BytesIO()
+        Image.new('RGB', (80, 60)).save(image, 'PNG')
+        image.seek(0)
+        edit = '/creators/a1/edit'
+        self.assertEqual(self.client.post(edit, data=dict(revision='', background=(image, 'bg.png'))).status_code, 303)
+        manual = self.client.get(endpoint + 'desktop').data
+        self.assertTrue(manual.startswith(b'\xff\xd8'))
+        self.assertEqual(self.client.post(edit, data=dict(revision='', background_mode='hide')).status_code, 409)
+        self.assertEqual(self.decision('banner', tab='banners', strategy='none').status_code, 303)
+        self.assertEqual(self.client.get(endpoint + 'tablet').data, manual)
+        self.assertEqual(self.decision('undo', tab='history').status_code, 303)
+        with closing(sqlite3.connect(path)) as cx, cx:
+            cx.execute('UPDATE backdrops SET sources=?, desktop=?', (json.dumps({'1': 'x'}), b'new'))
+        self.assertEqual(self.client.get(endpoint + 'desktop').data, manual)
+        for mode, expected in [('hide', 404), ('reset', 200)]:
+            revision = directory.catalog()['profiles']['a1']['revision']
+            self.assertEqual(self.client.post(edit, data=dict(revision=revision, background_mode=mode)).status_code, 303)
+            self.assertEqual(self.client.get(endpoint + 'desktop').status_code, expected)
+        self.assertEqual(self.client.get(endpoint + 'desktop').data, b'new')
+        with closing(sqlite3.connect(path)) as cx, cx:
+            cx.execute("UPDATE backdrops SET mode='spread'")
+        self.user.role_viewer = lambda: False
+        self.assertEqual(self.client.get(endpoint + 'desktop').status_code, 404)
+        self.user.role_viewer = lambda: True
+        with patch('cps.config', SimpleNamespace(config_content_thumbs_enabled=False)):
+            self.assertEqual(self.client.get(endpoint + 'desktop').status_code, 404)
+        with patch('cps.config', SimpleNamespace(config_content_thumbs_enabled=True)):
+            self.assertEqual(self.client.get(endpoint + 'desktop').data, b'new')
 
     def test_edit(self):
         def save(**values):

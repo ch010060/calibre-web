@@ -11,10 +11,10 @@ from PIL import Image, ImageFilter, ImageOps
 
 if __package__:
     from .creator_composition import compose, cover_score
-    from .creator_vision import analyze
+    from .creator_vision import analyze, prune_vision
 else:
     from creator_composition import compose, cover_score
-    from creator_vision import analyze
+    from creator_vision import analyze, prune_vision
 
 
 def read_only(path):
@@ -140,6 +140,7 @@ def build_creator_banners(catalog, library, output, edits=None):
                    'desktop BLOB, mobile BLOB, mode TEXT, requested_mode TEXT, requested_book INTEGER)')
         previous = dict(cx.execute('SELECT key,fingerprint FROM banners'))
         pending, paths = [], {}
+        live = set()
         kept = 0
         for key, profile in data['profiles'].items():
             choice = choices.get(key, ('auto', None))
@@ -148,6 +149,7 @@ def build_creator_banners(catalog, library, output, edits=None):
                     or not any(b in books for b in profile['books'])):
                 continue
             candidates = [identity for identity, _ in cover_candidates(profile, books, library, choice[1])]
+            live.update(digest for _, _, digest in candidates)
             fingerprint = hashlib.sha256(json.dumps(['D2', choice, candidates]).encode()).hexdigest()
             old, _, last = previous.pop(key, '').partition(':')
             if old == fingerprint:
@@ -174,6 +176,7 @@ def build_creator_banners(catalog, library, output, edits=None):
         cx.executemany('INSERT OR REPLACE INTO banners VALUES (?,?,?,?,?,?,?,?)', changes)
         cx.executemany('UPDATE banners SET fingerprint=? WHERE key=?', refreshed)
         cx.executemany('DELETE FROM banners WHERE key=?', ((k,) for k in previous))
+        prune_vision(cx, live)
     return dict(written=len(changes), unchanged=kept + len(refreshed), removed=len(previous))
 
 

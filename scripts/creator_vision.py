@@ -7,6 +7,13 @@ from contextlib import closing
 from pathlib import Path
 
 
+def prune_vision(db, live):
+    """Drop geometry only inside a completed artwork refresh, in the same transaction."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='vision_v2'").fetchone():
+        unused = [(digest,) for digest, in db.execute('SELECT sha256 FROM vision_v2') if digest not in live]
+        db.executemany('DELETE FROM vision_v2 WHERE sha256=?', unused)
+
+
 def analyze(paths, cache):
     """Return saliency and text boxes as normalized [midX, midY, width, height] from top left."""
     if not all(re.fullmatch('[a-f0-9]{64}', key) for key in paths):

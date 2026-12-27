@@ -54,7 +54,7 @@ def listing():
     source = request.args.get('source', '')[:120]
     term = directory.fold(q)
     for key, row in data['profiles'].items():
-        if row.get('skip_banner') or not any(b in titles for b in row['books']):
+        if not any(b in titles for b in row['books']):
             continue
         if term and not any(term in t for t in row['terms']):
             continue
@@ -65,13 +65,16 @@ def listing():
         item = dict(key=key, name=row['name'], kind=row['kind'], aliases=row['aliases'], status=state,
                     can_undo=row.get('can_undo', False), source=label or '', strategy=row.get('strategy', 'auto'),
                     book_id=row.get('book_id'), order=row.get('edit_order', 0))
+        tabs['banners'].append(item)
+        if row.get('skip_banner'):
+            item.update(skip_banner=True, strategy='none')
+            continue
         if state in PENDING:
             tabs['portraits'].append(item)
         elif state == 'missing' and row['kind'] == '作者' and check:
             tabs['missing'].append(item)
         if item['can_undo'] or row.get('decision') or row.get('banner_override') or state == 'uploaded':
             tabs['history'].append(item)
-        tabs['banners'].append(item)
     tabs['portraits'].sort(key=lambda i: (PENDING.index(i['status']), i['name']))
     tabs['history'].sort(key=lambda i: -i['order'])
     tabs['banners'].sort(key=lambda i: (not data['profiles'][i['key']].get('review', {}).get('banner'), i['name']))
@@ -118,6 +121,10 @@ def queue():
             item['books'] = [dict(id=b, title=titles[b], cover=url_for('web.get_cover', book_id=b, resolution='sm'))
                              for b in (books if item is selected else books[:2])]
         if item is selected and context['tab'] == 'banners':
+            version = directory.backdrop(data, key, row, titles)
+            item.update(edit_revision=row.get('revision', ''), background=row.get('background'),
+                        background_url=url_for('web.creator_banner', key=key, variant='background-desktop',
+                                               v=version) if version else None)
             if directory.smart_banner(data, key, row, titles):
                 item['banner_url'] = url_for('web.creator_banner', key=key, variant='desktop')
             elif row.get('banner'):

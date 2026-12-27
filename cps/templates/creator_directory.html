@@ -1,99 +1,114 @@
 {% extends "layout.html" %}
 {% block header %}<link rel="stylesheet" href="{{ url_for('static', filename='css/creator-directory.css') }}">{% endblock %}
-{% macro portrait(k, x) -%}
-  {% if x.image %}<img class="cd-face{% if x.candidate %} cd-candidate{% endif %}" width="54" height="54" decoding="async" loading="lazy" src="{{ url_for('web.creator_portrait', key=k) }}" alt="{{ '候選頭像' if x.candidate else '' }}">
+{% macro portrait(k, x, lazy=true) -%}
+  {% if x.image %}<img class="cd-face" width="54" height="54" decoding="async"{% if lazy %} loading="lazy"{% endif %} src="{{ url_for('web.creator_portrait', key=k) }}" alt="">
   {% else %}<span class="cd-face" aria-hidden="true">{{ x.name[:1] }}</span>{% endif %}
 {%- endmacro %}
 {% macro tile(x) -%}
   <a href="{{ href(x.key) }}" class="cd-tile">{{ portrait(x.key, x) }}<span><b>{{ x.name }}</b>
   <small>{{ x.kind }} · {{ x.count }} 本{% if x.aliases %}　{{ x.aliases|join(' ／ ') }}{% endif %}{% if x.previous %}　原登錄「{{ x.previous|join(' ／ ') }}」{% endif %}</small></span></a>
 {%- endmacro %}
+{% macro search() %}
+  <form action="{{ url_for('web.creator_directory') }}" method="get" role="search">
+    <input name="q" type="search" maxlength="120" aria-label="搜尋作者或社團" value="{{ query_text }}" placeholder="輸入筆名或社團別名">
+    {% if compact %}<input type="hidden" name="density" value="list">{% endif %}
+    <button type="submit">搜尋</button>
+  </form>
+{% endmacro %}
 {% block body %}
-<div class="cd-root{% if compact %} cd-dense{% endif %}">
+<main class="cd-root{% if compact %} cd-dense{% endif %}{% if focus %} cd-profile{% endif %}">
+  {% if focus and focus.backdrop %}
+    <picture class="cd-wall{% if focus.backdrop_manual %} cd-manual{% endif %}">
+      <source media="(max-width:680px)" srcset="{{ url_for('web.creator_banner', key=key, variant='background-mobile', v=focus.backdrop) }}">
+      <source media="(max-width:1150px)" srcset="{{ url_for('web.creator_banner', key=key, variant='background-tablet', v=focus.backdrop) }}">
+      <img src="{{ url_for('web.creator_banner', key=key, variant='background-desktop', v=focus.backdrop) }}" alt="" fetchpriority="high" width="1600" height="900">
+    </picture>
+  {% elif focus and (focus.smart or (focus.banner and not focus.badge)) %}
+    <picture class="cd-wall cd-art{% if focus.smart %} cd-smart{% endif %}">
+      {% if focus.smart %}
+        <source media="(max-width:760px)" srcset="{{ url_for('web.creator_banner', key=key, variant='mobile') }}">
+        <img src="{{ url_for('web.creator_banner', key=key, variant='desktop') }}" alt="" width="1800" height="504">
+      {% else %}
+        <img src="{{ url_for('web.creator_banner', key=key) }}" alt="" style="object-position:{{ focus.focus|default('50% 40%') }}">
+      {% endif %}
+    </picture>
+  {% endif %}
   <div class="cd-tools">
-    <a href="{{ href() }}">作者與社團</a>
-    {% if can_edit %}<a class="cd-button" href="{{ url_for('web.creator_review', density='list' if compact else None) }}">頭像審核</a>{% endif %}
-    <form action="{{ url_for('web.creator_directory') }}" method="get" role="search">
-      <input name="q" type="search" maxlength="120" aria-label="搜尋作者或社團" value="{{ query_text }}" placeholder="輸入筆名或社團別名">
-      {% if compact %}<input type="hidden" name="density" value="list">{% endif %}
-      <button type="submit">搜尋</button>
-    </form>
+    {% if focus %}
+      <a href="{{ href() }}">‹ 作者與社團</a>
+      <details><summary>搜尋作者</summary>{{ search() }}</details>
+    {% else %}
+      <h1>作者與社團</h1>{{ search() }}
+    {% endif %}
     <a class="cd-button" href="{{ href(key,query_text,number,not compact) }}">{{ '縮圖' if compact else '密集' }}</a>
   </div>
   {% if focus %}
-  <section class="cd-hero{% if focus.smart %} cd-art cd-smart{% elif focus.banner and not focus.badge %} cd-art{% endif %}">
-    {% if focus.smart or (focus.banner and not focus.badge) %}
-    <div class="cd-banner">
-      {% if focus.smart %}
-      <picture>
-        <source media="(max-width:760px)" srcset="{{ url_for('web.creator_banner', key=key, variant='mobile') }}">
-        <img src="{{ url_for('web.creator_banner', key=key, variant='desktop') }}" alt="" decoding="async">
-      </picture>
-      {% else %}
-      <img src="{{ url_for('web.creator_banner', key=key) }}" alt="" decoding="async" style="object-position:{{ focus.focus|default('50% 40%') }}">
-      <span>{{ focus.platform }}</span>
-      {% endif %}
+  <section class="cd-hero">
+    <div class="cd-lead">{{ portrait(key, focus, false) }}<div><strong>{{ focus.kind }}</strong>
+      <h1>{{ focus.name }}</h1>
+      {% if focus.aliases %}<small>{{ focus.aliases|join(' · ') }}</small>{% endif %}
+      {% if focus.previous %}<small>原登錄「{{ focus.previous|join(' ／ ') }}」</small>{% endif %}
+    </div></div>
+    {% if focus.badge %}<img class="cd-badge" src="{{ url_for('web.creator_banner', key=key) }}" width="{{ focus.badge[0] }}" height="{{ focus.badge[1] }}" alt="{{ focus.platform }} 社團橫幅">{% endif %}
+    {% if primary or sources %}
+    <div class="cd-platforms">
+      {% for platform, u in primary %}
+        <a class="cd-button" target="_blank" rel="noopener noreferrer" href="{{ u }}">{{ platform }} <span aria-hidden="true">↗</span></a>
+      {% endfor %}
+      {% if sources %}<details class="cd-sources"><summary>其他來源 <span>{{ sources|length }}</span></summary>
+        <div tabindex="0" role="region" aria-label="其他來源">
+          {% for url, level in sources %}<a href="{{ url }}" rel="noopener noreferrer" target="_blank">{{ url }}</a>{% endfor %}
+        </div>
+      </details>{% endif %}
     </div>
     {% endif %}
-    <div class="cd-info">
-      <div class="cd-lead">{{ portrait(key, focus) }}<div><strong>{{ focus.kind }}　／　{{ total }} 本</strong>
-        <h1>{{ focus.name }}</h1>{{ focus.aliases|join(' · ') }}
-        {% if focus.image and (focus.portrait_source or focus.candidate) %}<small>{{ '候選頭像' if focus.candidate else '頭像' }} · {{ focus.portrait_source }}</small>{% endif %}</div></div>
-      {% if focus.previous %}<small>原登錄「{{ focus.previous|join(' ／ ') }}」，僅供查找。</small>{% endif %}
-      {% if focus.badge %}<img class="cd-badge" src="{{ url_for('web.creator_banner', key=key) }}" width="{{ focus.badge[0] }}" height="{{ focus.badge[1] }}" alt="{{ focus.platform }} 社團橫幅">{% endif %}
-      <div class="cd-platforms">{% for platform, u in primary %}
-        <a class="cd-button" target="_blank" rel="noopener noreferrer" href="{{ u }}">{{ platform }} ↗</a>
-      {% endfor %}</div>
-    </div>
   </section>
-  {% if sources %}<details class="cd-sources"><summary>全部來源（{{ sources|length }}）</summary>
-    <small>候選、歷史及參考連結僅供查證，尚未確認為本人帳號。</small>
-    {% for url, level in sources %}<a href="{{ url }}" rel="noopener noreferrer" target="_blank"><span>{{ level }}</span> {{ url }}</a>{% endfor %}
-  </details>{% endif %}
-  {% if can_edit %}
-  {% if not focus.skip_banner %}<a class="cd-button" href="{{ url_for('web.creator_review',tab='banners',who=key) }}">設定橫幅</a>{% endif %}
-  <details class="cd-editor"><summary>編輯{{ focus.kind }}資料</summary>
-    <form action="{{ url_for('web.edit_creator', key=key) }}" method="post" enctype="multipart/form-data">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="revision" value="{{ focus.revision|default('') }}">
-      {% if compact %}<input type="hidden" name="density" value="list">{% endif %}
-      <label>別名（每行一個）<textarea rows="4" name="aliases">{{ focus.aliases|join('\n') }}</textarea></label>
-      <label><input type="checkbox" name="reset_aliases" value="1"> 還原匯入的別名</label>
-      <small>JPEG、PNG 或 WebP，每張最多 5 MiB、1,600 萬像素。頭像會從中央裁成正方形。</small>
-      {% for field, label in [('face','頭像'), ('banner','橫幅')] %}
-      <div><label>{{ label }}<input type="file" name="{{ field }}" accept="image/jpeg,image/png,image/webp"></label>
-        <select name="{{ field }}_mode" aria-label="{{ label }}處理方式">
-          <option value="keep">保留或上傳新圖</option><option value="reset">還原匯入圖片</option><option value="hide">隱藏圖片</option>
-        </select>
-      </div>
-      {% endfor %}
-      <button type="submit">儲存變更</button>
-    </form>
-  </details>
-  {% endif %}
-  {% if related %}<h2>{{ '相關社團' if focus.kind == '作者' else '作品署名' }}</h2>
-    <div class="cd-index cd-related">{% for r in related %}{{ tile(r) }}{% endfor %}</div>{% endif %}
   {% else %}
-  <div class="cd-platforms"><a class="cd-button" href="{{ href() }}">全部</a>
-    <a class="cd-button" href="{{ href('', '作者：') }}">作者</a>
-    <a class="cd-button" href="{{ href('', '社團：') }}">社團</a>
-    <a class="cd-button" href="{{ url_for('web.author_list', original=1) }}">Calibre 原始清單</a>
-  </div>
+    <div class="cd-platforms"><a class="cd-button" href="{{ href() }}">全部</a>
+      <a class="cd-button" href="{{ href('', '作者：') }}">作者</a>
+      <a class="cd-button" href="{{ href('', '社團：') }}">社團</a>
+      <a class="cd-button" href="{{ url_for('web.author_list', original=1) }}">Calibre 原始清單</a>
+    </div>
   {% endif %}
-  <h2>{{ '作品' if focus else '搜尋結果' if query_text else '全部' }} · {{ total }}</h2>
-  <div class="{{ 'cd-works' if focus else 'cd-index' }}">
-    {% for item in items %}{{ tile(item) }}{% endfor %}
-    {% for bid, title, credits in works %}
-      <article><a href="{{ url_for('web.show_book', book_id=bid) }}" data-comic-gallery>
-      {% if not compact %}<img src="{{ url_for('web.get_cover',book_id=bid,resolution='sm') }}" loading="lazy" decoding="async" alt="">{% endif %}
-      <b>{{ title }}</b></a><small>#{{ bid }}　{% for k, label in credits %}<a href="{{ href(k) }}">{{ label }}</a>{{ '、' if not loop.last }}{% endfor %}</small></article>
-    {% endfor %}
-  </div>
-  {% if not total %}<p>找不到相符的署名。可以嘗試其他筆名，或用「社團：」指定名稱。</p>{% endif %}
-  <nav aria-label="作者與社團翻頁">
-    {% if number>1 %}<a class="cd-button" href="{{ href(key,query_text,number-1) }}">上一頁</a>{% endif %}
-    {% if number>1 or next_page %}第 {{ number }} 頁{% endif %}
-    {% if next_page %}<a class="cd-button" href="{{ href(key,query_text,number+1) }}">下一頁</a>{% endif %}
-  </nav>
-</div>
+  <section class="cd-catalog">
+    <h2>{{ '館藏作品' if focus else '搜尋結果' if query_text else '全部' }} <span>{{ total }}</span></h2>
+    <div class="{{ 'cd-works' if focus else 'cd-index' }}{% if focus and total == 1 %} cd-single{% endif %}">
+      {% for item in items %}{{ tile(item) }}{% endfor %}
+      {% for bid, title, credits in works %}
+        {% set meta = (work_meta|default({})).get(bid, {}) %}
+        {% set gallery = url_for('web.show_book', book_id=bid) %}
+        <article>
+          <a href="{{ gallery }}" data-comic-gallery tabindex="-1" aria-label="{{ title }}">
+            <img class="cd-cover" src="{{ url_for('web.get_cover',book_id=bid,resolution='sm') }}" width="140" height="200" loading="lazy" decoding="async" alt="">
+          </a>
+          <div class="cd-book">
+            <h3><a href="{{ gallery }}" data-comic-gallery>{{ title }}</a></h3>
+            <small>#{{ bid }}{% for value in [meta.lang, meta.get('format'), (meta.pages|string ~ ' 頁') if meta.pages else '', meta.size if total == 1 else ''] if value %} · {{ value }}{% endfor %}</small>
+            {% if credits|length > 1 or (credits and credits[0][0] != key) %}
+              <small>{% for k, label in credits %}<a href="{{ href(k) }}">{{ label }}</a>{{ '、' if not loop.last }}{% endfor %}</small>
+            {% endif %}
+            {% if total == 1 %}<a class="cd-open" href="{{ gallery }}" data-comic-gallery>開啟畫廊 <span aria-hidden="true">→</span></a>{% endif %}
+          </div>
+          {% if total == 1 and not compact and meta.preview %}
+            <div class="cd-samples"><strong>內頁預覽</strong>
+              {% for page in meta.preview %}
+                <div><img width="160" height="100" loading="lazy" fetchpriority="low" decoding="async" src="{{ url_for('web.page_thumb',book_id=bid,page=page,w=160) }}" alt="第 {{ page }} 頁"><span>{{ page }}</span></div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
+    {% if not total %}<p>找不到相符的署名。可以嘗試其他筆名，或用「社團：」指定名稱。</p>{% endif %}
+    {% if number>1 or next_page %}
+      <nav aria-label="作者與社團翻頁">
+        {% if number>1 %}<a class="cd-button" href="{{ href(key,query_text,number-1) }}">上一頁</a>{% endif %}
+        第 {{ number }} 頁
+        {% if next_page %}<a class="cd-button" href="{{ href(key,query_text,number+1) }}">下一頁</a>{% endif %}
+      </nav>
+    {% endif %}
+    {% if related %}<h2>{{ '相關社團' if focus.kind == '作者' else '作品署名' }}</h2>
+      <div class="cd-index">{% for r in related %}{{ tile(r) }}{% endfor %}</div>{% endif %}
+  </section>
+</main>
 {% endblock %}
