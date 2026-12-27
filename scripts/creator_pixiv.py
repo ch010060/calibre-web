@@ -18,6 +18,8 @@ _PROFILE = re.compile(r'https?://(?:www\.)?pixiv\.net/(?:[a-z]{2}/)?(?:users/|me
                       r'([1-9][0-9]{0,14})/?(?:[?&#]\S*)?', re.IGNORECASE)
 _ORIGIN = 'https://www.pixiv.net/'
 _DAY = 86400
+_FETCH_ERRORS = (requests.RequestException, OSError, ValueError, KeyError, TypeError,
+                 AttributeError, Image.DecompressionBombError, SyntaxError)
 
 
 def _name(value):
@@ -94,16 +96,24 @@ def _fetch(session, uid, row):
     user = json.loads(raw)['body']
     if user.get('isPrivate') or str(user['userId']) != uid or _name(user['name']) not in {
             _name(n) for n in [row['name']] + row.get('aliases', []) if n}:
-        return {}
+        return {}, []
     result = {}
+    failures = []
     background = user.get('background') or {}
     urls = {'image': user.get('imageBig'), 'banner': None if background.get('isPrivate') else background.get('url')}
     for field, url in urls.items():
         if url and not row.get(field):
-            media = _picture(session, url, uid, field)
+            try:
+                media = _picture(session, url, uid, field)
+            except _FETCH_ERRORS as exc:
+                code = getattr(getattr(exc, 'response', None), 'status_code', None)
+                failures.append(code)
+                if code in (403, 429):
+                    break
+                continue
             if media:
                 result[field] = media
-    return result
+    return result, failures
 
 
 def _publish(catalog, edits, original, profiles, changes, report):
@@ -171,17 +181,17 @@ def refresh_creator_pixiv(catalog, library, edits, cache, *, limit=12, guard=Non
             report['checked'] += 1
             delay = 30 * _DAY
             try:
-                media = _fetch(session, uid, profiles[key])
-                if media:
-                    changes[key] = uid, media
-            except (requests.RequestException, OSError, ValueError, KeyError, TypeError, AttributeError,
-                    Image.DecompressionBombError, SyntaxError) as ex:
+                media, failures = _fetch(session, uid, profiles[key])
+            except _FETCH_ERRORS as exc:
+                media, failures = {}, [getattr(getattr(exc, 'response', None), 'status_code', None)]
+            if media:
+                changes[key] = uid, media
+            if failures:
                 report['failed'] += 1
-                code = getattr(getattr(ex, 'response', None), 'status_code', None)
-                if code in (403, 429):
+                if any(code in (403, 429) for code in failures):
                     state.execute('INSERT OR REPLACE INTO retry VALUES (?,?)', ('*', now + _DAY))
                     break
-                if code != 404:
+                if any(code != 404 for code in failures):
                     delay = _DAY
             state.execute('INSERT OR REPLACE INTO retry VALUES (?,?)', (uid, now + delay))
         if changes:

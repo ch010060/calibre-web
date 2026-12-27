@@ -93,6 +93,32 @@ class PixivTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(self.catalog.stat().st_mtime_ns, before)
 
+    def test_banner_not_found_keeps_portrait(self):
+        response = requests.Response()
+        response.status_code = 404
+        with patch.object(pixiv, '_get', side_effect=[
+                json.dumps(dict(body=self.user)).encode(), image(170, 170), requests.HTTPError(response=response)]):
+            self.assertEqual(self.run_job(), dict(checked=1, written=1, portraits=1, banners=0, failed=1))
+        self.assertEqual(self.run_job()['checked'], 0)
+
+    def test_bad_portrait_keeps_banner_and_retries_only_portrait(self):
+        with patch.object(pixiv, '_get', side_effect=[
+                json.dumps(dict(body=self.user)).encode(), b'broken', image(1200, 400)]):
+            self.assertEqual(self.run_job(), dict(checked=1, written=1, portraits=0, banners=1, failed=1))
+        with patch.object(pixiv.time, 'time', return_value=pixiv.time.time() + 2 * 86400):
+            self.assertEqual(self.run_job()['portraits'], 1)
+        self.assertNotIn(self.user['background']['url'], self.calls)
+
+    def test_throttled_banner_keeps_portrait_and_stops_batch(self):
+        self.rows['a2'] = profile('88')
+        self.store()
+        response = requests.Response()
+        response.status_code = 429
+        with patch.object(pixiv, '_get', side_effect=[
+                json.dumps(dict(body=self.user)).encode(), image(170, 170), requests.HTTPError(response=response)]):
+            self.assertEqual(self.run_job(), dict(checked=1, written=1, portraits=1, banners=0, failed=1))
+        self.assertEqual(self.run_job()['checked'], 0)
+
     def test_existing_image_preserved(self):
         self.rows['a1'].update(image='original', review={})
         self.store()
