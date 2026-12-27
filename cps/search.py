@@ -982,14 +982,13 @@ def render_search_results(term, offset=None, order=None, limit=None):
     if exact.ids or filters:
         query = calibre_db.search_query(term, config, *join)
         rows = query.with_entities(db.Books.id)
-        return show_ranked(exact.prioritize([key for key, in rows.order_by(db.Books.id.desc())]))
-    entries, result_count, pagination = calibre_db.get_search_results(term,
-                                                                      config,
-                                                                      offset,
-                                                                      order,
-                                                                      limit,
-                                                                      *join)
-    return finish(entries, result_count, pagination, order=order_name)
+        ordering = order[0] if order else [db.Books.sort]
+        return show_ranked(exact.prioritize([key for key, in rows.order_by(*ordering)]))
+    # Reuse the full SQL selection before paging, including when Meilisearch is offline.
+    ids = [] if g.get("current_theme") == 1 else None
+    entries, result_count, pagination = calibre_db.get_search_results(
+        term, config, offset, order, limit, *join, result_ids=ids)
+    return finish(entries, result_count, pagination, ids, order=order_name)
 
 
 @search.route("/ajax/suggest", methods=["GET"])

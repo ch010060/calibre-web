@@ -28,7 +28,7 @@ class Matches(NamedTuple):
 def title_phrase(term):
     from .search import _TITLE_QUERY, _QUOTED_TEXT
     title = _TITLE_QUERY.match(search_aliases.normalize(term))
-    phrase = title.group(1) if title else term.strip()
+    phrase = title.group(1) if title else search_aliases.normalize(term)
     if _QUOTED_TEXT.fullmatch(phrase):
         return phrase[1:-1].strip()
     return phrase if title and not _QUOTED_TEXT.search(phrase) else None

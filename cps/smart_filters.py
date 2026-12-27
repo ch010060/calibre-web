@@ -333,7 +333,7 @@ def _query(rules, labels, *, include_archived=False):
         # Smart shelves re-evaluate catalog terms locally, never a user's cached semantic ranking.
         title = search_exact.title_phrase(source["term"])
         if title:
-            q = q.filter(db.Books.title.contains(title, autoescape=True))
+            q = q.filter(func.instr(func.cw_fold(db.Books.title), title) > 0)
         else:
             visible = calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters())
             exact = search_exact.resolve(source["term"], lambda: visible, source["ai_tags"])

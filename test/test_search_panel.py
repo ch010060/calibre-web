@@ -64,6 +64,22 @@ class SearchPanelTest(unittest.TestCase):
             for term in ("「海 10」", "書名：海 10", 'title:"海 10"'):
                 source = dict(kind="search", term=term, ai_tags=True)
                 self.assertEqual(smart_filters.query(dict(source=source)).one().id, 1)
+            for term in ("書名：海 ２", "「海 ２」"):
+                source = dict(kind="search", term=term, ai_tags=True)
+                self.assertEqual({b.id for b in smart_filters.query(dict(source=source))}, {2, 4})
+
+    def test_sql_fallback_facets_include_later_pages(self):
+        with self.app.test_request_context("/"), patch.object(search.meili, "is_enabled", return_value=False):
+            search.g.user = library.web.current_user
+            search.g.current_theme = 1
+            result = search.render_search_results("海", 0, None, 1)
+            self.assertEqual(len(result["entries"]), 1)
+            options = result["search_panel"]
+            self.assertEqual({s["id"] for s in options["series"]}, {"1", "2", "3"})
+            self.assertNotIn("Hidden", {t["name"] for t in options["tags"]})
+        with self.app.test_request_context("/?book_lang=zh"), patch.object(search.meili, "is_enabled", return_value=False):
+            result = search.render_search_results("海", 0, ([library.db.Books.id], "abc"), 2)
+            self.assertEqual([r.Books.id for r in result["entries"]], [1, 2])
 
     def test_explicit_identity_and_literal_shelf_replay(self):
         from sqlalchemy import text

@@ -946,13 +946,15 @@ class CalibreDB:
         return cc
 
     # read search results from calibre-database and return it (function is used for feed and simple search
-    def get_search_results(self, term, config, offset=None, order=None, limit=None, *join):
+    def get_search_results(self, term, config, offset=None, order=None, limit=None, *join, result_ids=None):
         from .library_query import apply_filters, has_list_filters, load_search_relations
 
         order = order[0] if order else [Books.sort]
         pagination = None
         query = self.search_query(term, config, *join)
         result = apply_filters(query, config.config_read_column).order_by(*order).all()
+        if result_ids is not None:
+            result_ids.extend(row[0].id for row in result)
         result_count = len(result)
         if offset != None and limit != None:
             offset = int(offset)
