@@ -885,7 +885,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
             search_history.record(term, mode, result_count, entries)
         return rendered
 
-    def ranked_page(ids, rank, error=""):
+    def ranked_page(ids, rank, error="", *, relevance=True):
         off = max(0, int(offset or 0))
         lim = max(1, int(limit or config.config_books_per_page))
         pagination = Pagination(off // lim + 1, lim, len(ids))
@@ -899,7 +899,7 @@ def render_search_results(term, offset=None, order=None, limit=None):
         load_search_relations(calibre_db.session, ordered)
         entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
         g.search_rank = rank
-        return finish(entries, len(ids), pagination, ids, error, relevance_order=True, order=order_name, rank=rank)
+        return finish(entries, len(ids), pagination, ids, error, relevance_order=relevance, order=order_name, rank=rank)
 
     if token and not status["degraded"]:
         cached = ranked_ids(term)
@@ -983,7 +983,11 @@ def render_search_results(term, offset=None, order=None, limit=None):
         query = calibre_db.search_query(term, config, *join)
         rows = query.with_entities(db.Books.id)
         ordering = order[0] if order else [db.Books.sort]
-        return show_ranked(exact.prioritize([key for key, in rows.order_by(*ordering)]))
+        ids = exact.prioritize([key for key, in rows.order_by(*ordering)])
+        if not exact.ids:
+            # Refinements alone do not turn a sortable SQL result into a relevance snapshot.
+            return ranked_page(search_panel.refine(ids), None, relevance=False)
+        return show_ranked(ids)
     # Reuse the full SQL selection before paging, including when Meilisearch is offline.
     ids = [] if g.get("current_theme") == 1 else None
     entries, result_count, pagination = calibre_db.get_search_results(

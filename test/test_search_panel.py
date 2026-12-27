@@ -80,6 +80,10 @@ class SearchPanelTest(unittest.TestCase):
         with self.app.test_request_context("/?book_lang=zh"), patch.object(search.meili, "is_enabled", return_value=False):
             result = search.render_search_results("海", 0, ([library.db.Books.id], "abc"), 2)
             self.assertEqual([r.Books.id for r in result["entries"]], [1, 2])
+            self.assertFalse(result.get("relevance_order"))
+            self.assertIsNone(result.get("rank"))
+            reverse = search.render_search_results("海", 0, ([library.db.Books.id.desc()], "zyx"), 2)
+            self.assertEqual([r.Books.id for r in reverse["entries"]], [7, 6])
 
     def test_explicit_identity_and_literal_shelf_replay(self):
         from sqlalchemy import text
