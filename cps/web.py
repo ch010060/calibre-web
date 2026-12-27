@@ -68,8 +68,8 @@ from .constants import CACHE_DIR
 from .content_thumbs import content_cache_file_path, content_original_key, content_thumb_key, \
     existing_content_cache, legacy_content_original_key, legacy_content_thumb_key, read_cached_page_count, \
     write_cached_page_count, comic_page_names, PAGE_MIMETYPES, PAGE_ORDER_VERSION, archive_version, sort
-from .content_thumbs import cache_file_is_current, cached_preview, can_warm_page, magick_thumbnail, preview_key, publish_thumbnail, \
-    remember_preview, render_slots, source_revision, thumbnail_lock
+from .content_thumbs import cache_file_is_current, cached_preview, can_warm_page, magick_thumbnail, preview_key, \
+    publish_thumbnail, record_warmed_page, remember_preview, render_slots, source_revision, thumbnail_lock
 import zipfile
 import zlib
 from io import BytesIO
@@ -713,6 +713,7 @@ def _render_content_thumbnail(fs, book_id, page, thumb_width, archive_path, prev
                 try:
                     if can_warm_page(path, revision):
                         publish_thumbnail(path, data, archive_path if revision is not None else None, revision)
+                        record_warmed_page(path, archive_path, revision)
                 except OSError as ex:
                     log.debug('Cannot store thumbnail: %s', ex)
             else:

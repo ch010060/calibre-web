@@ -31,6 +31,7 @@ PAGE_METADATA_FILES = frozenset(('_page_count.txt', PAGE_LAYOUT_FILE, ARCHIVE_PR
 # Share the same lock between the HTTP renderer and the scheduled cache job.
 # Stripes bound lock storage independently of library size.
 _thumbnail_locks = tuple(threading.Lock() for _ in range(128))
+_proof_lock = threading.Lock()
 render_slots = threading.BoundedSemaphore(3)
 _preview_lock = threading.Lock()
 _previews = OrderedDict()
@@ -367,9 +368,23 @@ def check_archive_move(path, archive, revision):
 
 def record_archive_pages(path, archive, revision, previous, paths):
     digest = previous.get('sha256') or _archive_digest(archive, revision)
-    pages = {os.path.basename(p): source_revision(p) for p in paths
-             if os.path.dirname(p) == os.path.dirname(path)}
-    _save_proof(path, archive, revision, digest, pages)
+    with _proof_lock:
+        pages = {os.path.basename(p): source_revision(p) for p in paths
+                 if os.path.dirname(p) == os.path.dirname(path)}
+        _save_proof(path, archive, revision, digest, pages)
+
+
+def record_warmed_page(path, archive, revision):
+    """Called under the page lock. Concurrent repairs share one archive proof."""
+    if not revision:
+        return
+    proof_path = os.path.join(os.path.dirname(path), ARCHIVE_PROOF)
+    with _proof_lock:
+        proof = _proof(proof_path)
+        if proof.get('revision') == list(revision):
+            pages = proof['pages'].copy()
+            pages[os.path.basename(path)] = source_revision(path)
+            _save_proof(proof_path, archive, revision, proof['sha256'], pages)
 
 
 def existing_content_cache(cache, book_id, key, legacy_key=None, archive_path=None):

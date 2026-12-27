@@ -58,6 +58,20 @@ class ArchiveIdentityTest(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, self.first.read_bytes())
 
+    def test_http_repair_is_immediately_reusable_by_reader_and_worker(self):
+        c = self.case
+        self.first.rename(c.folder / "saved-page")
+        with patch.object(thumbs, "_archive_digest", side_effect=AssertionError):
+            self.assertGreater(c.color(160)[0], 240)
+            stamp = thumbs.source_revision(self.first)
+            version = c.client.get("/toc").json["revision"]
+            with c.client.get("/toc?page=1&v=" + version) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, self.first.read_bytes())
+            self.assertGreater(c.color(160)[0], 240)
+            self.assertEqual(c.generate(), (0, 2, 0))
+            self.assertEqual(thumbs.source_revision(self.first), stamp)
+
     def test_reselect_older_file_checks_proof_before_timestamp(self):
         c = self.case
         original = c.path
