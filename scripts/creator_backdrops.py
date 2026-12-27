@@ -251,7 +251,9 @@ def build_creator_backdrops(catalog, library, output, edits=None, banners=None):
                         stat = fronts[book].stat()
                         stamp = stat.st_size, stat.st_mtime_ns, 'AVIF' in Image.OPEN
                     inputs.append([book, uid, digest, stamp])
-            signature = fingerprint(['D2.2', choice, inputs, leads.get(key)])
+            # A banner helps choose a new backdrop. Reordering its collage alone
+            # must not invalidate an existing panorama with unchanged source art.
+            signature = fingerprint(['D2.2', choice, inputs])
             old, _, winner = previous.pop(key, '').partition(':')
             if old == signature:
                 kept += 1

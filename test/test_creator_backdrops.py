@@ -164,8 +164,14 @@ class CreatorBackdropTests(unittest.TestCase):
             self.assertEqual(self.build()['written'], 2)
             self.assertEqual(render.call_count, len(backdrop.SIZES))
         self.assertEqual(json.loads(self.rows()['a']['sources']), {'2': 'second'})
+        previous = self.output.read_bytes()
         with closing(sqlite3.connect(banners)) as db, db:
-            db.execute('UPDATE banners SET sources=?', (json.dumps({'2': 'old'}),))
+            db.execute('UPDATE banners SET sources=?', (json.dumps({'1': 'uid', '2': 'second'}),))
+        with patch.object(backdrop, 'render', side_effect=AssertionError):
+            self.assertEqual(self.build(), dict(written=0, unchanged=2, removed=0))
+        self.assertEqual(self.output.read_bytes(), previous)
+        with closing(sqlite3.connect(self.root / 'metadata.db')) as db, db:
+            db.execute("UPDATE books SET uuid='replacement' WHERE id=2")
         self.assertEqual(self.build()['written'], 1)
         self.assertEqual(json.loads(self.rows()['a']['sources']), {'1': 'uid'})
 
