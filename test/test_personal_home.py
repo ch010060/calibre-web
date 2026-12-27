@@ -42,7 +42,7 @@ class HomeTest(TestCase):
         self.session.add(ub.Bookmark(user_id=1, book_id=1, format="CBZ", bookmark_key="6"))
         self.session.commit()
         with self.engine.begin() as conn:
-            conn.execute(text("CREATE TABLE books(id INTEGER PRIMARY KEY, title TEXT, timestamp INTEGER, "
+            conn.execute(text("CREATE TABLE books(id INTEGER PRIMARY KEY, uuid TEXT, title TEXT, timestamp INTEGER, "
                               "path TEXT DEFAULT '', last_modified INTEGER DEFAULT 1)"))
             conn.execute(text("CREATE TABLE data(book INTEGER, format TEXT)"))
             conn.execute(text("CREATE TABLE languages(id INTEGER PRIMARY KEY, lang_code TEXT)"))
@@ -55,7 +55,8 @@ class HomeTest(TestCase):
                 title = "Demo Almanac 20%02d 年 12 月號" % k if k == 1 else "Invented Book %d" % k
                 if k == 2:
                     title = "Demo Almanac 2002 年 1 月號"
-                conn.execute(text("INSERT INTO books(id,title,timestamp) VALUES(:k,:title,:k)"), {"k": k, "title": title})
+                conn.execute(text("INSERT INTO books(id,uuid,title,timestamp) VALUES(:k,'book-'||:k,:title,:k)"),
+                             {"k": k, "title": title})
                 conn.execute(text("INSERT INTO data VALUES(:k,'CBZ')"), {"k": k})
                 conn.execute(text("INSERT INTO authors VALUES(:k,:name)"),
                              {"k": k, "name": "Magazine" if k < 3 else "Test writer %d" % k})
@@ -81,6 +82,7 @@ class HomeTest(TestCase):
             p.start()
             self.addCleanup(p.stop)
         app.add_url_rule("/", "web.index", web.index, defaults={"page": 1})
+        app.add_url_rule("/creators", "web.creator_directory", lambda: "fixture")
         app.add_url_rule("/reading-history", "web.reading_history", web.reading_history)
         app.add_url_rule("/my-shelves", "web.shelf_center", web.shelf_center)
         app.add_url_rule("/ajax/personal-home", "web.home_action", web.home_action, methods=["POST"])
@@ -130,6 +132,39 @@ class HomeTest(TestCase):
         self.assertEqual(self.payload("/reading-history")["history"][0]["page"], 7)
         self.assertEqual(self.post("unhide", id=1).status_code, 200)
         self.assertEqual(self.payload()["shelves"]["reading"][0]["page"], 7)
+
+    def test_creator_revision_updates_recommendations_and_reduced_authors(self):
+        with self.engine.begin() as conn:
+            conn.execute(text("UPDATE authors SET name='Same Name' WHERE id IN (3,6)"))
+            conn.execute(text("UPDATE books SET title='Birds' WHERE id=3"))
+        data = dict(profiles={}, books={})
+        for key in (3, 4, 5, 6, 7, 33):
+            author = "a6" if key == 6 else "a4"
+            name = "Same Name" if key in (3, 6) else f"Test writer {key}"
+            data["profiles"][author] = dict(kind="作者", name=name)
+            data["books"][str(key)] = dict(uuid="old" if key == 7 else f"book-{key}",
+                                           credits=[[author, name]], circles=["gshared"])
+        with patch.object(home.creator_identity, "revision", return_value="merged") as revision, \
+                patch.object(home.creator_identity, "catalog", return_value=data):
+            with self.client.application.test_request_context():
+                state = home._Home()
+                self.assertEqual(state.card(3)["author"], "Same Name")
+                self.assertEqual(state.card(3)["authorUrl"], "/creators?who=a4")
+                self.assertNotIn(33, state.books)
+                self.assertEqual(state.ranking.recommend([3], state.blocked, limit=1),
+                                 [(5, "同作者", 75)])
+                self.assertEqual(state.ranking.recommend([3], state.blocked, reduced={4}, limit=1),
+                                 [(5, "同作者", 18.75)])
+                self.assertTrue(state.ranking.authors[3].isdisjoint(state.ranking.authors[6]))
+                self.assertTrue(state.ranking.authors[3].isdisjoint(state.ranking.authors[7]))
+                data["books"]["3"]["credits"][0][0] = "a3"
+                data["profiles"]["a3"] = dict(kind="作者", name="Same Name")
+                revision.return_value = "unmerged"
+                restored = home._Home()
+                self.assertEqual(restored.card(3)["authorUrl"], "/creators?who=a3")
+                self.assertTrue(restored.ranking.authors[3].isdisjoint(restored.ranking.authors[4]))
+                revision.return_value = ""
+                self.assertEqual(home._Home().card(4)["authorUrl"], "/author/stored?book_id=4")
 
     def test_cards_hide_only_the_unsigned_author(self):
         with self.engine.begin() as conn:

@@ -187,7 +187,8 @@
                 const h = el("h3", "", group.name + " · " + group.count);
                 if (group.count > group.books.length) {
                     const link = Array.from(byline.querySelectorAll(".gh-author a"))
-                        .find((a) => a.pathname.split("/").filter(Boolean).pop() === String(group.id));
+                        .find((a) => (new URL(a.href).searchParams.get("who") ||
+                            a.pathname.split("/").filter(Boolean).pop()) === String(group.id));
                     if (link) {
                         const all = el("a", "", t("查看全部", "View all"));
                         all.href = link.href;

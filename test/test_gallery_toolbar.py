@@ -38,6 +38,8 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return "/read/7/cbz" + ("?p=1" if values.get("p") else "")
         if hub and endpoint == "web.books_list":
             return f"/web.books_list/{values['book_id']}"
+        if hub and endpoint == "web.creator_directory":
+            return "/creators?who=" + values["who"]
         if "book_format" in values:
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint

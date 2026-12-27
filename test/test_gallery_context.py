@@ -1,4 +1,7 @@
 """Gallery progress and discovery with isolated metadata and account databases."""
+import json
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from types import SimpleNamespace
 from unittest import TestCase
@@ -11,7 +14,8 @@ if __package__:
 else:
     import test_personal_home as fixture
 
-from cps import collections_view, constants, gallery_context as gallery, home_history, ub
+from cps import collections_view, constants, creator_directory, creator_identity, creator_merges
+from cps import gallery_context as gallery, home_history, ub
 
 
 class GalleryContextTest(TestCase):
@@ -22,6 +26,7 @@ class GalleryContextTest(TestCase):
         self.db, self.engine = base.session, base.engine
         self.request = base.client.application.test_request_context
         self.denied = base.denied
+        self.root = base.root
         self.date = datetime(2026, 1, 1)
         self.book = SimpleNamespace(id=3, authors=[SimpleNamespace(id=3, name="Test writer 3")], tags=[])
         for p in (patch.object(gallery, "config", SimpleNamespace()),
@@ -101,6 +106,56 @@ class GalleryContextTest(TestCase):
             self.denied.add(3)
             self.assertEqual(gallery.related(self.book), dict(authors=[], similar=[]))
             self.assertEqual(self.db.query(ub.HomeSignal).count(), 3)
+
+    def test_merge_and_undo_update_gallery_and_search_together(self):
+        path = self.root / "creators.v2.db"
+
+        def person(name, books, aliases=()):
+            return dict(name=name, books=books, kind="作者", aliases=aliases, related=[], primary=[], urls=[])
+
+        profiles = {"a3": person("Artist", [3, 5]), "a4": person("Writer", [4, 5], ["Pen Name"]),
+                    "a6": person("Artist", [6], ["Writer"]),
+                    "g1": dict(person("Studio", [3, 4, 5, 6, 7]), kind="社團")}
+        books = {str(k): dict(uuid=f"book-{k}", credits=[[a, profiles[a]["name"]] for a in keys],
+                              circles=["g1"]) for k, keys in
+                 [(3, ["a3"]), (4, ["a4"]), (5, ["a3", "a4"]), (6, ["a6"]), (7, ["a4"])]}
+        books["7"]["uuid"] = "retired"
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("PRAGMA user_version=1")
+            conn.execute("CREATE TABLE directory(key, value)")
+            for name, obj in dict(profiles=profiles, books=books, original={"3": "a3", "4": "a4"}).items():
+                conn.execute("INSERT INTO directory VALUES(?, ?)", (name, json.dumps(obj)))
+
+        def related_ids():
+            group, = gallery.related(self.book)["authors"]
+            return [b["id"] for b in group["books"]]
+
+        with self.request(), patch.object(creator_directory, "location", return_value=path), \
+                patch.object(creator_directory, "calibre_db", gallery.personal_home.calibre_db), \
+                patch.object(creator_directory, "allowed", return_value=True) as allowed, \
+                patch.object(creator_merges, "require_admin"):
+            self.assertEqual(related_ids(), [5])
+            self.assertEqual(creator_identity.book_ids("Pen Name"), {4, 5})
+            self.assertTrue(creator_identity.ambiguous("Writer", "作者"))
+            self.assertEqual(creator_identity.book_ids("Writer", "作者"), {4, 5})
+            self.assertFalse(creator_identity.book_ids("Artist", "作者"))
+            self.assertEqual(creator_identity.book_ids("Studio", "社團"), {3, 4, 5, 6})
+            self.assertFalse(creator_identity.book_ids("Studio", "作者"))
+            info = creator_merges.preview(creator_directory.catalog(), "a3", ["a4"])
+            op = creator_merges.merge("a3", ["a4"], info["version"])
+            self.assertEqual(related_ids(), [5, 4])
+            self.assertEqual(creator_identity.author_book_ids(4), {3, 4, 5})
+            self.assertEqual(creator_identity.book_ids("pen　NAME"), {3, 4, 5})
+            self.denied.add(4)
+            self.assertEqual(related_ids(), [5])
+            self.assertEqual(creator_identity.book_ids("Pen Name"), {3, 5})
+            self.denied.clear()
+            creator_merges.undo(op)
+            self.assertEqual(related_ids(), [5])
+            self.assertEqual(creator_identity.book_ids("Pen Name"), {4, 5})
+            allowed.return_value = False
+            self.assertFalse(creator_identity.book_ids("Writer"))
+            self.assertFalse(creator_identity.revision())
 
     def test_hidden_tags_are_not_a_recommendation_reason(self):
         self.topics([3, 4])

@@ -68,8 +68,8 @@
         <section class="as-panel">
           <div class="as-basic">
             {{ field('book_title', _('Book Title'), placeholder='輸入書名' if tw else _('Book Title')) }}
-            {{ field('author_name', _('Author'), id='bookAuthor', placeholder='作者名稱' if tw else _('Author')) }}
-            {{ field('publisher', '社團／出版社' if tw else _('Publisher'), placeholder='社團或出版社' if tw else _('Publisher')) }}
+            {{ field('author_name', _('Author'), id='bookAuthor', placeholder='姓名、別名或 =原始署名' if tw else _('Name, alias or =exact credit')) }}
+            {{ field('publisher', '社團／出版社' if tw else _('Circle / Publisher'), placeholder='名稱、別名或 =原始名稱' if tw else _('Name, alias or =exact name')) }}
             {{ status('read_status', _('Read Status'), true) }}
           </div>
           <details id="as-extra">

@@ -102,6 +102,73 @@ class SmartFiltersTest(unittest.TestCase):
         self.assertEqual(self.ids(advanced={"book_title": "Book"}), [1, 2, 3])
         self.assertIn("Blue", smart_filters.summary(normalized))
 
+    def test_creator_conditions_resolve_at_query_time_and_keep_book_permissions(self):
+        rules = smart_filters.normalize({"advanced": {"author_name": "Pen", "publisher": "Studio alias"}})
+        with patch("cps.creator_identity.book_ids", side_effect=lambda name, kind: {
+                ("Pen", "作者"): {1, 2, 4, 5}, ("Studio alias", "社團"): {2, 3, 4, 5}}.get((name, kind), set())):
+            self.assertEqual(self.ids(**rules), [2])
+            self.assertEqual(search.advanced_query(rules["advanced"]).one()[0].id, 2)
+            self.assertEqual(self.ids(advanced={"author_name": "=Pen"}), [])
+            self.assertEqual(self.ids(advanced={"publisher": "=Studio"}), [1])
+            self.assertEqual(self.ids(advanced={"publisher": "=Stud%"}), [])
+        with patch("cps.creator_identity.book_ids", return_value=set()):
+            self.assertEqual(self.ids(**rules), [])
+
+    def test_author_shelf_and_exact_original_byline(self):
+        self.sql.query(db.Authors).filter_by(id=2).update({"name": "花|葉"})
+        rules = smart_filters.normalize({"source": {"kind": "author", "id": 2}})
+        with patch("cps.creator_identity.author_book_ids", return_value={1, 2, 4, 5}) as resolve:
+            self.assertEqual(self.ids(**rules), [1, 2])
+            resolve.assert_called_once_with(2)
+        with patch("cps.creator_identity.author_book_ids", return_value=set()):
+            self.assertEqual(self.ids(**rules), [1])
+        with patch("cps.creator_identity.book_ids", return_value={1, 2}):
+            self.assertEqual(self.ids(advanced={"author_name": "花,葉"}), [1, 2])
+            self.assertEqual(self.ids(advanced={"author_name": "=花,葉"}), [1])
+            self.assertEqual(self.ids(advanced={"author_name": "=花"}), [])
+
+    def test_legacy_author_list_checks_the_source_before_expanding(self):
+        library = smart_filters.calibre_db
+
+        def entries(page, size, model, condition, *args):
+            rows = self.sql.query(model.id).filter(library.common_filters(), condition).order_by(model.id)
+            return [r.id for r in rows], None, None
+
+        with self.app.test_request_context(), patch.object(library, "fill_indexpage", entries), \
+                patch.multiple(web, calibre_db=library, config=library.config,
+                               render_title_template=lambda template, **kw: kw["entries"]), \
+                patch("cps.creator_identity.author_book_ids", return_value={1, 2, 4, 5}):
+            g.prefetch_covers = True
+            self.assertEqual(web.render_author_books(1, 2, (None, "new")), [1, 2])
+            self.assertEqual(web.render_author_books(1, 99, (None, "new")), [])
+
+    def test_book_specific_credit_overrides_raw_author_only_for_current_uuid(self):
+        data = {"original": {"1": "a1"},
+                "profiles": {"a2": {"kind": "作者", "name": "Writer", "terms": {"writer"}, "books": [1]}},
+                "books": {"1": {"uuid": "1", "credits": [["a2", "Writer"]]},
+                          "2": {"uuid": "old", "credits": [["a2", "Writer"]]}}}
+        with patch("cps.creator_identity.catalog", return_value=data), \
+                patch("cps.creator_identity.book_ids", return_value=set()), \
+                patch("cps.creator_identity.author_book_ids", return_value=set()):
+            self.assertEqual(self.ids(advanced={"author_name": "A1"}), [2, 3])
+            self.assertEqual(self.ids(source={"kind": "author", "id": 1}), [2, 3])
+            self.assertEqual(self.ids(advanced={"author_name": "=A1"}), [1, 2, 3])
+
+    def test_ambiguous_alias_does_not_expand_substrings(self):
+        self.sql.query(db.Authors).filter_by(id=1).update({"name": "Another Writer"})
+        self.sql.query(db.Authors).filter_by(id=2).update({"name": "Writer"})
+        with patch("cps.creator_identity.ambiguous", return_value=True), \
+                patch("cps.creator_identity.book_ids", return_value={1}):
+            self.assertEqual(self.ids(advanced={"author_name": "Writer"}), [1])
+            self.assertEqual(self.ids(advanced={"author_name": "=Writer"}), [1])
+
+    def test_quick_alias_preserves_other_keywords_and_visibility(self):
+        aliases = {"alias": {1, 3, 4, 5}, "circle name": {2, 4, 5}}
+        with patch("cps.creator_identity.book_ids", side_effect=lambda name, **kwargs: aliases.get(name, set())):
+            self.assertEqual(self.ids(quick="Alias Blue"), [1])
+            self.assertEqual(self.ids(quick="Circle Name"), [2])
+            self.assertEqual(self.ids(quick="Alias", read_state="unread"), [3])
+
     def test_dynamic_filters(self):
         with self.app.test_request_context("/?quick=no-match"):
             session["query"] = "preserve"

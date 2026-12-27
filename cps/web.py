@@ -1270,18 +1270,23 @@ def render_downloaded_books(page, order, user_id):
 
 
 def render_author_books(page, author_id, order):
-    entries, __, pagination = calibre_db.fill_indexpage(page, 0,
-                                                        db.Books,
-                                                        db.Books.authors.any(db.Authors.id == author_id),
-                                                        order[0],
-                                                        True, config.config_read_column)
+    from . import creator_identity, smart_filters
+    exact = db.Authors.id == author_id
+    original = db.Books.authors.any(exact)
+    aliases = creator_identity.author_book_ids(author_id)
+    # A visible relative must never expose the name of a restricted author ID.
+    if aliases and not calibre_db.session.query(db.Books.id).filter(calibre_db.common_filters(), original).first():
+        aliases = ()
+    match = smart_filters.author_condition(original, exact, aliases)
+    entries, __, pagination = calibre_db.fill_indexpage(page, 0, db.Books, match, order[0],
+                                                       True, config.config_read_column)
     # A background request must not flash, redirect or call Goodreads.
     if g.get("prefetch_covers"):
         return render_title_template("author.html", entries=entries, page="author", order=order[1])
     if g.get("prefetch_page") and not entries:
         return "", 204
     if not entries and not (calibre_db.session.query(db.Books.id)
-                            .filter(calibre_db.common_filters(), db.Books.authors.any(db.Authors.id == author_id))
+                            .filter(calibre_db.common_filters(), match)
                             .first()):
         flash(_(u"Oops! Selected book title is unavailable. File does not exist or is not accessible"),
               category="error")
