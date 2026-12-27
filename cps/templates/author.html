@@ -1,6 +1,9 @@
 {% extends "layout.html" %}
 {% set library_controls = g.current_theme == 1 %}
 {% block body %}
+{% if directory_enabled and id is defined and not g.get('prefetch_page') and not g.get('prefetch_covers') %}
+<a class="btn btn-default" href="{{ url_for('web.creator_directory', original=id) }}">作者與社團 · 查看其他署名</a>
+{% endif %}
 {% if not library_controls %}
 <h2>{{title}}</h2>
 {% endif %}

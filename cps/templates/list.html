@@ -2,6 +2,9 @@
 {% set library_controls = g is defined and g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous
     and data in ('author','category','publisher') and not g.user.show_detail_random() %}
 {% block body %}
+{% if data == 'author' and directory_enabled %}
+<a class="btn btn-default" href="{{ url_for('web.creator_directory') }}">作者與社團 · 搜尋別名</a>
+{% endif %}
 <h1 class="{{page}}"{% if library_controls %} data-library-directory{% endif %}>{{_(title)}}</h1>
 
     <div class="filterheader hidden-xs"{% if library_controls %} data-library-directory{% endif %}>
