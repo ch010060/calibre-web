@@ -54,6 +54,15 @@ def ambiguous(term, kind):
     return bool(data and len(_matches(data, directory.fold(term), kind)) > 1)
 
 
+def unique_book_ids(term):
+    """Only a single exact profile (across both kinds) may take precedence."""
+    data = catalog()
+    rows = _matches(data, directory.fold(term), None) if data else []
+    if len(rows) != 1:
+        return frozenset()
+    return frozenset(directory.visible(data, rows[0]['books'], include_archived=True))
+
+
 def book_ids(term, kind=None, include_archived=False):
     """A broad search can list namesakes. A scoped filter must not merge them."""
     query = directory.fold(term or '')

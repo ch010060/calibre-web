@@ -507,20 +507,24 @@
             timer = setTimeout(refresh, delay);
         }
     }
-    fields.quick.addEventListener("input", (e) => {
-        if (!e.isComposing) schedule(260);
-    });
-    fields.quick.addEventListener("compositionend", () => schedule(260));
-    filter.querySelectorAll("select").forEach((item) => item.addEventListener("change", () => schedule(0)));
-    filter.addEventListener("submit", (e) => {
-        e.preventDefault();
-        schedule(0);
-    });
-    filter.addEventListener("reset", (e) => {
-        e.preventDefault();
-        for (const field of criteria) field.value = "";
-        schedule(0);
-    });
+    // The search drawer submits repeated tag keys and a complete server-side
+    // filter set in one navigation. Never partially apply its draft.
+    if (!filter.hasAttribute("data-search-panel")) {
+        fields.quick.addEventListener("input", (e) => {
+            if (!e.isComposing) schedule(260);
+        });
+        fields.quick.addEventListener("compositionend", () => schedule(260));
+        filter.querySelectorAll("select").forEach((item) => item.addEventListener("change", () => schedule(0)));
+        filter.addEventListener("submit", (e) => {
+            e.preventDefault();
+            schedule(0);
+        });
+        filter.addEventListener("reset", (e) => {
+            e.preventDefault();
+            for (const field of criteria) field.value = "";
+            schedule(0);
+        });
+    }
     initPager();
     startStream();
     window.addEventListener("library-continuous", () => {

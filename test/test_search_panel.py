@@ -1,0 +1,74 @@
+"""Whole-result refinements must survive replay without storing visible IDs in smart shelves."""
+import unittest
+from unittest.mock import patch
+
+import test_library_query as library
+import test_search_exact as fixture
+from cps import jinjia, search, search_panel, smart_filters
+
+
+class SearchPanelTest(unittest.TestCase):
+    setUp = fixture.ExactSearchTest.setUp
+    page = fixture.ExactSearchTest.page
+
+    def test_intersection_and_replay(self):
+        params = dict(tag=["3", "6"], serie="1")
+        ids, count, rank = self.page("同人誌", **params)
+        self.assertEqual((ids, count), ([4, 3, 1], 3))
+        self.assertEqual(self.page("同人誌", ai_tags="0", **params)[0], [1])
+        self.assertEqual(self.page("地點：海岸", ai_tags="0")[0], [1])
+        self.assertEqual(self.page("同人誌", favorite="1")[0], [2])
+        self.assertEqual(self.page("同人誌", later="1")[0], [7, 3, 2, 1])
+        self.assertIn(7, self.page("系列:City 2", book_lang="zh")[0])
+        with self.app.test_request_context("/", query_string=dict(params, rank=rank)):
+            search.g.user = library.web.current_user
+            self.assertEqual(search.ranked_ids("同人誌"), ids)
+            search.g.search_rank = rank
+            search.request.view_args["data"] = "search"
+            self.assertEqual(jinjia.url_for_other_page(2).count("tag="), 2)
+        with self.app.test_request_context("/", query_string=dict(params, rank=rank, ai_tags="0")):
+            search.g.user = library.web.current_user
+            self.assertIsNone(search.ranked_ids("同人誌"))
+
+    def test_counts_and_saved_criteria(self):
+        with self.app.test_request_context("/", query_string=dict(tag=["6"], book_lang="zh")):
+            search.g.user = library.web.current_user
+            ids = search_panel.refine([3, 2, 1])
+            self.assertEqual(ids, [3, 1])
+            counts = search_panel.facets(ids)
+            self.assertEqual(next(x["count"] for x in counts["tags"] if x["id"] == "6"), 2)
+            self.assertNotIn("Hidden", {x["name"] for x in counts["tags"]})
+            with patch.object(search_panel.smart_filters, "has_page_counts", return_value=False):
+                panel = search_panel.context("中文同人誌", None, ids, "")
+            rules = smart_filters.normalize(panel["rules"])
+            self.assertEqual(rules["source"], dict(kind="search", term="中文同人誌", ai_tags=True))
+            self.assertEqual({b.id for b in smart_filters.query(rules)}, {3, 1})
+            search.meili.ai_hybrid_search.assert_not_called()
+            self.assertIn("中文同人誌", smart_filters.summary(rules))
+
+    def test_distinguish_origin_from_custom_tag(self):
+        from sqlalchemy import text
+        from cps import db
+        with self.library.session.bind.begin() as con:
+            con.execute(text("PRAGMA query_only=OFF"))
+            con.execute(db.Tags.__table__.insert(), [dict(id=7, name="原作:Sea"), dict(id=8, name="Sea")])
+            con.execute(db.books_tags_link.insert(), [dict(tag=7, book=3), dict(tag=8, book=1)])
+            con.execute(text("PRAGMA query_only=ON"))
+        self.assertEqual(self.page("標籤:Sea")[0], [1])
+        self.assertEqual(self.page("原作 ： Sea")[0], [3])
+        self.assertEqual(self.page("原作:Missing")[0], [])
+        self.assertEqual(self.page("Sea")[0], [3, 1, 2])
+
+    def test_title_shelf(self):
+        with self.app.test_request_context("/"):
+            for term in ("「海 10」", "書名：海 10", 'title:"海 10"'):
+                source = dict(kind="search", term=term, ai_tags=True)
+                self.assertEqual(smart_filters.query(dict(source=source)).one().id, 1)
+
+    def test_reject_invalid_filters(self):
+        for params in (dict(tag="2"), dict(tag="999"), dict(min_pages=20, max_pages=2),
+                       dict(tag=list(range(1, 27))), dict(ai_tags="no"), dict(later="2")):
+            self.assertEqual(self.page("同人誌", **params)[:2], ([], 0))
+        for source in (dict(term=""), dict(term="*", ai_tags=1), dict(term="漫畫", ai_tags=True, id=2)):
+            with self.assertRaises(ValueError):
+                smart_filters.normalize(dict(source=dict(kind="search", **source)))

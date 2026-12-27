@@ -4,6 +4,13 @@
         action="{{ url_for('search.simple_search') }}" method="{{ 'post' if search_account else 'get' }}">
     {% if search_account %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endif %}
     <input type="hidden" name="query" value="{{ query }}">
+    {% if refine_search %}
+      {% for name, value in search_panel['values'].items() if value %}
+        {% for item in (value if name == 'tag' else [value]) %}
+          <input type="hidden" name="{{ name }}" value="{{ item }}">
+        {% endfor %}
+      {% endfor %}
+    {% endif %}
     {% for mode, label in [(1, '智慧搜尋' if zh_modes else _('Smart search')),
                            (0, '關鍵字搜尋' if zh_modes else _('Keyword search'))] %}
       <button type="submit" name="ai" value="{{ mode }}"

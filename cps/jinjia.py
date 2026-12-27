@@ -51,6 +51,8 @@ def url_for_other_page(page):
     if request.endpoint == "web.books_list" and request.view_args.get("data") == "search":
         # Refresh expired handles in deep links, including the jump dialog's last-page URL.
         args["rank"] = g.get("search_rank")
+        if "tag" in request.args:
+            args["tag"] = request.args.getlist("tag")
     return url_for(request.endpoint, **args)
 
 

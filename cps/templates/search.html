@@ -1,15 +1,37 @@
 {% from 'book_credit.html' import book_credit with context %}
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
-{% set filtering = request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state') or request.args.get('book_lang')) %}
-{% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined) %}
+{% set refine_search = g.current_theme == 1 and page == 'search' and search_panel is defined %}
+{% set filtering = search_filtered or (refine_search and search_panel['values']) or
+    (request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state') or request.args.get('book_lang'))) %}
+{% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined or refine_search) %}
+{% block header %}
+  {% if refine_search %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/search-panel.css') }}">
+    <script defer src="{{ url_for('static', filename='js/search-panel.js') }}"></script>
+  {% endif %}
+{% endblock %}
 {% block body %}
-{% if directory_enabled and query and page == 'search' and not g.get('prefetch_page') and not g.get('prefetch_covers') %}
+{% if not refine_search and directory_enabled and query and page == 'search' and not g.get('prefetch_page') and not g.get('prefetch_covers') %}
 <a class="btn btn-default" href="{{ url_for('web.creator_directory', q=query) }}">搜尋作者與社團別名</a>
 {% for key, name in creator_matches(query) %}<a class="btn btn-default" href="{{ url_for('web.creator_directory', who=key) }}">{{ name }}</a>{% endfor %}
 {% endif %}
-<div class="discover{% if library_controls %} library-results{% endif %}">
+<div class="discover{% if library_controls %} library-results{% endif %}{% if refine_search %} search-results{% endif %}">
     {% if search_notice %}<div class="alert alert-warning" role="status">{{ search_notice }}</div>{% endif %}
+    {% if refine_search %}
+      {% if search_panel.error %}<div class="alert alert-warning" role="alert">{{ search_panel.error }}</div>{% endif %}
+      {% set hero = search_panel.hero %}
+      {% if hero %}
+        <a class="search-creator" href="{{ hero.href }}">
+          {% if hero.banner %}<img class="search-art" src="{{ hero.banner }}" alt="" fetchpriority="low">{% endif %}
+          {% if hero.avatar %}<img class="search-face" src="{{ hero.avatar }}" alt="" width="78" height="78">{% endif %}
+          <span><small>{{ hero.kind }} · {{ hero.count }} {{ '本' if nav_tw else _('Books') }}</small>
+            <strong>{{ hero.name }} <span aria-hidden="true">›</span></strong>
+            {% if query != hero.name %}<span>{{ query }}</span>{% endif %}
+          </span>
+        </a>
+      {% endif %}
+    {% endif %}
     {% if library_controls %}
       {% include 'library_controls.html' %}
     {% else %}

@@ -32,12 +32,17 @@
         const space = content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const w = content.clientWidth;
         const standard = w >= 1910 ? 7 : w >= 1620 ? 6 : w > 1130 ? 5 : w > 755 ? 4 : w > 555 ? 3 : 2;
-        const legacy = config.legacy === "large" ? Math.max(2, standard - 1) :
+        let legacy = config.legacy === "large" ? Math.max(2, standard - 1) :
             config.legacy === "compact" && w > 940 ? standard + 1 : standard;
         const min = Math.max(2, standard - 1);
         // A compact slot requires a 112px cover and at least 8px between books.
         const max = Math.max(min, Math.min(12, standard + 5, Math.floor((space + 8) / 120)));
         const normalGap = Math.min(26, Math.max(14, innerWidth * 0.015));
+        // Only the initial search layout. Explicit per-device sizes, including
+        // the user's reset to standard, continue to use the common options.
+        if (library?.classList.contains("search-results") && config.legacy === "standard") {
+            legacy = Math.min(max, w <= 555 ? 3 : Math.max(standard, Math.round(space / 177)));
+        }
         const options = [];
         for (let n = min; n <= max; n++) {
             const gap = n <= standard ? normalGap :

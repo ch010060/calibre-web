@@ -287,6 +287,11 @@
             return;
         }
         const page = button.dataset.smartSave;
+        if (page === "search" && button.dataset.searchRules) {
+            const rules = JSON.parse(button.dataset.searchRules);
+            openSmartEditor({rules, origin: t("書目條件，不含語意延伸結果", "Catalog matches only") + " · " + rules.source.term});
+            return;
+        }
         const saved = JSON.parse(button.dataset.item);
         if (saved) {
             openSmartEditor(saved);
