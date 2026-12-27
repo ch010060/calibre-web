@@ -3,9 +3,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import constants, database_maintenance as dbm, household, meili_sync, search_warmup, snapshots, task_progress, ub
-from ..cache_maintenance import maintain_cache
+from ..cache_maintenance import _ReadCache, maintain_cache
 from ..services.worker import CalibreTask, STAT_ENDED, STAT_CANCELLED, STAT_FINISH_SUCCESS
-from . import catalog_changes, maintenance_history, thumbnail_coverage
+from . import catalog_changes, intake, maintenance_history, thumbnail_coverage
 from .database import TaskReconnectDatabase
 from .thumbnail import TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, TaskGenerateSeriesThumbnails
 
@@ -79,6 +79,13 @@ class DailyMaintenance(CalibreTask):
             household.prune(paths[0])
             access.prune(paths[0])
             passkeys.prune(paths[0])
+            batch = None
+            if data.get("books"):
+                try:
+                    batch = intake.Batch(*paths, _ReadCache(Path(constants.CACHE_DIR)))
+                except Exception as exc:
+                    report["errors"].append("intake/" + type(exc).__name__)
+            options = {"intake": batch.items} if batch and batch.items else {}
             if search:
                 phase = "search"
                 timing.begin(phase)
@@ -87,7 +94,7 @@ class DailyMaintenance(CalibreTask):
                 try:
                     _, plan = meili_sync.reconcile("scan")
                     guard()
-                    result, _ = meili_sync.reconcile("sync", approved=plan)
+                    result, _ = meili_sync.reconcile("sync", approved=plan, **options)
                     report.update(index=result["removed"], uploaded=result["uploaded"])
                     for field in ("library", "embedded", "vector_missing", "vector_status", "repaired",
                                   "aliases_changed", "aliases_updated", "aliases_recoverable"):
@@ -121,6 +128,8 @@ class DailyMaintenance(CalibreTask):
                 guard()
                 self.message = phase
                 child = factory()
+                if phase == "pages" and batch:
+                    child.intake = batch.items
                 self._child = child
                 try:
                     child.start(worker_thread)
@@ -143,7 +152,7 @@ class DailyMaintenance(CalibreTask):
             timing.begin(phase)
             task_progress.phase(phase)
             try:
-                summary, _, _ = thumbnail_coverage.scan(*paths, cache, scheduled=True, guard=guard)
+                summary, _, _ = thumbnail_coverage.scan(*paths, cache, scheduled=True, guard=guard, **options)
                 report[phase] = summary
                 task_progress.report(phase, **{key: summary[key] for key in thumbnail_coverage.FIELDS})
                 # Report both totals, but intentionally disabled generators cannot fail the daily run.
@@ -162,6 +171,14 @@ class DailyMaintenance(CalibreTask):
                 report["errors"].append("coverage/changed" if changed else "coverage/failed")
                 task_progress.report(phase)
                 task_progress.phase(phase, state="failed")
+            if batch:
+                phase = "intake"
+                for row in batch.items.values():
+                    if not search:
+                        row.update(index="disabled", vector="disabled")
+                    if not cfg.config_content_thumbs_enabled and row["check_archive"]:
+                        row["archive"] = "disabled"
+                report["intake"] = batch.finish(guard)
             if not report["errors"]:
                 phase = "retention"
                 timing.begin(phase)

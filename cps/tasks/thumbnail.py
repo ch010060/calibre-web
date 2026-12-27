@@ -19,6 +19,7 @@
 import os
 import tarfile
 import zipfile
+from contextlib import nullcontext
 from io import BytesIO
 from types import SimpleNamespace
 from urllib.request import urlopen
@@ -39,6 +40,7 @@ from ..content_thumbs import content_book_dir, content_cache_file_path, content_
 from ..content_thumbs import cache_file_is_current, magick_thumbnail, publish_thumbnail, read_cached_page_count, \
     cache_page_layout, isolate_surplus_pages, render_slots, source_revision, thumbnail_lock
 from ..content_thumbs import ARCHIVE_PROOF, check_archive_move, record_archive_pages
+from .archive_check import ArchiveCheck
 
 try:
     from wand.exceptions import WandException
@@ -608,13 +610,38 @@ class TaskGenerateContentThumbnails(CalibreTask):
         return books
 
     def create_book_content_thumbnails(self, book):
+        row = (getattr(self, 'intake', None) or {}).get(book.id)
+        check = ArchiveCheck(row) if row and row.get('check_archive') else None
         archive = self._first_reader_archive(book)
-        if not archive:
+        if not archive or (check and (archive[1] not in ('cbz', 'zip') or row.get('fmt', archive[1]) != archive[1])):
+            if check:
+                row['archive'] = 'missing'
             return 0, 0, 1
 
         archive_path, fmt = archive
-        self._source = archive_path, source_revision(archive_path)
-        image_names, extract, close_archive = self._open_archive(archive_path, fmt)
+        if not check:
+            self._source = archive_path, source_revision(archive_path)
+            return self._generate_pages(book, fmt)
+        source = None
+        try:
+            source = self._source = archive_path, source_revision(archive_path)
+            if check.start(source[1]):
+                return self._generate_pages(book, fmt, check)
+        except zipfile.BadZipFile:
+            row['archive'] = 'bad_zip'
+        except OSError:
+            row['archive'] = 'read_error'
+        finally:
+            if source:
+                check.finish(source)
+        return 0, 0, 1
+
+    def _generate_pages(self, book, fmt, check=None):
+        archive_path = self._source[0]
+        if check:
+            image_names, extract, close_archive = self._open_archive(archive_path, fmt, check)
+        else:
+            image_names, extract, close_archive = self._open_archive(archive_path, fmt)
         try:
             if not image_names or source_revision(archive_path) != self._source[1]:
                 return 0, 0, 1
@@ -624,6 +651,10 @@ class TaskGenerateContentThumbnails(CalibreTask):
             if fmt in ('cbz', 'zip'):
                 proof_path = content_cache_file_path(self.cache, book.id, ARCHIVE_PROOF)
                 previous = check_archive_move(proof_path, *self._source)
+                if check:
+                    check.fingerprint(self._source, previous)
+                    if not check.check_extras():
+                        return 0, 0, 1
             try:
                 if read_cached_page_count(self.cache, book.id, archive_path) != len(image_names):
                     write_cached_page_count(self.cache, book.id, len(image_names), *self._source)
@@ -640,21 +671,27 @@ class TaskGenerateContentThumbnails(CalibreTask):
                 target_key = self._target_key(book.id, page_index, ext)
                 legacy_key = legacy_content_thumb_key(book.id, page_index, CONTENT_THUMB_WIDTH, ext)
                 _, _, cached_path = existing_content_cache(self.cache, book.id, target_key, legacy_key, archive_path)
-                if cached_path:
+                if cached_path and (not check or check.row['reused']):
                     thumb_paths.append(cached_path)
                     skipped += 1
                     continue
-                target_path = content_cache_file_path(self.cache, book.id, target_key)
+                target_path = cached_path or content_cache_file_path(self.cache, book.id, target_key)
                 thumb_paths.append(target_path)
                 try:
-                    with thumbnail_lock(book.id, page_index, CONTENT_THUMB_WIDTH), render_slots:
-                        if cache_file_is_current(target_path, archive_path):
+                    lock = nullcontext() if cached_path else thumbnail_lock(book.id, page_index, CONTENT_THUMB_WIDTH)
+                    with lock, render_slots:
+                        if cached_path or cache_file_is_current(target_path, archive_path):
+                            if check:
+                                check.check_page(page_index, extract, ext)
                             skipped += 1
                             continue
                         if source_revision(archive_path) != self._source[1]:
                             return generated, skipped, failed + 1
-                        raw = extract(page_index - 1)
-                        if self._write_thumbnail(raw, ext, target_path):
+                        if check:
+                            written = check.check_page(page_index, extract, ext, self._write_thumbnail, target_path)
+                        else:
+                            written = self._write_thumbnail(extract(page_index - 1), ext, target_path)
+                        if written:
                             generated += 1
                         else:
                             failed += 1
@@ -707,10 +744,12 @@ class TaskGenerateContentThumbnails(CalibreTask):
                     return path, reader_fmt
         return None
 
-    def _open_archive(self, archive_path, fmt):
+    def _open_archive(self, archive_path, fmt, check=None):
         if fmt in ('cbz', 'zip'):
             zf = zipfile.ZipFile(archive_path)
             names = comic_page_names(zf.namelist())
+            if check and not check.preflight(zf, names):
+                names = []
             return names, lambda index: zf.read(names[index]), zf.close
         if fmt in ('cbt', 'tar'):
             tf = tarfile.open(archive_path)
