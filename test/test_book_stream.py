@@ -96,6 +96,99 @@ class BookStreamTest(unittest.TestCase):
         self.wait_for_covers(1)
         self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
 
+    def test_first_row_and_fast_landing_take_priority(self):
+        page = self.open_grid(phone=True)
+        # Include part of the second row even with the full mobile toolbar.
+        page.set_viewport_size({"width": 390, "height": 1040})
+        self.wait_for_covers(0)
+        result = self.pane.evaluate("""async pane => {
+            const grid = pane.querySelector('#row-grid');
+            const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+            const priority = [...grid.querySelectorAll('.library-cover img')].slice(0, columns + 2)
+                .map(img => img.fetchPriority);
+            pane.scrollTop = pane.clientHeight * 3;
+            // A swipe before the deferred controller arrives must leave distant covers untouched.
+            const started = () => grid.querySelectorAll('.library-cover img[src]').length;
+            const before = started();
+            nativeLibraryCovers(new Event("scroll"));
+            const untouched = started() === before;
+            clearTimeout(nativeLibraryCovers.settle);
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            const top = Math.max(pane.getBoundingClientRect().top,
+                document.querySelector('.library-toolbar').getBoundingClientRect().bottom);
+            const visible = [...grid.querySelectorAll('.library-cover img')].filter(img => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > top && rect.top < innerHeight;
+            });
+            return [priority, columns, visible.filter(img => img.hasAttribute('src')).length, untouched,
+                visible[0].fetchPriority];
+        }""")
+        priority, columns, started, untouched, landing_priority = result
+        self.assertTrue(untouched)
+        self.assertEqual(landing_priority, "low")
+        self.assertEqual(priority, ["high"] * (columns + 1) + ["low"])
+        self.assertEqual(started, columns)
+        self.wait_for_covers(0)
+
+    def test_small_reversal_extends_active_fling_only(self):
+        page = self.open_grid(phone=True)
+        self.wait_for_covers(0)
+        timers = self.pane.evaluate("""pane => {
+            const start = window.bookStream;
+            let extend;
+            window.bookStream = options => {
+                extend = options.onExtend;
+                return start(options);
+            };
+            window.dispatchEvent(new Event("library-continuous"));
+            window.bookStream = start;
+            const original = window.setTimeout;
+            let armed = 0;
+            window.setTimeout = (fn, delay, ...args) => {
+                if (delay === 150) armed++;
+                return original(fn, delay, ...args);
+            };
+            try {
+                return [20, pane.clientHeight, -20, 0, -20].map(delta => {
+                    if (delta) {
+                        pane.scrollTop += delta;
+                        pane.dispatchEvent(new Event("scroll"));
+                    } else {
+                        extend(false);
+                    }
+                    return armed;
+                });
+            } finally {
+                window.setTimeout = original;
+            }
+        }""")
+        self.assertEqual(timers, [0, 1, 2, 3, 4])
+
+    def test_large_speculative_covers_leave_room_for_navigation(self):
+        page = self.open_grid()
+        self.wait_for_covers(0)
+        counts = page.evaluate("""() => {
+            const grid = document.querySelector('#row-grid');
+            const images = [...grid.querySelectorAll('.library-cover img')];
+            const ahead = images.filter(img => img.getBoundingClientRect().top >= innerHeight);
+            Object.defineProperty(window, 'devicePixelRatio', {value: 3});
+            for (const img of images) {
+                Object.defineProperty(img, 'complete', {value: !ahead.includes(img), configurable: true});
+            }
+            for (const img of ahead) {
+                if (img.src) img.dataset.src = img.src;
+                img.removeAttribute('src');
+            }
+            const next = loadLibraryCovers(grid, 1);
+            const started = () => ahead.filter(img => img.hasAttribute('src')).length;
+            const first = started();
+            if (next) Object.defineProperty(next, 'complete', {value: true});
+            loadLibraryCovers(grid, 1);
+            return [first, started()];
+        }""")
+        self.assertEqual(counts, [2, 3])
+
     def test_filter_and_density_reveal_new_covers(self):
         page = self.open_grid(section="search")
         self.wait_for_covers(1)

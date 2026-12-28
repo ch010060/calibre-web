@@ -176,7 +176,9 @@
     // Read only the current grid after navigation, filtering or stream restoration.
     // A fling needs its landing row first. Speculate again once the jump settles.
     let coverFrame;
+    let waitingCover;
     let settle;
+    let flinging = false;
     let previousTop = pane.scrollTop;
     let direction = 1;
     function queueCovers() {
@@ -185,16 +187,24 @@
             coverFrame = null;
             if (document.hidden || grid.hidden || !grid.isConnected) return;
             // Don't warm the outgoing grid while the destination is in flight.
-            loadLibraryCovers(grid, settle || pending ? 0 : direction);
+            waitingCover = loadLibraryCovers(grid, settle || pending ? 0 : direction, flinging);
         });
+    }
+    for (const event of ["load", "error"]) {
+        root.addEventListener(event, e => {
+            if (e.target === waitingCover) queueCovers();
+        }, true);
     }
     const coverSize = new ResizeObserver(queueCovers);
     coverSize.observe(root);
     coverSize.observe(pane);
-    function deferAhead() {
+    // A stream rebase can happen mid-fling. Only the quiet timer ends it.
+    function deferAhead(fast = flinging) {
+        flinging = fast;
         clearTimeout(settle);
         settle = setTimeout(() => {
             settle = null;
+            flinging = false;
             queueCovers();
         }, 150);
     }
@@ -202,11 +212,7 @@
         const delta = pane.scrollTop - previousTop;
         previousTop = pane.scrollTop;
         if (delta) direction = Math.sign(delta);
-        if (Math.abs(delta) > pane.clientHeight / 2) {
-            deferAhead();
-            if (!document.hidden && grid.isConnected) loadLibraryCovers(grid);
-            return;
-        }
+        if (delta && (flinging || Math.abs(delta) > pane.clientHeight / 8)) deferAhead(true);
         queueCovers();
     }, {passive: true});
     window.addEventListener("pageshow", queueCovers);
@@ -546,6 +552,10 @@
     startStream(libraryReturn && history.state?.bookAnchor);
     document.removeEventListener("DOMContentLoaded", nativeLibraryCovers);
     pane.removeEventListener("scroll", nativeLibraryCovers);
+    if (nativeLibraryCovers.settle) {
+        clearTimeout(nativeLibraryCovers.settle);
+        deferAhead(true);
+    }
     if (libraryReturn) {
         const saved = history.state?.libraryScroll;
         if (saved?.account === account) pane.scrollTop = saved.top;

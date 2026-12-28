@@ -55,12 +55,12 @@ from . import logger, config, db, ub, fs
 from . import gdriveutils as gd
 from .cover_cache import cover_version
 from .constants import STATIC_DIR as _STATIC_DIR, CACHE_TYPE_THUMBNAILS, THUMBNAIL_TYPE_COVER, \
-    THUMBNAIL_TYPE_SERIES, COVER_THUMBNAIL_ORIGINAL
+    THUMBNAIL_TYPE_SERIES, COVER_THUMBNAIL_ORIGINAL, COVER_THUMBNAIL_MEDIUM, COVER_THUMBNAIL_LARGE
 from .subproc_wrapper import process_wait
 from .services.worker import WorkerThread
 from .tasks.mail import TaskEmail
 from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, \
-    TaskMigrateContentThumbnailCache, cover_is_current, ensure_cover_thumbnail
+    TaskMigrateContentThumbnailCache, cover_is_current, cover_webp_choice, ensure_cover_thumbnail
 from .tasks.metadata_backup import TaskBackupMetadata
 
 log = logger.create()
@@ -753,13 +753,27 @@ def get_book_cover_with_uuid(book_uuid, resolution=None):
     return get_book_cover_internal(book, use_generic_cover_on_failure=False, resolution=resolution)
 
 
-def _send_book_cover(book, directory, filename):
+def _send_book_cover(book, directory, filename, resolution=None):
     revision = cover_version(config, book.path, book.last_modified)
+    current = request.args.get('c') == revision
+    negotiate = (current and not config.config_use_google_drive and
+                 resolution in (COVER_THUMBNAIL_MEDIUM, COVER_THUMBNAIL_LARGE))
+    accept = request.accept_mimetypes
+    if (negotiate and any(mime.lower() == 'image/webp' and q > 0 for mime, q in accept)
+            and accept.best_match(['image/webp', 'image/jpeg']) == 'image/webp'
+            and cover_webp_choice(os.path.join(directory, filename))):
+        filename += '.webp'
     # Older clients pass a timestamp or no version. A sync may preserve the
     # original JPEG size and mtime, invalidating date-only HTTP validators.
-    response = send_cached_image_from_directory(
-        directory, filename, conditional=False, cacheable=request.args.get('c') == revision)
-    response.set_etag(revision + ('-original' if filename == 'cover.jpg' else '-thumbnail'))
+    webp = filename.endswith('.webp')
+    response = send_cached_image_from_directory(directory, filename, conditional=False, cacheable=current,
+                                                mimetype='image/webp' if webp else None)
+    if current:
+        response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
+    if negotiate:
+        response.vary.add('Accept')
+    variant = '-original' if filename == 'cover.jpg' else '-thumbnail'
+    response.set_etag(revision + variant + ('-webp' if webp else ''))
     if request.if_none_match:
         response.make_conditional(request)
     return response
@@ -778,7 +792,8 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
                     thumbnail = None
             if thumbnail:
                 return _send_book_cover(
-                    book, cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS), thumbnail.filename
+                    book, cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
+                    thumbnail.filename, resolution
                 )
 
         # Send the book cover from Google Drive if configured

@@ -72,21 +72,23 @@ def _inventory(connection, root, live, known, *, unknown_ids=None):
         if kind != constants.THUMBNAIL_TYPE_COVER or bid in live:
             continue
         if (bid not in known or not _COVER.fullmatch(name or "") or name != str(uid) + ".jpg"
-                or references[name] != 1):
+                or references[name] != 1 or references[name + ".webp"]):
             unknown.add(bid)
             continue
         path = covers / name[:2] / name
-        if path.resolve() != path:
-            raise MaintenanceError("changed")
-        signature = None
-        if path.exists():
-            info = path.lstat()
+        files = {}
+        for candidate in (path, path.with_suffix('.jpg.webp')):
+            if candidate.resolve() != candidate:
+                raise MaintenanceError("changed")
+            if not candidate.exists():
+                continue
+            info = candidate.lstat()
             if not stat.S_ISREG(info.st_mode):
                 raise MaintenanceError("changed")
-            signature = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+            files[candidate] = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
             sizes["cover_files"] += 1
             sizes["bytes"] += info.st_size
-        records[row] = bid, path, signature
+        records[row] = bid, path, files
     checked = 0
     for shard in _dirs(content):
         if not shard.name.isdecimal():
@@ -236,7 +238,7 @@ def _remove(connection, plan, check, total_files):
         if not any(folder.iterdir()):
             folder.rmdir()
     # Reserve app.db only for the small final batch of cover records.
-    for row, (bid, path, signature) in records.items():
+    for row, (bid, path, files) in records.items():
         check()
         changed = connection.execute(
             "DELETE FROM thumbnail WHERE id=? AND entity_id=? AND filename=? AND type=? "
@@ -244,11 +246,12 @@ def _remove(connection, plan, check, total_files):
             (row, bid, path.name, constants.THUMBNAIL_TYPE_COVER, path.name))
         if changed.rowcount != 1 or path.resolve() != path:
             raise MaintenanceError("changed")
-        if signature:
-            info = path.lstat()
-            if signature != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
+        for candidate, signature in files.items():
+            info = candidate.lstat()
+            if (candidate.resolve() != candidate or
+                    signature != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)):
                 raise MaintenanceError("changed")
-            path.unlink()
+            candidate.unlink()
             removed += 1
             report("clean_cache", removed, total_files, "files")
 

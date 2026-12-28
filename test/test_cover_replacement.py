@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from flask import Flask
-from PIL import Image
+from PIL import Image, ImageOps
 
 if __package__:
     from . import test_thumbnail_generation_maintenance as fixture
@@ -68,6 +68,79 @@ class WandCoverReplacementTest(_CoverFixture):
 
 
 class CoverReplacementTest(_CoverFixture):
+    def test_worker_negotiates_webp_only_for_current_medium_and_large_covers(self):
+        art = Image.effect_mandelbrot((600, 850), (-3, -2, 2, 1), 32)
+        ImageOps.colorize(art, 'blue', 'white').save(self.source)
+        url = '?c=' + jinjia.book_last_modified(self.book)
+        accept = {'Accept': 'image/webp,image/*,*/*;q=0.8'}
+        with patch.object(fixture.thumbnail, 'ensure_cover_webp') as encode:
+            self.assertEqual(self.request(3, url, accept)[1]['Content-Type'], 'image/jpeg')
+            encode.assert_not_called()
+        self.assertEqual(self.setup.covers()[1:], (2, 1, 0))
+        for size in (2, 3):
+            status, headers, data = self.request(size, url, accept)
+            self.assertEqual((status, headers['Content-Type']), (200, 'image/webp'))
+            self.assertIn('Accept', headers['Vary'])
+            self.assertEqual(headers['Cache-Control'], 'private, max-age=31536000, immutable')
+            jpeg = self.request(size, url, {'Accept': '*/*'})
+            self.assertEqual(jpeg[1]['Content-Type'], 'image/jpeg')
+            self.assertNotEqual(headers['ETag'], jpeg[1]['ETag'])
+            self.assertLess(len(data), len(jpeg[2]))
+            with Image.open(BytesIO(data)) as image, Image.open(BytesIO(jpeg[2])) as original:
+                self.assertEqual(image.size, original.size)
+            conditional = {**accept, 'If-None-Match': headers['ETag']}
+            self.assertEqual(self.request(size, url, conditional)[0], 304)
+            self.assertEqual(self.request(size, url, {'Accept': 'image/webp;q=0,*/*'})[1]['Content-Type'], 'image/jpeg')
+        self.assertNotIn('Accept', self.request(1, url, accept)[1].get('Vary', ''))
+        with patch.object(fixture.thumbnail, '_encode_cover_webp') as encode:
+            self.assertEqual(self.setup.covers()[1:], (0, 3, 0))
+            encode.assert_not_called()
+        row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=2).one()
+        path = self.setup.cache_path(row).with_suffix('.jpg.webp')
+        path.write_bytes(path.read_bytes()[:32])
+        self.assertEqual(self.request(2, url, accept)[1]['Content-Type'], 'image/jpeg')
+        self.setup.covers()
+        self.assertEqual(self.request(2, url, accept)[1]['Content-Type'], 'image/webp')
+        old = url
+        self.replace('navy')
+        url = '?c=' + jinjia.book_last_modified(self.book)
+        self.assertNotEqual(old, url)
+        self.assertNotIn('immutable', self.request(3, old, accept)[1]['Cache-Control'])
+        self.assertEqual(self.request(3, url, accept)[1]['Content-Type'], 'image/jpeg')
+
+    def test_worker_remembers_jpeg_choice_and_clears_it_with_the_thumbnail(self):
+        self.replace('blue')
+        with patch.object(fixture.thumbnail, '_encode_cover_webp', return_value=b'JPEG') as encode:
+            self.setup.covers()
+            self.setup.covers()
+            self.assertEqual(encode.call_count, 2)
+        row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=3).one()
+        path = self.setup.cache_path(row)
+        self.assertIs(fixture.thumbnail.cover_webp_choice(str(path)), False)
+        url = '?c=' + jinjia.book_last_modified(self.book)
+        self.assertEqual(self.request(3, url, {'Accept': 'image/webp,image/*'})[1]['Content-Type'], 'image/jpeg')
+        self.assertTrue(fixture.thumbnail.TaskClearCoverThumbnailCache(9).delete_thumbnail(row))
+        self.assertFalse(path.exists())
+        self.assertFalse(path.with_suffix('.jpg.webp').exists())
+
+    def test_mid_encode_change_does_not_publish_a_stale_webp(self):
+        row = self.setup.session.query(fixture.ub.Thumbnail).filter_by(resolution=2).one()
+        path = self.setup.cache_path(row)
+        alternate = path.with_suffix('.jpg.webp')
+        previous = alternate.stat().st_mtime_ns
+        self.replace('blue')
+        self.request(2)
+
+        def change_cover(source, jpeg):
+            self.replace('navy')
+            return b'JPEG'
+
+        with patch.object(fixture.thumbnail, '_encode_cover_webp', side_effect=change_cover) as encode:
+            fixture.thumbnail.ensure_cover_webp(str(self.source), str(path))
+            encode.assert_called_once()
+        self.assertEqual(previous, alternate.stat().st_mtime_ns)
+        self.assertIsNone(fixture.thumbnail.cover_webp_choice(str(path)))
+
     def test_same_length_and_time_refreshes_all_sizes_once(self):
         before = self.source.stat()
         self.replace('blue')
