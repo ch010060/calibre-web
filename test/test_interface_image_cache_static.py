@@ -87,24 +87,32 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
 
         self.assertNotIn("FLASK_DEBUG", source[max(0, init_call - 120):init_call])
 
-    def test_static_responses_skip_session_cookie_vary(self):
+    def test_public_assets_skip_session_writes_but_covers_still_vary_by_cookie(self):
         import cps
         from flask import Flask, session
 
         site = Flask(__name__, static_folder=str(REPO_ROOT / "cps" / "static"))
         site.config.update(SECRET_KEY="fixture", PASSKEY_ORIGIN="https://library.test")
         site.session_interface = cps.app.session_interface
+        site.add_url_rule("/sw.js", "web.service_worker", lambda: site.send_static_file("sw.js"))
+        site.add_url_rule("/cover/1/md", "web.get_cover", lambda: ("private", {"Cache-Control": "private"}))
 
         @site.before_request
         def mark_session():
             session["test"] = True
 
         for origin in ("http://library.test", "https://library.test"):
-            response = site.test_client().get("/static/css/language-badges.css", base_url=origin)
-            self.addCleanup(response.close)
-            self.assertEqual(response.status_code, 200)
-            self.assertNotIn("Cookie", response.vary)
-            self.assertNotIn("Set-Cookie", response.headers)
+            client = site.test_client()
+            for path in ("/static/css/language-badges.css", "/sw.js"):
+                response = client.get(path, base_url=origin)
+                self.addCleanup(response.close)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn("Cookie", response.vary)
+                self.assertNotIn("Set-Cookie", response.headers)
+            cover = client.get("/cover/1/md?c=7", base_url=origin)
+            self.assertIn("Cookie", cover.vary)
+            self.assertTrue(cover.cache_control.private)
+            self.assertIn("Set-Cookie", cover.headers)
 
     def test_session_is_not_rewritten_on_every_request(self):
         source = ADMIN.read_text(encoding="utf-8")

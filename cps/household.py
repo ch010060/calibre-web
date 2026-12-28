@@ -82,7 +82,7 @@ def validate(user, config):
             or now >= device.last_seen + IDLE or now >= device.created + MAX_AGE):
         sign_out(user.id)
         return
-    if request.endpoint == "static":
+    if request.endpoint in ("static", "web.service_worker"):
         return
     # Acknowledge a network/browser change once, only after validation. Keep
     # Flask-Login's non-fresh status until the reader supplies a password.

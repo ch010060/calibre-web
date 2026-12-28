@@ -124,7 +124,13 @@
            // The restored list is already interactive. A transition snapshot would swallow early clicks.
            if (event.persisted && "onpagereveal" in window) {
              window.addEventListener("pagereveal", function (reveal) {
-               reveal.viewTransition?.skipTransition();
+               const transition = reveal.viewTransition;
+               if (!transition) return;
+               // Skipping before the snapshot is ready rejects ready, even on a successful restore.
+               transition.ready.catch(function (error) {
+                 if (error.name !== "AbortError") throw error;
+               });
+               transition.skipTransition();
              }, {once: true});
            }
            {% endif %}
