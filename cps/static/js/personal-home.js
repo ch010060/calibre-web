@@ -15,6 +15,7 @@
         suggested: "M10 4Q11 12 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 1v6m-3-3h6",
         favorite: "M12 21S2 14 2 8a5.4 5.4 0 0 1 10-2 5.4 5.4 0 0 1 10 2c0 6-10 13-10 13Z",
         later: "M6 3h12v18l-6-4-6 4z",
+        arrivals: "M4 17q2-3 2-8a6 6 0 0 1 12 0q0 5 2 8zM10 20q2 3 4 0",
         manual: "M3 3h5v15H3zm5 0h5v15H8zm6 1 4-1 3 14-4 1zM2 21h20",
         smart: "M3 4h18l-7 8v6l-4 2v-8z",
         previous: "M15 5l-7 7 7 7", next: "M9 5l7 7-7 7", up: "M5 15l7-7 7 7", down: "M5 9l7 7 7-7",
@@ -509,6 +510,11 @@
     function home() {
         const settings = data.settings;
         const active = settings.order.filter((k) => settings.enabled[k] && (data.custom?.[k] || data.shelves[k]?.length));
+        if (data.shelves.arrivals?.length && root.dataset.arrivals) {
+            data.lists.arrivals = root.dataset.arrivals;
+            const after = active.includes("later") ? "later" : "reading";
+            active.splice(active.indexOf(after) + 1, 0, "arrivals");
+        }
         const sections = new Map(Array.from(content.children, (el) => [el.dataset.kind || "", el]));
         const offsets = new Map();
         const keys = active.length ? active : [settings.order.find((k) => settings.enabled[k])];

@@ -1949,7 +1949,8 @@ def _db_configuration_update_helper():
             ub.session.query(ub.ReadingActivity).delete()
             ub.session.query(ub.HomeSignal).delete()
             ub.session.query(ub.PersonalShelf).delete()
-            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.AdvancedPreferences,
+            for model in (ub.CreatorFollow, ub.CreatorInbox, ub.LibraryArrival,
+                          ub.SearchSnapshot, ub.SearchHistory, ub.AdvancedPreferences,
                           ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).delete()
             ub.session.query(ub.PageFavorite).delete()
@@ -2204,7 +2205,8 @@ def _delete_user(content):
             ub.session.query(ub.ReadingActivity).filter_by(user_id=content.id).delete()
             ub.session.query(ub.HomeSignal).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PersonalShelf).filter_by(user_id=content.id).delete()
-            for model in (ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference, ub.AdvancedPreferences,
+            for model in (ub.CreatorFollow, ub.CreatorInbox,
+                          ub.SearchSnapshot, ub.SearchHistory, ub.SearchPreference, ub.AdvancedPreferences,
                           ub.SmartShelf, ub.ShelfPreference):
                 ub.session.query(model).filter_by(user_id=content.id).delete()
             ub.session.query(ub.PageFavorite).filter_by(user_id=content.id).delete()

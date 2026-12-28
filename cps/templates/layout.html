@@ -55,6 +55,11 @@
       <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
             data-zh="{{ 1 if nav_tw else 0 }}" data-csrf="{{ csrf_token() }}">
       <script defer src="{{ url_for('static', filename='js/personal-shelves.js') }}"></script>
+      {% if directory_enabled and page in ('creator_follows','creators','book') and g.user.role_viewer is defined and g.user.role_viewer() %}
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/creator-follow.css') }}">
+        <script defer src="{{ url_for('static', filename='js/creator-follow.js') }}"
+                data-api="{{ url_for('web.followed_creators', account=g.user.id) }}"></script>
+      {% endif %}
       {% if library_controls or page in ('advsearch', 'shelf_center') %}
         <script defer src="{{ url_for('static', filename='js/smart-shelves.js') }}"
                 data-editor="{{ url_for('web.smart_options') }}"></script>

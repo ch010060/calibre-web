@@ -234,6 +234,8 @@ class _Home:
         return result
 
     def shelves(self, include_custom=True):
+        from .creator_follows import home_arrivals
+
         result = self._custom_shelves() if include_custom else {}
         enabled = self.settings["enabled"]
         recent = list(dict.fromkeys(row["book_id"] for row in self.rows))
@@ -256,6 +258,11 @@ class _Home:
             shown = set(display["reading"][:_PREVIEW])
             display["later"] = [key for key in display["later"] if key not in shown]
         self.counts = {name: len(keys) for name, keys in display.items()}
+        arrivals = home_arrivals(self.books)
+        if arrivals:
+            self.counts["arrivals"] = len(arrivals)
+            result["arrivals"] = [self.card(k) for k in arrivals[:_PREVIEW]]
+            self.blocked.update(arrivals[:_PREVIEW])
         self.counts["started"] = len(self.ids["later"]) - self.counts["later"]
         for name, keys in display.items():
             preview = keys[:_PREVIEW] if enabled[name] else []

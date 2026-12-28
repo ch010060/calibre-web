@@ -17,6 +17,7 @@
         pages: t("內頁縮圖", "Pages"), coverage: t("完整度檢查", "Coverage"), retention: t("備份保留", "Retention"),
         intake: t("新書驗收", "Intake"), processing: t("處理進度", "Processing"), catalog: t("書庫異動", "Catalog"),
         gallery: t("作品探索", "Book discovery"),
+        "creator_inbox": t("追蹤新作", "Creator arrivals"),
         "creator_pixiv": "Pixiv", "creator_discovery": t("作者探索", "Discovery"), "creator_banners": t("作者橫幅", "Banners"),
         "creator_backdrops": t("全景背景", "Backdrops"), series: t("系列封面", "Series"), reconnect: t("重新連線", "Reconnect"),
         inference: t("標籤辨識", "Inference"), commit: t("寫入標籤", "Tag updates"),

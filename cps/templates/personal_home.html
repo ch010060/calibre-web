@@ -20,6 +20,7 @@
     'suggested': '你可能感興趣' if zh else _('You might like'),
     'favorite': '我的最愛' if zh else _('Favorites'),
     'later': '想讀' if zh else _('Want to read'),
+    'arrivals': '追蹤作者新作' if zh else _('New from creators you follow'),
     'pending': '{n} 本待讀' if zh else _('{n} pending'),
     'started': '{n} 本閱讀中' if zh else _('{n} in progress'),
     'start': '開始閱讀' if zh else _('Start reading'),
@@ -82,7 +83,7 @@
     'pages': '{n} 頁' if zh else _('{n} pages'),
     'books': '{n} 本' if zh else _('{n} books')
   } %}
-  <main id="personal-home" data-csrf="{{ csrf_token() }}">
+  <main id="personal-home" data-csrf="{{ csrf_token() }}"{% if directory_enabled and g.user.role_viewer() %} data-arrivals="{{ url_for('web.creator_follow_center') }}"{% endif %}>
     <noscript><a href="{{ payload.booksUrl }}">{{ _('Books') }}</a></noscript>
     <div id="ph-content">
       {% if payload.view == "home" %}

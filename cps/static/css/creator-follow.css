@@ -1,0 +1,39 @@
+.cf-buttons {
+    display: inline-flex;
+    gap: 5px;
+    vertical-align: middle;
+    font: 14px/1.2 system-ui, sans-serif;
+}
+body .cf-buttons button {
+    background: #222936;
+    color: #f4f6fb;
+    border: 1px solid #8f98ab;
+    border-radius: 50%;
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+}
+.cf-buttons svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.cf-buttons button:focus-visible { outline: 3px solid #8edbff; outline-offset: 2px; }
+.cf-buttons button[aria-pressed=true], .cf-buttons button:enabled:hover { color: #ffda88; border-color: currentColor; }
+.cf-buttons button[aria-pressed=true] svg { fill: currentColor; }
+.cf-buttons button:disabled { opacity: .48; cursor: default; }
+.cf-bell[aria-pressed=true] .cf-muted { display: none; }
+.cf-tile { min-width: 0; position: relative; }
+.cf-tile:has(.cf-buttons) .cd-tile { padding-right: 56px; height: 100%; }
+.cf-tile .cf-buttons { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+body.book .cf-buttons button { width: 34px; height: 34px; margin-left: 4px; }
+.cf-alert { position: fixed; z-index: 2000; bottom: 10%; left: 50%; transform: translateX(-50%); padding: 12px 20px; border-radius: 8px; color: #181b23; background: #ffda88; }
+@media (pointer: coarse) {
+    body .cf-buttons button, body.book .cf-buttons button { width: 44px; height: 44px; }
+}

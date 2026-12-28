@@ -1594,6 +1594,20 @@ def shelf_center():
     return response
 
 
+@web.route('/my-shelves/creators')
+@login_required
+def creator_follow_center():
+    from . import creator_follows
+    return creator_follows.response(center=True)
+
+
+@web.route('/ajax/my-shelves/creators', methods=['GET', 'POST'])
+@login_required
+def followed_creators():
+    from . import creator_follows
+    return creator_follows.response()
+
+
 @web.route('/ajax/my-shelves/queue', methods=['POST'])
 @login_required
 def collection_queue():

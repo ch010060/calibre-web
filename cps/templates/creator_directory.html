@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from 'follow_button.html' import follow with context %}
 {% from 'creator_monogram.html' import monogram with context %}
 {% block header %}<link rel="stylesheet" href="{{ url_for('static', filename='css/creator-directory.css') }}">{% endblock %}
 {% macro portrait(k, x, lazy=true) -%}
@@ -6,8 +7,10 @@
   {% else %}{{ monogram(k, x.name, x.kind) }}{% endif %}
 {%- endmacro %}
 {% macro tile(x) -%}
+  <div class="cf-tile">
   <a href="{{ href(x.key) }}" class="cd-tile">{{ portrait(x.key, x) }}<span><b>{{ x.name }}</b>
   <small>{{ x.kind }} · {{ x.count }} 本{% if x.aliases %}　{{ x.aliases|join(' ／ ') }}{% endif %}{% if x.previous %}　原登錄「{{ x.previous|join(' ／ ') }}」{% endif %}</small></span></a>
+  {{ follow(x.key, x.name) }}</div>
 {%- endmacro %}
 {% macro search() %}
   <form action="{{ url_for('web.creator_directory') }}" method="get" role="search">
@@ -46,7 +49,7 @@
   {% if focus %}
   <section class="cd-hero">
     <div class="cd-lead">{{ portrait(key, focus, false) }}<div><strong>{{ focus.kind }}</strong>
-      <h1>{{ focus.name }}</h1>
+      <h1>{{ focus.name }} {{ follow(key, focus.name, true) }}</h1>
       {% if focus.aliases %}<small>{{ focus.aliases|join(' · ') }}</small>{% endif %}
       {% if focus.previous %}<small>原登錄「{{ focus.previous|join(' ／ ') }}」</small>{% endif %}
     </div></div>
@@ -66,6 +69,7 @@
   </section>
   {% else %}
     <div class="cd-platforms"><a class="cd-button" href="{{ href() }}">全部</a>
+      {% if directory_enabled and g.user.role_viewer() and not g.user.is_anonymous %}<a class="cd-button" href="{{ url_for('web.creator_follow_center') }}">收藏作者</a>{% endif %}
       <a class="cd-button" href="{{ href('', '作者：') }}">作者</a>
       <a class="cd-button" href="{{ href('', '社團：') }}">社團</a>
       <a class="cd-button" href="{{ url_for('web.author_list', original=1) }}">Calibre 原始清單</a>
