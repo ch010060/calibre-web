@@ -116,7 +116,9 @@ class StaticNoSessionInterface(SecureCookieSessionInterface):
     # and the session cookie changes on every page load, so immutable static assets missed the browser cache
     # on every navigation; caliBlur.js then ran after first paint and the page flashed.
     def save_session(self, app, session, response):
-        if request.endpoint != 'static':
+        # A background worker update can use a different UA from the tab.
+        # Never let this public script rotate the tab's cookie and invalidate private images.
+        if request.endpoint not in ('static', 'web.service_worker'):
             super().save_session(app, session, response)
 
 

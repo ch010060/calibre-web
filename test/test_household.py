@@ -138,6 +138,22 @@ class HouseholdTest(TestCase):
     def on_network_change(self, sender, **kwargs):
         self.changes += 1
 
+    def test_worker_update_cannot_rotate_the_device_cookie(self):
+        self.app.add_url_rule("/sw.js", "web.service_worker", web.service_worker)
+        self.login(self.client)
+        device = self.db.query(ub.DeviceLogin).one()
+        previous = device.last_seen
+        with patch("time.time", return_value=previous + household.DAY + 1):
+            response = self.client.get("/sw.js", headers={"User-Agent": "Worker updater"})
+            self.addCleanup(response.close)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("Set-Cookie", response.headers)
+            self.assertEqual(device.last_seen, previous)
+            page = self.client.get("/")
+            self.assertTrue(page.json["fresh"])
+            self.assertIn("Set-Cookie", page.headers)
+            self.assertGreater(device.last_seen, previous)
+
     def test_only_remembered_sign_in_extends_flask_default_lifetime(self):
         temporary = self.app.test_client()
         self.login(temporary, remember=False)

@@ -86,9 +86,18 @@ class NavigationStabilityTest(unittest.TestCase):
                             });
                         }""")
                         self.assertEqual(states, [True, False, False, True])
-                    skipped = page.evaluate("""() => {
+                    skipped = page.evaluate("""async () => {
                         let count = 0;
-                        const viewTransition = {skipTransition() { count++; }};
+                        let reject;
+                        const unhandled = [];
+                        window.addEventListener("unhandledrejection", e => unhandled.push(e.reason.name));
+                        const viewTransition = {
+                            ready: new Promise((resolve, fail) => { reject = fail; }),
+                            skipTransition() {
+                                count++;
+                                reject(new DOMException("Skipped", "AbortError"));
+                            }
+                        };
                         function reveal() {
                             dispatchEvent(Object.assign(new Event("pagereveal"), {viewTransition}));
                             return count;
@@ -97,9 +106,11 @@ class NavigationStabilityTest(unittest.TestCase):
                             dispatchEvent(new PageTransitionEvent("pageshow", {persisted}));
                             return reveal();
                         }
-                        return [show(false), show(true), reveal()];
+                        const counts = [show(false), show(true), reveal()];
+                        await new Promise(resolve => setTimeout(resolve, 50));
+                        return [counts, unhandled];
                     }""")
-                    self.assertEqual(skipped, [0, 1, 1])
+                    self.assertEqual(skipped, [[0, 1, 1], []])
 
     def test_no_shift_when_navigation_and_shelf_counts_load(self):
         with sync_playwright() as pw:
