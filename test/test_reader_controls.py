@@ -97,6 +97,10 @@ class ReaderControlsTest(unittest.TestCase):
 
     def test_edge_arrows_are_quiet_until_hover_and_respect_direction(self):
         page = self.open_reader(arrow=1, direction=1)
+        for side in ("left", "right"):
+            icon = page.locator("#%s svg" % side)
+            colors = icon.evaluate("e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).stroke]")
+            self.assertEqual(colors, ["rgb(255, 211, 113)", "rgb(33, 27, 14)"])
         page.evaluate("toggleReaderControls(false)")
         page.wait_for_function("getComputedStyle(document.querySelector('#left svg')).opacity === '0'")
         page.locator("#left").hover()
