@@ -314,6 +314,17 @@ class DailyMaintenance(CalibreTask):
                 timing.begin(phase)
                 guard()
                 report[phase] = batch.processing(creator_directory, guard)
+                if getattr(creator_directory.cli_param, 'settings_path', None):
+                    from .. import creator_follows
+                    phase = 'creator_inbox'
+                    timing.begin(phase)
+                    try:
+                        report[phase] = creator_follows.refresh(batch.processed_store, guard)
+                    except dbm.MaintenanceError:
+                        raise
+                    except Exception as exc:
+                        report[phase] = dict(failed=1, error=type(exc).__name__)
+                    guard()
                 if search and getattr(cfg, 'ai_search_enabled', False) and not report['errors']:
                     from .gallery_discovery import refresh_gallery
                     phase = 'gallery'

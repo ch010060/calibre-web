@@ -423,6 +423,39 @@ class PersonalShelf(Base):
     later_pinned = Column(Boolean)
 
 
+class CreatorFollow(Base):
+    __tablename__ = 'creator_follow'
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    library = Column(String, primary_key=True)
+    key = Column(String, primary_key=True)
+    mode = Column(String, nullable=False)
+    since = Column(Integer, nullable=False)
+    cycle = Column(Integer, nullable=False, server_default='0')
+    revision = Column(String, nullable=False)
+    followed_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+
+
+class LibraryArrival(Base):
+    """A persistent first-seen sequence, independent of Calibre's editable timestamp."""
+    __tablename__ = 'library_arrival'
+    __table_args__ = (UniqueConstraint('library', 'uuid'),)
+    id = Column(Integer, primary_key=True)
+    library = Column(String, nullable=False)
+    uuid = Column(String, nullable=False)
+    arrived_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+    digest = Column(String)
+    done = Column(Boolean, nullable=False, default=False)
+
+
+class CreatorInbox(Base):
+    __tablename__ = 'creator_inbox'
+    user_id = Column(Integer, ForeignKey('user.id', ondelete='CASCADE'), primary_key=True)
+    library = Column(String, primary_key=True)
+    uuid = Column(String, primary_key=True)
+    reasons = Column(String, nullable=False)
+    seen = Column(Boolean, nullable=False, default=False)
+
+
 class PageFavorite(Base):
     """A reader's reference to one member of a particular comic archive."""
     __tablename__ = 'personal_page_favorite'

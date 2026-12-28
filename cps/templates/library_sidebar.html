@@ -79,7 +79,7 @@
     {% set heading = '我的書架' if nav_tw else _('My Shelves') %}
     <a class="ls-heading" href="{{ url_for('web.shelf_center') }}"{% if page == 'shelf_center' %} aria-current="page"{% endif %}>{{ heading }}</a>
     <a class="ls-create" aria-label="{{ '建立書架' if nav_tw else _('Create a Shelf') }}" href="{{ url_for('web.shelf_center', new=1) }}">{{ symbol('create') }}</a>
-    <details data-group="personal"{% if page in ['personal-favorite','personal-later','personal-reading','page_favorites','shelf_center','shelf','smart'] %} open{% endif %}>
+    <details data-group="personal"{% if page in ['personal-favorite','personal-later','personal-reading','page_favorites','shelf_center','shelf','smart','creator_follows'] %} open{% endif %}>
       <summary aria-label="{{ '展開或收合我的書架' if nav_tw else _('Toggle my shelves') }}"></summary>
       <ul>
         {% for key, label in [('favorite','我的最愛' if nav_tw else _('Favorites')),
@@ -90,6 +90,9 @@
         {% endfor %}
         {% if g.user.role_viewer is defined and g.user.role_viewer() %}
           {{ item('pages', '收藏頁面' if nav_tw else _('Favorite pages'), url_for('web.favorite_gallery', by='book'), page == 'page_favorites', 'pages') }}
+          {% if directory_enabled %}
+          {{ item('author', '收藏作者' if nav_tw else _('Favorite creators'), url_for('web.creator_follow_center'), page == 'creator_follows') }}
+          {% endif %}
         {% endif %}
       </ul>
       <template data-symbol="manual">{{ symbol('shelf') }}</template>

@@ -15,5 +15,11 @@
     </a>
     {% endif %}
   {% endfor %}
+  {% if directory_enabled and g.user.role_viewer() and not g.user.is_anonymous %}
+    <a href="{{ url_for('web.creator_follow_center') }}"{% if collection_nav == 'creators' %} aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21a8 7 0 0 1 16 0M17 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></svg>
+      <span>{{ '收藏作者' if tw else _('Creators') }}</span>
+    </a>
+  {% endif %}
 </nav>
 {% endif %}

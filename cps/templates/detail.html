@@ -40,13 +40,14 @@
       {% set authors_markup %}
           {% if creator_rows %}
           {% from 'creator_monogram.html' import monogram with context %}
+          {% from 'follow_button.html' import follow with context %}
           {% for key, label, image in creator_rows if label != 'Unknown' %}
             <a href="{{ url_for('web.creator_directory', who=key) }}">
               {% if image %}<img width="28" height="28" loading="lazy" decoding="async" alt=""
                 style="display:inline-block;width:28px;height:28px;vertical-align:middle;border-radius:50%;object-fit:cover"
                 src="{{ url_for('web.creator_portrait', key=key) }}">
               {% else %}{{ monogram(key, label, size=28) }}{% endif %}
-              {{ label }}</a>{{ '、' if not loop.last }}
+              {{ label }}</a>{{ follow(key, label) }}{{ '、' if not loop.last }}
           {% endfor %}
           {% else %}
           {% for author in authors %}

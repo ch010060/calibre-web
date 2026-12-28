@@ -1,0 +1,189 @@
+{% extends "layout.html" %}
+{% from 'library_pager.html' import icon, zh with context %}
+{% from 'creator_monogram.html' import monogram with context %}
+{% from 'follow_button.html' import follow with context %}
+
+{% block header %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/creator-center.css') }}">
+  <script defer src="{{ url_for('static', filename='js/creator-center.js') }}"></script>
+{% endblock %}
+
+{% macro face(row) -%}
+  {% if row.image %}<img class="cd-face" src="{{ row.image }}" loading="lazy" width="54" height="54" alt="">
+  {% else %}{{ monogram(row.key, row.name, row.kind) }}{% endif %}
+{%- endmacro %}
+{% macro portrait(row) -%}
+  <a class="cc-by" href="{{ row.href }}">{{ face(row) }}<span>{{ row.name }}</span></a>
+{%- endmacro %}
+{% macro cover(work) -%}
+  <img class="cc-cover" src="{{ work.cover }}" width="140" height="200" alt="" decoding="async" loading="lazy">
+{%- endmacro %}
+{% macro profile(row, suggest=false) %}
+  <div class="cc-profile">
+    <a class="cc-person" href="{{ row.href }}">
+      {{ face(row) }}
+      <span>
+        <b>{{ row.name }}</b>
+        {% if suggest %}<small>{{ row.reason }}</small>
+        {% else %}
+          {% if row.aliases %}<small>{{ row.aliases|join('、') }}</small>{% endif %}
+          <small>{{ row.count }} {{ '本' if zh else _('books') }} · {{ row.unread }} {{ '本未讀' if zh else _('unread') }}</small>
+        {% endif %}
+      </span>
+    </a>
+    {% if not suggest %}
+      <span class="cc-unseen" data-cc-key="{{ row.key }}" title="{{ '尚未查看' if zh else _('Unseen') }}"{% if not row.unseen %} hidden{% endif %}>{{ row.unseen }}</span>
+    {% endif %}
+    {{ follow(row.key, row.name, not suggest) }}
+  </div>
+{% endmacro %}
+
+{% block body %}
+{% set authors = payload.follows|selectattr('kind', 'equalto', '作者')|list %}
+{% set groups = payload.follows|selectattr('kind', 'equalto', '社團')|list %}
+{% set people = {} %}
+{% for row in payload.follows %}{% set _unused = people.update({row.key: row}) %}{% endfor %}
+{% set feed = '新作動態' if zh else _('New arrivals') %}
+{% set author = '作者' if zh else _('Authors') %}
+{% set group = '社團' if zh else _('Circles') %}
+{% set unseen = '未查看' if zh else _('Unseen') %}
+{% set viewed = '已查看' if zh else _('Seen') %}
+{% set mark = '標為已查看' if zh else _('Mark as seen') %}
+<main id="creator-center" data-follow-center data-account="{{ payload.account }}" data-sync="{{ payload.sync }}"
+      data-error="{{ '更新失敗，請重新整理後再試。' if zh else _('Update failed. Reload and try again.') }}">
+  <div class="cc-wrap">
+    <div class="cc-row">
+      <h1>{{ '收藏作者' if zh else _('Favorite creators') }}</h1>
+      <button type="button" id="cc-all"{% if not payload.unseen %} hidden{% endif %}>
+        {{ icon('check') }}{{ '全部標為已查看' if zh else _('Mark all as seen') }}
+      </button>
+    </div>
+    {% include 'collection_tabs.html' %}
+    <div class="cc-tabs" role="group" aria-label="{{ '收藏類型' if zh else _('Collection type') }}">
+      {% for key, label, number in [('feed', feed, payload.unseen), ('authors', author, authors|length), ('groups', group, groups|length)] %}
+        <button type="button" data-cc-tab="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}
+          <span{% if loop.first %} id="cc-count"{% endif %}>{{ number }}</span>
+        </button>
+      {% endfor %}
+      <button type="button" id="cc-density" aria-pressed="false" aria-label="{{ '密集模式' if zh else _('Compact mode') }}">
+        {{ icon('list') }}<span>{{ '密集' if zh else _('Compact') }}</span>
+        {{ icon('grid') }}<span>{{ '標準' if zh else _('Standard') }}</span>
+      </button>
+    </div>
+    <p id="cc-error" role="alert" hidden></p>
+    <section id="cc-feed">
+      {% set slides = {} %}
+      {% for item in payload['items'] if slides|length < 3 %}
+        {% for k in item.reasons if k in people and people[k].background and k not in slides %}
+          {% if loop.first %}{% set _unused = slides.update({k: item}) %}{% endif %}
+        {% endfor %}
+      {% endfor %}
+      {% if slides %}
+        <div id="cc-hero">
+          {% for key, item in slides.items() %}
+            {% set row = people[key] %}
+            <div class="cc-slide"{% if not loop.first %} hidden{% endif %}>
+              <img class="cc-scene" src="{{ row.background }}" alt="" {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}>
+              {{ portrait(row) }}
+              <h2>{{ item.title }}</h2>
+              <div class="cc-actions">
+                <a href="{{ item.href }}" class="cc-open" data-comic-gallery>{{ '查看作品' if zh else _('View book') }}{{ icon('next') }}</a>
+                <span data-ps-pair="{{ item.book }}"></span>
+              </div>
+            </div>
+          {% endfor %}
+          {% if slides|length > 1 %}
+            <div class="cc-dots" role="group" aria-label="{{ '焦點作品' if zh else _('Featured books') }}">
+              {% for item in slides.values() %}
+                <button type="button" data-cc-slide="{{ loop.index0 }}" aria-label="{{ item.title }}" aria-pressed="{{ 'true' if loop.first else 'false' }}"></button>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+      <div class="cc-split">
+        <div>
+          {% if payload['items'] %}
+            <div class="cc-row cc-bar">
+              <h2>{{ '最新入庫' if zh else _('Recently added') }}</h2>
+              <div class="cc-filters" role="group" aria-label="{{ '篩選動態' if zh else _('Filter arrivals') }}">
+                {% for key, label in [('all','全部' if zh else _('All')), ('unseen',unseen), ('author',author), ('group',group)] %}
+                  <button type="button" data-cc-filter="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+                {% endfor %}
+              </div>
+            </div>
+            {% for item in payload['items'] %}
+              {% if loop.changed(item.day) %}<h3 class="cc-date"><time datetime="{{ item.day }}">{{ item.day }}</time></h3>{% endif %}
+              <div class="cc-entry" data-uuid="{{ item.uuid }}" data-seen="{{ 1 if item.seen else 0 }}">
+                <a href="{{ item.href }}" data-comic-gallery tabindex="-1" aria-label="{{ item.title }}" class="cc-thumb">
+                  {{ cover(item) }}<span class="cc-new">{{ '新作' if zh else _('New') }}</span>
+                </a>
+                <a href="{{ item.href }}" data-comic-gallery class="cc-title">{{ item.title }}</a>
+                <div class="cc-reasons">
+                  {% for k in item.reasons if k in people %}
+                    <a href="{{ people[k].href }}" data-cc-credit="{{ k }}" data-cc-kind="{{ 'author' if people[k].kind == '作者' else 'group' }}">{{ people[k].name }}</a>
+                  {% endfor %}
+                </div>
+                <div class="cc-actions">
+                  <span data-ps-pair="{{ item.book }}"></span>
+                  <button type="button" class="cc-check" title="{{ mark }}" aria-label="{{ mark }} · {{ item.title }}">{{ icon('check') }}</button>
+                  <span class="cc-seen">{{ icon('check') }}{{ viewed }}</span>
+                </div>
+              </div>
+            {% endfor %}
+          {% endif %}
+          <div class="cc-empty" id="cc-no-items"{% if payload['items'] %} hidden{% endif %}>
+            <h2>{{ ('目前沒有新動態' if payload.follows else '收藏喜歡的作者與社團') if zh else _('No new arrivals') }}</h2>
+            <p>{{ '追蹤後新入庫的作品會出現在這裡。' if zh else _('New additions from creators you follow appear here.') }}</p>
+            <a href="{{ url_for('web.creator_directory') }}">{{ '瀏覽作者與社團' if zh else _('Browse creators') }}{{ icon('next') }}</a>
+          </div>
+        </div>
+        {% if payload.follows %}
+          <aside class="cc-track">
+            <div class="cc-row cc-bar"><h2>{{ '正在追蹤' if zh else _('Following') }}</h2>
+              <button type="button" data-cc-open="{{ 'authors' if authors else 'groups' }}">{{ '查看全部' if zh else _('View all') }}{{ icon('next') }}</button>
+            </div>
+            {% for row in payload.follows[:6] %}{{ profile(row) }}{% endfor %}
+          </aside>
+        {% endif %}
+      </div>
+    </section>
+    <section id="cc-library" hidden>
+      <div class="cc-row cc-bar">
+        <h2 id="cc-kind"></h2>
+        <select id="cc-sort" aria-label="{{ '排序' if zh else _('Sort by') }}">
+          {% for key, label in [('latest','最近入庫' if zh else _('Added')), ('followed','最近收藏' if zh else _('Followed')),
+             ('count','作品數' if zh else _('Books')), ('unread','未讀本數' if zh else _('Unread')), ('name','名稱' if zh else _('Name'))] %}
+            <option value="{{ key }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div id="cc-cards">
+        {% for row in payload.follows %}
+          <article class="cc-card" data-cc-section="{{ 'authors' if row.kind == '作者' else 'groups' }}"
+                   data-name="{{ row.name }}" data-latest="{{ row.latest or '' }}" data-followed="{{ row.followed or '' }}"
+                   data-count="{{ row.count }}" data-unread="{{ row.unread }}">
+            {% if row.background %}<img class="cc-banner" loading="lazy" alt="" src="{{ row.background }}">{% endif %}
+            {{ profile(row) }}
+            <div class="cc-covers">
+              {% for work in row.works %}
+                <a href="{{ work.href }}" data-comic-gallery aria-label="{{ work.title }}" title="{{ work.title }}">{{ cover(work) }}</a>
+              {% endfor %}
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+      <div class="cc-empty" id="cc-no-creators" hidden>
+        <p>{{ '尚未收藏' if zh else _('No favorites yet') }}</p>
+        <a href="{{ url_for('web.creator_directory') }}">{{ '瀏覽作者與社團' if zh else _('Browse creators') }}{{ icon('next') }}</a>
+      </div>
+    </section>
+    {% if payload.suggestions %}
+      <section class="cc-suggest">
+        <h2>{{ '從收藏作品認識作者' if zh else _('Creators of your favorite books') }}</h2>
+        <div>{% for row in payload.suggestions %}{{ profile(row, true) }}{% endfor %}</div>
+      </section>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

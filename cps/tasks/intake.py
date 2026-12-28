@@ -151,7 +151,12 @@ class Batch:
             elif receipt.get("processing", {}).get("tags") in (None, "blocked"):
                 change["tags"] = "pending"
         guard()
-        return store.publish(changes, guard=guard)
+        report = store.publish(changes, guard=guard)
+        # Share the committed revision with the inbox instead of decoding the library twice.
+        for key, change in changes.items():
+            store.receipts[key].setdefault("processing", {}).update(change)
+        self.processed_store = store
+        return report
 
     def _publish_history(self, db, events, ended):
         if self.migrate:
