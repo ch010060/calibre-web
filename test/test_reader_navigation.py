@@ -153,6 +153,128 @@ class ReaderNavigationTest(unittest.TestCase):
         page.locator("#reader-jump-back").click()
         self.wait_page(page, 1)
 
+    def test_resize_round_trip_preserves_position_without_bookmarking(self):
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                page = self.open_reader(pageDisplay=mode, fitMode=87)
+                page.evaluate("readerNavigation.jump(3)")
+                self.wait_page(page, 3)
+                page.wait_for_load_state("networkidle")
+                page.evaluate("""() => {
+                    const box = pageSlots[2].getBoundingClientRect();
+                    mainContent.scrollTop += box.top - mainContent.getBoundingClientRect().top +
+                        box.height * 0.53 - mainContent.clientHeight / 2;
+                }""")
+                page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                before = list(self.bookmarks)
+                for width, height in [(834, 1194), (1440, 940)]:
+                    commits = page.evaluate("kthoomRenderStats.commits")
+                    page.set_viewport_size(dict(width=width, height=height))
+                    page.wait_for_function("n => kthoomRenderStats.commits > n", arg=commits)
+                    self.assertEqual(page.evaluate("[currentImage, savedPage]"), [2, 2])
+                center = page.evaluate("""() => {
+                    const box = pageSlots[2].getBoundingClientRect();
+                    return (mainContent.getBoundingClientRect().top + mainContent.clientHeight / 2 - box.top)
+                        / box.height;
+                }""")
+                self.assertAlmostEqual(center, .53, delta=.03)
+                self.assertEqual(self.bookmarks, before)
+                page.close()
+
+    def test_spread_anchors_to_taller_second_page(self):
+        page = self.open_reader(pageDisplay=2, fitMode=87)
+        page.evaluate("readerNavigation.jump(2)")
+        self.wait_page(page, 2)
+        self.assertEqual(page.evaluate("kthoomRenderStats.displayed"), [1, 2])
+        page.add_style_tag(content="""
+            #mainContent canvas[data-page='1'] { height: 360px !important; }
+            #mainContent canvas[data-page='2'] { height: 1800px !important; }
+        """)
+        page.evaluate("mainContent.scrollTop = 630")
+        page.wait_for_function("prevScrollPosition === 630")
+        for width, height in [(834, 1194), (1440, 940)]:
+            commits = page.evaluate("kthoomRenderStats.commits")
+            page.set_viewport_size(dict(width=width, height=height))
+            page.wait_for_function("n => kthoomRenderStats.commits > n", arg=commits)
+        self.assertAlmostEqual(page.evaluate("mainContent.scrollTop"), 630, delta=1)
+
+    def test_strip_horizontal_position_survives_intermediate_fit(self):
+        page = self.open_reader(pageDisplay=1, fitMode=72)
+        page.evaluate("readerNavigation.jump(3)")
+        self.wait_page(page, 3)
+        for width, height, left in [(520, 1200, 0), (1200, 520, 0), (520, 1200, 205)]:
+            commits = page.evaluate("kthoomRenderStats.commits")
+            page.set_viewport_size(dict(width=width, height=height))
+            page.wait_for_function("n => kthoomRenderStats.commits > n", arg=commits)
+            page.wait_for_load_state("networkidle")
+            self.assertAlmostEqual(page.evaluate("mainContent.scrollLeft"), left, delta=1)
+            if width == 520 and not left:
+                page.evaluate("mainContent.scrollLeft = 205")
+                page.wait_for_function("readerLeft === 205")
+
+    def test_strip_large_fling_searches_both_directions_in_bounded_layout_reads(self):
+        page = self.open_reader(pageDisplay=1)
+        results = page.evaluate("""() => {
+            const original = [currentImage, pageSlots, totalImages];
+            try {
+                let reads = 0, y = 0;
+                totalImages = 2000;
+                pageSlots = Array.from({length: totalImages}, (_, i) => {
+                    const box = {top: y, bottom: y + (i % 2 ? 700 : 1200)};
+                    y = box.bottom + 4;
+                    return {getBoundingClientRect() { reads++; return box; }};
+                });
+                return [[0, 1998], [1999, 1], [9, 10], [10, 9]].map(([start, dest]) => {
+                    currentImage = start;
+                    const top = pageSlots[dest].getBoundingClientRect().top + 100;
+                    reads = 0;
+                    return [stripPageAt(top), reads];
+                });
+            } finally {
+                [currentImage, pageSlots, totalImages] = original;
+            }
+        }""")
+        self.assertEqual([index for index, _ in results], [1998, 1, 10, 9])
+        for (_, reads), limit in zip(results, [15, 15, 3, 3]):
+            self.assertLessEqual(reads, limit)
+
+    def test_native_strip_scroll_after_a_horizontal_scrollbar_appears(self):
+        page = self.open_reader(pageDisplay=1, fitMode=87)
+        page.wait_for_load_state("networkidle")
+        # A wide background page can introduce a classic Windows scrollbar
+        # without dispatching a window resize or a new foreground commit.
+        page.evaluate("""() => {
+            mainContent.style.height = (mainContent.clientHeight - 16) + 'px';
+            mainContent.scrollTop += pageSlots[1].getBoundingClientRect().top -
+                mainContent.getBoundingClientRect().top + 25;
+        }""")
+        self.wait_page(page, 2)
+        self.assertEqual(page.evaluate("savedPage"), 1)
+
+    def test_delayed_scroll_cannot_cancel_a_strip_jump(self):
+        page = self.open_reader(pageDisplay=1, fitMode=87)
+        page.evaluate("""() => {
+            readerNavigation.jump(8);
+            mainContent.scrollTop = 100;
+            mainContent.dispatchEvent(new Event("scroll"));
+        }""")
+        self.assertEqual(page.evaluate("currentImage"), 7)
+        self.wait_page(page, 8)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(self.bookmarks, [0, 7])
+
+    def test_seek_supersedes_pending_strip_resize(self):
+        page = self.open_reader(pageDisplay=1, fitMode=87)
+        page.evaluate("mainContent.scrollTop = 400")
+        page.wait_for_function("mainContent.scrollTop === prevScrollPosition")
+        page.set_viewport_size(dict(width=980, height=810))
+        page.evaluate("readerNavigation.jump(8)")
+        self.wait_page(page, 8)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.evaluate("[currentImage, savedPage]"), [7, 7])
+        self.assertAlmostEqual(page.evaluate("""pageSlots[7].getBoundingClientRect().top -
+                                                mainContent.getBoundingClientRect().top"""), 0, delta=1)
+
     def test_strip_jump_keeps_progress_in_gap_until_previous_page_is_visible(self):
         page = self.open_reader(pageDisplay=1)
         page.evaluate("readerNavigation.jump(10)")

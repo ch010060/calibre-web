@@ -501,30 +501,6 @@
         updateArrows();
       });
     </script>
-  <script>
-    let lastReaderWheel = -Infinity;
-    window.addEventListener("wheel", function(event){
-      if (window.readerEnd?.isOpen() || document.getElementById("operation-tour").open || document.getElementById("reader-pair-dialog").open ||
-          (event.target.closest && event.target.closest("#reader-navigation, #reader-pair-toast, #settings-modal"))) return;
-      // Only react to vertical wheel movement
-      const dy = event.deltaY;
-      if (!dy || event.ctrlKey || event.metaKey) return;
-
-      // In Long Strip (stripe) mode, always flip page on wheel to avoid prefetch issues
-      var isStripe = (typeof settings !== 'undefined' && settings.pageDisplay === 1);
-      var allowWheelFlip = isStripe || (typeof settings !== 'undefined' && settings.wheelflip);
-      if (!allowWheelFlip) return;
-
-      // Trackpads send a burst of momentum events after a single gesture.
-      const repeat = event.timeStamp - lastReaderWheel < 250;
-      lastReaderWheel = event.timeStamp;
-      const forward = isStripe || settings.direction === 0 ? dy > 0 : dy < 0;
-      if (forward && dy > 0 && currentSpreadIncludesLastPage() && !readerAtEnd()) return;
-      event.preventDefault();
-      if (forward) showNextPage(repeat);
-      else showPrevPage();
-    }, {passive: false});
-  </script>
   {% set tour_kind = 'reader' %}
   {% include '_operation_tour.html' %}
 </body>
