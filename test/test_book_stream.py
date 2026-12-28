@@ -131,6 +131,28 @@ class BookStreamTest(unittest.TestCase):
         self.assertEqual(started, columns)
         self.wait_for_covers(0)
 
+    def test_small_reversal_extends_active_fling_only(self):
+        page = self.open_grid(phone=True)
+        self.wait_for_covers(0)
+        timers = self.pane.evaluate("""pane => {
+            const original = window.setTimeout;
+            let armed = 0;
+            window.setTimeout = (fn, delay, ...args) => {
+                if (delay === 150) armed++;
+                return original(fn, delay, ...args);
+            };
+            try {
+                return [20, pane.clientHeight, -20].map(delta => {
+                    pane.scrollTop += delta;
+                    pane.dispatchEvent(new Event("scroll"));
+                    return armed;
+                });
+            } finally {
+                window.setTimeout = original;
+            }
+        }""")
+        self.assertEqual(timers, [0, 1, 2])
+
     def test_filter_and_density_reveal_new_covers(self):
         page = self.open_grid(section="search")
         self.wait_for_covers(1)

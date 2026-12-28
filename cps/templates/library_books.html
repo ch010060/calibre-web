@@ -335,7 +335,10 @@
         const grid = document.getElementById("row-grid");
         if (!grid?.offsetWidth) return;
         if (event.type === "scroll") {
-            nativeLibraryCovers.settle = setTimeout(() => loadLibraryCovers(grid), 150);
+            nativeLibraryCovers.settle = setTimeout(() => {
+                nativeLibraryCovers.settle = null;
+                loadLibraryCovers(grid);
+            }, 150);
             return;
         }
         for (const image of grid.querySelectorAll(".library-cover img[data-src]")) {

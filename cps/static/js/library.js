@@ -211,7 +211,7 @@
         const delta = pane.scrollTop - previousTop;
         previousTop = pane.scrollTop;
         if (delta) direction = Math.sign(delta);
-        if (Math.abs(delta) > pane.clientHeight / 8) deferAhead(true);
+        if (delta && (flinging || Math.abs(delta) > pane.clientHeight / 8)) deferAhead(true);
         queueCovers();
     }, {passive: true});
     window.addEventListener("pageshow", queueCovers);
@@ -551,7 +551,10 @@
     startStream(libraryReturn && history.state?.bookAnchor);
     document.removeEventListener("DOMContentLoaded", nativeLibraryCovers);
     pane.removeEventListener("scroll", nativeLibraryCovers);
-    clearTimeout(nativeLibraryCovers.settle);
+    if (nativeLibraryCovers.settle) {
+        clearTimeout(nativeLibraryCovers.settle);
+        deferAhead(true);
+    }
     if (libraryReturn) {
         const saved = history.state?.libraryScroll;
         if (saved?.account === account) pane.scrollTop = saved.top;
