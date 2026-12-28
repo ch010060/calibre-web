@@ -2,8 +2,10 @@
 {% import 'image.html' as image %}
 {% extends "layout.html" %}
 {% set library_controls = g.current_theme == 1 and page != 'discover' %}
+{% set random_row = g.user.show_detail_random() and page not in ("discover", "personal-favorite", "personal-later", "personal-reading", "smart") %}
+{% set native_grid = library_controls and not random_row %}
 {% block body %}
-{% if g.user.show_detail_random() and page not in ("discover", "personal-favorite", "personal-later", "personal-reading", "smart") %}
+{% if random_row %}
 <div class="discover random-books">
   {% set random_badges = cover_languages(random|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
   <h2 class="random-books">{{_('Discover (Random Books)')}}</h2>

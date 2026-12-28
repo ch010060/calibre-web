@@ -13,23 +13,34 @@ class GalleryStabilityTest(unittest.TestCase):
     def test_optional_assets_follow_the_rendered_controls(self):
         state = dict(status="reading", page=15, total=32, when=None)
         gallery = book_page(["cbz"], thumbnails=True, hub=state, full_page=True)
-        for path in ("compromise.min.js", "readmore.min.js", "uploadprogress.js", "upload.css"):
+        for path in ("compromise.min.js", "readmore.min.js", "uploadprogress.js", "upload.css", "libs/plugins.js"):
             self.assertNotIn(path, gallery)
         described = book_page(["cbz"], thumbnails=True, hub=state, full_page=True, description="Story")
         self.assertNotIn("compromise.min.js", described)
         self.assertLess(described.index("readmore.min.js"), described.index("caliBlur.js"))
+        fallback = book_page(["zip", "cbr"], thumbnails=True, hub=state, full_page=True, description="Story")
+        self.assertNotIn("gallery-hub.css", fallback)
+        self.assertIn("compromise.min.js", fallback)
+        self.assertIn("readmore.min.js", fallback)
         legacy = book_page(["epub"], full_page=True, description="Story", upload=True)
         self.assertLess(legacy.index("compromise.min.js"), legacy.index("caliBlur.js"))
         self.assertLess(legacy.index("readmore.min.js"), legacy.index("caliBlur.js"))
         self.assertLess(legacy.index("uploadprogress.js"), legacy.index("main.js"))
         self.assertIn("upload.css", legacy)
+        self.assertIn("libs/plugins.js", legacy)
         self.assertIn('id="form-upload"', legacy)
 
     def test_gallery_pane_has_its_final_offset_before_stylesheets(self):
         state = dict(status="reading", page=15, total=32, when=None)
         html = book_page(["cbz"], thumbnails=True, hub=state, full_page=True)
-        self.assertIn('class="col-sm-10 comic-pane"', html.split("gallery-hub.css", 1)[0])
-        self.assertNotIn('class="col-sm-10 comic-pane"', book_page(["epub"], full_page=True))
+        self.assertIn('class="col-sm-10 comic-pane"', html)
+        head = html.split("</head>", 1)[0]
+        legacy = book_page(["epub"], full_page=True)
+        self.assertNotIn('class="col-sm-10 comic-pane"', legacy)
+        for path in ("gallery-hub.css", "gallery-tags.css", "page-favorites-detail.css"):
+            self.assertEqual(html.count(path), 1)
+            self.assertGreater(head.index(path), head.index("caliBlur_override.css"))
+            self.assertNotIn(path, legacy)
 
     def test_delayed_related_books(self):
         with sync_playwright() as pw:
@@ -108,6 +119,7 @@ class GalleryStabilityTest(unittest.TestCase):
         before = positions()
         held["/static/js/caliBlur.js"].fulfill(path=ROOT / "static/js/caliBlur.js")
         page.wait_for_selector(".gh-back")
+        self.assertEqual(page.locator(".blur-wrapper, img.bg-blur").count(), 0)
         self.assertTrue(page.locator(".gh-locate").is_enabled())
         page.wait_for_selector(".ps-gallery .ps-toggle")
         self.assertEqual(before, positions())

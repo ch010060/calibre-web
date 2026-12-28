@@ -9,6 +9,47 @@ else:
 
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class NavigationStabilityTest(unittest.TestCase):
+    def test_native_book_grids_skip_legacy_plugins(self):
+        for section in ("newest", "search"):
+            self.assertNotIn("libs/plugins.js", library_page(section=section))
+            self.assertIn("libs/plugins.js", library_page(section=section, theme=0))
+
+    def test_theme_icons_reuse_the_bundled_bootstrap_glyphs(self):
+        html = """<!doctype html>
+            <link rel="stylesheet" href="/static/css/libs/bootstrap.min.css">
+            <body class="shelf">
+            <div id="nav_hot"><span class="glyphicon glyphicon-fire"></span></div>
+            <div id="nav_cat"><span class="glyphicon glyphicon-inbox"></span></div>
+            <a id="readbtn"><span class="glyphicon glyphicon-book"></span></a>
+            <div class="container-fluid"><div><div class="col-sm-10"><div class="discover">
+              <div class="shelf-btn-group"><a href="/order"></a></div>
+            </div></div></div></div>
+            <div id="DeleteShelfDialog"><div class="modal-dialog"><div class="modal-content">
+              <div class="modal-header"></div></div></div></div>
+            <div id="ShutdownDialog"><div class="modal-dialog"><div class="modal-content">
+              <div class="modal-header"></div></div></div></div>"""
+        icons = {"#nav_hot span": "fire", "#nav_cat span": "tags", "#readbtn span": "book",
+                 ".shelf-btn-group a": "sort-by-attributes", "#DeleteShelfDialog .modal-header": "exclamation-sign",
+                 "#DeleteShelfDialog": "remove", "#ShutdownDialog .modal-header": "off"}
+        with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
+            page = browser.new_page()
+            page.route("**/*", lambda route: serve_library(route, html))
+            page.goto(SITE)
+            reference = page.evaluate("""names => names.map(name => {
+                const icon = document.createElement('span');
+                icon.className = 'glyphicon glyphicon-' + name;
+                document.body.append(icon);
+                return getComputedStyle(icon, '::before').content;
+            })""", list(icons.values()))
+            page.add_style_tag(url="/static/css/caliBlur.css")
+            actual = page.evaluate("""selectors => selectors.map(selector => {
+                const style = getComputedStyle(document.querySelector(selector), '::before');
+                return style.fontFamily.includes('Glyphicons Halflings') && style.content;
+            })""", list(icons))
+            self.assertEqual(actual, reference)
+            self.assertEqual(page.evaluate("""document.fonts.load('16px "Glyphicons Halflings"')
+                .then(fonts => fonts.length)"""), 1)
+
     def test_dark_canvas_before_theme_and_during_navigation(self):
         html = library_page()
         self.assertNotIn('name="color-scheme"', library_page(theme=0))

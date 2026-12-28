@@ -360,19 +360,15 @@ $(function() {
         });
     }
 
-    $(".discover .row").isotope({
-        // options
-        itemSelector : ".book",
-        layoutMode : "fitRows"
-    });
+    if ($.fn.isotope) {
+        $(".discover .row").isotope({itemSelector: ".book", layoutMode: "fitRows"});
+        $(".grid").isotope({itemSelector: ".grid-item", layoutMode: "fitColumns"});
+        $(window).resize(function() {
+            $(".discover .row").isotope("layout");
+        });
+    }
 
-    $(".grid").isotope({
-        // options
-        itemSelector : ".grid-item",
-        layoutMode : "fitColumns"
-    });
-
-    if ($(".load-more").length && $(".next").length) {
+    if ($.fn.infiniteScroll && $(".load-more").length && $(".next").length) {
         var $loadMore = $(".load-more .row").infiniteScroll({
             debug: false,
             // selector for the paged navigation (it will be hidden)
@@ -860,10 +856,6 @@ $(function() {
         }
     });
 
-    $(window).resize(function() {
-        $(".discover .row").isotope("layout");
-    });
-
     $("#import_ldap_users").click(function() {
         $("#DialogHeader").addClass("hidden");
         $("#DialogFinished").addClass("hidden");
@@ -886,7 +878,7 @@ $(function() {
         $(this).parent().find("a.author-name").slice($(this).data("authors-max")).toggle();
         $(this).parent().find("span.author-hidden-divider").toggle();
         $(this).html() === $(this).data("collapse-caption") ? $(this).html("(...)") : $(this).html($(this).data("collapse-caption"));
-        $(".discover .row").isotope("layout");
+        if ($.fn.isotope) $(".discover .row").isotope("layout");
     });
 
     $(".update-view").click(function(e) {

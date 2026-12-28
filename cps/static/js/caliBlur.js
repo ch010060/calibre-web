@@ -28,17 +28,13 @@ $("body > div.container-fluid > div > div.col-sm-10 > div.filterheader").attr("s
 // Start of Book Details Work //
 ///////////////////////////////
 
-if ($("body.book").length > 0) {
-    // Sexy blurred backgrounds
-    cover = $(".cover img").attr("src");
+// The standalone gallery already paints its own background and groups its metadata.
+if ($("body.book").length > 0 && !document.getElementById("gallery-hub")) {
+    const cover = $(".cover img").attr("src");
     $("#loader + .container-fluid")
         .prepend("<div class='blur-wrapper'></div>");
     $(".blur-wrapper")
         .prepend('<div><img alt="Blurred cover" class="bg-blur" src="' + cover + '"></div>');
-}
-
-// Legacy book and non-reader detail layouts still need client-side grouping.
-if ($("body.book").length > 0 && !document.getElementById("gallery-hub")) {
 
     description = $(".comments");
     bookInfo = $(".author").nextUntil("#decription");
