@@ -272,7 +272,11 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         const cell = cells[page - 1];
         mount(cell);
         cell.firstChild.focus({preventScroll: true});
-        cell.scrollIntoView({block: "center"});
+        // Animating across a long gallery would request intermediate thumbnails.
+        const bounds = cell.getBoundingClientRect();
+        const distance = bounds.top - top() + ((bounds.height - height()) / 2);
+        const smooth = Math.abs(distance) <= height() && matchMedia("(prefers-reduced-motion: no-preference)").matches;
+        cell.scrollIntoView({block: "center", behavior: smooth ? "smooth" : "instant"});
         remember();
     });
     grid.addEventListener("focusin", ({target}) => {

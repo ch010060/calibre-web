@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
 def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None,
-              languages=(), series=(), custom=(), creator_rows=(), discovery=False, full_page=False):
+              languages=(), series=(), custom=(), creator_rows=(), discovery=False, full_page=False,
+              description="", upload=False):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     if creator_rows:
         from cps.creator_directory import monogram
@@ -54,17 +55,17 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
     if full_page:
         env.filters.update(shortentitle=lambda text, length: text, url_for_other_page=str)
         env.globals.update(page="book", get_flashed_messages=lambda **kw: [])
-        user.update(role_upload=lambda: False, role_admin=lambda: False)
+        user.update(role_upload=lambda: upload, role_admin=lambda: False)
     page = env.get_template("detail.html").render(
         is_xhr=not (hub or full_page), url_for=url_for, _=lambda message, **kw: Markup(message) % kw if kw else message, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
-        g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
+        g=dict(user=user, current_theme=1, allow_upload=upload, shelves_access=[dict(id=1, name="Bookshelf")]),
         cc=[dict(id=i, name=name, datatype="bool") for i, (name, _) in enumerate(custom)],
         entry=dict({f"custom_column_{i}": [] if value is None else [dict(value=value)]
                     for i, (_, value) in enumerate(custom)}, id=7, title=title, ratings=[], languages=languages, series=series, series_index=3,
                    reader_list=[f for f in formats if f.lower() not in ("zip", "rar", "tar")],
                    ordered_authors=[dict(id=2, name="Writer")], publishers=[dict(id=3, name="Publisher")],
-                   tags=[dict(id=4, name="Summer")],
+                   tags=[dict(id=4, name="Summer")], comments=[dict(text=description)] if description else [],
                    data=[dict(format=f, uncompressed_size=3000) for f in formats], pubdate="0101-01-01"),
     )
     if full_page:

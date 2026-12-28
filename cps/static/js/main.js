@@ -151,13 +151,15 @@ $("#btn-upload").change(function() {
     $("#form-upload").submit();
 });
 
-$("#form-upload").uploadprogress({
-    redirect_url: getPath() + "/", //"{{ url_for('web.index')}}",
-    uploadedMsg: $("#form-upload").data("message"), //"{{_('Upload done, processing, please wait...')}}",
-    modalTitle: $("#form-upload").data("title"), //"{{_('Uploading...')}}",
-    modalFooter: $("#form-upload").data("footer"), //"{{_('Close')}}",
-    modalTitleFailed: $("#form-upload").data("failed") //"{{_('Error')}}"
-});
+if ($("#form-upload").length) {
+    $("#form-upload").uploadprogress({
+        redirect_url: getPath() + "/",
+        uploadedMsg: $("#form-upload").data("message"),
+        modalTitle: $("#form-upload").data("title"),
+        modalFooter: $("#form-upload").data("footer"),
+        modalTitleFailed: $("#form-upload").data("failed")
+    });
+}
 
 
 $(".session").click(function() {

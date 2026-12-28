@@ -68,6 +68,43 @@ class HomeRestoreTest(TestCase):
         self.site.setUp()
         self.page = self.site.visit(1440, 900)
 
+    def test_visible_shelves_before_one_screen_ahead_and_reversal(self):
+        page = self.site.visit(390, 844, touch=True)
+        page.add_init_script("""
+            window.assigned = [];
+            const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+            Object.defineProperty(HTMLImageElement.prototype, 'src', {...src, set(url) {
+                if (url.includes('/cover/')) assigned.push(this);
+                src.set.call(this, url);
+            }});
+        """)
+        page.reload()
+        rail = page.locator("[data-kind=reading] .ph-rail")
+        covers = rail.locator(".ph-cover img")
+        visible = page.evaluate("""() => new Promise(resolve => {
+            const observer = new IntersectionObserver(entries => {
+                observer.disconnect();
+                resolve(entries.filter(e => e.intersectionRatio > 0).map(e => assigned.indexOf(e.target)));
+            });
+            document.querySelectorAll('#ph-content .ph-cover img').forEach(img => observer.observe(img));
+        })""")
+        self.assertGreater(len(visible), 2)
+        self.assertEqual(sorted(visible), list(range(len(visible))))
+        rail.locator("article:nth-child(4) img[src]").wait_for()
+        self.assertIsNone(covers.nth(4).get_attribute("src"))
+        rail.evaluate("""rail => new Promise(done => {
+            const move = i => rail.scrollTo({left: rail.children[i].offsetLeft - rail.children[0].offsetLeft,
+                                             behavior: 'instant'});
+            move(8);
+            requestAnimationFrame(() => { move(6); done(); });
+        })""")
+        rail.locator("article:nth-child(5) img[src]").wait_for()
+        self.assertTrue(covers.nth(7).get_attribute("src"))
+        self.assertIsNone(covers.nth(10).get_attribute("src"))
+        for motion, behavior in (("no-preference", "smooth"), ("reduce", "auto")):
+            page.emulate_media(reduced_motion=motion)
+            self.assertEqual(rail.evaluate("el => getComputedStyle(el).scrollBehavior"), behavior)
+
     def test_back_restores_the_book_and_both_axes_after_exposure(self):
         self.site.add_suggestions()
         page = self.site.visit(390, 844, touch=True)
@@ -83,8 +120,12 @@ class HomeRestoreTest(TestCase):
         page.evaluate("history.replaceState({unrelated:42}, '')")
         book.locator(".ph-cover").tap()
         page.wait_for_url("**/book/" + key)
+        covers = []
+        page.on("request", lambda req: covers.append(req.url) if "/cover/" in req.url else None)
         page.go_back()
         book.wait_for()
+        self.assertIn("/cover/" + key + "/", covers[0])
+        self.assertEqual(book.locator("img").evaluate("img => img.fetchPriority"), "high")
         self.assertEqual(page.evaluate("history.state.unrelated"), 42)
         self.assertEqual(book.get_attribute("data-book"), key)
         for axis in ("x", "y"):
@@ -102,6 +143,8 @@ class HomeRestoreTest(TestCase):
         page.wait_for_url("**/book/" + ids[3])
         self.site.base.denied.add(int(ids[3]))
         pending = []
+        covers = []
+        page.on("request", lambda req: covers.append(req.url) if "/cover/" in req.url else None)
         page.route("**/ajax/personal-home", lambda route: pending.append(route)
                    if route.request.post_data_json["action"] == "shelves" else route.fallback())
         with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home")
@@ -111,9 +154,11 @@ class HomeRestoreTest(TestCase):
         page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         self.assertGreater(page.locator(".ph-loading").bounding_box()["height"], 200)
         self.assertEqual(cards.count(), 0)
+        self.assertEqual(covers, [])
         pending[0].fallback()
         neighbor = cards.nth(3)
         neighbor.wait_for()
+        self.assertIn("/cover/" + ids[4] + "/", covers[0])
         self.assertEqual(neighbor.get_attribute("data-book"), ids[4])
         self.assertEqual(page.locator(f'[data-book="{ids[3]}"]').count(), 0)
         box = neighbor.bounding_box()

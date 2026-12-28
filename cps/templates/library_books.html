@@ -223,15 +223,6 @@
         if (tabular) {
             const template = list.querySelector("template");
             if (template) template.replaceWith(template.content);
-        } else {
-            grid.querySelectorAll(".library-cover img").forEach((image, index) => {
-                if (!image.dataset.src) return;
-                image.removeAttribute("fetchpriority");
-                if (index === 0) image.setAttribute("fetchpriority", "high");
-                if (index < 2) image.loading = "eager";
-                image.src = image.dataset.src;
-                delete image.dataset.src;
-            });
         }
         grid.hidden = tabular;
         list.hidden = !tabular;
@@ -243,9 +234,69 @@
         }
         window.PersonalShelves?.mount(tabular ? list : grid);
     }
+    // The first paint and subsequent windows use the same geometry. Row heights
+    // vary with titles and density, so seek by position rather than card count.
+    function loadLibraryCovers(grid, direction = 0) {
+        if (!grid.offsetWidth) return;
+        const pane = grid.closest(".col-sm-10");
+        const bounds = pane.getBoundingClientRect();
+        const top = Math.max(bounds.top, pane.querySelector(".library-toolbar").getBoundingClientRect().bottom);
+        const bottom = Math.min(bounds.bottom, innerHeight);
+        // A little overlap on fast links avoids a cold landing after a second swipe.
+        const net = navigator.connection;
+        const reach = pane.clientHeight * (net?.effectiveType === "4g" && !net.saveData ? 1.5 : 1);
+        const start = top - (direction < 0 ? reach : 0);
+        const end = bottom + (direction > 0 ? reach : 0);
+        const images = grid.querySelectorAll(".book:not([hidden]) .library-cover img[fetchpriority=low]");
+        let low = 0, high = images.length;
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (images[mid].getBoundingClientRect().bottom <= start) low = mid + 1;
+            else high = mid;
+        }
+        const visible = [], ahead = [];
+        for (let i = low; i < images.length; i++) {
+            const rect = images[i].getBoundingClientRect();
+            if (rect.top >= end) break;
+            if (rect.bottom > top && rect.top < bottom) visible.push(images[i]);
+            else if (images[i].dataset.src) ahead.push(images[i]);
+        }
+        if (direction < 0) ahead.reverse();
+        visible.concat(ahead).forEach((image, index) => {
+            if (index < visible.length) {
+                image.removeAttribute("fetchpriority");
+                if (!index && image.dataset.src) image.setAttribute("fetchpriority", "high");
+                image.loading = "eager";
+            }
+            if (!image.dataset.src) return;
+            image.src = image.dataset.src;
+            delete image.dataset.src;
+        });
+    }
+    // On a cold return the restored book can be several screens down. Wait
+    // for library.js to apply local filters and the account's saved anchor.
+    const libraryAccount = document.querySelector("nav.navigation")?.dataset.account;
+    const libraryReturn = libraryAccount && performance.getEntriesByType("navigation")[0]?.type === "back_forward" &&
+        (history.state?.libraryScroll?.account === libraryAccount || history.state?.bookAnchor?.account === libraryAccount);
+    // Until the deferred controller takes over, scrolling or a failed script
+    // hands the grid back to the browser's native lazy loading.
+    function nativeLibraryCovers() {
+        const grid = document.getElementById("row-grid");
+        if (!grid?.offsetWidth) return;
+        for (const image of grid.querySelectorAll(".library-cover img[data-src]")) {
+            image.src = image.dataset.src;
+            delete image.dataset.src;
+        }
+    }
+    document.addEventListener("DOMContentLoaded", nativeLibraryCovers, {once: true});
     {# A ranked search with URL filters must apply its page-local predicate
        in library.js before the browser paints any matching rows. #}
     {% if refine_search or not (relevance_order and filtering) %}
     showLibraryView();
+    if (!libraryReturn) {
+        const grid = document.getElementById("row-grid");
+        loadLibraryCovers(grid);
+        grid.closest(".col-sm-10").addEventListener("scroll", nativeLibraryCovers, {once: true, passive: true});
+    }
     {% endif %}
 </script>
