@@ -118,12 +118,12 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         image.onload = image.onerror = null;
         image.removeAttribute("src");
     }
-    function settle() {
+    function settle(delay = 120) {
         clearTimeout(idle);
         idle = setTimeout(() => {
             idle = 0;
             drain();
-        }, 120);
+        }, delay);
     }
     function drain() {
         if (!waiting.size && !active.size) return;
@@ -211,7 +211,10 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         }
         const {columns, row, gap, compact} = layout.measure();
         step = columns * Math.max(3, Math.ceil(paneHeight / Math.max(1, row)));
-        settle();
+        // A wide grid can start two more rows during reader warm-up. Only
+        // defer speculative work on entry; a scroll supersedes this timer.
+        const warming = !observer && !compact && document.querySelector("script[data-gallery]");
+        settle(warming ? 420 : 120);
         // One phone viewport costs about as many images as two desktop rows.
         const margin = Math.round(Math.min(paneHeight, (compact ? 5 : 2) * (row + gap)));
         observer = new IntersectionObserver((entries, source) => {
