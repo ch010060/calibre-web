@@ -73,7 +73,7 @@
       <div class="sb-grid">
         {% for b in results.books %}
           <a href="{{ b.url }}" data-book-id="{{ b.id }}" title="{{ b.title }}">
-            <img width="140" height="200" src="{{ b.cover }}" loading="lazy" decoding="async" alt="">
+            <img width="140" height="200" data-jacket="{{ b.cover }}" loading="lazy" decoding="async" alt="">
             <strong>{{ b.title }}</strong>
             {% if b.author %}<span>{{ b.author }}</span>{% endif %}
             <small>{{ [languages.get(b.lang,b.lang), b.kind, (b.pages|string + (' 頁' if zh else ' pp.')) if b.pages else '']|select|join(' · ') }}</small>
@@ -97,4 +97,5 @@
     {% endif %}
   </section>
 </main>
+{% include 'cover_resolution.html' %}
 {% endblock %}

@@ -84,7 +84,7 @@
         {% set gallery = url_for('web.show_book', book_id=bid) %}
         <article>
           <a href="{{ gallery }}" data-comic-gallery tabindex="-1" aria-label="{{ title }}">
-            <img class="cd-cover" src="{{ url_for('web.get_cover',book_id=bid,resolution='sm') }}" width="140" height="200" loading="lazy" decoding="async" alt="">
+            <img class="cd-cover" data-jacket="{{ url_for('web.get_cover',book_id=bid,resolution='sm') }}" width="140" height="200" loading="lazy" decoding="async" alt="">
           </a>
           <div class="cd-book">
             <h3><a href="{{ gallery }}" data-comic-gallery>{{ title }}</a></h3>
@@ -116,4 +116,5 @@
       <div class="cd-index">{% for r in related %}{{ tile(r) }}{% endfor %}</div>{% endif %}
   </section>
 </main>
+{% if focus %}{% include 'cover_resolution.html' %}{% endif %}
 {% endblock %}

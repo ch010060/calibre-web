@@ -29,7 +29,7 @@ class GalleryDiscoveryTest(unittest.TestCase):
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         def book(i):
-            return dict(title=f"Book {i}", id=i, url=f"/book/{i}", cover="/cover",
+            return dict(title=f"Book {i}", id=i, url=f"/book/{i}", cover=f"/cover/{i}/sm?c=rev",
                         author=f"Name {i}", kind="畫集", lang="jpn" if i % 2 else "zho", reason="同原作")
 
         def serve(route):
@@ -112,6 +112,8 @@ class GalleryDiscoveryTest(unittest.TestCase):
             self.assertGreaterEqual(min(r["width"] for r in covers), 92)
             if width == 3840:
                 self.assertEqual(covers[0]["width"], 222)
+                page.wait_for_function("""() => document.querySelector('.gh-discover .gh-cards img')
+                    .currentSrc.endsWith('/md?c=rev')""")
             self.assertLessEqual(page.locator(".gh-discover").evaluate("e=>e.scrollHeight-e.clientHeight"), 1)
         page.set_viewport_size(dict(width=320, height=970))
         page.click(".gh-more")

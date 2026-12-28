@@ -13,7 +13,7 @@
       <div class="{{ 'manual-jacket' if adjustable else 'cover' }}">
             <a href="{{ url_for('web.show_book', book_id=entry.Books.id) }}" {% if simple==false %}data-toggle="modal" data-target="#bookDetailsModal" data-remote="false"{% endif %}>
               <span class="img" title="{{entry.Books.title}}" >
-                {{ image.book_cover(entry.Books) }}
+                {{ image.book_cover(entry.Books, defer=adjustable) }}
                 {{ image.language_flag(badges.get(entry.Books.id)) }}
                 {% if entry[2] == True %}<span class="{{ 'manual-read' if adjustable else 'badge' }} read glyphicon glyphicon-ok" aria-label="{{ _('Read') }}"></span>{% endif %}
               </span>
@@ -59,4 +59,5 @@
   </div>
   {% if adjustable and entries %}
     <script>document.getElementById("cover-editor").layout.initialGrid(document.getElementById("row-grid"));</script>
+    {% include 'cover_resolution.html' %}
   {% endif %}

@@ -16,7 +16,7 @@
   <a class="cc-by" href="{{ row.href }}">{{ face(row) }}<span>{{ row.name }}</span></a>
 {%- endmacro %}
 {% macro cover(work) -%}
-  <img class="cc-cover" src="{{ work.cover }}" width="140" height="200" alt="" decoding="async" loading="lazy">
+  <img class="cc-cover" data-jacket="{{ work.cover }}" width="140" height="200" alt="" decoding="async" loading="lazy">
 {%- endmacro %}
 {% macro profile(row, suggest=false) %}
   <div class="cc-profile">
@@ -186,4 +186,5 @@
     {% endif %}
   </div>
 </main>
+{% include 'cover_resolution.html' %}
 {% endblock %}
