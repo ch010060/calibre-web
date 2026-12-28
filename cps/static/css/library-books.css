@@ -36,6 +36,15 @@
   grid-template-columns: repeat(var(--cover-count), minmax(0, 1fr));
   column-gap: var(--cover-gap);
 }
+@supports (grid-column: span mod(3, 2)) {
+  .library-results #row-grid[data-cover-size][data-stream-next] > .book:first-child {
+    /* Fill the skipped tracks so a three-row subgrid cannot wrap into their second row. */
+    --span: calc(1 + mod(var(--stream-leading, 0), var(--cover-count)));
+    grid-column: span var(--span);
+    justify-self: end;
+    width: calc((100% + var(--cover-gap)) / var(--span) - var(--cover-gap)) !important;
+  }
+}
 .library-results #row-grid[data-cover-size]:not([data-cover-size=standard]) {
   --card-inset: 8px;
   --credit-size: 14px;

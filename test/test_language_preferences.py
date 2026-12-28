@@ -130,10 +130,14 @@ class LanguagePreferencesUI(unittest.TestCase):
                 page.wait_for_function("document.getElementById('library-continuous-status').textContent.includes('無法')")
                 self.assertFalse(toggle.is_checked())
                 self.assertEqual(posts.pop(), ("csrf", {"enabled": True}))
-                page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+                page.evaluate("""() => {
+                    document.dispatchEvent(new Event('visibilitychange'));
+                    window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+                }""")
                 page.wait_for_function("window.enabled === true && document.documentElement.dataset.continuous === '1'")
                 self.assertTrue(toggle.is_checked())
-                self.assertEqual(reads.pop(), "GET")
+                self.assertEqual(reads, ["GET"])
+                reads.clear()
                 browser.close()
 
     def test_switches_preview_and_save(self):

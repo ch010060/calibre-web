@@ -79,6 +79,9 @@ def state():
     if current_user.is_anonymous:
         abort(403)
     uid = current_user.id
+    expected = request.headers.get("X-Library-Account")
+    if expected is not None and expected != str(uid):
+        abort(409)
     if request.method == "POST":
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict) or set(payload) != {"id", "kind", "active"}:

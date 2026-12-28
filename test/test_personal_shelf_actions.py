@@ -60,6 +60,24 @@ class PersonalActionsTest(unittest.TestCase):
             {"id": 1, "kind": "favorite", "active": False}
         ])
 
+    def test_restore_coalesces_only_paired_reads(self):
+        page = self.open(library_page(total=3, current=1, account=7))
+        calls = []
+        page.on("request", lambda req: calls.append((req.method, req.headers.get("x-library-account")))
+                if urlsplit(req.url).path == "/web.personal_shelves_api" else None)
+        self.state["later"] = []
+        page.evaluate("""() => {
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+        }""")
+        page.wait_for_function("PersonalShelves.get().later.length === 0")
+        page.evaluate("PersonalShelves.set(1, 'favorite', true)")
+        self.state["later"] = [2]
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_function("PersonalShelves.get().later.includes(2)")
+        self.assertEqual(calls, [("GET", "7"), ("POST", "7"), ("GET", "7")])
+        self.assertEqual(self.state["favorite"], [1])
+
     def test_touch_preview_and_shelf_removal(self):
         pages = [library_page(section="personal-later", total=i, current=1) for i in (0, 1)]
         page = self.open(lambda: pages[len(self.state["later"])], touch=True)

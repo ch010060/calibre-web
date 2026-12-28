@@ -28,6 +28,8 @@ window.bookStream = function (options) {
 
     function stamp(page) {
         const first = page.cards[0];
+        // A page boundary can fall mid-row. Keep that column when earlier pages leave the DOM.
+        if (initial.origin) first.style.setProperty("--stream-leading", (page.number - initial.origin) * page.size);
         const start = ((page.number - 1) * page.size) + 1;
         first.dataset.boundary = (zh ? "第 " + page.number + " 頁" : "Page " + page.number) +
             " · " + start + "–" + (start + (page.anchors || page.cards).length - 1);
@@ -47,7 +49,7 @@ window.bookStream = function (options) {
             else low = mid + 1;
         }
         const book = items[low];
-        return {account, id: key(book), offset: top(book) - top(pane), page: active.number};
+        return {account, id: key(book), offset: top(book) - top(pane), page: active.number, origin: initial.origin};
     }
     function restore(saved) {
         if (!saved || saved.account !== account || saved.page !== active.number) return;

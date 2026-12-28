@@ -23,6 +23,7 @@
   {% endif %}
   {% if personal %}
     <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
+          data-account="{{ g.user.id }}"
           data-zh="{{ 1 if traditional else 0 }}" data-csrf="{{ csrf_token() }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/personal-shelves.css') }}">
     <script defer src="{{ url_for('static', filename='js/personal-shelves.js') }}"></script>

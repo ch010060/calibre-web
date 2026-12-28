@@ -34,10 +34,16 @@
             // Retain the last confirmed preference when restored offline.
         }
     }
+    // A BFCache restore can fire both events before the first visible frame.
+    let restoreFrame;
+    function scheduleRefresh() {
+        cancelAnimationFrame(restoreFrame);
+        if (!document.hidden) restoreFrame = requestAnimationFrame(refresh);
+    }
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted) refresh();
+        if (event.persisted) scheduleRefresh();
     });
-    document.addEventListener("visibilitychange", refresh);
+    document.addEventListener("visibilitychange", scheduleRefresh);
     window.addEventListener("storage", (event) => {
         if (event.key === channel && event.newValue !== null) refresh();
     });

@@ -86,6 +86,20 @@ class NavigationStabilityTest(unittest.TestCase):
                             });
                         }""")
                         self.assertEqual(states, [True, False, False, True])
+                    skipped = page.evaluate("""() => {
+                        let count = 0;
+                        const viewTransition = {skipTransition() { count++; }};
+                        function reveal() {
+                            dispatchEvent(Object.assign(new Event("pagereveal"), {viewTransition}));
+                            return count;
+                        }
+                        function show(persisted) {
+                            dispatchEvent(new PageTransitionEvent("pageshow", {persisted}));
+                            return reveal();
+                        }
+                        return [show(false), show(true), reveal()];
+                    }""")
+                    self.assertEqual(skipped, [0, 1, 1])
 
     def test_no_shift_when_navigation_and_shelf_counts_load(self):
         with sync_playwright() as pw:
