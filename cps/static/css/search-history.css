@@ -281,10 +281,10 @@
 #search-suggest .sh-titles .author { display: none; }
 #search-suggest .sh-categories + .sh-footer .sh-search { text-align: center; }
 @media (max-width: 767px) {
+  /* Prevent iOS focus zoom without disabling manual zoom. */
+  #library-nav #query { font-size: 16px !important; }
   #library-nav #search-suggest.sh-panel {
     position: fixed;
     top: 52px;
-    left: 8px;
-    width: calc(100vw - 16px);
   }
 }

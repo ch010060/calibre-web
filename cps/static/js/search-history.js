@@ -76,8 +76,11 @@
         const rect = input.getBoundingClientRect();
         const viewport = window.visualViewport;
         const minimum = panel.querySelector(".sh-advanced") ? 440 : 330;
-        const width = Math.min(Math.max(minimum, rect.width), document.documentElement.clientWidth - 16);
-        const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - width - 8));
+        const available = Math.min(document.documentElement.clientWidth, viewport?.width || Infinity) - 16;
+        const start = (viewport?.offsetLeft || 0) + 8;
+        const width = getComputedStyle(panel).position === "fixed" ? available :
+            Math.min(Math.max(minimum, rect.width), available);
+        const left = Math.max(start, Math.min(rect.left, start + available - width));
         const bottom = viewport ? viewport.height + viewport.offsetTop : window.innerHeight;
         panel.style.setProperty("--sh-width", width + "px");
         const origin = panel.offsetParent?.getBoundingClientRect().left || 0;
@@ -483,4 +486,5 @@
         fitPanel();
     });
     window.visualViewport?.addEventListener("resize", fitPanel);
+    window.visualViewport?.addEventListener("scroll", fitPanel);
 }());
