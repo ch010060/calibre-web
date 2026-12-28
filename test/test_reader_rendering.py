@@ -552,6 +552,61 @@ class ReaderRenderingTest(unittest.TestCase):
         self.assertEqual(page.evaluate("kthoomRenderStats.workerCount"), 2)
         self.assertFalse(self.errors)
 
+    def test_ipad_warms_only_the_next_large_spread_without_changing_the_cache_limit(self):
+        page = self.browser.new_page(viewport={"width": 1366, "height": 1024},
+                                     device_scale_factor=2, has_touch=True, user_agent="iPad")
+        self.addCleanup(page.close)
+        page.set_default_timeout(6000)
+        # Simulate a 34 MP tiled source without allocating several hundred MiB per CI run.
+        renderer = Path(__file__).resolve().parents[1] / "cps/static/js/kthoom-renderer.js"
+        script = renderer.read_text() + """
+            const renderSmall = comicRenderer.render;
+            window.borrowed = [];
+            comicRenderer.render = async (job, file) => {
+                const mode = new URLSearchParams(location.search).get('mode');
+                if (job.limit > job.capacity.budget) {
+                    borrowed.push([job.index, kthoomRenderStats.cacheBytes + kthoomRenderStats.inFlightBytes]);
+                    if (mode === 'denied') throw new DOMException('Unavailable', 'CanvasAllocationError');
+                }
+                const canvas = await renderSmall(job, file);
+                job.tiled = true;
+                const large = mode === 'overrun' && job.index === 2;
+                Object.assign(canvas.__kthoomRender, {naturalW: large ? 9000 : 4828, naturalH: 7024});
+                return canvas;
+            };
+        """
+        page.route("**/kthoom-renderer.js*", lambda route: route.fulfill(
+            body=script, content_type="application/javascript"))
+        page.add_init_script("""
+            const query = new URLSearchParams(location.search);
+            Object.defineProperty(navigator, "hardwareConcurrency", {value: query.get('mode') === 'small' ? 2 : 8});
+            Object.defineProperty(navigator, "deviceMemory", {value: undefined});
+            localStorage.kthoomSettings = JSON.stringify({
+                cacheMiB: Number(query.get('cache')),
+                pageDisplay: 2, prefetch: 5, direction: 1
+            });
+        """)
+        for mode, decoded, borrowed in [("auto", 2, [2, 3]), ("manual", 0, []), ("small", 0, []),
+                                       ("denied", 0, [2]), ("overrun", 1, [2])]:
+            preference = 128 if mode == "manual" else 0
+            page.goto(f"{self.url}?cache={preference}&mode={mode}")
+            page.wait_for_function("n => window.__kthoomRenderStats?.prefetchBuffered === 5 - n", arg=decoded)
+            self.assertEqual(page.evaluate("kthoomRenderStats.prefetchPrepared"), decoded)
+            self.assertEqual(page.evaluate("kthoomRenderStats.cacheBudget"), (64 if mode == "denied" else 128) << 20)
+            self.assertEqual(page.evaluate("kthoomRenderStats.workerCount"), 1)
+            self.assertEqual(page.evaluate("borrowed.map(row => row[0])"), borrowed)
+            self.assertTrue(page.evaluate("borrowed.every(row => row[1] <= 256 * 1048576)"))
+            if mode == "overrun":
+                self.assertGreater(page.evaluate("kthoomRenderStats.estimatedPeakBytes"), 256 << 20)
+            page.keyboard.press("ArrowLeft")
+            page.wait_for_function("kthoomRenderStats.committedPage === 2")
+            self.assertEqual(page.evaluate("kthoomRenderStats.prefetchUsed"), decoded)
+            if mode != "auto":
+                page.wait_for_function("kthoomRenderStats.prefetchBuffered === 5")
+                self.assertEqual(page.evaluate("borrowed.map(row => row[0])"), borrowed)
+            self.assertLessEqual(page.evaluate("kthoomRenderStats.cacheBytes"), 128 << 20)
+            self.assertEqual(page.evaluate("JSON.parse(localStorage.kthoomSettings).cacheMiB"), preference)
+
     def test_ipad_auto_recovers_from_canvas_failure_without_changing_window(self):
         page = self.open_reader()
         page.add_init_script("""

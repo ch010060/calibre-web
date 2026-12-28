@@ -120,6 +120,7 @@ function createReaderToolbar() {
     window.addEventListener("blur", () => close());
 
     function move(event, items, previous, next) {
+        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
         const index = items.indexOf(event.target);
         if (index < 0) return;
         let target;

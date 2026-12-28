@@ -73,6 +73,8 @@ var readerSpreads;
 var pageFavorites;
 var pageSlots = [];
 var prevScrollPosition = 0;
+let readingPoint;
+let readerLeft;
 var thumbnailReady = [];
 
 var settings = {
@@ -236,6 +238,7 @@ kthoom.loadSettings = function() {
 };
 
 kthoom.setSettings = function() {
+    kthoom.syncReaderWheel(getElem("mainContent"));
     normalizeUpscaleControls();
     settings.upscaleMode = normalizeUpscaleMode(settings.upscaleMode);
     // Set settings control values
@@ -852,9 +855,46 @@ function createReaderProgress(config) {
     };
 }
 
+// Retain the point under the viewport center even when an intermediate
+// orientation fits the whole page and clamps the scroll offset to zero.
+function rememberReadingPoint(content) {
+    const readerWidth = content.clientWidth;
+    const readerHeight = content.clientHeight;
+    const box = pageSlots[currentImage].getBoundingClientRect();
+    const offset = content.getBoundingClientRect().top - box.top;
+    // The preceding strip canvas may change height after commit. Its scroll
+    // adjustment must not erase a coordinate clamped on the other axis.
+    const width = settings.pageDisplay === 1 ? box.width : content.scrollWidth;
+    // A landscape page may be paired with a much taller portrait page.
+    const height = settings.pageDisplay === 1 ? box.height : content.scrollHeight;
+    const y = offset > 1 && height ? (offset + (readerHeight / 2)) / height : 0;
+    const x = content.scrollLeft > 0 && width ? (content.scrollLeft + (readerWidth / 2)) / width : 0;
+    readingPoint = {
+        page: currentImage, mode: settings.pageDisplay,
+        y: readingPoint && height <= readerHeight ? readingPoint.y : y,
+        x: readingPoint && width <= readerWidth ? readingPoint.x : x
+    };
+}
+
 // Reading state belongs to the visible page, never to a cancelled request.
-function onPageCommitted(fromScroll) {
-    if (!fromScroll) scrollCurrentImageIntoView();
+function onPageCommitted(fromScroll, point) {
+    const content = getElem("mainContent");
+    if (point && point.page === currentImage && point.mode === settings.pageDisplay) {
+        const box = pageSlots[currentImage].getBoundingClientRect();
+        const top = box.top - content.getBoundingClientRect().top + content.scrollTop;
+        const height = settings.pageDisplay === 1 ? box.height : content.scrollHeight;
+        const offset = (point.y * height) - (content.clientHeight / 2);
+        content.scrollTop = top + Math.max(0, Math.min(height - 2, offset));
+        const width = settings.pageDisplay === 1 ? box.width : content.scrollWidth;
+        content.scrollLeft = Math.max(0, (point.x * width) - (content.clientWidth / 2));
+        prevScrollPosition = content.scrollTop;
+        readingPoint = point;
+    } else {
+        if (!fromScroll) scrollCurrentImageIntoView();
+        readingPoint = null;
+        if (fromScroll) rememberReadingPoint(content);
+    }
+    readerLeft = content.scrollLeft;
     updateProgress(100);
     readerNavigation.commit(currentImage);
     window.readerContinuity?.commit();
@@ -1206,6 +1246,31 @@ function showNextPage(repeat) {
     pageDisplayUpdate();
 }
 
+// Check immediate neighbours first. Bisect distant jumps while keeping
+// the current page when the viewport edge is in a gutter.
+function stripPageAt(top) {
+    let low = currentImage, high = currentImage;
+    if (low + 1 < totalImages && pageSlots[low + 1].getBoundingClientRect().top <= top) {
+        low++;
+        high = totalImages - 1;
+        if (low === high || pageSlots[low + 1].getBoundingClientRect().top > top) return low;
+    } else if (high > 0 && pageSlots[high - 1].getBoundingClientRect().bottom > top) {
+        high--;
+        low = 0;
+        if (!high || pageSlots[high - 1].getBoundingClientRect().bottom <= top) return high;
+    } else {
+        return currentImage;
+    }
+    const forward = low > currentImage;
+    while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        const box = pageSlots[forward ? mid + 1 : mid].getBoundingClientRect();
+        if ((forward ? box.top : box.bottom) <= top) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
 function scrollCurrentImageIntoView() {
     const content = getElem("mainContent");
     content.scrollTop = settings.pageDisplay === 1 ?
@@ -1213,42 +1278,124 @@ function scrollCurrentImageIntoView() {
     prevScrollPosition = content.scrollTop;
 }
 
+function stepReaderViewport(backward, repeat) {
+    const content = getElem("mainContent");
+    if (backward ? content.scrollTop > 1 : !atScrollEnd(content)) {
+        const step = Math.max(1, Math.floor(content.clientHeight * 0.9));
+        content.scrollTop += backward ? -step : step;
+    } else if (!repeat) {
+        if (backward) showPrevPage();
+        else showNextPage();
+    }
+}
+
+kthoom.syncReaderWheel = (() => {
+    // A trackpad gesture can keep sending momentum events after a page commits.
+    let lastWheel = -Infinity;
+    let distance = 0;
+    let consumedDirection = 0;
+    let beganAtEnd = false;
+    function onWheel(event) {
+        if (!pageQueue || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.altKey || window.visualViewport?.scale > 1 ||
+            window.readerEnd?.isOpen() || readerTour?.active() || readerToolbar.active() ||
+            readerNavigation.active() || readerSpreads.active() || event.currentTarget.closest("[inert]") ||
+            document.querySelector("dialog[open]")) return;
+        const discrete = event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL;
+        const dy = event.deltaY;
+        if (!dy || Math.abs(event.deltaX) >= Math.abs(dy)) return;
+        const repeat = event.timeStamp - lastWheel < 250;
+        if (!repeat) beganAtEnd = readerAtEnd();
+        if (!repeat || discrete) {
+            distance = 0;
+            consumedDirection = 0;
+        }
+        lastWheel = event.timeStamp;
+        const direction = Math.sign(dy);
+        const strip = settings.pageDisplay === 1;
+        const forward = strip || settings.direction === 0 ? dy > 0 : dy < 0;
+        // Keep scrolling the last strip page natively. Only a fresh gesture
+        // that starts at its bottom may invoke the configured end action.
+        if (strip && forward && currentSpreadIncludesLastPage() && !readerAtEnd()) {
+            consumedDirection = direction;
+            return;
+        }
+        event.preventDefault();
+        if (consumedDirection === direction) {
+            distance = 0;
+            return;
+        }
+        // Line/page ticks are discrete. Pixel deltas need deliberate travel,
+        // including when reversing before the previous gesture settles.
+        if (Math.sign(distance) !== direction) distance = 0;
+        distance += dy;
+        if (!discrete && Math.abs(distance) < 40) return;
+        consumedDirection = direction;
+        distance = 0;
+        if (forward && readerAtEnd()) {
+            if (!beganAtEnd) return;
+            beganAtEnd = false;
+        }
+        if (!strip) stepReaderViewport(!forward, false);
+        else if (forward) showNextPage();
+        else showPrevPage();
+    }
+    // Native strip scrolling should never wait on a non-passive listener.
+    let enabled = false;
+    return (content) => {
+        const next = Number(settings.wheelflip) === 1;
+        if (next === enabled) return;
+        enabled = next;
+        lastWheel = -Infinity;
+        // The desktop arrow hit areas overlay the pages but are siblings.
+        for (const surface of [content, getElem("left"), getElem("right")]) {
+            if (enabled) surface.addEventListener("wheel", onWheel, {passive: false});
+            else surface.removeEventListener("wheel", onWheel);
+        }
+    };
+})();
+
 function keyHandler(evt) {
-    if (window.readerEnd?.isOpen()) return;
+    if (evt.defaultPrevented || evt.isComposing || evt.keyCode === 229 ||
+        evt.ctrlKey || evt.altKey || evt.metaKey || window.readerEnd?.isOpen()) return;
     if (readerTour?.active() || evt.target.closest?.("#operation-tour")) return;
+    if (getElem("settings-modal").classList.contains("md-show")) {
+        if (evt.key === "Escape" && !evt.shiftKey && !evt.repeat) {
+            evt.preventDefault();
+            document.querySelector("#settings-modal .closer").click();
+        }
+        return;
+    }
     if (pageFavorites && pageFavorites.handleKey(evt)) return;
     if (readerSpreads.handleKey(evt)) return;
     if (readerToolbar.handleKey(evt) || readerNavigation.handleKey(evt)) return;
-    if (evt.key === "Escape" && !evt.isComposing && !evt.ctrlKey && !evt.altKey && !evt.metaKey && !evt.shiftKey) {
+    if (evt.key === "Escape" && !evt.shiftKey) {
         evt.preventDefault();
         if (!evt.repeat) closeReaderWindow();
         return;
     }
     // Let focused controls handle Space and arrow keys natively.
-    if (evt.target && evt.target.closest && evt.target.closest("button, input, select, #settings-modal")) return;
-    var hasModifier = evt.ctrlKey || evt.shiftKey || evt.metaKey;
-    const repeat = evt.repeat || evt.originalEvent?.repeat;
+    if (evt.target.closest?.("button, input, select, textarea, [contenteditable]")) return;
+    if (evt.keyCode === kthoom.Key.SPACE && evt.target.closest?.("#sidebar, a[href]")) return;
+    if (evt.shiftKey && evt.keyCode !== kthoom.Key.SPACE) return;
     switch (evt.keyCode) {
         case kthoom.Key.LEFT:
-            if (hasModifier) break;
-            showLeftPage(repeat);
+            evt.preventDefault();
+            showLeftPage(evt.repeat);
             break;
         case kthoom.Key.RIGHT:
-            if (hasModifier) break;
-            showRightPage(repeat);
+            evt.preventDefault();
+            showRightPage(evt.repeat);
             break;
         case kthoom.Key.S:
-            if (hasModifier) break;
             settings.pageDisplay = 0;
             updatePage();
             break;
         case kthoom.Key.O:
-            if (hasModifier) break;
             settings.pageDisplay = 1;
             updatePage();
             break;
         case kthoom.Key.L:
-            if (hasModifier) break;
             settings.rotateTimes--;
             if (settings.rotateTimes < 0) {
                 settings.rotateTimes = 3;
@@ -1256,7 +1403,6 @@ function keyHandler(evt) {
             updatePage();
             break;
         case kthoom.Key.R:
-            if (hasModifier) break;
             settings.rotateTimes++;
             if (settings.rotateTimes > 3) {
                 settings.rotateTimes = 0;
@@ -1264,7 +1410,6 @@ function keyHandler(evt) {
             updatePage();
             break;
         case kthoom.Key.F:
-            if (hasModifier) break;
             if (!settings.hflip && !settings.vflip) {
                 settings.hflip = true;
             } else if (settings.hflip === true && settings.vflip === true) {
@@ -1279,35 +1424,24 @@ function keyHandler(evt) {
             updatePage();
             break;
         case kthoom.Key.W:
-            if (hasModifier) break;
             settings.fitMode = kthoom.Key.W;
             updatePage();
             break;
         case kthoom.Key.H:
-            if (hasModifier) break;
             settings.fitMode = kthoom.Key.H;
             updatePage();
             break;
         case kthoom.Key.B:
-            if (hasModifier) break;
             settings.fitMode = kthoom.Key.B;
             updatePage();
             break;
         case kthoom.Key.N:
-            if (hasModifier) break;
             settings.fitMode = kthoom.Key.N;
             updatePage();
             break;
         case kthoom.Key.SPACE:
-            if (evt.shiftKey) {
-                evt.preventDefault();
-                // If it's Shift + Space and the container is at the top of the page
-                showPrevPage();
-            } else {
-                evt.preventDefault();
-                // If you're at the bottom of the page and you only pressed space
-                showNextPage(repeat);
-            }
+            evt.preventDefault();
+            stepReaderViewport(evt.shiftKey, evt.repeat);
             break;
         default:
             //console.log('KeyCode', evt.keyCode);
@@ -1377,11 +1511,14 @@ async function init(filename) {
     readerSpreads = createSpreadControls();
     initProgressClick();
     document.body.classList.toggle("webkit", /AppleWebKit/.test(navigator.userAgent));
-    $(document).keydown(keyHandler);
+    document.addEventListener("keydown", keyHandler);
     let resizeTimer;
     function resize() {
         clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(pageDisplayUpdate, 90);
+        resizeTimer = setTimeout(() => {
+            resizeTimer = null;
+            if (pageQueue) pageQueue.request(false, readingPoint);
+        }, 90);
     }
     $(window).on("resize orientationchange", resize);
     // Moving a window between displays need not change its CSS dimensions.
@@ -1647,20 +1784,24 @@ async function init(filename) {
     });
 
     $("#mainContent").on("scroll", function() {
-        if (!pageQueue || settings.pageDisplay !== 1 || !this.classList.contains("long-strip")) return;
+        // Resize can clamp offsets before the replacement canvas is ready.
+        if (!pageQueue || resizeTimer || pageQueue.pendingJump()) return;
         const delta = this.scrollTop - prevScrollPosition;
+        if (!delta && this.scrollLeft === readerLeft) return;
+        readerLeft = this.scrollLeft;
         prevScrollPosition = this.scrollTop;
-        if (!delta) return;
+        if (settings.pageDisplay !== 1 || !this.classList.contains("long-strip")) {
+            if (currentImage === savedPage) rememberReadingPoint(this);
+            return;
+        }
         const top = this.getBoundingClientRect().top + 1;
-        let index = currentImage;
-        while (index < totalImages - 1 && pageSlots[index + 1].getBoundingClientRect().top <= top) index++;
-        // A canvas resize can leave the viewport edge in the gap after a jump.
-        while (index > 0 && pageSlots[index - 1].getBoundingClientRect().bottom > top) index--;
         // A short last page cannot scroll all the way up to the viewport's top.
-        if (atScrollEnd(this)) index = totalImages - 1;
+        const index = atScrollEnd(this) ? totalImages - 1 : stripPageAt(top);
         if (index !== currentImage) {
             currentImage = index;
             pageQueue.request(true);
+        } else if (currentImage === savedPage) {
+            rememberReadingPoint(this);
         }
     });
 

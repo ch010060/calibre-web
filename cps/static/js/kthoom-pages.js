@@ -74,8 +74,12 @@ function createPageQueue(entries, slots) {
     let sourceBytes = 0;
     let outputBytes = 0;
     let outputKey;
+    let workerReady = false;
+    let tiledWorker = false;
+    let warmOverrun = false;
     let reserved = 0;
     let scrolling = false;
+    let resizePoint;
     let stripObserver;
     let seekTimer;
     let seeking = false;
@@ -165,7 +169,7 @@ function createPageQueue(entries, slots) {
 
     // An estimate, not the browser's actual allocation. Until the first render
     // assume an 8 MP source, then follow recent source and output dimensions.
-    function estimate(index, thumb) {
+    function estimate(index, thumb, adjacent = false) {
         const entry = entries[index];
         const archive = (entry.size_compressed || 0) + (entry.size_uncompressed || 0);
         const source = sourceBytes || (32 * 1048576);
@@ -174,7 +178,13 @@ function createPageQueue(entries, slots) {
         const output = outputKey === key(index) ? outputBytes : view.width * view.height * 4;
         // Budget both the source bitmap and filter scratch, and both the
         // transferred result and the final display canvas.
-        return archive + (source * (view.descreen ? 2 : 1)) + (output * 2);
+        // drawTiled uses a 2048 x 768 region with a 64 px halo. Allow four
+        // padded tiles for crop, scratch, readback and the WASM band.
+        // The next scan may fit a non-tiled iPad canvas (up to 4096²).
+        // Keep room for two such bitmaps before discounting any tile savings.
+        const scratch = adjacent && tiledWorker && source > 64 * 1048576 ?
+            Math.max(32 * 1048576, (128 * 1048576) - source) : source;
+        return archive + source + (view.descreen ? scratch : 0) + (output * 2);
     }
 
     function occupied() {
@@ -205,7 +215,12 @@ function createPageQueue(entries, slots) {
             Math.floor(sourceBytes * 0.75));
         outputBytes = canvas.width * canvas.height * 4;
         outputKey = job.key;
-        reserve(job, estimate(job.index, false));
+        workerReady = meta.worker;
+        tiledWorker = job.tiled && meta.worker;
+        reserve(job, estimate(job.index, false, job.limit > budget));
+        // Archive entries have no reliable dimensions before decoding. Stop
+        // lending scratch for this book if a larger page exceeded the forecast.
+        if (job.limit > budget && occupied() > job.limit) warmOverrun = true;
     }
 
     function release(canvas) {
@@ -307,8 +322,27 @@ function createPageQueue(entries, slots) {
         return false;
     }
 
-    function canWarm(index) {
-        const deficit = occupied() + estimate(index, false) - budget;
+    function boundedZipEntry(entry) {
+        return entry._raw && entry.size_uncompressed > 0 &&
+            Math.max(entry.size_compressed, entry.size_uncompressed) <= 8 * 1048576;
+    }
+
+    // Allow transient scratch for one serial worker on a high-resolution iPad.
+    // Only the immediately following page/spread may borrow it. Retained
+    // canvases, original bytes and history still share the 128 MiB cache.
+    function warmBudget(index) {
+        if (!ipad || preference || budget !== 128 * 1048576 || !workerReady || warmOverrun ||
+            !(navigator.hardwareConcurrency >= 4) || navigator.deviceMemory <= 2 || document.hidden ||
+            layout.pageDisplay === 1 || layout.upscaleMode === "ai" || !boundedZipEntry(entries[index]) ||
+            /\.svg$/i.test(entries[index].name) || layout.viewport * layout.height < 4 * 1048576 ||
+            sourceBytes < 32 * 1048576 || outputKey !== key(index) ||
+            !getSpreadIndices(next[0]).includes(index)) return budget;
+        return 256 * 1048576;
+    }
+
+    function canWarm(index, limit = budget) {
+        let deficit = occupied() + estimate(index, false, limit > budget) - limit;
+        if (limit > budget) deficit = Math.max(deficit, occupied() + outputBytes - budget);
         if (deficit <= 0 || reclaimHistory(deficit, true)) return true;
         stats.budgetSkips = (stats.budgetSkips || 0) + 1;
         return false;
@@ -431,7 +465,7 @@ function createPageQueue(entries, slots) {
         stats.displayed = displayed.slice();
         stats.commits++;
         stats.committedPage = currentImage;
-        onPageCommitted(scrolling);
+        onPageCommitted(scrolling, resizePoint);
         prune();
         if (sidebar.classList.contains("open")) refreshThumbs();
     }
@@ -494,13 +528,13 @@ function createPageQueue(entries, slots) {
         });
     }
 
-    async function run(index, thumb, originalOnly = false) {
-        const job = {index, thumb, capacity, originalOnly, view: viewFor(index), key: key(index),
+    async function run(index, thumb, originalOnly = false, limit = budget) {
+        const job = {index, thumb, capacity, originalOnly, limit, view: viewFor(index), key: key(index),
             background: !thumb && !target.includes(index) && !strip.has(index),
             controller: window.AbortController ? new AbortController() : null};
         const amount = originalOnly ? entries[index].size_compressed + entries[index].size_uncompressed :
-            estimate(index, thumb);
-        if (occupied() + amount > budget) prune(amount);
+            estimate(index, thumb, limit > budget);
+        if (occupied() + amount > limit) prune(amount);
         reserve(job, amount);
         jobs.set(index, job);
         try {
@@ -635,8 +669,9 @@ function createPageQueue(entries, slots) {
         planAhead();
         if (!seeking && !reserved) {
             const warm = next.find(needed);
-            if (warm >= 0 && canWarm(warm)) {
-                run(warm, false);
+            const limit = warm >= 0 ? warmBudget(warm) : budget;
+            if (warm >= 0 && canWarm(warm, limit)) {
+                run(warm, false, false, limit);
                 // Overlap reads and decode only within the same upcoming spread.
                 // The first job has reserved its full cost before testing the second.
                 if (layout.pageDisplay === 2 && capacity.parallel > 1 && layout.upscaleMode !== "ai" &&
@@ -665,8 +700,7 @@ function createPageQueue(entries, slots) {
             const i = (ipad ? next : next.slice(0, 1)).find((index) => {
                 const entry = entries[index];
                 return needed(index) && !originals.has(index) && !skippedOriginals.has(index) &&
-                    entry._raw && !imageFiles[index]?.blob && entry.size_uncompressed > 0 &&
-                    Math.max(entry.size_compressed, entry.size_uncompressed) <= 8 * 1048576 &&
+                    boundedZipEntry(entry) && !imageFiles[index]?.blob &&
                     occupied() + entry.size_compressed + entry.size_uncompressed <= budget;
             });
             if (i >= 0) run(i, false, true);
@@ -786,7 +820,7 @@ function createPageQueue(entries, slots) {
     }
     toc.addEventListener("scroll", () => refreshThumbs(true));
 
-    function request(fromScroll) {
+    function request(fromScroll, point) {
         generation++;
         if (preference !== settings.cacheMiB) {
             preference = settings.cacheMiB;
@@ -797,6 +831,7 @@ function createPageQueue(entries, slots) {
         clearTimeout(seekTimer);
         seeking = displayed.length > 0 && displayed.every((i) => Math.abs(i - currentImage) > 2);
         scrolling = !!fromScroll;
+        resizePoint = point;
         layout = snapshot();
         const previous = target;
         target = getSpreadIndices(currentImage);
@@ -813,5 +848,11 @@ function createPageQueue(entries, slots) {
         pump();
     }
 
-    return {request, refreshThumbs, getThumbnailIndex, thumbnailUrl, previewThumbnail, clearPreviews};
+    // Late scroll events from the old viewport must not replace a pending
+    // explicit seek. Native flings and scrolling away from failures still work.
+    function pendingJump() {
+        return !scrolling && committed !== generation && !target.some((i) => failed.has(i));
+    }
+
+    return {request, pendingJump, refreshThumbs, getThumbnailIndex, thumbnailUrl, previewThumbnail, clearPreviews};
 }

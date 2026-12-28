@@ -31,7 +31,7 @@ class ReaderEndTest(unittest.TestCase):
             const mode = Number(new URL(location).searchParams.get("mode"));
             localStorage.kthoomSettings = JSON.stringify({
                 pageDisplay: mode, direction: mode === 2 ? 1 : 0, autoClose: 1,
-                fitMode: 87, prefetch: 0, autoFullscreen: 0
+                fitMode: 87, prefetch: 0, autoFullscreen: 0, wheelflip: 1
             });
         """)
 
@@ -51,9 +51,10 @@ class ReaderEndTest(unittest.TestCase):
         self.assertFalse(page.evaluate("readerAtEnd()"))
         # A wheel burst can reach the bottom, but it must not also exit.
         page.evaluate("""() => {
-            window.dispatchEvent(new WheelEvent('wheel', {deltaY:120}));
+            mainContent.dispatchEvent(new WheelEvent('wheel', {deltaY:120, cancelable:true}));
             mainContent.scrollTop = mainContent.scrollHeight;
-            window.dispatchEvent(new WheelEvent('wheel', {deltaY:12}));
+            mainContent.dispatchEvent(new WheelEvent('wheel', {deltaY:120, cancelable:true}));
+            window.lastReaderWheel = performance.now();
         }""")
         self.assertTrue(page.evaluate("readerAtEnd()"))
         self.assertEqual(page.evaluate("window.exits"), 0)
