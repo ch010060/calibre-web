@@ -108,8 +108,11 @@ class BookStreamTest(unittest.TestCase):
                 .map(img => img.fetchPriority);
             pane.scrollTop = pane.clientHeight * 3;
             // A swipe before the deferred controller arrives must leave distant covers untouched.
+            const started = () => grid.querySelectorAll('.library-cover img[src]').length;
+            const before = started();
             nativeLibraryCovers(new Event("scroll"));
-            const untouched = grid.querySelector('.book:last-child .library-cover img').hasAttribute('data-src');
+            const untouched = started() === before;
+            clearTimeout(nativeLibraryCovers.settle);
             await new Promise(requestAnimationFrame);
             await new Promise(requestAnimationFrame);
             const top = Math.max(pane.getBoundingClientRect().top,
@@ -118,10 +121,12 @@ class BookStreamTest(unittest.TestCase):
                 const rect = img.getBoundingClientRect();
                 return rect.bottom > top && rect.top < innerHeight;
             });
-            return [priority, columns, visible.filter(img => img.hasAttribute('src')).length, untouched];
+            return [priority, columns, visible.filter(img => img.hasAttribute('src')).length, untouched,
+                visible[0].fetchPriority];
         }""")
-        priority, columns, started, untouched = result
+        priority, columns, started, untouched, landing_priority = result
         self.assertTrue(untouched)
+        self.assertEqual(landing_priority, "low")
         self.assertEqual(priority, ["high"] * (columns + 1) + ["low"])
         self.assertEqual(started, columns)
         self.wait_for_covers(0)

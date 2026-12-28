@@ -551,6 +551,7 @@
     startStream(libraryReturn && history.state?.bookAnchor);
     document.removeEventListener("DOMContentLoaded", nativeLibraryCovers);
     pane.removeEventListener("scroll", nativeLibraryCovers);
+    clearTimeout(nativeLibraryCovers.settle);
     if (libraryReturn) {
         const saved = history.state?.libraryScroll;
         if (saved?.account === account) pane.scrollTop = saved.top;

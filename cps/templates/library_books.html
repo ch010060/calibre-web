@@ -304,7 +304,7 @@
             ahead.length = Math.min(ahead.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         }
         for (const [image, height, leading] of visible) {
-            if (leading && image.fetchPriority !== "high") image.fetchPriority = "high";
+            if (!landingOnly && leading && image.fetchPriority !== "high") image.fetchPriority = "high";
             if (image.loading !== "eager") image.loading = "eager";
             fitCover(image, image.dataset.src || image.getAttribute("src"), height);
             if (image.dataset.src && image.hasAttribute("src")) {
@@ -331,9 +331,13 @@
     // An early swipe must not hand every cover to the native lazy loader.
     // DOMContentLoaded keeps the full fallback if the controller fails.
     function nativeLibraryCovers(event) {
+        clearTimeout(nativeLibraryCovers.settle);
         const grid = document.getElementById("row-grid");
         if (!grid?.offsetWidth) return;
-        if (event.type === "scroll") return loadLibraryCovers(grid, 0, true);
+        if (event.type === "scroll") {
+            nativeLibraryCovers.settle = setTimeout(() => loadLibraryCovers(grid), 150);
+            return;
+        }
         for (const image of grid.querySelectorAll(".library-cover img[data-src]")) {
             fitCover(image, image.dataset.src, image.getBoundingClientRect().height);
             if (image.hasAttribute("src")) delete image.dataset.src;
