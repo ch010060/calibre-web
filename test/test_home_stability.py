@@ -17,14 +17,17 @@ class HomeStabilityTest(TestCase):
             for engine in (pw.chromium, pw.webkit):
                 browser = engine.launch(**({"channel": "chrome"} if engine == pw.chromium else {}))
                 try:
-                    for width in (390, 834, 1440):
-                        with self.subTest(engine=engine.name, width=width):
-                            self.check_page(browser, site, width)
+                    screens = [(390, 900, 1), (834, 900, 1), (1440, 900, 1)]
+                    screens.extend((round(3840 / d), round(2160 / d), d) for d in (1, 1.25, 1.5, 1.75, 2))
+                    for width, height, scale in screens:
+                        with self.subTest(engine=engine.name, width=width, scale=scale):
+                            self.check_page(browser, site, width, height, scale)
                 finally:
                     browser.close()
 
-    def check_page(self, browser, site, width):
-        page = browser.new_page(viewport=dict(width=width, height=900), has_touch=width < 1000)
+    def check_page(self, browser, site, width, height, scale):
+        page = browser.new_page(viewport=dict(width=width, height=height), device_scale_factor=scale,
+                                has_touch=width < 1000)
         page.set_default_timeout(4000)
         page.route("**/*", site.serve)
         images, scripts, density, membership = [], [], [], []
@@ -70,4 +73,9 @@ class HomeStabilityTest(TestCase):
                           body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"/>')
         page.wait_for_function("document.querySelector('.ph-cover img').naturalWidth === 640")
         self.assertEqual(slots, page.evaluate(geometry))
+        image = page.locator(".ph-cover img").first
+        self.assertTrue(image.evaluate("""img => img.clientWidth === img.parentElement.clientWidth &&
+            img.clientHeight === img.parentElement.clientHeight && getComputedStyle(img).objectFit === 'contain'"""))
+        if width >= 1920:
+            self.assertIn("/lg?", image.get_attribute("src"))
         page.close()

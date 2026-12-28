@@ -87,12 +87,18 @@ body.collections.blur > .container-fluid > .row-fluid > .col-sm-2::after { displ
 #collections[data-tab="favorite"] .co-filters { order: -1; }
 #collections .co-hint { margin-bottom: 14px; }
 #collections .co-hint svg, #collections .co-pinned .co-pin, #collections .co-side .co-pin { color: var(--gold); }
-#collections .co-cards { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 26px 20px; }
+#collections .co-cards {
+    display: grid;
+    /* Keep four columns until another full cover and its gap fit. */
+    grid-template-columns: repeat(auto-fill, minmax(min(225px, (100% - 60px) / 4), 1fr));
+    gap: 26px 20px;
+}
 #collections article { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; position: relative; }
 #collections article button { padding: 0; width: 44px; background: transparent; border: 0; }
 #collections .co-poster { position: relative; border-radius: 9px; overflow: hidden; }
 #collections .co-cards .co-poster { grid-column: 1/-1; margin-bottom: 10px; box-shadow: 0 4px 12px #0005; }
-#collections img { display: block; width: 100%; height: auto; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; }
+#collections img { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; }
+#collections .co-poster img { object-fit: contain; }
 #collections .co-poster button, #collections .co-stars { position: absolute; background: #111219ed; right: 6px; bottom: 9px; border-radius: 50%; color: #ff8491; }
 #collections .co-stars { display: flex; align-items: center; gap: 5px; padding: 8px; right: auto; left: 6px; border-radius: 7px; color: white; font-size: 13px; }
 #collections .co-stars svg { width: 15px; height: 15px; color: var(--gold); }

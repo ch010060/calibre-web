@@ -115,8 +115,9 @@ class SimilarBooksTest(unittest.TestCase):
         page.wait_for_selector("#similar-books")
         self.assertEqual(page.locator(".sb-tabs [aria-current]").count(), 1)
         self.assertEqual(page.locator(".sb-grid a").count(), 24)
-        for width, height in ((320, 700), (1024, 1366), (1366, 1024), (size["width"], size["height"])):
+        for width, height in ((320, 700), (768, 1024), (1024, 1366), (1366, 1024), (size["width"], size["height"])):
             page.set_viewport_size(dict(width=width, height=height))
+            self.assertTrue(page.locator(".sb-grid img").first.evaluate("i => i.clientWidth === i.parentElement.clientWidth"))
             for node in (".col-sm-10", ".sb-filters", ".sb-tabs", ".sb-pager", ".sb-grid"):
                 self.assertLessEqual(page.locator(node).evaluate("e=>e.scrollWidth-e.clientWidth"), 1, (node, width))
         page.fill(".sb-filters [type=search]", "A & B")

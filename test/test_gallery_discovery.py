@@ -97,7 +97,7 @@ class GalleryDiscoveryTest(unittest.TestCase):
                                     more=dict(same=True, similar=False)))
         page.wait_for_selector(".gh-more")
         self.assertEqual(before, positions())
-        for width in (320, 393, 834, 1024, 1366, 1600):
+        for width in (320, 393, 834, 1024, 1366, 1600, 3840):
             page.set_viewport_size(dict(width=width, height=970))
             available = page.locator("#gallery-hub").evaluate("e => e.clientWidth")
             parent = ".page-thumbnails" if available <= 900 else "#gallery-hub"
@@ -110,6 +110,8 @@ class GalleryDiscoveryTest(unittest.TestCase):
             covers = images.evaluate_all("nodes => nodes.map(n => n.getBoundingClientRect())")
             self.assertEqual(len({r['y'] for r in covers}), 1)
             self.assertGreaterEqual(min(r["width"] for r in covers), 92)
+            if width == 3840:
+                self.assertEqual(covers[0]["width"], 222)
             self.assertLessEqual(page.locator(".gh-discover").evaluate("e=>e.scrollHeight-e.clientHeight"), 1)
         page.set_viewport_size(dict(width=320, height=970))
         page.click(".gh-more")
