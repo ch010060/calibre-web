@@ -57,3 +57,6 @@
     </div>
     {% endfor %}
   </div>
+  {% if adjustable and entries %}
+    <script>document.getElementById("cover-editor").layout.initialGrid(document.getElementById("row-grid"));</script>
+  {% endif %}

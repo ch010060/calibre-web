@@ -317,6 +317,7 @@
 
     let revision = 0;
     let offset = 0;
+    let keepThrough = 0;
     function seenSuggestions() {
         return (data.shelves.suggested || []).filter((book) => seen.has(book.id)).map((book) => book.id);
     }
@@ -333,6 +334,7 @@
 
     function replaceSuggestions(items) {
         revision++;
+        keepThrough = 0;
         data.shelves.suggested = items;
         home();
     }
@@ -402,7 +404,7 @@
         columns = item.n;
         content.style.setProperty("--visible", columns);
         content.style.setProperty("--gap", item.gap + "px");
-        const limit = Math.max(6, columns);
+        const limit = Math.max(6, columns, keepThrough);
         content.querySelectorAll("[data-suggestion]").forEach((card, i) => {
             card.hidden = i >= limit;
         });
@@ -545,13 +547,98 @@
         }
     }
 
+    // Keep only book IDs and geometry in this history entry. Cards always come from the current account.
+    const pane = root.closest(".col-sm-10") || document.scrollingElement;
+    function rememberBook(event) {
+        const link = event.target.closest("a[href]:not([target], [download])");
+        if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.shiftKey ||
+            event.altKey || event.metaKey || link.origin !== location.origin) return;
+        const card = link.closest("article[data-book]") ||
+            Array.from(content.querySelectorAll(".ph-cover")).find((a) => a.href === link.href)?.closest("article");
+        const position = {
+            account: data.account, until: Date.now() + (30 * 60000),
+            retain: (data.shelves.suggested || []).map((book) => book.id), offset, batches: previousBatches,
+            top: pane.scrollTop,
+            rails: Array.from(content.querySelectorAll(".ph-rail")).filter((rail) => rail.scrollLeft)
+                .map((rail) => [rail.closest("section").dataset.kind, rail.scrollLeft])
+        };
+        if (card) {
+            const box = card.getBoundingClientRect();
+            const shelf = card.closest("section");
+            const rail = card.closest(".ph-rail");
+            Object.assign(position, {
+                kind: shelf.dataset.kind, book: card.dataset.book,
+                index: Array.from(shelf.querySelectorAll("article")).indexOf(card),
+                x: box.left - (rail?.getBoundingClientRect().left || 0),
+                height: pane.clientHeight,
+                y: box.top - pane.getBoundingClientRect().top
+            });
+        }
+        history.replaceState({...history.state, homePosition: position}, "");
+    }
+
+    function savedPosition() {
+        const saved = history.state?.homePosition;
+        return saved?.account === data.account && saved.until > Date.now() ? saved : null;
+    }
+
+    function alignBook(saved) {
+        pane.scrollTop = saved.top;
+        const sections = new Map(Array.from(content.children, (el) => [el.dataset.kind, el]));
+        for (const [kind, left] of saved.rails) {
+            sections.get(kind)?.querySelector(".ph-rail")?.scrollTo({left, behavior: "instant"});
+        }
+        const section = sections.get(saved.kind);
+        if (!section) return;
+        // When access was revoked, the nearest surviving card takes its place.
+        const cards = Array.from(section.querySelectorAll("article[data-book]:not([hidden])"));
+        const card = cards.find((item) => item.dataset.book === saved.book) ||
+            cards[Math.min(saved.index, cards.length - 1)];
+        if (!card) return;
+        const rail = card.closest(".ph-rail");
+        const box = card.getBoundingClientRect();
+        if (rail) {
+            const x = Math.max(0, Math.min(saved.x, rail.clientWidth - box.width));
+            rail.scrollBy({left: box.left - rail.getBoundingClientRect().left - x, behavior: "instant"});
+        }
+        const y = saved.height === pane.clientHeight ? saved.y :
+            Math.max(0, Math.min(saved.y, pane.clientHeight - box.height));
+        pane.scrollBy({top: box.top - pane.getBoundingClientRect().top - y, behavior: "instant"});
+    }
+
     // Refill capped rails after a change, including the item after the preview limit.
     let updateHistory;
+    let returning;
+    function displayHome() {
+        if (returning?.kind === "suggested" && data.shelves.suggested) {
+            keepThrough = Math.min(returning.index + 1, data.shelves.suggested.length);
+        }
+        home();
+        if (returning) {
+            const saved = returning;
+            returning = null;
+            alignBook(saved);
+            // Preserve scrolling during a slow load across the navigation bar's pageshow reset.
+            if (document.readyState !== "complete") {
+                let top;
+                window.addEventListener("pageshow", () => {
+                    top = pane.scrollTop;
+                }, {capture: true, once: true});
+                window.addEventListener("pageshow", () => {
+                    pane.scrollTop = top;
+                }, {once: true});
+            }
+        }
+        root.style.visibility = "";
+    }
+
     async function syncShelves() {
         const requested = ++revision;
         const sizeRevision = densityControl?.revision;
         try {
             const rotation = offset || previousBatches.length ? {offset, batches: previousBatches} : {};
+            const retain = returning?.retain || data.shelves.suggested?.map((book) => book.id);
+            if (retain?.length) rotation.retain = retain;
             const response = await post(updateHistory ? "history" : "shelves", rotation);
             const updated = await response.json();
             if (requested !== revision) return;
@@ -566,11 +653,19 @@
             }
             today = day;
             if (sizeRevision === densityControl.revision) densityControl.receive(updated.sizes?.[densityControl.device]);
+            for (const book of updated.shelves.suggested || []) {
+                const previous = data.shelves.suggested?.find((item) => item.id === book.id);
+                if (previous) book.reason = previous.reason;
+            }
             rememberDepartures(updated.shelves.suggested || []);
             Object.assign(data, updated);
-            home();
+            displayHome();
         } catch {
-            if (requested === revision) notify(t.error);
+            if (requested !== revision) return;
+            if (root.style.visibility === "hidden") return location.reload();
+            if (returning && !root.hidden) home();
+            returning = null;
+            notify(t.error);
         }
     }
 
@@ -805,7 +900,29 @@
     if (data.view === "history") {
         showHistory();
     } else {
-        home();
+        root.addEventListener("click", rememberBook);
+        if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") returning = savedPosition();
+        if (returning) {
+            offset = returning.offset;
+            previousBatches = returning.batches;
+            const current = new Map(data.shelves.suggested?.map((book) => [book.id, book]));
+            if (returning.retain.length && returning.retain.every((id) => current.has(id))) {
+                data.shelves.suggested = returning.retain.map((id) => current.get(id));
+                displayHome();
+            } else if (!returning.retain.length || !data.settings.enabled.suggested) {
+                displayHome();
+            } else {
+                syncShelves();
+            }
+        } else {
+            home();
+        }
+        window.addEventListener("pagehide", (event) => {
+            if (event.persisted) {
+                revision++;
+                root.style.visibility = "hidden";
+            }
+        });
         let lastWidth;
         let resizeFrame = null;
         new ResizeObserver(([entry]) => {
@@ -835,8 +952,12 @@
         content.querySelectorAll("[data-suggestion]").forEach((card) => exposures.observe(card));
         scheduleSync();
     });
-    window.addEventListener("calibre-comic-return", scheduleSync);
+    function restoreHome() {
+        if (!updateHistory) returning = savedPosition();
+        scheduleSync();
+    }
+    window.addEventListener("calibre-comic-return", restoreHome);
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted) scheduleSync();
+        if (event.persisted) restoreHome();
     });
 })();

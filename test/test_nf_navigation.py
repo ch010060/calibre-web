@@ -111,26 +111,55 @@ class LibraryNavigationTest(unittest.TestCase):
 
     def test_old_grid_until_ready_then_abort_stale_batch(self):
         page = self.open_list()
-        pending = []
-        page.route("**/cover/2/1", lambda route: pending.append(route))
-        with page.expect_request("**/cover/2/1"):
-            page.locator(".library-toolbar a[rel=next]").evaluate("a => a.click()")
-        self.assertIn("Page 1 Book", page.locator("#row-grid .library-title-link").first.inner_text())
-        page.locator(".library-toolbar .library-numbers").get_by_text("3", exact=True).evaluate("a => a.click()")
-        self.expect_page(page, 3)
-        pending[0].abort()
-        page.wait_for_timeout(220)
-        self.expect_page(page, 3)
+        # Abort cannot undo a body that has already arrived. Deliver those bodies out of order.
+        page.evaluate("""() => {
+            window.delayed = [];
+            const text = Response.prototype.text;
+            Response.prototype.text = async function () {
+                const html = await text.call(this);
+                if (['/newest/new/7/2', '/newest/new/7/3'].includes(new URL(this.url).pathname)) {
+                    await new Promise(resolve => delayed.push(resolve));
+                }
+                return html;
+            };
+        }""")
+        numbers = page.locator(".library-toolbar .library-numbers")
+        for n in (2, 3):
+            numbers.get_by_text(str(n), exact=True).evaluate("a => a.click()")
+            page.wait_for_function("n => delayed.length === n - 1", arg=n)
+            self.assertIn("Page 1 Book", page.locator("#row-grid .library-title-link").first.inner_text())
+        numbers.get_by_text("4", exact=True).evaluate("a => a.click()")
+        self.expect_page(page, 4)
+        page.evaluate("() => { delayed.reverse().forEach(resolve => resolve()); }")
+        self.expect_page(page, 4)
         page.locator(".library-peek").first.evaluate("b => b.click()")
-        self.assertIn("Page 3 Book", page.inner_text("#library-preview-name"))
+        self.assertIn("Page 4 Book", page.inner_text("#library-preview-name"))
         self.assertEqual(len(self.docs), 1)
 
     def test_stalled_cover_does_not_block_the_page(self):
         page = self.open_list()
         pending = []
         page.route("**/cover/2/1", lambda route: pending.append(route))
-        page.locator(".library-toolbar a[rel=next]").click()
+        # Observe the next task after the response body, without a wall-clock
+        # threshold that would make the test dependent on the CI runner.
+        page.evaluate("""() => {
+            const text = Response.prototype.text;
+            Response.prototype.text = async function () {
+                const html = await text.call(this);
+                if (new URL(this.url).pathname === '/newest/new/7/2') {
+                    setTimeout(() => {
+                        const card = document.querySelector('#row-grid .library-title-link');
+                        window.firstTitle = card.offsetWidth && card.textContent;
+                    }, 0);
+                }
+                return html;
+            };
+        }""")
+        with page.expect_request("**/cover/2/1"):
+            page.locator(".library-toolbar a[rel=next]").evaluate("a => a.click()")
         self.expect_page(page, 2)
+        page.wait_for_function("window.firstTitle !== undefined")
+        self.assertIn("Page 2 Book", page.evaluate("window.firstTitle"))
         self.assertEqual(len(pending), 1)
         pending[0].abort()
         self.assertEqual(len(self.docs), 1)

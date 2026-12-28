@@ -405,7 +405,7 @@ body.blur > .container-fluid > .row-fluid > .col-sm-10 > .discover.library-resul
   }
 }
 @container library (max-width: 635px) {
-  .library-toolbar:has(.stream-floating)::after { content: ""; grid-area: pages; height: 44px; }
+  .library-toolbar:has(.stream-floating)::after { content: ""; grid-area: pages; height: 48px; }
   .library-toolbar .stream-floating {
     position: fixed;
     inset: auto auto calc(12px + env(safe-area-inset-bottom, 0px)) 50%;

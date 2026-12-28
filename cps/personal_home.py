@@ -393,6 +393,16 @@ def _batch_picks(home, data, exclude):
     recent = [_ids(batch) for batch in batches]
     if any(len(batch) > _MAX_COLUMNS for batch in batches):
         abort(400)
+    if data["action"] == "shelves" and "retain" in data:
+        retain = data["retain"]
+        if (len(_ids(retain)) != len(retain) or len(retain) > _MAX_COLUMNS
+                or any(key <= 0 for key in retain) or data.get("account") != current_user.id):
+            abort(400)
+        # Keep newly favorited or started books in this batch, subject to fresh visibility and feedback.
+        removed = {key for key, signal in home.signals.items() if signal.dismissed or signal.reduced or signal.hidden}
+        cards = [home.card(key, reason="探索書庫") for key in retain if key in home.books and key not in removed]
+        if cards:
+            return cards
     # On refresh the newest batch is still on screen. On a shelf sync all are past batches.
     keep = 1 if data["action"] == "refresh" else 0
     while True:
@@ -423,7 +433,10 @@ def action():
         shelves = home.shelves()
         if home.settings["enabled"]["suggested"]:
             shelves["suggested"] = _batch_picks(home, data, set())
-        return jsonify(shelves=shelves, custom=home.custom, counts=home.counts, settings=home.settings, sizes=_sizes())
+        response = jsonify(shelves=shelves, custom=home.custom, counts=home.counts,
+                           settings=home.settings, sizes=_sizes())
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if command == "size":
         _save_preferences(size=_size(data))
     elif command == "settings":

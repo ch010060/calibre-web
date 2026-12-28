@@ -1,5 +1,7 @@
 """Restored home pages revalidate in place, including the current account."""
+from datetime import datetime
 from unittest import TestCase, skipUnless
+from unittest.mock import patch
 
 if __package__:
     from . import test_home_density as fixture, test_personal_home as personal
@@ -9,6 +11,32 @@ else:
 
 
 class HomeRefreshTest(TestCase):
+    def test_previous_batch_is_limited_to_current_account_and_visible_books(self):
+        site = fixture.HomeDensityTest()
+        self.addCleanup(site.doCleanups)
+        site.setUp()
+        site.add_suggestions()
+        base = site.base
+        ids = [b["id"] for b in base.payload()["shelves"]["suggested"]]
+        base.post("expose", ids=ids)
+        base.post("dismiss", id=ids[1])
+        base.denied.add(ids[0])
+        base.session.add(personal.ub.PersonalShelf(user_id=1, book_id=ids[2], favorite_at=datetime.utcnow()))
+        base.session.add(personal.ub.ComicHistory(user_id=1, book_id=ids[2], format="cbz", visit=1, sequence=1,
+                                                 page=17, total=60, finished=False, updated_at=datetime.utcnow()))
+        base.session.commit()
+        with patch.object(personal.home._Home, "picks", side_effect=AssertionError("Unexpected re-ranking")):
+            reply = base.post("shelves", account=1, retain=ids)
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn("no-store", reply.headers["Cache-Control"])
+        self.assertEqual([b["id"] for b in reply.json["shelves"]["suggested"]], ids[2:])
+        self.assertEqual(reply.json["shelves"]["suggested"][0]["page"], 17)
+        self.assertEqual(reply.json["counts"]["favorite"], 1)
+        self.assertNotIn(ids[2], [b["id"] for b in base.payload()["shelves"]["suggested"]])
+        self.assertEqual(base.post("shelves", account=1, uid=2, retain=ids).status_code, 409)
+        for invalid in (None, [True], [-1], [0], [1, 1], ["1"], list(range(1, 14))):
+            self.assertEqual(base.post("shelves", account=1, retain=invalid).status_code, 400)
+
     def test_history_matches_visible_rows_and_old_tabs_cannot_write(self):
         base = personal.HomeTest()
         self.addCleanup(base.doCleanups)
@@ -40,6 +68,91 @@ class HomeRestoreTest(TestCase):
         self.site.setUp()
         self.page = self.site.visit(1440, 900)
 
+    def test_back_restores_the_book_and_both_axes_after_exposure(self):
+        self.site.add_suggestions()
+        page = self.site.visit(390, 844, touch=True)
+        page.route("**/book/*", lambda route: route.fulfill(content_type="text/html", body="Gallery"))
+        rail = page.locator("[data-kind=suggested] .ph-rail")
+        rail.evaluate("""el => {
+            el.scrollIntoView({block: 'center', behavior: 'instant'});
+            el.scrollTo({left: el.scrollWidth, behavior: 'instant'});
+        }""")
+        book = rail.locator("article").nth(5)
+        key = book.get_attribute("data-book")
+        before = book.bounding_box()
+        page.evaluate("history.replaceState({unrelated:42}, '')")
+        book.locator(".ph-cover").tap()
+        page.wait_for_url("**/book/" + key)
+        page.go_back()
+        book.wait_for()
+        self.assertEqual(page.evaluate("history.state.unrelated"), 42)
+        self.assertEqual(book.get_attribute("data-book"), key)
+        for axis in ("x", "y"):
+            self.assertAlmostEqual(before[axis], book.bounding_box()[axis], delta=2)
+        page.locator(".ph-refresh").tap()
+        page.wait_for_function("id => !document.querySelector('[data-suggestion=\"' + id + '\"]')", arg=key)
+
+    def test_slow_return_keeps_placeholder_then_shows_neighbor_after_revocation(self):
+        self.site.add_suggestions()
+        page = self.site.visit(1440, 900)
+        page.route("**/book/*", lambda route: route.fulfill(content_type="text/html", body="Gallery"))
+        cards = page.locator("[data-suggestion]")
+        ids = cards.evaluate_all("items => items.map(item => item.dataset.book)")
+        cards.nth(3).locator(".ph-cover").click()
+        page.wait_for_url("**/book/" + ids[3])
+        self.site.base.denied.add(int(ids[3]))
+        pending = []
+        page.route("**/ajax/personal-home", lambda route: pending.append(route)
+                   if route.request.post_data_json["action"] == "shelves" else route.fallback())
+        with page.expect_request(lambda req: req.url.endswith("/ajax/personal-home")
+                                 and req.post_data_json["action"] == "shelves"):
+            page.go_back(wait_until="commit")
+        page.set_viewport_size(dict(width=393, height=852))
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        self.assertGreater(page.locator(".ph-loading").bounding_box()["height"], 200)
+        self.assertEqual(cards.count(), 0)
+        pending[0].fallback()
+        neighbor = cards.nth(3)
+        neighbor.wait_for()
+        self.assertEqual(neighbor.get_attribute("data-book"), ids[4])
+        self.assertEqual(page.locator(f'[data-book="{ids[3]}"]').count(), 0)
+        box = neighbor.bounding_box()
+        self.assertTrue(0 <= box["x"] < 393 and 0 <= box["y"] < 852, box)
+
+    def test_added_rail_survives_gallery_and_view_all(self):
+        page = self.page
+        page.route("**/book/*", lambda route: route.fulfill(content_type="text/html", body="Gallery"))
+        page.route("**/newest/stored", lambda route: route.fulfill(content_type="text/html", body="All"))
+        shelf = page.locator("[data-kind=added]")
+        rail = shelf.locator(".ph-rail")
+        rail.evaluate("el => el.scrollTo({left: el.scrollWidth, behavior:'instant'})")
+        left = rail.evaluate("el => el.scrollLeft")
+        self.assertGreater(left, 0)
+        for link in (rail.locator(".ph-cover").last, shelf.locator(".ph-all")):
+            with page.expect_navigation():
+                link.click()
+            page.go_back()
+            rail.wait_for()
+            self.assertAlmostEqual(rail.evaluate("el => el.scrollLeft"), left, delta=2)
+
+    def test_scroll_during_slow_cover_load_wins_over_saved_position(self):
+        page = self.page
+        page.locator("[data-kind=added] .ph-cover").first.click()
+        page.wait_for_url("**/book/*")
+        waiting = []
+        page.route("**/cover/**", waiting.append)
+        with page.expect_request("**/cover/**"):
+            page.go_back(wait_until="commit")
+        page.locator(".ph-count").wait_for()
+        pane = page.locator(".col-sm-10:has(#personal-home)")
+        top = pane.evaluate("p => { p.scrollTop = 120; return p.scrollTop; }")
+        self.assertGreater(top, 0)
+        page.unroute("**/cover/**", waiting.append)
+        for req in waiting:
+            req.fallback()
+        page.wait_for_load_state()
+        self.assertAlmostEqual(pane.evaluate("p => p.scrollTop"), top, delta=1)
+
     def restore(self, action, payload):
         requests = []
 
@@ -59,7 +172,10 @@ class HomeRestoreTest(TestCase):
                     window.dispatchEvent(Object.defineProperty(new Event("pageshow"), "persisted", {value:true}));
                 }""")
             self.page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-            self.assertEqual(requests, [dict(action=action, account=1)])
+            expected = dict(action=action, account=1)
+            if action == "shelves":
+                expected["retain"] = [book["id"] for book in payload["shelves"]["suggested"]]
+            self.assertEqual(requests, [expected])
         finally:
             self.page.unroute("**/ajax/personal-home", sync)
 

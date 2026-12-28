@@ -127,10 +127,13 @@ class BookStreamTest(unittest.TestCase):
 
     def test_phone_limit_and_view_change(self):
         page = self.open_grid(phone=True)
+        toolbar = page.locator(".library-toolbar")
+        initial_height = toolbar.bounding_box()["height"]
         for n in range(2, 6):
             self.advance(n)
         self.assertEqual(page.locator("#row-grid .book").count(), 180)
         page.wait_for_selector(".stream-floating:not(.stream-away)")
+        self.assertEqual(toolbar.bounding_box()["height"], initial_height)
         rect = page.locator(".stream-floating").bounding_box()
         self.assertTrue(0 < rect["y"] < 844 - rect["height"], rect)
         page.locator(".stream-floating .library-jump").click()

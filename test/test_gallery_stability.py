@@ -10,6 +10,12 @@ else:
 
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class GalleryStabilityTest(unittest.TestCase):
+    def test_gallery_pane_has_its_final_offset_before_stylesheets(self):
+        state = dict(status="reading", page=15, total=32, when=None)
+        html = book_page(["cbz"], thumbnails=True, hub=state, full_page=True)
+        self.assertIn('class="col-sm-10 comic-pane"', html.split("gallery-hub.css", 1)[0])
+        self.assertNotIn('class="col-sm-10 comic-pane"', book_page(["epub"], full_page=True))
+
     def test_delayed_related_books(self):
         with sync_playwright() as pw:
             for engine in (pw.chromium, pw.webkit):

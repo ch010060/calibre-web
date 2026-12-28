@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
 def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None,
-              languages=(), series=(), custom=(), creator_rows=(), discovery=False):
+              languages=(), series=(), custom=(), creator_rows=(), discovery=False, full_page=False):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     if creator_rows:
         from cps.creator_directory import monogram
@@ -24,7 +24,7 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
     if hub:
         env.globals.update(gallery_summary=hub, page_favorites_url="/favorites", discovery_enabled=discovery,
                            gallery_tags=dict(tags=[dict(id="4", group="Season", label="Summer")]))
-    env.filters.update(yesno=lambda value, yes, no: yes if value or no == "layout.html" else no, get_series_srcset=str,
+    env.filters.update(yesno=lambda value, yes, no: yes if value or (not full_page and no == "layout.html") else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
                        content_page_count=lambda book: pages, formatfloat=lambda value, digits: str(value),
                        escapedlink=lambda url, text: f'<a href="{url}">{text}</a>')
@@ -36,7 +36,7 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return f"/{endpoint}/{values['book_id']}/{values['page']}"
         if hub and endpoint == "web.read_book":
             return "/read/7/cbz" + ("?p=1" if values.get("p") else "")
-        if hub and endpoint == "web.books_list":
+        if hub and endpoint == "web.books_list" and "book_id" in values:
             return f"/web.books_list/{values['book_id']}"
         if hub and endpoint == "web.creator_directory":
             return "/creators?who=" + values["who"]
@@ -51,8 +51,12 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
     user = dict(id=1, role_download=lambda: download, role_viewer=lambda: True, role_edit=lambda: editor,
                 is_anonymous=False, is_authenticated=True, locale="zh_Hant_TW",
                 check_visibility=lambda mask: editor, shelf=dict(all=lambda: [1]))
+    if full_page:
+        env.filters.update(shortentitle=lambda text, length: text, url_for_other_page=str)
+        env.globals.update(page="book", get_flashed_messages=lambda **kw: [])
+        user.update(role_upload=lambda: False, role_admin=lambda: False)
     page = env.get_template("detail.html").render(
-        is_xhr=not hub, url_for=url_for, _=lambda message, **kw: Markup(message) % kw if kw else message, csrf_token=lambda: "",
+        is_xhr=not (hub or full_page), url_for=url_for, _=lambda message, **kw: Markup(message) % kw if kw else message, csrf_token=lambda: "",
         config={"config_content_thumbs_enabled": thumbnails},
         g=dict(user=user, current_theme=1, shelves_access=[dict(id=1, name="Bookshelf")]),
         cc=[dict(id=i, name=name, datatype="bool") for i, (name, _) in enumerate(custom)],
@@ -63,6 +67,9 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
                    tags=[dict(id=4, name="Summer")],
                    data=[dict(format=f, uncompressed_size=3000) for f in formats], pubdate="0101-01-01"),
     )
+    if full_page:
+        return page
+    pane = "col-sm-10 comic-pane" if 'class="book-meta gh-active"' in page else "col-sm-10"
     body, scripts = page.split('<script type="text/template"', 1)
     # The page layout inserts the body directly in col-sm-10, unlike the modal.
     body = body.split('<div class="container-fluid">', 1)[1].rsplit("</div>", 1)[0]
@@ -84,7 +91,7 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
         <div class="col-sm-2"><nav class="navigation"><ul class="list-unstyled" id="scnd-nav">
         <li class="nav-head hidden-xs">Browse</li><li id="nav_new"><a href="/books">Books</a></li>
         </ul></nav></div>
-        <div class="col-sm-10">""" + body + """</div></div></div>
+        <div class="%s">""" % pane + body + """</div></div></div>
         <script src="/static/js/libs/jquery.min.js"></script>
         <script src="/static/js/libs/jquery.form.min.js"></script>
         <script src="/static/js/libs/underscore-umd-min.js"></script>
