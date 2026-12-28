@@ -128,13 +128,25 @@
         }
     }
 
+    // The server sizes thumbnails by height. The contain box bounds even very
+    // narrow artwork without opening each original to learn its aspect ratio.
+    const coverHeights = new Map();
+    function sizeCover(img, height) {
+        const key = img.dataset.cover;
+        const pixels = height * window.devicePixelRatio;
+        if (pixels > (coverHeights.get(key) || 0)) coverHeights.set(key, pixels);
+    }
+
     function loadCover(img, priority) {
-        img.loading = priority === "low" ? "lazy" : "eager";
-        img.fetchPriority = priority;
-        if (img.dataset.cover) {
-            img.src = img.dataset.cover;
-            delete img.dataset.cover;
-        }
+        const key = img.dataset.cover;
+        // Leave 25% sampling headroom for fine lettering at fractional zoom.
+        const pixels = coverHeights.get(key) * 1.25;
+        const tier = pixels <= 225 ? "sm" : pixels <= 450 ? "md" : "lg";
+        const src = key.replace(/\/lg(?=\?|$)/, "/" + tier);
+        const loading = priority === "low" ? "lazy" : "eager";
+        if (img.fetchPriority !== priority) img.fetchPriority = priority;
+        if (img.loading !== loading) img.loading = loading;
+        if (img.getAttribute("src") !== src) img.src = src;
     }
 
     const directions = new WeakMap();
@@ -148,7 +160,7 @@
 
     // Plan across all shelves after positioning. A native lazy image alone may
     // fetch an entire 24-book rail, including the wrong end on a return visit.
-    let returning, coverFrame, nearby;
+    let returning, coverFrame, nearby, layoutWidth;
     function scheduleCovers(event) {
         if (event?.type === "scroll") {
             const row = event.target;
@@ -159,7 +171,8 @@
         if (coverFrame) return;
         coverFrame = requestAnimationFrame(() => {
             coverFrame = null;
-            if (root.style.visibility === "hidden" || returning) return;
+            // Wait for paintSize to replace the previous column count after a resize.
+            if (root.style.visibility === "hidden" || returning || layoutWidth !== content.clientWidth) return;
             const viewport = pane.getBoundingClientRect();
             const top = Math.max(0, viewport.top);
             const bottom = Math.min(window.innerHeight, viewport.bottom);
@@ -182,21 +195,25 @@
                     const x = rect.right > start && rect.left < end;
                     const y = rect.bottom > top && rect.top < bottom;
                     if (x && y) {
+                        sizeCover(img, rect.height);
                         const inside = rect.left >= start && rect.right <= end &&
                             rect.top >= top && rect.bottom <= bottom;
                         (inside ? full : partial).push(img);
-                    } else if (x || y) {
-                        next.push(img);
+                    } else if ((x || y) && !img.hasAttribute("src")) {
+                        next.push([img, rect.height]);
                     }
                 }
             }
-            for (const img of full.concat(partial)) loadCover(img, img.fetchPriority);
+            for (const img of full.concat(partial)) loadCover(img, img.fetchPriority === "high" ? "high" : "auto");
             // Let scroll reversals replace the speculative batch before it starts.
             if (!next.length) return;
             nearby = setTimeout(() => {
                 if (document.hidden || root.style.visibility === "hidden" || returning) return;
-                for (const img of next) {
-                    if (img.isConnected && img.dataset.cover) loadCover(img, "low");
+                for (const [img, height] of next) {
+                    if (img.isConnected) sizeCover(img, height);
+                }
+                for (const [img] of next) {
+                    if (img.isConnected) loadCover(img, "low");
                 }
             }, 80);
         });
@@ -318,7 +335,8 @@
     function tile(book, kind, feature = false, leading = false, previous) {
         const reading = kind === "reading";
         const image = previous?.querySelector(".ph-cover img");
-        const kept = image?.getAttribute("src") === book.cover;
+        const kept = image?.dataset.cover === book.cover;
+        if (kept) image.fetchPriority = leading ? "high" : "auto";
         const a = link((reading && book.reader) || book.gallery, "ph-cover",
             kept ? image : cover(book, kind, leading));
         labelCover(a, book, reading && book.reader ? t.reading : t.gallery);
@@ -463,6 +481,7 @@
 
     function paintSize(item, error) {
         if (error) return notify(error);
+        layoutWidth = content.clientWidth;
         columns = item.n;
         content.style.setProperty("--visible", columns);
         content.style.setProperty("--gap", item.gap + "px");
@@ -665,7 +684,12 @@
         const y = saved.height === pane.clientHeight ? saved.y :
             Math.max(0, Math.min(saved.y, pane.clientHeight - box.height));
         pane.scrollBy({top: box.top - pane.getBoundingClientRect().top - y, behavior: "instant"});
-        loadCover(card.querySelector(".ph-cover img"), "high");
+        const img = card.querySelector(".ph-cover img");
+        // The same book can also be displayed as a larger feature on another rail.
+        for (const copy of content.querySelectorAll("img[data-cover]")) {
+            if (copy.dataset.cover === img.dataset.cover) sizeCover(copy, copy.getBoundingClientRect().height);
+        }
+        loadCover(img, "high");
     }
 
     // Refill capped rails after a change, including the item after the preview limit.
@@ -966,6 +990,13 @@
         pane.addEventListener("scroll", scheduleCovers, true);
         window.addEventListener("scroll", scheduleCovers);
         window.addEventListener("resize", scheduleCovers);
+        function watchDensity() {
+            window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)").addEventListener("change", () => {
+                watchDensity();
+                scheduleCovers();
+            }, {once: true});
+        }
+        watchDensity();
         if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") returning = savedPosition();
         if (returning) {
             offset = returning.offset;

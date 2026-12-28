@@ -48,10 +48,19 @@ window.prepareGalleryGrid = function(grid, bar) {
         grid.style.setProperty("--gh-gap", gap + "px");
         grid.style.gridAutoRows = Math.max(1, row) + "px";
         buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === select.selectedIndex)));
-        return {columns, row};
+        return {columns, row, gap, compact};
     }
     grid.closest(".book-meta").classList.add("gh-fluid");
     pages.layout = {measure, sizeSlot, select, key};
+    // Keep native lazy loading if the deferred gallery hub fails to initialize.
+    document.addEventListener("DOMContentLoaded", () => {
+        if (pages.render) return;
+        pages.layout = null;
+        grid.querySelectorAll("img[data-thumbnail]").forEach((image) => {
+            image.src = image.dataset.thumbnail;
+            delete image.dataset.thumbnail;
+        });
+    }, {once: true});
     group.hidden = false;
     select.disabled = true;
     buttons.forEach((button) => {
@@ -90,38 +99,86 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     const mode = () => saved.filtered ? "saved" : "all";
     let tab = mode();
     let observer, step, width, paneHeight, frame;
-    let moved = false;
+    let idle;
     const cells = grid.children;
 
     // Extra requests must not hold up the load event that starts reader prefetch.
     const waiting = new Set();
-    let active = 0;
+    const active = new Set();
+    const limit = 6;
     window.addEventListener("load", drain, {once: true});
     function loaded(event) {
         event.target.onload = event.target.onerror = null;
-        active--;
+        active.delete(event.target);
         drain();
     }
+    function cancel(image) {
+        waiting.delete(image);
+        if (!active.delete(image)) return;
+        image.onload = image.onerror = null;
+        image.removeAttribute("src");
+    }
+    function settle() {
+        clearTimeout(idle);
+        idle = setTimeout(() => {
+            idle = 0;
+            drain();
+        }, 120);
+    }
     function drain() {
-        if (document.readyState !== "complete") return;
+        if (!waiting.size && !active.size) return;
+        const complete = document.readyState === "complete";
+        const start = top();
+        const bottom = start + height();
+        const visible = [];
+        const nearby = [];
+        function inView(image) {
+            const rect = image.getBoundingClientRect();
+            return rect.top < bottom && rect.bottom > start;
+        }
         for (const image of waiting) {
-            if (active >= 6) break;
+            if (inView(image)) visible.push(image);
+            else if (complete && !idle) nearby.push(image);
+        }
+        // A short reversal can leave all six slow requests inside the observer
+        // margin. Free their slots before starting the newly visible row.
+        for (const image of active) {
+            if (inView(image)) {
+                if (image.fetchPriority === "low") image.fetchPriority = "auto";
+            } else if (active.size + visible.length > limit) {
+                cancel(image);
+                waiting.add(image);
+                if (!idle) nearby.push(image);
+            }
+        }
+        // The visible part of the first batch remains the reader's warm-up gate.
+        for (const image of visible) {
+            if (image.closest(".thumb-col").dataset.index) continue;
+            if (complete) image.removeAttribute("loading");
+            image.src = image.dataset.thumbnail;
+            delete image.dataset.thumbnail;
             waiting.delete(image);
-            if (!grid.contains(image)) continue;
-            active++;
+        }
+        for (const image of visible.concat(nearby)) {
+            if (active.size >= limit) break;
+            if (!image.dataset.thumbnail) continue;
+            waiting.delete(image);
+            active.add(image);
             image.onload = image.onerror = loaded;
-            image.removeAttribute("loading");
+            image.fetchPriority = nearby.includes(image) ? "low" : "auto";
+            if (complete) image.removeAttribute("loading");
             image.src = image.dataset.thumbnail;
         }
     }
     function mount(cell) {
-        if (cell.firstChild) return;
-        const fragment = pages.build(Number(cell.dataset.index), 0, 1);
-        saved.decorate(fragment);
-        cell.removeAttribute("tabindex");
-        cell.append(...fragment.firstChild.childNodes);
-        waiting.add(cell.querySelector("img"));
-        drain();
+        if (!cell.firstChild) {
+            const fragment = pages.build(Number(cell.dataset.index), 0, 1);
+            saved.decorate(fragment);
+            cell.removeAttribute("tabindex");
+            cell.append(...fragment.firstChild.childNodes);
+        }
+        const image = cell.querySelector("img[data-thumbnail]:not([src])");
+        if (image) waiting.add(image);
     }
 
     function extend(until) {
@@ -152,27 +209,32 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             if (discovery.parentNode !== parent) parent.append(discovery);
             discovery.hidden = parent !== hub && cells.length < pages.length();
         }
-        const {columns, row} = layout.measure();
+        const {columns, row, gap, compact} = layout.measure();
         step = columns * Math.max(3, Math.ceil(paneHeight / Math.max(1, row)));
-        const margin = Math.round(Math.min(paneHeight, Math.max(2, Math.floor(30 / columns)) * row));
+        settle();
+        // One phone viewport costs about as many images as two desktop rows.
+        const margin = Math.round(Math.min(paneHeight, (compact ? 5 : 2) * (row + gap)));
         observer = new IntersectionObserver((entries, source) => {
             if (source !== observer) return;
-            for (const {target, isIntersecting, boundingClientRect} of entries) {
+            for (const {target, isIntersecting} of entries) {
                 if (!grid.contains(target)) continue;
                 if (isIntersecting) {
-                    if (moved || boundingClientRect.top < top() + height()) mount(target);
-                    if (target === grid.lastElementChild && cells.length < pages.length() &&
-                        (moved || grid.getBoundingClientRect().bottom <= top() + height())) {
+                    mount(target);
+                    // Leave a screen of empty slots for a fling, independent of image requests.
+                    if (cells.length < pages.length() &&
+                        (target === grid.lastElementChild || target === cells[Math.max(0, cells.length - step)])) {
                         extend(cells.length + step);
                     }
-                } else if (target.dataset.index && target.firstChild && !target.contains(document.activeElement)) {
-                    waiting.delete(target.querySelector("img"));
+                } else if (target.firstChild && !target.contains(document.activeElement)) {
+                    cancel(target.querySelector("img"));
+                    if (!target.dataset.index) continue;
                     target.replaceChildren();
                     target.tabIndex = 0;
                 }
             }
+            drain();
         }, {root, rootMargin: margin + "px 0px"});
-        for (let i = pages.batch - 1; i < cells.length; i++) observer.observe(cells[i]);
+        for (const cell of cells) observer.observe(cell);
     }
 
     // Store a visible page and its offset, independent of reading progress.
@@ -220,7 +282,6 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             if (!index) index = saved.pages.findIndex((item) => item.page >= point.page) + 1;
         }
         const target = Math.min(index || pages.length(), pages.length());
-        moved = true;
         // Reserve a full screen below the anchor before setting scrollTop.
         // On tall tablets 28 slots can be less than one viewport.
         extend(target + (2 * step));
@@ -236,11 +297,11 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         if (!initial || (cells.length && cells[0].querySelector("a")?.dataset.page !==
             String(saved.filtered ? saved.pages[0]?.page : 1))) {
             waiting.clear();
+            active.forEach(cancel);
             const cards = pages.build(1, 8);
             saved.decorate(cards);
             grid.replaceChildren(cards);
         }
-        moved = false;
         all.textContent = t("全部", "All") + (pages.count() ? " " + pages.count() : "");
         end.hidden = true;
         watch();
@@ -267,7 +328,6 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         const page = Number(grid.dataset.position);
         if (!page || page > pages.count()) return;
         if (saved.filtered) all.click();
-        moved = true;
         extend(page + (2 * step));
         const cell = cells[page - 1];
         mount(cell);
@@ -314,14 +374,11 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     });
 
     viewport.addEventListener("scroll", () => {
+        settle();
         if (frame) return;
         frame = requestAnimationFrame(() => {
             frame = 0;
-            if (!moved && scroll() > 0) {
-                moved = true;
-                // The last row may already have been inside the initial margin.
-                if (cells.length >= pages.batch) watch();
-            }
+            drain();
             remember();
         });
     }, {passive: true});
