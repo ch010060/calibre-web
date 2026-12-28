@@ -27,6 +27,7 @@ PR = (
     "reading_source reader_navigation reader_next_prefetch reader_end_panel reader_continuity favorite_gallery_ui favorite_preview "
     "navigation_stability library_stability home_stability gallery_stability "
     "gallery_context gallery_tags gallery_hub gallery_scroll gallery_density gallery_layout book_stream ai_tags ai_advanced "
+    "discovery_rank discovery_input discovery_endpoint gallery_discovery similar_books gallery_refresh "
     "creator_directory creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "
     "creator_discovery creator_sources creator_maintenance creator_merges creator_console creator_backup creator_restore "
     "archive_identity archive_check intake intake_search intake_processing intake_creators creator_registration "

@@ -5,6 +5,8 @@
      data-state="{{ gallery_summary|tojson|forceescape }}"
      data-status="{{ url_for('web.gallery_status', book_id=entry.id, account=g.user.id) }}"
      data-related="{{ url_for('web.gallery_related', book_id=entry.id, account=g.user.id) }}"
+     {% if discovery_enabled %}data-discovery="{{ url_for('web.discovery', book_id=entry.id, account=g.user.id) }}"
+     data-similar="{{ url_for('web.similar_books', book_id=entry.id, account=g.user.id) }}"{% endif %}
      data-order="{{ url_for('web.reader_next', account=g.user.id) }}">
   {# Only reserve space here. reading-source.js validates and consumes the launch. #}
   <script>

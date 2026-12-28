@@ -205,6 +205,10 @@ def _run(args):
                 if journal:
                     journal.begin('intake')
                 result = daily(args, journal=journal, counts=counts)
+                if args.apply and result.get('changes'):
+                    intake = _intake(args)
+                    if intake:
+                        intake_status.queue_gallery(args.app, intake[1])
     except BaseException as exc:
         if journal:
             state = 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'failed'

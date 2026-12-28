@@ -2709,6 +2709,65 @@ def gallery_related(book_id):
     return response
 
 
+def _discovery_path():
+    if "GALLERY_DISCOVERY_DB" in current_app.config:
+        return current_app.config["GALLERY_DISCOVERY_DB"]
+    from .tasks.gallery_discovery import snapshot_path
+    return snapshot_path()
+
+
+@web.route("/ajax/gallery/<int:book_id>/discovery")
+@login_required
+@viewer_required
+def discovery(book_id):
+    from . import gallery_context
+    snapshot = _discovery_path()
+    if not snapshot:
+        abort(404)
+    book, _fmt = _gallery_book(book_id)
+    try:
+        offset = int(request.args.get("offset", 0))
+        limit = int(request.args.get("limit", 6))
+    except ValueError:
+        abort(400)
+    ai = request.args.get("ai", "1")
+    if offset < 0 or not 1 <= limit <= 24 or ai not in ("0", "1"):
+        abort(400)
+    response = jsonify(gallery_context.related(book, snapshot=snapshot, offset=offset,
+                                               limit=limit, include_ai=ai == "1"))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@web.route("/book/<int:book_id>/similar")
+@login_required
+@viewer_required
+def similar_books(book_id):
+    from . import gallery_context
+    snapshot = _discovery_path()
+    if not snapshot:
+        abort(404)
+    book, _fmt = _gallery_book(book_id)
+    args = request.args
+    filters = {key: args.get(key, "").strip() for key in ("lane", "q", "lang", "kind")}
+    filters["sort"] = args.get("sort", "relevance")
+    try:
+        filters["page"] = int(args.get("page", "1"))
+    except ValueError:
+        abort(400)
+    if (filters["page"] < 1 or filters["lane"] not in ("", "same", "similar", "authors")
+            or filters["sort"] not in ("relevance", "title", "pages")
+            or any(args.get(key, "0") not in ("0", "1") for key in ("ai", "dense"))
+            or any(len(filters[key]) > limit for key, limit in (("q", 120), ("lang", 16), ("kind", 32)))):
+        abort(400)
+    results = gallery_context.related(book, snapshot=snapshot, filters=filters,
+                                      include_ai=args.get("ai", "1") == "1")
+    response = make_response(render_title_template("similar_books.html", source=book, results=results,
+                                                   title=book.title, page="similar_books"))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
 @web.route("/book/<int:book_id>")
 @login_required_if_no_ano
 def show_book(book_id):
@@ -2758,6 +2817,7 @@ def show_book(book_id):
             summary = gallery_context.summary(entry, fmt)
             tags = ai_tags.gallery(entry)
         result = render_title_template('detail.html',
+                                     discovery_enabled=bool(summary and _discovery_path()),
                                      gallery_summary=summary, gallery_tags=tags,
                                      gallery_prefetch=warm,
                                      page_favorites_url=favorites_url,

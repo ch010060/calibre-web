@@ -94,8 +94,9 @@ def _normalize(text, fold):
     return _converter().convert(text) if fold else text
 
 
-def _read():
-    row = (ub.session.query(ub.AdvancedPreferences).filter_by(user_id=int(current_user.id))
+def _read(session=None):
+    session = ub.session if session is None else session
+    row = (session.query(ub.AdvancedPreferences).filter_by(user_id=int(current_user.id))
            .populate_existing().one_or_none())
     if row:
         return row.revision, row.settings
