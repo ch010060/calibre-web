@@ -170,9 +170,9 @@
         currentEntry = lastEntry;
     }
 
-    // Decode the actual nodes we are about to insert. A template's inert
-    // document cannot load images. Never expose the staging grid to layout.
-    async function prepareCovers(nextGrid, top, signal) {
+    // Prioritize the incoming viewport, but commit the book titles and
+    // reserved cover slots in the same task, even on a stalled connection.
+    function prepareCovers(nextGrid, top) {
         const images = nextGrid.querySelectorAll(".library-cover img[data-src]");
         if (!images.length) return;
         const columns = grid.offsetWidth ? getComputedStyle(grid).gridTemplateColumns.split(" ").length :
@@ -185,28 +185,12 @@
         const start = stride > 0 ? Math.max(0, Math.floor((top - origin) / stride)) * columns : 0;
         const rows = stride > 0 ? Math.ceil(height / stride) : 1;
         const visible = Array.from(images).slice(start, start + (columns * Math.min(rows, 3)));
-        document.adoptNode(nextGrid);
-        const ready = visible.map((image, i) => {
+        visible.forEach((image, i) => {
             image.loading = "eager";
             image.setAttribute("fetchpriority", i === 0 ? "high" : "auto");
             image.src = image.dataset.src;
             delete image.dataset.src;
-            return image.decode();
         });
-        // A single slow or broken cover must not hold up navigation.
-        let timeout;
-        let cancel;
-        const limit = new Promise((resolve) => {
-            cancel = () => {
-                visible.forEach((image) => image.removeAttribute("src"));
-                resolve();
-            };
-            signal.addEventListener("abort", cancel, {once: true});
-            timeout = setTimeout(resolve, 150);
-        });
-        await Promise.race([Promise.allSettled(ready), limit]);
-        clearTimeout(timeout);
-        signal.removeEventListener("abort", cancel);
     }
 
     function navigate(url, saved = null, paging = true) {
@@ -399,9 +383,7 @@
             const position = back ? positions.get(saved.entry) : null;
             const top = position?.top || 0;
             const nextView = section === collection ? view : preferredLibraryView(section);
-            if (warm) warm.controller.abort();
-            if (nextGrid.dataset.pageOrder && nextView === "grid") await prepareCovers(nextGrid, top, request.signal);
-            if (pending !== request || request.signal.aborted) return;
+            if (nextGrid.dataset.pageOrder && nextView === "grid") prepareCovers(nextGrid, top);
             stopWarming();
             feedback.lastElementChild.hidden = true;
             if (account) window.PersonalShelves?.refreshTokens?.(next);

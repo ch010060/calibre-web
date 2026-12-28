@@ -11,20 +11,34 @@ else:
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class LibraryStabilityTest(unittest.TestCase):
     def test_late_controls_and_images(self):
+        saved = {"sizes": {"desktop": 112, "tablet": 155, "phone": 112}}
+        cases = (("search", 834, saved), ("newest", 900, saved), ("personal-favorite", 1440, saved),
+                 ("search", 375, saved), ("author", 960, saved), ("shelf", 1024, saved),
+                 ("search", 390, {}), ("discover", 1280, {"layout": {"density": "compact"}}))
         with sync_playwright() as pw:
             for engine in (pw.chromium, pw.webkit):
                 browser = engine.launch(**({"channel": "chrome"} if engine == pw.chromium else {}))
                 try:
-                    for section, width in (("search", 834), ("newest", 900), ("personal-favorite", 1440),
-                                           ("search", 375), ("author", 960), ("shelf", 1024)):
+                    for section, width, settings in cases:
                         with self.subTest(engine=engine.name, section=section, width=width):
-                            self.check_layout(browser, section, width)
+                            self.check_layout(browser, section, width, settings)
+                    with self.subTest(engine=engine.name, late_padding=True):
+                        self.check_layout(browser, "search", 834, saved, late_padding=True)
                 finally:
                     browser.close()
 
-    def check_layout(self, browser, section, width):
+    def check_layout(self, browser, section, width, settings, late_padding=False):
         html = library_page(section, relevance=section == "search", metadata=True,
-                            user_settings={"personal_home": {"sizes": {"desktop": 112}}})
+                            user_settings={"personal_home": settings})
+        if late_padding:
+            # At 834px the final gutters change the card size from compact to tiny.
+            self.assertIn("showLibraryView();", html)
+            html = html.replace("showLibraryView();", """
+                const pane = document.querySelector(".library-results");
+                pane.style.setProperty("padding", "0", "important");
+                showLibraryView();
+                pane.style.removeProperty("padding");
+            """, 1)
         if section == "author":
             # The shared library fixture has no external author data.
             marker = '<div class="discover library-results">'
@@ -55,7 +69,7 @@ class LibraryStabilityTest(unittest.TestCase):
                 });
             }""")
 
-        page = browser.new_page(viewport={"width": width, "height": 1000})
+        page = browser.new_page(viewport={"width": width, "height": 1000}, has_touch=width <= 834)
         page.set_default_timeout(5000)
         page.add_init_script("""for (const mode of ["landscape", "portrait"])
             localStorage.setItem("caliBlur.sidebar.1." + mode, "collapsed");""")
@@ -65,13 +79,16 @@ class LibraryStabilityTest(unittest.TestCase):
                 page.goto(SITE, wait_until="commit")
             page.wait_for_function("document.readyState === 'interactive' || document.readyState === 'complete'")
             before = positions()
+            if section == "author":
+                self.assertTrue(page.locator("#row-list").is_visible())
+                self.assertFalse(page.locator("#row-grid img[src]").count())
+            else:
+                self.assertTrue(page.locator("#row-grid .book").first.is_visible())
+                self.assertTrue(page.locator("#row-grid").get_attribute("data-cover-size"))
             serve_library(held["script"], html)
             page.wait_for_load_state("domcontentloaded")
             after = positions()
-            self.assertTrue(any(before))
-            for old, new in zip(before, after):
-                if old is not None:
-                    self.assertEqual(old, new)
+            self.assertEqual(before, after)
             self.assertTrue(images)
             for route in images:
                 route.fulfill(content_type="image/svg+xml", body=(

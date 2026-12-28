@@ -70,7 +70,7 @@
 {%- endmacro %}
 
 {# Opt in only to compatible book lists with a deterministic order. #}
-<div id="row-grid"{% if cover_enabled %} data-cover-pending{% endif %}
+<div id="row-grid"
      {% if cover_enabled and request is defined and request.endpoint == 'web.books_list'
            and page in ('newest','all','author','category','publisher','series','personal-favorite',
                         'personal-later','personal-reading','smart','read','unread')
@@ -235,9 +235,11 @@
         }
         grid.hidden = tabular;
         list.hidden = !tabular;
-        if (document.getElementById("cover-editor")) {
+        const editor = document.getElementById("cover-editor");
+        if (editor) {
             density.closest("label").hidden = !tabular;
-            window.CoverDensity?.mountGrid();
+            if (window.CoverDensity) window.CoverDensity.mountGrid();
+            else if (!tabular) editor.layout.initialGrid(grid);
         }
         window.PersonalShelves?.mount(tabular ? list : grid);
     }

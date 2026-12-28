@@ -11,12 +11,8 @@
 
     const device = window.calibreDeviceType;
     const channel = "cover-size." + account + "." + device;
-    function valid(value) {
-        return Number.isInteger(value) && (value === 0 || (value >= 112 && value <= 4096));
-    }
-    const saved = JSON.parse(config.sizes)[device];
-    let width;
-    if (valid(saved)) width = saved;
+    const {valid, measure, choice, applyGrid} = template.layout;
+    let width = template.layout.savedWidth;
     let sizing;
     let preview;
     let custom;
@@ -25,44 +21,6 @@
     let trigger;
     let grid;
     let revision = 0;
-
-    function measure() {
-        const content = home || library || manual.closest(".manual-shelf");
-        const style = getComputedStyle(content);
-        const space = content.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const w = content.clientWidth;
-        const standard = w >= 1910 ? 7 : w >= 1620 ? 6 : w > 1130 ? 5 : w > 755 ? 4 : w > 555 ? 3 : 2;
-        let legacy = config.legacy === "large" ? Math.max(2, standard - 1) :
-            config.legacy === "compact" && w > 940 ? standard + 1 : standard;
-        const min = Math.max(2, standard - 1);
-        // A compact slot requires a 112px cover and at least 8px between books.
-        const max = Math.max(min, Math.min(12, standard + 5, Math.floor((space + 8) / 120)));
-        const normalGap = Math.min(26, Math.max(14, innerWidth * 0.015));
-        // Only the initial search layout. Explicit per-device sizes, including
-        // the user's reset to standard, continue to use the common options.
-        if (library?.classList.contains("search-results") && config.legacy === "standard") {
-            legacy = Math.min(max, w <= 555 ? 3 : Math.max(standard, Math.round(space / 177)));
-        }
-        const options = [];
-        for (let n = min; n <= max; n++) {
-            const gap = n <= standard ? normalGap :
-                Math.max(8, Math.min(16, Math.floor(space / n * 0.085), Math.floor((space - (112 * n)) / (n - 1))));
-            const width = Math.round(((space + gap) / n) - gap);
-            options.push({n, gap, width});
-        }
-        return {min, max, options, legacy, standard, normalGap, space};
-    }
-
-    function choice(width) {
-        const {options, legacy, standard} = sizing;
-        if (typeof width === "undefined") {
-            const {normalGap: gap, space} = sizing;
-            return {n: legacy, gap, width: Math.round(((space + gap) / legacy) - gap)};
-        }
-        if (!width) return options[standard - sizing.min] || options[0];
-        return options.reduce((best, item) =>
-            Math.abs(item.width - width) < Math.abs(best.width - width) ? item : best);
-    }
 
     function editor(onChange) {
         // An untouched editor follows updates from other tabs. A local draft
@@ -76,7 +34,7 @@
         scope.textContent = scope.textContent.replace("{device}", config[device]);
 
         function update() {
-            const item = choice(selected());
+            const item = choice(sizing, selected());
             range.min = sizing.min;
             range.max = sizing.max;
             range.value = item.n;
@@ -121,14 +79,12 @@
     }
 
     function paint() {
-        const item = choice(preview ? preview.selected() : width);
+        const item = choice(sizing, preview ? preview.selected() : width);
         trigger.querySelector("span").textContent = config.columns.replace("{n}", item.n);
         if (home) {
             paintHome(item);
         } else {
-            grid.style.setProperty("--cover-count", item.n);
-            grid.style.setProperty("--cover-gap", item.gap + "px");
-            grid.dataset.coverSize = item.width < 156 ? "tiny" : item.width < 205 ? "compact" : "standard";
+            applyGrid(grid, item);
             grid.removeAttribute("data-cover-pending");
         }
     }
@@ -230,7 +186,7 @@
         trigger.onclick = toggle;
         trigger.setAttribute("aria-expanded", String(!!preview));
         if (preview && !preview.element.isConnected) insertPanel();
-        sizing = measure();
+        sizing = measure(home || library || manual.closest(".manual-shelf"));
         preview?.update();
         if (custom?.element.isConnected) custom.update();
         paint();

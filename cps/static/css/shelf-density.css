@@ -17,7 +17,7 @@ body.blur:is(.shelf, .discover) > .container-fluid > .row-fluid > .col-sm-10 > .
   grid-template-columns: repeat(var(--cover-count, 2), minmax(0, 1fr));
   gap: 20px var(--cover-gap, 14px);
 }
-.manual-shelf #row-grid[data-cover-pending] {
+.manual-shelf #row-grid[data-cover-pending]:not([data-cover-size]) {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
 }
 .manual-shelf #row-grid .book {

@@ -18,10 +18,7 @@
       {% if hub_enabled %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
-      {% for asset in ('device-type', 'gallery-scroll') %}
-      <link rel="preload" as="script" href="{{ url_for('static', filename='js/' ~ asset ~ '.js') }}">
-      {% endfor %}
-      <script>document.currentScript.closest('.col-sm-10')?.classList.add('comic-pane');</script>
+      <link rel="preload" as="script" href="{{ url_for('static', filename='js/gallery-scroll.js') }}">
       {% endif %}
 
       {% set cover_markup %}
@@ -393,7 +390,7 @@
       <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
       <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
       {% if hub_enabled %}
-      <script src="{{ url_for('static', filename='js/device-type.js') }}"></script>
+      {% include 'device_type.html' %}
       <script src="{{ url_for('static', filename='js/gallery-scroll.js') }}"></script>
       {% endif %}
       {% endif %}

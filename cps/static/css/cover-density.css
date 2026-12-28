@@ -1,10 +1,9 @@
 /* Shared across home, book grids and the manual shelf. */
 .ph-count[hidden], .library-density[hidden], .ph-sizer [hidden] { display: none !important; }
 @media not (scripting: none) {
-    .library-results #row-grid[data-cover-pending] { display: none; }
-    /* Keep the bottom pager out of the first row until the saved grid is mounted. */
-    .library-results:has(#row-grid[data-cover-pending]:not([hidden])) ~ #library-end,
-    .manual-shelf #row-grid[data-cover-pending] { visibility: hidden; }
+    /* Ranked searches with active filters still wait for the local predicate. */
+    .library-results:has(#row-grid:not([data-density], [hidden])) ~ #library-end,
+    .manual-shelf #row-grid[data-cover-pending]:not([data-cover-size]) { visibility: hidden; }
 
     /* The list uses its own row-height control in this slot. */
     .library-adjust:has(.library-density[hidden]) .ph-count[hidden],

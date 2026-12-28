@@ -42,9 +42,6 @@
               data-account="{{ g.user.id }}" data-auto="{{ 1 if reader_settings is mapping and reader_settings.get('autoFullscreen') == 1 else 0 }}"
               data-label="{{ '漫畫閱讀' if nav_tw else _('Comic Reader') }}"></script>
     {% endif %}
-    {% if cover_enabled or page in ('personal_home', 'page_favorites', 'collections') %}
-      <script defer src="{{ url_for('static', filename='js/device-type.js') }}"></script>
-    {% endif %}
     {% if personal_nav and (library_controls or page in ('shelf', 'collections', 'page_favorites')) %}
       <script defer src="{{ url_for('static', filename='js/book-stream.js') }}"></script>
     {% endif %}
@@ -151,6 +148,9 @@
     <![endif]-->
   </head>
   <body class="{{ page }} {{ bodyClass }}{% if g.current_theme == 1 %} blur{% endif %}" data-text="{{_('Home')}}" data-textback="{{ '返回' if nav_tw else _('Back') }}">
+    {% if cover_enabled or page in ('personal_home', 'page_favorites', 'collections') %}
+      {% include 'device_type.html' %}
+    {% endif %}
     {% if library_nav %}
     {# Resolve persisted width before the content pane or sidebar can paint. #}
     <script>
@@ -358,7 +358,7 @@
           </nav>
         </div>
         {% endif %}
-        <div class="col-sm-10">
+        <div class="col-sm-10{% if page == 'book' and gallery_summary %} comic-pane{% endif %}">
           {% if cover_enabled %}{% include 'cover_density_editor.html' %}{% endif %}
           {% block body %}{% endblock %}
           {% if library_controls %}
