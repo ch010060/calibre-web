@@ -13,8 +13,10 @@ class GalleryStabilityTest(unittest.TestCase):
     def test_optional_assets_follow_the_rendered_controls(self):
         state = dict(status="reading", page=15, total=32, when=None)
         gallery = book_page(["cbz"], thumbnails=True, hub=state, full_page=True)
-        for path in ("compromise.min.js", "readmore.min.js", "uploadprogress.js", "upload.css", "libs/plugins.js"):
+        for path in ("compromise.min.js", "readmore.min.js", "uploadprogress.js", "upload.css"):
             self.assertNotIn(path, gallery)
+        self.assertEqual(gallery.count("libs/plugins.js"), 1)
+        self.assertIn('<script defer fetchpriority="low" src="/static/js/libs/plugins.js">', gallery)
         described = book_page(["cbz"], thumbnails=True, hub=state, full_page=True, description="Story")
         self.assertNotIn("compromise.min.js", described)
         self.assertLess(described.index("readmore.min.js"), described.index("caliBlur.js"))
@@ -27,7 +29,7 @@ class GalleryStabilityTest(unittest.TestCase):
         self.assertLess(legacy.index("readmore.min.js"), legacy.index("caliBlur.js"))
         self.assertLess(legacy.index("uploadprogress.js"), legacy.index("main.js"))
         self.assertIn("upload.css", legacy)
-        self.assertIn("libs/plugins.js", legacy)
+        self.assertIn('<script src="/static/js/libs/plugins.js">', legacy)
         self.assertIn('id="form-upload"', legacy)
 
     def test_gallery_pane_has_its_final_offset_before_stylesheets(self):
