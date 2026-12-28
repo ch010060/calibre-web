@@ -1,5 +1,5 @@
 {% macro follow(key, name, bell=false) -%}
-{% if directory_enabled and g.user.role_viewer is defined and g.user.role_viewer() and g.current_theme == 1 and not g.user.is_anonymous %}
+{% if directory_enabled and g.user.role_viewer is defined and g.user.role_viewer() and g.user.is_authenticated and not g.user.is_anonymous %}
 <span class="cf-buttons" data-cf-key="{{ key }}" data-cf-name="{{ name }}">
   <button type="button" class="cf-star" disabled aria-label="{{ _('Follow') }} {{ name }}">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.6 7 .9-5.2 5 1.3 7.2-6.1-3.5-6.1 3.5 1.3-7.2-5.2-5 7-.9z"/></svg>

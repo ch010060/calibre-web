@@ -10,7 +10,7 @@ else:
     from test_library_controls import ROOT, SITE, serve_library, sync_playwright
 
 
-def center(payload):
+def center(payload, theme):
     def url_for(endpoint, **kw):
         if endpoint == "web.followed_creators":
             return "/web.followed_creators?account=1"
@@ -25,7 +25,7 @@ def center(payload):
     return env.get_template("creator_follows.html").render(
         instance="Calibre-Web", title="收藏作者", page="creator_follows", collection_nav="creators", sidebar=[],
         directory_enabled=True,
-        g=dict(user=user, current_theme=1, shelves_access=[], constants=dict(EXTENSIONS_AUDIO=[])), payload=payload)
+        g=dict(user=user, current_theme=theme, shelves_access=[], constants=dict(EXTENSIONS_AUDIO=[])), payload=payload)
 
 
 def sample():
@@ -49,14 +49,14 @@ class CreatorCenterTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_center(self, payload):
+    def open_center(self, payload, theme=1):
         page = self.browser.new_page(viewport=dict(width=1440, height=950))
         self.addCleanup(page.close)
         page.set_default_timeout(4000)
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         self.addCleanup(self.assertEqual, errors, [])
-        html = center(payload)
+        html = center(payload, theme)
         self.changes = []
 
         def serve(route):
@@ -82,6 +82,15 @@ class CreatorCenterTest(unittest.TestCase):
         page.route("**/*", serve)
         page.goto(SITE)
         return page
+
+    def test_standard_theme_has_working_subscriptions_and_seen_actions(self):
+        page = self.open_center(sample(), theme=0)
+        page.locator('.cf-star[aria-pressed="true"]').first.wait_for(state="attached")
+        page.locator(".cc-entry .cc-check").first.click()
+        page.wait_for_function("document.getElementById('cc-count').textContent === '1'")
+        page.click("#cc-all")
+        page.wait_for_function("document.getElementById('cc-count').textContent === '0'")
+        self.assertEqual(self.changes, [{"seen": ["1"]}, {"seen": ["2"]}])
 
     def test_unique_arrivals_filters_and_actions(self):
         page = self.open_center(sample())
