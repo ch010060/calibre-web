@@ -36,7 +36,7 @@ from . import search_breaker, search_cache, search_exact, search_meilisearch as 
 from .usermanagement import login_required_if_no_ano
 from .render_template import render_title_template
 from .pagination import Pagination
-from .library_query import apply_filters, has_list_filters, load_search_relations
+from .library_query import apply_filters, has_list_filters, load_search_relations, search_page_query
 
 search = Blueprint('search', __name__)
 
@@ -890,13 +890,12 @@ def render_search_results(term, offset=None, order=None, limit=None):
         lim = max(1, int(limit or config.config_books_per_page))
         pagination = Pagination(off // lim + 1, lim, len(ids))
         ordered_ids = ids[off:off + lim]
-        rows = (calibre_db.generate_linked_query(config.config_read_column, db.Books)
-                .filter(calibre_db.common_filters(True), db.Books.id.in_(ordered_ids)).all())
+        query = calibre_db.generate_linked_query(config.config_read_column, db.Books)
+        rows = search_page_query(query).filter(calibre_db.common_filters(True), db.Books.id.in_(ordered_ids)).all()
         by_id = {row[0].id: row for row in rows}
         ordered = [by_id[key] for key in ordered_ids if key in by_id]
         if not rank and not background and not filters:
             ub.store_combo_ids(ordered)
-        load_search_relations(calibre_db.session, ordered)
         entries = calibre_db.order_authors(ordered, list_return=True, combined=True)
         g.search_rank = rank
         return finish(entries, len(ids), pagination, ids, error, relevance_order=relevance, order=order_name, rank=rank)

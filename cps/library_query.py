@@ -36,15 +36,21 @@ def register_functions(connection, _record):
     connection.create_function("cw_fold", 1, _fold)
 
 
+def search_page_query(query):
+    if has_request_context() and request.endpoint == "web.books_list":
+        return query.options(
+            selectinload(db.Books.authors), selectinload(db.Books.publishers),
+            selectinload(db.Books.series), selectinload(db.Books.ratings), selectinload(db.Books.data),
+            selectinload(db.Books.tags),
+        )
+    return query
+
+
 def load_search_relations(session, entries):
     # Search keeps all matching IDs for shelf actions. Batch-fill only the
     # visible ORM objects in this session's identity map.
     if entries and has_request_context() and request.endpoint == "web.books_list":
-        session.query(db.Books).filter(db.Books.id.in_([row[0].id for row in entries])).options(
-            selectinload(db.Books.authors), selectinload(db.Books.publishers),
-            selectinload(db.Books.series), selectinload(db.Books.ratings), selectinload(db.Books.data),
-            selectinload(db.Books.tags),
-        ).all()
+        search_page_query(session.query(db.Books).filter(db.Books.id.in_([row[0].id for row in entries]))).all()
 
 
 def _read_order(session, read_column):

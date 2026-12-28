@@ -2,8 +2,15 @@ import logging
 import math
 import time
 from ipaddress import ip_address
+from threading import local
 from urllib.parse import urlparse, urlunparse
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import gevent
+    from gevent.threadpool import ThreadPool
+except ImportError:
+    gevent = None
 
 try:
     import requests
@@ -18,6 +25,7 @@ log = logging.getLogger(__name__)
 # Only successful semantic requests advance the cold-start hint.
 _last_semantic_at = None
 _IDLE_SECONDS = 240
+_transport = local()
 
 _DOC_TEMPLATE_METADATA = "{{doc.title}} {{doc.series}} {{doc.tags}} {{doc.authors}}"
 
@@ -36,6 +44,30 @@ def _headers(api_key: Optional[str]) -> Dict[str, str]:
     return headers
 
 
+def _network_call(func, args, *, semantic=False):
+    if not gevent or not isinstance(gevent.getcurrent(), gevent.Greenlet):
+        return func(*args)
+    # Keep the hub's reader/thumbnail pool free even during a model cold start.
+    hub = gevent.get_hub()
+    name = "semantic" if semantic else "keyword"
+    pool = getattr(_transport, name, None)
+    if pool is None or pool.hub is not hub:
+        pool = ThreadPool(4 if semantic else 2, hub=hub)
+        setattr(_transport, name, pool)
+    return pool.apply(func, args)
+
+
+def _index_request(method, url, **kwargs):
+    # Reuse connections, never credentials, cookies or a previous revision.
+    if not hasattr(_transport, 'session'):
+        _transport.session = requests.Session()
+    session = _transport.session
+    try:
+        return session.request(method, url, allow_redirects=False, **kwargs)
+    finally:
+        session.cookies.clear()
+
+
 def _keyword_request(query, offset, limit, timeout):
     """No breaker recursion: used for both real queries and lightweight probes."""
     host = getattr(app_config, 'config_meilisearch_host', '')
@@ -45,10 +77,10 @@ def _keyword_request(query, offset, limit, timeout):
     api_key = getattr(app_config, 'config_meilisearch_api_key', '') or None
     index = getattr(app_config, 'config_meilisearch_index', 'books') or 'books'
     url = f"{host.rstrip('/')}/indexes/{index}/search"
-    resp = requests.post(url, headers=_headers(api_key), json={
+    resp = _index_request('POST', url, headers=_headers(api_key), json={
         'q': query, 'offset': int(offset or 0), 'limit': int(limit or 60),
         'attributesToRetrieve': ['id'], 'showRankingScore': True,
-    }, timeout=timeout, allow_redirects=False)
+    }, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 
@@ -75,6 +107,10 @@ def _index_failure(circuit, token, error):
 
 def search(query: str, offset: int, limit: int) -> Optional[Dict[str, Any]]:
     """Keyword search, including typeahead and manual hybrid fallback."""
+    return _network_call(_search, (query, offset, limit))
+
+
+def _search(query, offset, limit):
     circuit = search_breaker.meili(app_config)
     token = circuit.admit(_probe_index)
     if token is None:
@@ -249,8 +285,8 @@ def _index_revision():
     host = getattr(app_config, 'config_meilisearch_host', '')
     index = getattr(app_config, 'config_meilisearch_index', '') or 'books'
     try:
-        response = requests.get(
-            f"{host.rstrip('/')}/indexes/{index}", timeout=1, allow_redirects=False,
+        response = _index_request(
+            'GET', f"{host.rstrip('/')}/indexes/{index}", timeout=1,
             headers=_headers(getattr(app_config, 'config_meilisearch_api_key', '') or None))
         response.raise_for_status()
         if response.status_code == 200:
@@ -270,6 +306,11 @@ def ai_hybrid_search(query: str, status=None) -> Tuple[List[int], int]:
     Prefer Meilisearch-native hybrid (embedder configured).
     Fallback to manual keyword+vector blend if hybrid is not available.
     """
+    # Keep blocking HTTP and cache waits off the gevent hub. No ORM or request context in the worker.
+    return _network_call(_ai_hybrid_search, (query, status), semantic=True)
+
+
+def _ai_hybrid_search(query, status):
     # Per-call diagnostics only. Never share a fallback flag between requests.
     if status is None:
         status = {}

@@ -25,6 +25,12 @@ class AuthorOrderTest(TestCase):
         result = self.library.order_authors([item])
         self.assertEqual([a.id for a in result], [1, 0, 2, 3])
 
+    def test_combined_single_author_keeps_loaded_collection(self):
+        item = book("A", "A")
+        original = item.authors
+        self.library.order_authors([SimpleNamespace(Books=item)], True, True)
+        self.assertIs(item.authors, original)
+
     def test_stale_or_missing_sort_preserves_unmatched_links(self):
         items = [book("Unknown & B & B", "A", "B", "B", None),
                  book(None, "C", "A"), book("B and Unknown", "A", "B"), book(None)]

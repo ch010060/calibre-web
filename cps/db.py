@@ -844,6 +844,9 @@ class CalibreDB:
     def order_authors(self, entries, list_return=False, combined=False):
         for entry in entries:
             book = entry.Books if combined else entry
+            # Reassigning an unchanged ORM collection marks the book dirty.
+            if combined and list_return and len(book.authors) < 2:
+                continue
             # The linked authors are authoritative. Imported sort strings can
             # be missing, stale or use "and" instead of Calibre's "&".
             linked = {author.sort for author in book.authors if author.sort}

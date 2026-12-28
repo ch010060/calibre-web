@@ -3,7 +3,7 @@ from array import array
 from collections import OrderedDict
 from hashlib import sha256
 from secrets import token_urlsafe
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic, perf_counter
 
 from . import config
@@ -11,6 +11,7 @@ from . import config
 _CAPACITY = 256
 _lock = Lock()
 _candidates = OrderedDict()
+_inflight = {}
 _vectors = OrderedDict()
 _rankings = OrderedDict()
 _generation = 0
@@ -101,8 +102,21 @@ class Lookup:
         self.key = (self.vector_key, revision[1], ratio, limit)
 
     def candidates(self):
+        key = self.generation, self.key
         with _lock:
             cached = _get(_candidates, self.key)
+            pending = _inflight.get(key) if not cached else None
+            if not cached and not pending and len(_inflight) < _CAPACITY:
+                self.done = Event()
+                _inflight[key] = self
+        if pending:
+            # Bound waiting for a stalled model. Only reuse a validated publication.
+            pending.done.wait(0.5)
+        with _lock:
+            if self.generation != _generation:
+                return None
+            if pending:
+                cached = _get(_candidates, self.key)
             _counts["hits" if cached else "misses"] += 1
         if cached:
             ids, total = cached
@@ -128,6 +142,10 @@ class Lookup:
     def finish(self):
         global _elapsed, _samples
         with _lock:
+            key = self.generation, self.key
+            if _inflight.get(key) is self:
+                del _inflight[key]
+                self.done.set()
             if self.generation == _generation:
                 _elapsed += perf_counter() - self.started
                 _samples += 1

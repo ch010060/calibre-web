@@ -1,4 +1,6 @@
 """Exercise the production hybrid entry point with synthetic index revisions."""
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, get_ident
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -43,6 +45,92 @@ class SearchCacheTest(TestCase):
         self.assertEqual((stats["hits"], stats["misses"], stats["size"]), (1, 3, 3))
         self.assertNotIn("lake", str(stats))
         self.assertGreaterEqual(stats["avg_ms"], 0)
+
+    def test_concurrent_misses_share_only_published_candidates(self):
+        started, joined = Event(), Event()
+
+        class Signal(Event):
+            def wait(self, timeout=None):
+                joined.set()
+                return super().wait(timeout)
+
+        def embed(*args, **kwargs):
+            started.set()
+            joined.wait(3)
+            return [0.5]
+
+        self.embed.side_effect = embed
+        with patch.object(cache, "Event", Signal), ThreadPoolExecutor(2) as pool:
+            leader = pool.submit(self.search, "river")
+            self.assertTrue(started.wait(3))
+            second = self.search("river")
+            first = leader.result()
+        self.assertTrue(joined.is_set())
+        self.assertEqual(first, second)
+        self.assertIsNot(first[0], second[0])
+        self.assertEqual((self.embed.call_count, self.hybrid.call_count), (1, 1))
+        self.assertEqual(self.rev.call_count, 3)
+
+    def test_timed_out_waiter_does_not_end_the_original_request(self):
+        leader = cache.Lookup(self.config, "river", self.revision, "ollama", 0.9, 1000, 0)
+        self.addCleanup(leader.finish)
+        self.assertIsNone(leader.candidates())
+        with patch.object(leader.done, "wait", return_value=False) as wait:
+            self.assertEqual(self.search("river"), (self.ids, 50))
+            wait.assert_called_once_with(0.5)
+        self.assertFalse(leader.done.is_set())
+        cache.clear()
+        with patch.object(leader.done, "wait", side_effect=AssertionError):
+            self.assertEqual(self.search("river"), (self.ids, 50))
+        self.assertEqual(self.hybrid.call_count, 2)
+
+    def test_exception_releases_waiters_without_publishing(self):
+        with patch.object(engine, "_fetch_hybrid", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.search("river")
+        with patch.object(cache.Event, "wait", side_effect=AssertionError):
+            self.assertEqual(self.search("river"), (self.ids, 50))
+        self.hybrid.assert_called_once()
+
+    def test_clear_during_model_probe_rejects_old_hit(self):
+        self.search("river")
+        circuit = engine.search_breaker.ai(self.config)
+        with patch.object(circuit, "admit", return_value=None):
+            self.assertEqual(self.search("river"), ([], 0))
+        self.assertEqual(cache.stats()["hits"], 0)
+        with patch.object(circuit, "admit", side_effect=lambda probe: cache.clear() or 1):
+            self.search("river")
+        self.assertEqual(self.hybrid.call_count, 2)
+
+    def test_search_does_not_occupy_the_reader_pool(self):
+        if engine.gevent is None:
+            return
+        hub = engine.gevent.get_hub()
+        pool = type(hub.threadpool)
+        used = []
+        apply = pool.apply
+
+        def track(instance, *args, **kwargs):
+            used.append(instance)
+            return apply(instance, *args, **kwargs)
+
+        with patch.object(pool, "apply", track), \
+                patch.object(engine, "_keyword_request", return_value={"hits": []}):
+            self.assertEqual(engine.gevent.spawn(self.search, "river").get(timeout=3), (self.ids, 50))
+            self.assertEqual(engine.gevent.spawn(engine.search, "lake", 0, 1).get(timeout=3), {"hits": []})
+        self.assertNotIn(hub.threadpool, used)
+        self.assertEqual(len(set(used)), 2)
+
+    def test_request_thread_never_runs_gevent_network_calls(self):
+        threads = []
+        self.rev.side_effect = lambda: threads.append(get_ident()) or self.revision
+        if engine.gevent:
+            result = engine.gevent.spawn(self.search, "river").get(timeout=3)
+            self.assertNotIn(get_ident(), threads)
+        else:
+            result = self.search("river")
+            self.assertEqual(threads, [get_ident()] * 2)
+        self.assertEqual(result, (self.ids, 50))
 
     def test_paging_handles_expire_and_do_not_retain_unbounded_rankings(self):
         with patch.object(cache, "monotonic", return_value=1) as clock:
