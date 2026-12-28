@@ -1,6 +1,7 @@
 """Small shared interface for the standalone tag runner and the web worker (stdlib only)."""
 from collections import Counter
 from contextlib import closing, contextmanager
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,23 @@ import time
 
 # The web worker and discovery share a process. Never write a heartbeat on the request path.
 _activity = {}
+
+
+def gallery_path(app, library):
+    source = Path(app).resolve()
+    key = sha256(library.encode()).hexdigest()[:16]
+    return source.with_name('.' + source.name + '.gallery-' + key + '.db')
+
+
+def queue_gallery(app, library):
+    """Coalesce changes under the existing intake lock. No Flask or AI dependencies."""
+    path = gallery_path(app, library).with_suffix('.pending')
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600))
+    except FileExistsError:
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+            raise ValueError('Invalid discovery marker')
+    return path
 
 
 def note_activity(kind):

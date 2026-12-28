@@ -16,13 +16,13 @@ ROOT = Path(__file__).resolve().parents[1] / "cps"
 
 
 def book_page(formats, editor=True, download=True, thumbnails=False, title="Book " * 30, pages=32, hub=None,
-              languages=(), series=(), custom=(), creator_rows=()):
+              languages=(), series=(), custom=(), creator_rows=(), discovery=False):
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
     if creator_rows:
         from cps.creator_directory import monogram
         env.globals.update(creator_gallery=lambda entry: creator_rows, creator_monogram=monogram)
     if hub:
-        env.globals.update(gallery_summary=hub, page_favorites_url="/favorites",
+        env.globals.update(gallery_summary=hub, page_favorites_url="/favorites", discovery_enabled=discovery,
                            gallery_tags=dict(tags=[dict(id="4", group="Season", label="Summer")]))
     env.filters.update(yesno=lambda value, yes, no: yes if value or no == "layout.html" else no, get_series_srcset=str,
                        get_cover_srcset=str, cache_timestamp=str, last_modified=lambda book: 1,
@@ -40,6 +40,10 @@ def book_page(formats, editor=True, download=True, thumbnails=False, title="Book
             return f"/web.books_list/{values['book_id']}"
         if hub and endpoint == "web.creator_directory":
             return "/creators?who=" + values["who"]
+        if endpoint == "web.discovery":
+            return f"/web.discovery/{values['book_id']}?account={values['account']}"
+        if endpoint == "web.similar_books":
+            return f"/book/{values['book_id']}/similar?account={values['account']}"
         if "book_format" in values:
             return "/" + endpoint + "/" + values["book_format"]
         return "/" + endpoint

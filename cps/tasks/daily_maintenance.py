@@ -314,6 +314,17 @@ class DailyMaintenance(CalibreTask):
                 timing.begin(phase)
                 guard()
                 report[phase] = batch.processing(creator_directory, guard)
+                if search and getattr(cfg, 'ai_search_enabled', False) and not report['errors']:
+                    from .gallery_discovery import refresh_gallery
+                    phase = 'gallery'
+                    timing.begin(phase)
+                    guard()
+                    try:
+                        report[phase] = refresh_gallery(cfg, guard=guard)
+                    except Exception as exc:
+                        # Discovery has a persistent retry marker. Preserve the successful catalog pass.
+                        report[phase] = dict(failed=1, error=type(exc).__name__)
+                    guard()
         except Exception as exc:
             reason = str(exc) if isinstance(exc, dbm.MaintenanceError) else type(exc).__name__
             if phase == "database" and "rows" not in report:

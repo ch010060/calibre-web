@@ -78,6 +78,8 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     end.textContent = t("已到最後一頁", "End of gallery");
     document.getElementById("thumbs-nav").replaceWith(end);
     meta.classList.add("gh-continuous");
+    const hub = meta.querySelector("#gallery-hub");
+    const discovery = hub.dataset.discovery && hub.querySelector(".gh-discover");
 
     const book = grid.dataset.bookId;
     const account = document.querySelector("nav.navigation")?.dataset.account;
@@ -137,12 +139,19 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         }
         grid.append(fragment);
         end.hidden = cells.length < pages.length() || cells.length <= pages.batch;
+        if (discovery) discovery.hidden = discovery.parentNode !== hub && cells.length < pages.length();
     }
 
     function watch() {
         observer?.disconnect();
         width = grid.clientWidth;
         paneHeight = height();
+        if (discovery) {
+            // Keep a single shelf and its active tab across rotations and saved-page filters.
+            const parent = hub.clientWidth <= 900 ? end.parentNode : hub;
+            if (discovery.parentNode !== parent) parent.append(discovery);
+            discovery.hidden = parent !== hub && cells.length < pages.length();
+        }
         const {columns, row} = layout.measure();
         step = columns * Math.max(3, Math.ceil(paneHeight / Math.max(1, row)));
         const margin = Math.round(Math.min(paneHeight, Math.max(2, Math.floor(30 / columns)) * row));
@@ -346,5 +355,5 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         restore();
     });
     if (root) resize.observe(root);
-    resize.observe(meta.querySelector("#gallery-hub"));
+    resize.observe(hub);
 };

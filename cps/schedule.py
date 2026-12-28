@@ -92,6 +92,10 @@ def register_scheduled_tasks(reconnect=True):
         end_time = calclulate_end_time(start, duration)
         scheduler.schedule(func=end_scheduled_tasks, trigger='cron', name="end scheduled task", hour=end_time.hour,
                            minute=end_time.minute)
+        if (getattr(config, 'schedule_auto_maintenance', False) and not config.config_use_google_drive
+                and not getattr(config, 'schedule_daily_paused', False)):
+            from .tasks.gallery_discovery import resume_gallery
+            scheduler.schedule(func=resume_gallery, trigger='interval', name='pending gallery discovery', minutes=5)
 
         # Kick-off tasks, if they should currently be running
         if should_task_be_running(start, duration):

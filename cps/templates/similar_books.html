@@ -1,0 +1,100 @@
+{% extends "layout.html" %}
+{% set zh = (g.user.locale|string).startswith('zh') %}
+{% set labels = {'authors': '同作者' if zh else _('Author'), 'same': '同原作' if zh else _('Original work'),
+                 'similar': '題材相似' if zh else _('Similar topics')} %}
+{% set languages = {'jpn': '日文', 'zho': '中文', 'eng': '英文', 'kor': '韓文'} if zh else {} %}
+{% set dense = request.args.get('dense', '0') %}
+{% set fields = dict(q=request.args.get('q', '').strip(), lang=request.args.get('lang', '').strip(),
+                     kind=request.args.get('kind', '').strip(), sort=request.args.get('sort', 'relevance'),
+                     ai=request.args.get('ai', '1')) %}
+{% set path = url_for('web.similar_books', book_id=source.id) %}
+{% macro link(lane=results.lane, p=1, mode=dense) -%}
+  {{ url_for('web.similar_books', book_id=source.id, account=g.user.id, lane=lane, dense=mode, page=p, **fields) }}
+{%- endmacro %}
+{% macro context_fields() -%}
+  <input type="hidden" name="account" value="{{ g.user.id }}">
+  <input type="hidden" name="lane" value="{{ results.lane }}">
+  <input type="hidden" name="dense" value="{{ dense }}">
+{%- endmacro %}
+{% macro choice(name, label, options) -%}
+  <select name="{{ name }}" aria-label="{{ label }}">
+    {% for value, text in options.items() %}
+      <option value="{{ value }}"{% if value == fields[name] %} selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+{%- endmacro %}
+{% block header %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/similar-books.css') }}">
+  <script defer src="{{ url_for('static', filename='js/reading-source.js') }}" data-account="{{ g.user.id }}"></script>
+  <script defer src="{{ url_for('static', filename='js/similar-books.js') }}"></script>
+{% endblock %}
+{% block body %}
+<main id="similar-books" data-account="{{ g.user.id }}" data-dense="{{ dense }}">
+  <header>
+    <h1>{{ '找相似' if zh else _('Find similar') }}</h1>
+    <a href="{{ url_for('web.show_book', book_id=source.id) }}">‹ {{ source.title }}</a>
+  </header>
+  <nav class="sb-tabs" aria-label="{{ '作品探索' if zh else _('Discovery') }}">
+    {% for key, label in labels.items() %}
+      <a href="{{ link(key) }}"{% if key == results.lane %} aria-current="page"{% endif %}>{{ label }} <span>{{ results.counts[key] }}</span></a>
+    {% endfor %}
+  </nav>
+  <form class="sb-filters" method="get" action="{{ path }}">
+    {{ context_fields() }}
+    {% set prompt = '篩選書名或作者' if zh else _('Filter by title or author') %}
+    <input type="search" name="q" maxlength="120" value="{{ fields.q }}" placeholder="{{ prompt }}" aria-label="{{ prompt }}">
+    {% for name, options, label in [('lang', results.languages, '全部語言' if zh else _('All languages')),
+                                     ('kind', results.kinds, '全部類型' if zh else _('All types'))] %}
+      <select name="{{ name }}" aria-label="{{ label }}">
+        <option value="">{{ label }}</option>
+        {% for value in options + ([fields[name]] if fields[name] and fields[name] not in options else []) %}
+          <option value="{{ value }}"{% if fields[name] == value %} selected{% endif %}>{{ languages.get(value, value) }}</option>
+        {% endfor %}
+      </select>
+    {% endfor %}
+    {{ choice('ai', 'AI 辨識標籤' if zh else _('AI tags'),
+              {'1':'含 AI 辨識標籤' if zh else _('Include AI tags'), '0':'僅自訂標籤' if zh else _('Custom tags only')}) }}
+    {{ choice('sort', '排序' if zh else _('Sort'),
+              {'relevance':'相關性' if zh else _('Relevance'), 'title':'書名' if zh else _('Title'),
+               'pages':'頁數多到少' if zh else _('Most pages')}) }}
+    <button type="submit">{{ '套用' if zh else _('Apply') }}</button>
+    <a href="{{ url_for('web.similar_books', book_id=source.id, account=g.user.id, lane=results.lane, dense=dense) }}">{{ '重設' if zh else _('Reset') }}</a>
+  </form>
+  <section data-reading-order="{{ results.books|map(attribute='id')|join(',') }}"
+           data-source-label="{{ labels[results.lane] }}"{% if results.pages > 1 %} data-partial{% endif %}>
+    <div class="sb-summary">
+      <strong>{{ results.total }} {{ '本' if zh else _('books') }}</strong>
+      <span>{{ results.page }} / {{ results.pages }}</span>
+      <a href="{{ link(p=results.page, mode='0' if dense == '1' else '1') }}">
+        {{ ('標準' if zh else _('Standard')) if dense == '1' else ('密集' if zh else _('Dense')) }}
+      </a>
+    </div>
+    {% if results.books %}
+      <div class="sb-grid">
+        {% for b in results.books %}
+          <a href="{{ b.url }}" data-book-id="{{ b.id }}" title="{{ b.title }}">
+            <img width="140" height="200" src="{{ b.cover }}" loading="lazy" decoding="async" alt="">
+            <strong>{{ b.title }}</strong>
+            {% if b.author %}<span>{{ b.author }}</span>{% endif %}
+            <small>{{ [languages.get(b.lang,b.lang), b.kind, (b.pages|string + (' 頁' if zh else ' pp.')) if b.pages else '']|select|join(' · ') }}</small>
+            {% if b.reason %}<span class="sb-reason">{{ b.reason }}</span>{% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p>{{ '沒有符合條件的作品。' if zh else _('No matching books.') }}</p>
+    {% endif %}
+    {% if results.pages > 1 %}
+      <form class="sb-pager" method="get" action="{{ path }}">
+        {{ context_fields() }}
+        {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        {% if results.page > 1 %}<a rel="prev" href="{{ link(p=results.page-1) }}" aria-label="{{ '上一頁' if zh else _('Previous page') }}">‹</a>{% endif %}
+        <input name="page" type="number" inputmode="numeric" min="1" max="{{ results.pages }}" value="{{ results.page }}"
+               required aria-label="{{ '頁碼' if zh else _('Page number') }}"> / {{ results.pages }}
+        <button type="submit">{{ '前往' if zh else _('Go') }}</button>
+        {% if results.page < results.pages %}<a rel="next" href="{{ link(p=results.page+1) }}" aria-label="{{ '下一頁' if zh else _('Next page') }}">›</a>{% endif %}
+      </form>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}
