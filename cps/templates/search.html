@@ -5,6 +5,7 @@
 {% set filtering = search_filtered or (refine_search and search_panel['values']) or
     (request is defined and (request.args.get('quick') or request.args.get('stars') or request.args.get('read_state') or request.args.get('book_lang'))) %}
 {% set library_controls = g.current_theme == 1 and (entries|length > 0 or filtering or advanced_values is defined or refine_search) %}
+{% set native_grid = library_controls %}
 {% block header %}
   {% if refine_search %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/search-panel.css') }}">

@@ -143,6 +143,7 @@
       <link href="{{ url_for('static', filename='css/language-badges.css') }}" rel="stylesheet">
       <link href="{{ url_for('static', filename='css/search-history.css') }}" rel="stylesheet">
     {% endif %}
+    {% block detail_assets %}{% endblock %}
     <!-- HTML5 Shim and Respond.js IE8 support of HTML5 elements and media queries -->
     <!-- WARNING: Respond.js doesn't work if you view the page via file:// -->
     <!--[if lt IE 9]>
@@ -433,7 +434,10 @@
     <script src="{{ url_for('static', filename='js/libs/underscore-umd-min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/intention.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/context.min.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
+    {% if not (native_grid or page in ('personal_home', 'reading_history', 'collections', 'page_favorites', 'creator_follows', 'similar_books')) %}
+    {# Warm TouchSwipe for the reader without blocking the gallery parser. #}
+    <script{% if hub_enabled %} defer fetchpriority="low"{% endif %} src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
+    {% endif %}
     <script src="{{ url_for('static', filename='js/libs/jquery.form.min.js') }}"></script>
     {% if upload_enabled %}
     <script src="{{ url_for('static', filename='js/uploadprogress.js') }}"> </script>
@@ -445,7 +449,7 @@
     {% if g.current_theme == 1 %}
       <script src="{{ url_for('static', filename='js/libs/jquery.visible.min.js') }}"></script>
       {% if page == 'book' and entry and entry.comments and entry.comments[0].text %}
-      {% if not gallery_summary %}
+      {% if not hub_enabled %}
       <script src="{{ url_for('static', filename='js/libs/compromise.min.js') }}"></script>
       {% endif %}
       <script src="{{ url_for('static', filename='js/libs/readmore.min.js') }}"></script>

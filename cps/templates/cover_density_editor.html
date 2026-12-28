@@ -93,10 +93,16 @@
             const content = grid.closest(".library-results, .manual-shelf");
             const paint = () => applyGrid(grid, choice(measure(content), savedWidth));
             paint();
-            // Container gutters can settle after parsing, before the controls arrive.
-            requestAnimationFrame(() => {
+            const refresh = () => {
                 if (!window.CoverDensity && grid.isConnected && !grid.hidden) paint();
-            });
+            };
+            // The toolbar shares the grid's gutters but never resizes with its rows.
+            // Watch until the deferred controls take over, even if parsing spans frames.
+            const toolbar = content.querySelector(".library-toolbar");
+            if (!toolbar) return requestAnimationFrame(refresh);
+            const observer = new ResizeObserver(refresh);
+            observer.observe(toolbar);
+            document.addEventListener("DOMContentLoaded", () => observer.disconnect(), {once: true});
         }
     };
 }(document.getElementById("cover-editor")));

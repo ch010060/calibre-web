@@ -1,8 +1,4 @@
 {% extends is_xhr|yesno("fragment.html", "layout.html") %}
-{% block body %}
-{% from 'image.html' import language_flag %}
-{% from 'gallery_controls.html' import icon, toggle with context %}
-      {% set chinese = (g.user.locale|string).startswith('zh') %}
       {# ZIP/RAR/TAR support previews but cannot be passed to read_book. Keep the
          original readable link for those books when no comic reader is available. #}
       {% set readable = entry.reader_list|map('lower')|list %}
@@ -15,12 +11,21 @@
       {% set page_stars = page_favorites_url and archive == gallery_reader and archive in ('cbz', 'cbr', 'cbt') %}
       {% endif %}
       {% set hub_enabled = has_pages and page_stars and gallery_summary and not is_xhr and g.current_theme == 1 %}
+{% block detail_assets %}
       {% if hub_enabled %}
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-hub.css') }}">
       <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery-tags.css') }}">
       <link rel="preload" as="script" href="{{ url_for('static', filename='js/gallery-scroll.js') }}">
       {% endif %}
+      {% if page_stars %}
+      <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
+      {% endif %}
+{% endblock %}
 
+{% block body %}
+{% from 'image.html' import language_flag %}
+{% from 'gallery_controls.html' import icon, toggle with context %}
+      {% set chinese = (g.user.locale|string).startswith('zh') %}
       {% set cover_markup %}
       <div class="cover">
         <img id="detailcover" title="{{entry.title}}"
@@ -387,7 +392,6 @@
         </div>
       </dl>
       {% if page_stars %}
-      <link rel="stylesheet" href="{{ url_for('static', filename='css/page-favorites-detail.css') }}">
       <script src="{{ url_for('static', filename='js/page-favorites-detail.js') }}"></script>
       {% if hub_enabled %}
       {% include 'device_type.html' %}
