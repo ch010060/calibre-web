@@ -1,4 +1,4 @@
-/* global showLibraryView, preferredLibraryView, loadLibraryCovers, nativeLibraryCovers, libraryReturn */
+/* global showLibraryView, preferredLibraryView, loadLibraryCovers, nativeLibraryCovers, libraryReturn, coverSource, fitCover */
 (function () {
     "use strict";
     const toolbar = document.querySelector(".library-toolbar");
@@ -183,28 +183,33 @@
         coverFrame = requestAnimationFrame(() => {
             coverFrame = null;
             if (document.hidden || grid.hidden || !grid.isConnected) return;
-            loadLibraryCovers(grid, settle ? 0 : direction);
+            // Don't warm the outgoing grid while the destination is in flight.
+            loadLibraryCovers(grid, settle || pending ? 0 : direction);
         });
     }
     const coverSize = new ResizeObserver(queueCovers);
     coverSize.observe(root);
     coverSize.observe(pane);
+    function deferAhead() {
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+            settle = null;
+            queueCovers();
+        }, 150);
+    }
     pane.addEventListener("scroll", () => {
         const delta = pane.scrollTop - previousTop;
         previousTop = pane.scrollTop;
         if (delta) direction = Math.sign(delta);
         if (Math.abs(delta) > pane.clientHeight / 2) {
-            clearTimeout(settle);
-            settle = setTimeout(() => {
-                settle = null;
-                queueCovers();
-            }, 65);
+            deferAhead();
             if (!document.hidden && grid.isConnected) loadLibraryCovers(grid);
             return;
         }
         queueCovers();
     }, {passive: true});
     window.addEventListener("pageshow", queueCovers);
+    window.addEventListener("resize", queueCovers);
     document.addEventListener("visibilitychange", queueCovers);
 
     function navigate(url, saved = null, paging = true) {
@@ -280,6 +285,8 @@
             if (controller.signal.aborted || String(data.account) !== account || data.order !== order ||
                 data.collection !== collection || !Array.isArray(data.covers)) return;
             const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+            const height = grid.querySelector(".book:not([hidden]) .library-cover img")?.getBoundingClientRect().height;
+            if (!height) return;
             for (const src of data.covers.slice(0, Math.min(6, columns))) {
                 if (controller.signal.aborted) return;
                 const address = new URL(src, location.href);
@@ -288,7 +295,7 @@
                 const image = new Image();
                 images.push(image);
                 image.setAttribute("fetchpriority", "low");
-                image.src = address.href;
+                image.src = coverSource(address.href, height);
                 await image.decode();
             }
         } catch {
@@ -542,6 +549,7 @@
     function resetCoverWindow(before = false) {
         previousTop = pane.scrollTop;
         direction = before ? -1 : 1;
+        deferAhead();
         queueCovers();
     }
 
@@ -622,7 +630,7 @@
     function previewImage(book) {
         const image = book.querySelector(".library-cover img").cloneNode();
         image.loading = "eager";
-        if (image.dataset.src) image.src = image.dataset.src;
+        fitCover(image, image.dataset.src || image.getAttribute("src"), 265);
         return image;
     }
     function cardFor(link) {

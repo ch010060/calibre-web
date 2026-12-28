@@ -1,0 +1,53 @@
+<script>
+    // Thumbnail tiers are heights. Keep the revision and any application prefix intact.
+    function coverSource(src, height) {
+        const net = navigator.connection;
+        const pixels = height * window.devicePixelRatio;
+        const small = net?.saveData || /^(slow-2g|2g)$/.test(net?.effectiveType);
+        const tier = small || pixels <= 225 ? "sm" : pixels <= 450 || net?.effectiveType === "3g" ? "md" : "lg";
+        return src.replace(/^([^?#]*\/cover\/\d+\/)(sm|md|lg)(?=[?#]|$)/, "$1" + tier);
+    }
+    function fitCover(image, source, height) {
+        if (!source || !height) return;
+        const next = coverSource(source, height);
+        const current = image.getAttribute("src");
+        // Don't fetch a smaller copy on rotation or after a density change.
+        if (current && (current === next || /\/lg(?:\?|$)/.test(current) || /\/sm(?:\?|$)/.test(next))) return;
+        image.src = next;
+    }
+    {% if not library_controls %}
+    const jacketSize = new ResizeObserver(entries => {
+        // A sidebar and the main grid can show the same book in different sizes.
+        const heights = new Map();
+        for (const {target, contentRect} of entries) {
+            const src = target.dataset.jacket || target.dataset.src;
+            heights.set(src, Math.max(heights.get(src) || 0, contentRect.height));
+        }
+        for (const {target} of entries) {
+            const src = target.dataset.jacket || target.dataset.src;
+            fitCover(target, src, heights.get(src));
+        }
+    });
+    const jacketWindow = new IntersectionObserver(entries => {
+        for (const {target, isIntersecting} of entries) {
+            if (isIntersecting) jacketSize.observe(target);
+            else jacketSize.unobserve(target);
+        }
+    }, {rootMargin: "240px 0px", scrollMargin: "240px 0px"});
+    function resetJackets() {
+        jacketWindow.disconnect();
+        jacketSize.disconnect();
+        for (const image of document.querySelectorAll("img[data-jacket], .manual-jacket img[data-src]")) {
+            jacketWindow.observe(image);
+        }
+    }
+    function watchScale() {
+        matchMedia("(resolution: " + devicePixelRatio + "dppx)").addEventListener("change", () => {
+            resetJackets();
+            watchScale();
+        }, {once: true});
+    }
+    watchScale();
+    resetJackets();
+    {% endif %}
+</script>

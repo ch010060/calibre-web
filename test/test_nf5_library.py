@@ -68,7 +68,11 @@ class LibraryPrefetchTest(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class FixtureServer(ThreadingHTTPServer):
+            # Allow the browser's parallel CSS and script connections during cold loads.
+            request_queue_size = 32
+
+        server = FixtureServer(("127.0.0.1", 0), Handler)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         Thread(target=server.serve_forever, daemon=True).start()
@@ -82,16 +86,32 @@ class LibraryPrefetchTest(unittest.TestCase):
 
     def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
         page = self.open()
-        with page.expect_response("**/cover/201/sm?c=1"):
+        tier = page.locator("#row-grid img").first.evaluate("""image => {
+            const height = image.getBoundingClientRect().height * devicePixelRatio;
+            return height <= 225 ? 'sm' : height <= 450 ? 'md' : 'lg';
+        }""")
+        with page.expect_response(f"**/cover/201/{tier}?c=1"):
             self.next_link.hover()
         self.assertEqual(self.headers, [("covers", "new")])
         self.assertEqual(page.locator(".library-counter b").first.inner_text(), "1")
-        self.assertLessEqual(sum(self.requests[f"/cover/{i}/sm?c=1"] for i in range(201, 217)), 6)
+        self.assertLessEqual(sum(n for path, n in self.requests.items() if path.startswith("/cover/2")), 6)
         self.version = 2
         self.next_link.click()
         page.wait_for_selector("#row-grid .library-title-link:text('Page 2 v2')")
         page.locator("#row-grid img").first.evaluate("img => img.decode()")
-        self.assertEqual(self.requests["/cover/201/sm?c=1"], 1)
+        self.assertEqual({k: n for k, n in self.requests.items() if k.startswith("/cover/201/")},
+                         {f"/cover/201/{tier}?c=1": 1})
+
+    def test_grid_scales_up_without_refetching_smaller_versions(self):
+        page = self.open(script="Object.defineProperty(navigator,'connection',{value:{effectiveType:'4g'}})")
+        page.wait_for_selector('#row-grid img[src="/cover/101/md?c=1"]')
+        page.set_viewport_size({"width": 3840, "height": 2160})
+        page.wait_for_selector('#row-grid img[src="/cover/101/lg?c=1"]')
+        page.locator("#row-grid img").first.evaluate("img => img.decode()")
+        page.set_viewport_size({"width": 834, "height": 900})
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        self.assertEqual(page.locator("#row-grid img").first.get_attribute("src"), "/cover/101/lg?c=1")
+        self.assertEqual(self.requests["/cover/101/lg?c=1"], 1)
 
     def test_touch_account_mismatch_never_warms_images(self):
         page = self.open(touch=True)
@@ -101,6 +121,17 @@ class LibraryPrefetchTest(unittest.TestCase):
         page.wait_for_timeout(250)
         self.assertEqual(len(self.headers), 1)
         self.assertFalse(any(path.startswith("/cover/2") for path in self.requests))
+
+    def test_adaptive_cover_limits_preserve_prefix_and_revision(self):
+        page = self.open()
+        for connection, tiers in [({}, ["sm", "md", "md", "lg"]),
+                                  ({"effectiveType": "3g"}, ["sm", "md", "md", "md"]),
+                                  ({"saveData": True}, ["sm"] * 4)]:
+            result = page.evaluate("""connection => {
+                Object.defineProperty(navigator, 'connection', {value: connection, configurable: true});
+                return [225, 226, 450, 451].map(h => coverSource('/prefix/cover/3/sm?c=abc', h));
+            }""", connection)
+            self.assertEqual(result, [f"/prefix/cover/3/{tier}?c=abc" for tier in tiers])
 
     def test_touch_cancel_and_cross_collection_do_not_warm(self):
         page = self.open(touch=True)

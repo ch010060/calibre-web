@@ -97,6 +97,28 @@ class CollectionUITest(unittest.TestCase):
             page.click("[data-op=batch]")
             page.wait_for_selector(".co-lines[data-stream-next]")
 
+    def test_duplicate_sidebar_and_grid_covers_share_the_largest_visible_tier(self):
+        browser = self.pw.chromium.launch(channel="chrome", headless=True)
+        self.addCleanup(browser.close)
+        page = browser.new_page(viewport=dict(width=3840, height=2160))
+        page.set_default_timeout(5000)
+        page.route("**/*", self.serve)
+        page.goto(SITE + "/shelves?tab=favorite")
+        page.evaluate("""() => {
+            const poster = document.querySelector('.co-poster img');
+            const small = document.createElement('img');
+            small.style.cssText = 'position:fixed;top:100px;left:100px;width:44px;height:66px';
+            small.dataset.jacket = poster.dataset.jacket = '/cover/123/lg?c=v';
+            poster.removeAttribute('src');
+            poster.before(small);
+            resetJackets();
+        }""")
+        page.wait_for_function("""() => [...document.querySelectorAll('img[data-jacket="/cover/123/lg?c=v"]')]
+            .filter(i => i.naturalWidth && i.currentSrc.endsWith('/cover/123/md?c=v')).length === 2""")
+        requests = page.evaluate("""() => performance.getEntriesByType('resource')
+            .filter(e => e.name.includes('/cover/123/')).map(e => new URL(e.name).pathname)""")
+        self.assertEqual(requests, ['/cover/123/md'])
+
     def run_flow(self, browser):
         self.addCleanup(browser.close)
         page = browser.new_page()
@@ -135,6 +157,8 @@ class CollectionUITest(unittest.TestCase):
         page.check('.co-groups input')
         page.click('[data-op="save"]')
         page.wait_for_selector('#collections:not(.co-selecting)')
+        page.locator(".co-poster img").first.scroll_into_view_if_needed()
+        page.wait_for_function("() => document.querySelector('.co-poster img').naturalWidth > 0")
         self.assertEqual({r.book_id for r in self.sql.query(ub.BookShelf)}, {1, 2})
         page.click('[data-op="batch"]')
         page.click('[data-id="1"] [data-pick]')

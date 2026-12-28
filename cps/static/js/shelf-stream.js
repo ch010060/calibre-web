@@ -46,7 +46,7 @@
         stream = null;
         if (!grid.offsetWidth) return;
         const initial = describe(pager, document.getElementById("row-list"), location.href);
-        stream = window.bookStream({grid, pane, account, initial, load, activate});
+        stream = window.bookStream({grid, pane, account, initial, load, activate, onExtend: window.resetJackets});
     }
     document.getElementById("list-button")?.addEventListener("click", start);
     document.getElementById("grid-button")?.addEventListener("click", start);

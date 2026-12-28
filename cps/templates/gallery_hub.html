@@ -1,4 +1,5 @@
 {% from 'gallery_controls.html' import icon with context %}
+{% include 'cover_resolution.html' %}
 {% set resume = gallery_summary.status in ('reading', 'rereading') %}
 {% set again = gallery_summary.status in ('done', 'again') %}
 <div id="gallery-hub"

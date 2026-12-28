@@ -35,7 +35,7 @@
            view='list' if display and not queue else none, page=p if p > 1 else none, start=start) }}
 {%- endmacro %}
 {% macro cover(b) -%}
-<img loading="lazy" decoding="async" alt="" src="{{ b.cover }}" width="140" height="210" draggable="false">
+<img loading="lazy" decoding="async" alt="" data-jacket="{{ b.cover }}" width="140" height="210" draggable="false">
 {%- endmacro %}
 {% macro info(b) -%}
 <span class="co-info"><strong>{{ b.title }}</strong><small>{{ b.author }}{% if b.total %} · {{ b.total }} {{ t.pages }}{% endif %}</small></span>
@@ -152,4 +152,5 @@
 </main>
 <div id="co-toast" role="status" hidden></div>
 <script id="co-words" type="application/json">{{ t|tojson }}</script>
+{% include 'cover_resolution.html' %}
 {% endblock %}

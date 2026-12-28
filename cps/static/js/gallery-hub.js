@@ -181,7 +181,7 @@
             img.loading = "lazy";
             img.fetchPriority = "low";
             img.alt = "";
-            img.src = book.cover;
+            img.dataset.jacket = book.cover;
             const info = el("span", "", book.title);
             const state = book.later ? t("想讀", "Want to read") : labels[book.status];
             link.append(img, info, el("small", "", book.author || book.reason || state));
@@ -194,6 +194,8 @@
             if (book.author && book.reason) link.append(el("small", "gh-reason", book.reason));
             row.append(link);
         });
+        // Register after the caller attaches the row, releasing any replaced cards.
+        queueMicrotask(window.resetJackets);
         return row;
     }
     function authorLink(group) {

@@ -80,7 +80,8 @@
             pager.dataset.page = page.number;
             pager.replaceChildren(...page.nav.cloneNode(true).childNodes);
         }
-        stream = window.bookStream({grid, pane, account, initial: describe(content, pager, location.href), load, activate});
+        stream = window.bookStream({grid, pane, account, initial: describe(content, pager, location.href),
+            load, activate, onExtend: window.resetJackets});
     }
     startStream();
     window.addEventListener("library-continuous", () => {
@@ -105,6 +106,7 @@
         root.dataset.csrf = updated.dataset.csrf;
         root.classList.remove("co-selecting");
         root.replaceChildren(...updated.children);
+        window.resetJackets();
         startStream();
         stream?.restore(saved);
         window.PersonalShelves?.refreshTokens(doc);

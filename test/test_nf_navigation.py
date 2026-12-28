@@ -83,6 +83,12 @@ class LibraryNavigationTest(unittest.TestCase):
 
     def test_return_requests_the_restored_window_before_other_covers(self):
         page = self.open_list()
+        # Keep the return in flight beyond the outgoing grid's speculative delay.
+        def slow_return(route):
+            page.wait_for_timeout(300)
+            route.fallback()
+
+        page.route("**/newest/new/7/1", slow_return, times=1)
         pane = page.locator(".col-sm-10:has(.library-results)")
         pane.evaluate("p => p.scrollTop = p.clientHeight * 3")
         page.locator(".library-toolbar a[rel=next]").evaluate("a => a.click()")
@@ -95,8 +101,8 @@ class LibraryNavigationTest(unittest.TestCase):
                     if (target.matches('.library-cover img')) queued.push(target.getAttribute('src'));
                 }
             }).observe(document.body, {subtree: true, attributeFilter: ['src']});
+            history.back();
         }""")
-        page.go_back()
         self.expect_page(page, 1)
         visible = pane.evaluate("""p => {
             const top = p.querySelector('.library-toolbar').getBoundingClientRect().bottom;
