@@ -300,7 +300,8 @@
         }
         if (direction < 0) ahead.reverse();
         // Limit large speculative downloads to the adjacent row.
-        if (ahead.length && ahead[0][1] * devicePixelRatio > 450) {
+        const large = ahead.length && ahead[0][1] * devicePixelRatio > 450;
+        if (large) {
             ahead.length = Math.min(ahead.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         }
         for (const [image, height, leading] of visible) {
@@ -318,9 +319,12 @@
         if (!ahead.length) return;
         const waiting = visible.find(([image]) => !image.complete);
         if (waiting) return waiting[0];
+        // Keep connection slots free for navigation on a slow link.
+        let pending = 0;
         for (const [image, height] of ahead) {
             fitCover(image, image.dataset.src || image.getAttribute("src"), height);
             if (image.hasAttribute("src")) delete image.dataset.src;
+            if (large && !image.complete && ++pending === 2) return image;
         }
     }
     // On a cold return the restored book can be several screens down. Wait

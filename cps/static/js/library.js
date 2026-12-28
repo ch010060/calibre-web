@@ -198,7 +198,8 @@
     const coverSize = new ResizeObserver(queueCovers);
     coverSize.observe(root);
     coverSize.observe(pane);
-    function deferAhead(fast = false) {
+    // A stream rebase can happen mid-fling. Only the quiet timer ends it.
+    function deferAhead(fast = flinging) {
         flinging = fast;
         clearTimeout(settle);
         settle = setTimeout(() => {
