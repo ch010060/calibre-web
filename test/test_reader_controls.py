@@ -95,15 +95,23 @@ class ReaderControlsTest(unittest.TestCase):
         icon.tap(timeout=1500)
         self.assertEqual(page.evaluate("currentImage"), 1)
 
-    def test_edge_arrows_are_quiet_until_hover_and_respect_direction(self):
+    def test_both_arrows_stay_visible_and_respect_direction(self):
         page = self.open_reader(arrow=1, direction=1)
+        page.emulate_media(reduced_motion="reduce")
         page.evaluate("toggleReaderControls(false)")
-        page.wait_for_function("getComputedStyle(document.querySelector('#left svg')).opacity === '0'")
-        page.locator("#left").hover()
-        page.wait_for_function("getComputedStyle(document.querySelector('#left svg')).opacity === '1'")
+        for x in (720, 1400, 40):
+            page.mouse.move(x, 470)
+            for side in ("left", "right"):
+                icon = page.locator("#%s svg" % side)
+                self.assertTrue(icon.is_visible())
+                self.assertGreaterEqual(icon.evaluate("e => Number(getComputedStyle(e).opacity)"), 0.75)
         page.locator("#left").click()
         self.wait_page(page, 2)
         page.keyboard.press("ArrowRight")
+        self.wait_page(page, 1)
+        page.locator("#left").click()
+        self.wait_page(page, 2)
+        page.locator("#right").click()
         self.wait_page(page, 1)
         page.evaluate("toggleReaderControls(true)")
         page.locator("#reader-zoom").click()
@@ -111,6 +119,17 @@ class ReaderControlsTest(unittest.TestCase):
         page.keyboard.press("Escape")
         page.evaluate("settings.arrow = 0; updatePage()")
         self.assertFalse(page.locator("#left").is_visible())
+        self.assertFalse(page.locator("#right").is_visible())
+
+    def test_narrow_touch_reader_shows_and_accepts_both_arrows(self):
+        page = self.open_reader(touch=True, arrow=1)
+        page.set_viewport_size({"width": 393, "height": 852})
+        page.evaluate("toggleReaderControls(false)")
+        for side, number in (("right", 2), ("left", 1)):
+            icon = page.locator("#%s svg" % side)
+            self.assertTrue(icon.is_visible())
+            icon.tap()
+            self.wait_page(page, number)
 
     def test_toolbar_fit_and_sheet_keyboard_isolation(self):
         page = self.open_reader(touch=True, pageDisplay=2)
