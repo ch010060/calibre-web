@@ -27,6 +27,9 @@ _CHOICES = {
     "cacheMiB": (0, 128, 256, 512),
     "upscaleMode": ("best", "ai"),
     "dipMode": ("disabled", "autocontrast", "autolevels"),
+    "profile": ("standard", "turn", "onehand"),
+    "lens": (False, True),
+    "dense": (False, True),
 }
 
 

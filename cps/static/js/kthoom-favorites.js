@@ -59,6 +59,7 @@ function createPageFavorites(config, entries, slots) {
         }
         previewStars();
         ready = true;
+        trigger.dispatchEvent(new Event("reader-saved-change"));
     }
 
     function feedback(text, undo) {
@@ -211,6 +212,7 @@ function createPageFavorites(config, entries, slots) {
 
     return {
         load, handleKey, unavailable,
+        pages: () => Array.from(saved.keys(), (i) => i + 1).sort((a, b) => a - b),
         find(id) {
             for (const [index, key] of saved) if (key === id) return index;
         },

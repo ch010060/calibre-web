@@ -1,5 +1,76 @@
 /* eslint-env es6 */
-/* exported createReaderPreferences */
+/* exported createReaderPreferences, createReaderDevice */
+
+// Scope and overrides belong to this browser and account. A switch restores
+// the other set of controls without publishing the current device's values.
+function createReaderDevice(profile, save) {
+    "use strict";
+    const key = "comic-controls:" + (profile ? profile.account : "guest");
+    function controls(values) {
+        const result = {};
+        if (["standard", "turn", "onehand"].includes(values?.profile)) result.profile = values.profile;
+        if (typeof values?.lens === "boolean") result.lens = values.lens;
+        if (typeof values?.dense === "boolean") result.dense = values.dense;
+        return result;
+    }
+
+    function stored() {
+        try {
+            const data = JSON.parse(localStorage.getItem(key));
+            return {...controls(data), scope: profile && data?.scope === "account" ? "account" : "device"};
+        } catch {
+            return {scope: "device"};
+        }
+    }
+
+    let local = stored();
+    let shared = controls(profile?.settings);
+    function read() {
+        return {profile: "standard", lens: true, dense: false, ...shared,
+            ...(local.scope === "device" ? local : {scope: "account"})};
+    }
+
+    function notify(before) {
+        const after = read();
+        if (Object.keys(after).some((field) => before[field] !== after[field])) {
+            window.dispatchEvent(new Event("reader-device-change"));
+        }
+        return after;
+    }
+
+    function update(values) {
+        const before = read();
+        if (profile && ["account", "device"].includes(values.scope)) local.scope = values.scope;
+        const patch = controls(values);
+        const target = local.scope === "device" ? local : shared;
+        for (const field of Object.keys(patch)) {
+            if (target[field] === patch[field]) delete patch[field];
+        }
+        const changed = Object.keys(patch).length;
+        Object.assign(target, patch);
+        if (changed && target === shared) save(patch);
+        if (before.scope !== local.scope || (target === local && changed)) {
+            try {
+                localStorage.setItem(key, JSON.stringify(local));
+            } catch {
+                // Private browsing may allow only in-memory overrides.
+            }
+        }
+        return notify(before);
+    }
+
+    window.addEventListener("storage", (event) => {
+        if (event.key !== key && event.key !== null) return;
+        const before = read();
+        local = stored();
+        notify(before);
+    });
+    return {canSync: !!profile, read, update, receive(saved) {
+        const before = read();
+        shared = controls(saved);
+        notify(before);
+    }};
+}
 
 function createReaderPreferences(profile, visit, settings, redraw) {
     "use strict";
@@ -41,6 +112,7 @@ function createReaderPreferences(profile, visit, settings, redraw) {
     }
 
     function receive(saved) {
+        window.readerDevice.receive(saved);
         const next = {...defaults, ...saved};
         if (typeof next.autoFullscreen === "number") {
             if (window.frameElement && window.parent.CalibreImmersive?.owns(window)) {
@@ -121,5 +193,9 @@ function createReaderPreferences(profile, visit, settings, redraw) {
         if (event.persisted) refresh();
     });
     window.addEventListener("pagehide", () => flush(true));
+    window.readerDevice = createReaderDevice(profile, (patch) => {
+        Object.assign(pending, patch);
+        flush();
+    });
     return {save};
 }
