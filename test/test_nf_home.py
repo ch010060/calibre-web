@@ -68,6 +68,44 @@ class HomeRestoreTest(TestCase):
         self.site.setUp()
         self.page = self.site.visit(1440, 900)
 
+    def test_cover_prefetch_and_resize_keep_one_versioned_source_per_tier(self):
+        page = self.page
+        page.set_viewport_size(dict(width=260, height=844))
+        requests = []
+        page.on("request", lambda req: requests.append(req.url) if "/cover/1/" in req.url else None)
+        page.reload()
+        rail = page.locator("[data-kind=reading] .ph-rail")
+        first = rail.locator("img").first
+        rail.locator("article:first-child img[src*='/sm?']").wait_for()
+        page.set_viewport_size(dict(width=1440, height=900))
+        rail.locator("article:first-child img[src*='/md?']").wait_for()
+        nearby = rail.locator("img[fetchpriority=low]").first
+        nearby.wait_for()
+        image = nearby.element_handle()
+        src = image.get_attribute("src")
+        self.assertIn("/md?c=", src)
+        image.evaluate("img => img.scrollIntoView({behavior:'instant', inline:'center'})")
+        page.wait_for_function("img => img.loading === 'eager' && img.fetchPriority === 'auto'", arg=image)
+        self.assertEqual(image.get_attribute("src"), src)
+        first.evaluate("img => img.scrollIntoView({behavior:'instant', inline:'start'})")
+        data = page.evaluate("JSON.parse(document.querySelector('#ph-state').textContent).payload")
+        book = data["shelves"]["reading"][0]
+        large = book["cover"]
+        medium = large.replace("/lg?", "/md?")
+        small = large.replace("/lg?", "/sm?")
+        self.assertEqual(first.get_attribute("src"), medium)
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setDeviceMetricsOverride", dict(width=1439, height=900, deviceScaleFactor=2, mobile=False))
+        rail.locator("article:first-child img[src*='/lg?']").wait_for()
+        cdp.send("Emulation.clearDeviceMetricsOverride")
+        update = {key: data[key] for key in ("settings", "shelves", "custom", "counts", "sizes")}
+        self.restore("shelves", update)
+        self.assertEqual(first.get_attribute("src"), large)
+        self.assertEqual(requests, [fixture.SITE + url for url in (small, medium, large)])
+        book["cover"] = large.split("?")[0] + "?c=new"
+        self.restore("shelves", update)
+        self.assertEqual(first.get_attribute("src"), medium.split("?")[0] + "?c=new")
+
     def test_visible_shelves_before_one_screen_ahead_and_reversal(self):
         page = self.site.visit(390, 844, touch=True)
         page.add_init_script("""

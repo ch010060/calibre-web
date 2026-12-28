@@ -213,4 +213,44 @@ class GalleryScrollTest(unittest.TestCase):
         page.wait_for_selector("#thumbs-grid [data-page='18']")
         self.assertEqual(grid.locator("a").count(), 18)
         self.assertFalse(page.is_visible(".gh-end"))
+
+        # Retain the first 28 links for reader handoff. After settling, a
+        # phone has the next viewport ready without fetching the whole batch.
+        state["page"] = 680
+        page.set_viewport_size(dict(width=390, height=844))
+        # A missing deferred hub must leave native pagination with real sources.
+        page.route("**/gallery-hub.js*", lambda route: route.abort())
+        page.goto("http://gallery.test/book/7")
+        self.assertEqual(page.locator("#thumbs-nav").count(), 1)
+        self.assertEqual(grid.locator("img[src]").count(), 28)
+        page.unroute("**/gallery-hub.js*")
+        requests.clear()
+        page.goto("http://gallery.test/book/7")
+        page.wait_for_function("document.querySelector('[data-page=\"21\"] img').naturalWidth > 0")
+        self.assertEqual(grid.locator("a").count(), 28)
+        self.assertEqual(sorted(requests), list(range(1, 22)))
+        self.assertFalse(grid.locator("[data-page='9'] img[data-thumbnail]").count())
+
+        # Block six visible tablet requests. Jumping away must free the
+        # queue without fetching intermediate rows or waiting for a reply.
+        held = []
+        page.route("**/web.page_thumb/7/{29,30,31,32,33,34}?w=160*", held.append)
+        page.set_viewport_size(dict(width=1024, height=1366))
+        page.wait_for_function("document.querySelector('[data-page=\"34\"] img[src]')")
+        page.wait_for_function("document.querySelector('[data-page=\"34\"] img').complete === false")
+        # Move the blocked row just outside the viewport but still inside the
+        # observer margin. It must give up its slots to newly visible images.
+        pane.evaluate("""e => {
+            const last = e.querySelector('[data-page="34"]').getBoundingClientRect();
+            e.scrollTop += last.bottom - e.getBoundingClientRect().top + 2;
+        }""")
+        page.wait_for_function("document.querySelector('[data-page=\"48\"] img')?.naturalWidth > 0")
+        self.assertGreaterEqual(len(held), 6)
+        requests.clear()
+        page.tap(".gh-locate")
+        page.wait_for_function("document.querySelector('[data-page=\"680\"] img')?.naturalWidth > 0")
+        self.assertFalse([n for n in requests if 100 < n < 600])
+        for route in held:
+            route.abort()
+        page.unroute_all(behavior="wait")
         self.assertFalse(errors)

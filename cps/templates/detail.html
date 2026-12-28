@@ -556,8 +556,7 @@
                 thumbnailUrl = {{ url_for('web.favorite_thumb', favorite_id=0)|tojson }}.replace(/0$/, favorites.pages[i - 1].id);
               }
               {% endif %}
-              if (limit === 1 && grid.galleryPages && grid.galleryPages.layout) {
-                img.fetchPriority = 'low';
+              if (grid.galleryPages && grid.galleryPages.layout && i >= first + eagerCount) {
                 img.dataset.thumbnail = thumbnailUrl;
               } else {
                 img.src = thumbnailUrl;
@@ -586,6 +585,19 @@
             rangeEl.textContent = length ? start + '–' + end + ' / ' + length : '0 / 0';
             updateButtons(first);
             grid.replaceChildren(cards);
+            // Start visible thumbnails before the deferred gallery scripts run.
+            var restoring = (history.state && history.state.galleryScroll) ||
+                            (window.frameElement && window.frameElement.savedPosition);
+            if (grid.galleryPages && (!restoring || !grid.galleryPages.layout)) {
+              Array.from(grid.querySelectorAll('img[data-thumbnail]')).filter(function(image) {
+                if (!grid.galleryPages.layout) return true;
+                var rect = image.getBoundingClientRect();
+                return rect.top < window.innerHeight && rect.bottom > 0 && rect.height > 0;
+              }).forEach(function(image) {
+                image.src = image.dataset.thumbnail;
+                delete image.dataset.thumbnail;
+              });
+            }
             if (favorites) favorites.decorate();
             markProgress();
             if (saved && length) {
@@ -646,6 +658,7 @@
             updateButtons(next);
             function reveal() {
               if (pending !== batch) return;
+              if (grid.galleryPages && grid.galleryPages.render) return cancelBatch();
               clearTimeout(batch.timer);
               pending = null;
               grid.removeAttribute('aria-busy');
