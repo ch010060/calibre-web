@@ -132,10 +132,18 @@ class GalleryToolbarTest(unittest.TestCase):
     def test_hub_actions_match_permissions_and_keep_format_menus(self):
         state = dict(status="new", page=0, total=32, when=None)
         page = self.gallery(("cbz", "epub"), thumbnails=True, hub=state, title="Summer", editor=False)
-        self.assertEqual(page.locator("#edit_book, #archived_form, .gh-badge[data-lang], .gh-series").count(), 0)
+        self.assertEqual(page.locator("#edit_book, #archived_form, .gh-series").count(), 0)
+        self.assertEqual(page.locator(".gh-badge").all_inner_texts(), ["CBZ"])
+        page.set_viewport_size(dict(width=320, height=640))
+        self.assertEqual(page.locator(".gh-buttons > .btn-group a").evaluate_all(
+            "items => items.map(a => a.getAttribute('href'))"), ["/web.download_link/cbz", "/web.download_link/epub"])
         for menu in ("#btnGroupDrop1", "#read-in-browser"):
+            if menu == "#read-in-browser":
+                page.tap(".gh-menu")
             page.tap(menu)
             self.assertEqual(page.locator(".open .dropdown-menu a:visible").count(), 2)
+            self.assertTrue(page.locator(".open .dropdown-menu").evaluate(
+                "e => e.getBoundingClientRect().left >= 0 && e.getBoundingClientRect().right <= innerWidth"))
             page.keyboard.press("Escape")
         restricted = self.gallery(thumbnails=True, hub=state, editor=False, download=False)
         self.assertEqual(restricted.locator(".gallery-download, #edit_book, #archived_form").count(), 0)

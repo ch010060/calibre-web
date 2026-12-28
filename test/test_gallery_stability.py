@@ -64,11 +64,12 @@ class GalleryStabilityTest(unittest.TestCase):
 
         def positions():
             result = {}
-            for width in (390, 834, 1024, 1440, 1920):
+            for width in (320, 390, 834, 1024, 1366, 1440, 1920, 2560, 3840):
                 page.set_viewport_size(dict(width=width, height=1100))
                 result[width] = page.evaluate("""async () => {
                     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    return ['#detailcover', '#title', '.gh-status progress', '.gh-buttons', '.gh-tools', '#thumbs-grid'].map(selector => {
+                    return ['#detailcover', '#title', '.gh-status progress', '.gh-buttons', '.gallery-download',
+                            '.gh-primary', '.gh-menu', '.gh-tools', '#thumbs-grid'].map(selector => {
                         const rect = document.querySelector(selector).getBoundingClientRect();
                         return [rect.x, rect.y, rect.width];
                     });

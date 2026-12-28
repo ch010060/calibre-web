@@ -89,8 +89,12 @@ class GalleryTagsTest(unittest.TestCase):
             <body>""" + hub + links + """<script>
             document.addEventListener("DOMContentLoaded", () => {
                 document.getElementById("gallery-hub").hidden = false;
+                const geometry = () => Array.from(document.querySelectorAll("#gallery-tags, #gallery-tags .gt-tag"),
+                    tag => tag.getBoundingClientRect().toJSON());
+                window.initialTags = geometry();
                 window.initGalleryTags();
                 window.initGalleryTags();
+                window.interactiveTags = geometry();
             });
             </script></body></html>"""
 
@@ -137,7 +141,8 @@ class GalleryTagsTest(unittest.TestCase):
             chip = page.locator("#gallery-tags .gt-ai")
             expect(chip).to_have_text("夏日")
             expect(chip).to_have_css("border-top-style", "dashed")
-            expect(page.locator(".gt-all")).to_have_text("標籤分組")
+            expect(page.locator(".gt-tools strong")).to_have_text("標籤")
+            expect(page.locator(".gt-all")).to_have_text("分組")
             expect(page.locator(".gt-combine")).to_be_disabled()
             before = chip.bounding_box()
             chip.tap()
@@ -145,7 +150,7 @@ class GalleryTagsTest(unittest.TestCase):
             chip.tap()
             expect(page.locator(".gt-feedback")).to_contain_text("已變更")
             chip.press("Enter")
-            expect(chip).to_have_css("background-color", "rgb(121, 231, 179)")
+            expect(chip).to_have_css("background-color", "rgb(50, 79, 72)")
             self.assertEqual(chip.bounding_box(), before)
             expect(page.locator(".gt-combine")).to_be_enabled()
             page.locator(".gt-undo").tap()
@@ -205,20 +210,25 @@ class GalleryTagsTest(unittest.TestCase):
                 with patch.object(self, "configured", return_value=state):
                     markup = self.markup()
                 requests.clear()
-                page.goto("https://gallery.test/book")
                 root = page.locator("#gallery-tags")
-                expect(root.locator(".gt-chips a")).to_have_count(4)
-                expect(root.locator(".gt-suggestions button")).to_have_text(
-                    ["場景:Bluebird", long_label] if editable else ["場景:Bluebird"])
-                self.assertTrue(root.evaluate("node => node.scrollWidth <= node.clientWidth"))
+                for width in (1440, 820, 393, 320):
+                    page.set_viewport_size(dict(width=width, height=800))
+                    page.goto("https://gallery.test/book")
+                    expect(root.locator(".gt-chips a")).to_have_count(6)
+                    expect(root.locator(".gt-suggestions button")).to_have_text(
+                        ["場景:Bluebird", long_label, "Hidden"] if editable else ["場景:Bluebird"])
+                    self.assertEqual(page.evaluate("initialTags"), page.evaluate("interactiveTags"))
+                    self.assertTrue(root.evaluate("node => node.scrollWidth <= node.clientWidth"))
+                    self.assertTrue(root.locator(".gt-tag").evaluate_all("""chips => chips.every(c =>
+                        c.offsetWidth && c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight)"""))
+                    self.assertLess(root.locator(".gt-chips a").first.bounding_box()["width"], 140)
                 self.assertFalse(requests)
                 root.locator(".gt-all").tap()
-                expect(page.locator(".gt-groups .gt-pending")).to_have_count(int(editable))
-                page.locator(".gt-show").tap()
                 expect(page.locator(".gt-groups .gt-pending")).to_have_count(2 if editable else 0)
                 expect(page.locator(".gt-groups .gt-ai small")).to_have_text("6")
                 page.locator(".gt-foot .gt-primary").tap()
                 expect(page.locator(".gt-groups .gt-pending")).to_have_count(0)
+                expect(page.locator(".gt-groups .gt-tag")).to_have_count(7)
                 page.locator(".gt-groups .gt-ai").tap()
                 expect(page.locator(".gt-foot .gt-primary")).to_have_text("查看 6 本結果")
                 self.assertEqual(requests[-1]["values"], dict(ai_tags="1", include_tag=["8"]))
@@ -257,15 +267,14 @@ class GalleryTagsTest(unittest.TestCase):
             page.route("**/*", route_request)
             page.goto("https://gallery.test/")
             frame = page.frame_locator("iframe")
+            labels = [row.name.split(":")[-1] for row in self.rows if row.id in (5, 6)]
             self.assertEqual(frame.locator(".gt-chips a").all_text_contents(),
-                             ["角色:Blue", "Bluebird", "未分組:Blue", "Work:Name"])
+                             ["角色:Blue", "Bluebird", "未分組:Blue", *labels, "Work:Name"])
             self.assertTrue(frame.locator(".gt-chips a").evaluate_all("""chips => chips.every(c =>
                 c.offsetWidth && c.scrollWidth <= c.clientWidth && c.getBoundingClientRect().right <= innerWidth)"""))
             self.assertFalse(actions or posts)
             frame.locator(".gt-all").tap()
             expect(frame.locator('[data-tag="1"] small')).to_have_text("2")
-            self.assertEqual(frame.locator(".gt-groups a").count(), 4)
-            frame.locator(".gt-show").tap()
             self.assertEqual(frame.locator(".gt-groups a").count(), 6)
             frame.locator(".gt-foot .gt-primary").tap()
             frame.locator('[data-tag="1"]').press("Space")
