@@ -235,9 +235,36 @@
         }
         window.PersonalShelves?.mount(tabular ? list : grid);
     }
+    // Only the browser's private HTTP cache may supply the temporary image.
+    async function previewCachedCover(image) {
+        const target = image.src;
+        if (image.complete || !image.isConnected || !/\/cover\/\d+\/(md|lg)\?c=[\da-f]+$/.test(target)) return;
+        try {
+            const small = target.replace(/\/(md|lg)\?/, "/sm?");
+            const request = new Request(small, {cache: "only-if-cached", mode: "same-origin", redirect: "error"});
+            if (request.cache !== "only-if-cached") return;
+            const response = await fetch(request);
+            if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                if (image.complete || image.src !== target || !image.isConnected) return;
+                image.style.background = 'center / contain no-repeat url("' + reader.result + '")';
+                const clear = () => {
+                    image.style.background = "";
+                    image.removeEventListener("load", clear);
+                    image.removeEventListener("error", clear);
+                };
+                image.addEventListener("load", clear);
+                image.addEventListener("error", clear);
+            };
+            reader.readAsDataURL(await response.blob());
+        } catch {
+            // A cache miss or an unsupported cache mode leaves the original request alone.
+        }
+    }
     // The first paint and subsequent windows use the same geometry. Row heights
     // vary with titles and density, so seek by position rather than card count.
-    function loadLibraryCovers(grid, direction = 0) {
+    function loadLibraryCovers(grid, direction = 0, landingOnly = false) {
         if (!grid.offsetWidth) return;
         const pane = grid.closest(".col-sm-10");
         const bounds = pane.getBoundingClientRect();
@@ -256,37 +283,57 @@
             else high = mid;
         }
         const visible = [], ahead = [];
+        let firstTop, firstLeft;
         for (let i = low; i < images.length; i++) {
             const rect = images[i].getBoundingClientRect();
             if (rect.top >= end) break;
-            if (rect.bottom > top && rect.top < bottom) visible.push([images[i], rect.height]);
-            else ahead.push([images[i], rect.height]);
+            if (rect.bottom > top && rect.top < bottom) {
+                if (firstTop === undefined) {
+                    firstTop = rect.top;
+                    firstLeft = rect.left;
+                }
+                const leading = rect.top < firstTop + 1;
+                if (landingOnly && !leading) break;
+                // Keep the next rows' first books ready for a quick reversal.
+                visible.push([images[i], rect.height, leading || rect.left === firstLeft]);
+            } else ahead.push([images[i], rect.height]);
         }
         if (direction < 0) ahead.reverse();
         // Limit large speculative downloads to the adjacent row.
         if (ahead.length && ahead[0][1] * devicePixelRatio > 450) {
             ahead.length = Math.min(ahead.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         }
-        visible.concat(ahead).forEach(([image, height], index) => {
-            if (index < visible.length && image.getAttribute("fetchpriority") === "low") {
-                image.removeAttribute("fetchpriority");
-                if (!index && image.dataset.src) image.setAttribute("fetchpriority", "high");
-                image.loading = "eager";
-            }
+        for (const [image, height, leading] of visible) {
+            if (leading && image.fetchPriority !== "high") image.fetchPriority = "high";
+            if (image.loading !== "eager") image.loading = "eager";
             fitCover(image, image.dataset.src || image.getAttribute("src"), height);
-            if (image.dataset.src && image.hasAttribute("src")) delete image.dataset.src;
-        });
+            if (image.dataset.src && image.hasAttribute("src")) {
+                delete image.dataset.src;
+                if (leading && !landingOnly && !net?.saveData) {
+                    setTimeout(() => previewCachedCover(image), 80);
+                }
+            }
+        }
+        // Only speculation waits. A scroll immediately replans the visible rows.
+        if (!ahead.length) return;
+        const waiting = visible.find(([image]) => !image.complete);
+        if (waiting) return waiting[0];
+        for (const [image, height] of ahead) {
+            fitCover(image, image.dataset.src || image.getAttribute("src"), height);
+            if (image.hasAttribute("src")) delete image.dataset.src;
+        }
     }
     // On a cold return the restored book can be several screens down. Wait
     // for library.js to apply local filters and the account's saved anchor.
     const libraryAccount = document.querySelector("nav.navigation")?.dataset.account;
     const libraryReturn = libraryAccount && performance.getEntriesByType("navigation")[0]?.type === "back_forward" &&
         (history.state?.libraryScroll?.account === libraryAccount || history.state?.bookAnchor?.account === libraryAccount);
-    // Until the deferred controller takes over, scrolling or a failed script
-    // hands the grid back to the browser's native lazy loading.
-    function nativeLibraryCovers() {
+    // An early swipe must not hand every cover to the native lazy loader.
+    // DOMContentLoaded keeps the full fallback if the controller fails.
+    function nativeLibraryCovers(event) {
         const grid = document.getElementById("row-grid");
         if (!grid?.offsetWidth) return;
+        if (event.type === "scroll") return loadLibraryCovers(grid, 0, true);
         for (const image of grid.querySelectorAll(".library-cover img[data-src]")) {
             fitCover(image, image.dataset.src, image.getBoundingClientRect().height);
             if (image.hasAttribute("src")) delete image.dataset.src;
@@ -300,7 +347,7 @@
     if (!libraryReturn) {
         const grid = document.getElementById("row-grid");
         loadLibraryCovers(grid);
-        grid.closest(".col-sm-10").addEventListener("scroll", nativeLibraryCovers, {once: true, passive: true});
+        grid.closest(".col-sm-10").addEventListener("scroll", nativeLibraryCovers, {passive: true});
     }
     {% endif %}
 </script>

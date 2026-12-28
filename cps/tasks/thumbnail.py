@@ -17,6 +17,7 @@
 #   along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 import os
+import stat
 import tarfile
 import zipfile
 from contextlib import nullcontext
@@ -51,6 +52,7 @@ except (ImportError, RuntimeError) as e:
 
 try:
     from PIL import Image as PILImage
+    from PIL import ImageChops, ImageFilter, ImageStat, features
     use_PIL = True
 except ImportError:
     use_PIL = False
@@ -165,6 +167,64 @@ def _encode_cover(book, resolution):
         raise RuntimeError('No cover encoder available')
 
 
+def cover_webp_choice(jpeg):
+    """True for a current WebP, False for a recorded JPEG win, None if undecided."""
+    try:
+        path = jpeg + '.webp'
+        info = os.lstat(path)
+        original = os.stat(jpeg)
+        if not stat.S_ISREG(info.st_mode) or info.st_mtime_ns < max(original.st_mtime_ns, original.st_ctime_ns):
+            return None
+        with open(path, 'rb') as stream:
+            header = stream.read(12)
+        if header == b'JPEG':
+            return False
+        if (header[:4] == b'RIFF' and header[8:] == b'WEBP' and
+                int.from_bytes(header[4:8], 'little') + 8 == info.st_size < original.st_size):
+            return True
+    except OSError:
+        return None
+
+
+def _encode_cover_webp(source, jpeg):
+    """Compare with the actual JPEG at its exact dimensions, including older Wand output."""
+    def error(image, reference):
+        return sum(ImageStat.Stat(ImageChops.difference(image, reference)).sum2)
+
+    def edges(image):
+        return image.convert('L').filter(ImageFilter.FIND_EDGES)
+
+    with PILImage.open(source) as image, PILImage.open(jpeg) as current:
+        if image.getexif().get(274, 1) != 1:
+            return b'JPEG'
+        reference = image.convert('RGB').resize(current.size, PILImage.LANCZOS)
+        stream = BytesIO()
+        reference.save(stream, format='WEBP', quality=85, method=4)
+        if stream.tell() >= os.stat(jpeg).st_size:
+            return b'JPEG'
+        prior = current.convert('RGB')
+        with PILImage.open(stream) as decoded:
+            candidate = decoded.convert('RGB')
+        detail = edges(reference)
+        if (error(candidate, reference) > error(prior, reference) or
+                error(edges(candidate), detail) > error(edges(prior), detail)):
+            return b'JPEG'
+        return stream.getvalue()
+
+
+def ensure_cover_webp(source, jpeg):
+    """Offline only. Remember both outcomes so an unchanged book costs no re-encoding."""
+    if not use_PIL or not features.check('webp') or cover_webp_choice(jpeg) is not None:
+        return
+    revision = source_revision(jpeg)
+    before = source_revision(source)
+    if not current_cover_file(os.stat(source), os.stat(jpeg)):
+        return
+    data = _encode_cover_webp(source, jpeg)
+    if before == source_revision(source):
+        publish_thumbnail(jpeg + '.webp', data, source=jpeg, revision=revision)
+
+
 def ensure_cover_thumbnail(session, cache, book, resolution):
     """Serialize misses from HTTP and worker threads and publish only completed files."""
     with thumbnail_lock(book.id, 0, resolution):
@@ -241,11 +301,19 @@ class TaskGenerateCoverThumbnails(CalibreTask):
                     if self.stat in (STAT_CANCELLED, STAT_ENDED):
                         return
                     try:
-                        _, generated = ensure_cover_thumbnail(self.app_db_session, self.cache, book, resolution)
+                        item, generated = ensure_cover_thumbnail(self.app_db_session, self.cache, book, resolution)
                         if generated:
                             self.generated += 1
                         else:
                             self.skipped += 1
+                        if item and resolution >= constants.COVER_THUMBNAIL_MEDIUM and not config.config_use_google_drive:
+                            try:
+                                jpeg = self.cache.get_cache_file_path(item.filename, constants.CACHE_TYPE_THUMBNAILS)
+                                source = os.path.join(config.config_calibre_dir, book.path, 'cover.jpg')
+                                ensure_cover_webp(source, jpeg)
+                            except Exception as ex:
+                                # A codec failure must not turn a successfully published JPEG into a failed cover.
+                                self.log.warning('WebP skipped for book %s: %s', book.id, type(ex).__name__)
                     except Exception as ex:
                         self.app_db_session.rollback()
                         self.failed += 1
@@ -971,6 +1039,7 @@ class TaskClearCoverThumbnailCache(CalibreTask):
 
     def delete_thumbnail(self, thumbnail):
         try:
+            self.cache.delete_cache_file(thumbnail.filename + '.webp', constants.CACHE_TYPE_THUMBNAILS)
             self.cache.delete_cache_file(thumbnail.filename, constants.CACHE_TYPE_THUMBNAILS)
             self.app_db_session \
                 .query(ub.Thumbnail) \

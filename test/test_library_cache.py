@@ -26,6 +26,20 @@ else:
 
 
 class CacheTest(TestCase):
+    def test_optional_webp_belongs_to_its_approved_jpeg_only(self):
+        live = self.write("thumbnails/00/00000000-0000-4000-8000-000000000001.jpg.webp")
+        old = self.write("thumbnails/00/00000000-0000-4000-8000-000000000002.jpg.webp")
+        result, plan = cache.maintain_cache(*self.args)
+        self.assertEqual(result["cover_files"], 2)
+        old.write_bytes(b"changed")
+        with self.assertRaises(cache.MaintenanceError):
+            cache.maintain_cache(*self.args, approved=plan)
+        self.assertTrue(old.exists())
+        _, plan = cache.maintain_cache(*self.args)
+        cache.maintain_cache(*self.args, approved=plan)
+        self.assertFalse(old.exists())
+        self.assertTrue(live.exists())
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

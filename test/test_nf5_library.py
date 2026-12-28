@@ -133,6 +133,42 @@ class LibraryPrefetchTest(unittest.TestCase):
             }""", connection)
             self.assertEqual(result, [f"/prefix/cover/3/{tier}?c=abc" for tier in tiers])
 
+    def test_toolbar_gutter_does_not_depend_on_late_density_button(self):
+        page = self.open()
+        before, after = page.evaluate("""() => {
+            const control = document.querySelector('.library-adjust .ph-count');
+            const left = () => document.querySelector('.library-adjust').getBoundingClientRect().left;
+            const x = left();
+            control.remove();
+            return [x, left()];
+        }""")
+        self.assertEqual(before, after)
+
+    def test_preview_uses_only_a_cached_copy_of_the_same_revision(self):
+        page = self.open()
+        result = page.evaluate("""async () => {
+            const small = new Image();
+            small.src = '/cover/910/sm?c=1';
+            await small.decode();
+            const image = document.querySelector('#row-grid img');
+            await image.decode();
+            // Keep the full-size request pending until the preview has painted.
+            Object.defineProperty(image, 'complete', {value:false});
+            for (const revision of ['2','1']) {
+                const url = '/cover/910/md?c=' + revision;
+                Object.defineProperty(image, 'src', {value:new URL(url, location.href).href, configurable:true});
+                await previewCachedCover(image);
+                if (revision === '2' && image.style.backgroundImage) return 'stale';
+            }
+            return 'ok';
+        }""")
+        self.assertEqual(result, "ok")
+        page.wait_for_function("document.querySelector('#row-grid img').style.backgroundImage")
+        page.locator("#row-grid img").first.dispatch_event("load")
+        self.assertFalse(page.locator("#row-grid img").first.evaluate("img => img.style.backgroundImage"))
+        self.assertEqual(self.requests["/cover/910/sm?c=1"], 1)
+        self.assertEqual(self.requests["/cover/910/sm?c=2"], 0)
+
     def test_touch_cancel_and_cross_collection_do_not_warm(self):
         page = self.open(touch=True)
         self.next_link.evaluate("""link => {

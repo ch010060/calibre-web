@@ -96,6 +96,36 @@ class BookStreamTest(unittest.TestCase):
         self.wait_for_covers(1)
         self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
 
+    def test_first_row_and_fast_landing_take_priority(self):
+        page = self.open_grid(phone=True)
+        # Include part of the second row even with the full mobile toolbar.
+        page.set_viewport_size({"width": 390, "height": 1040})
+        self.wait_for_covers(0)
+        result = self.pane.evaluate("""async pane => {
+            const grid = pane.querySelector('#row-grid');
+            const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+            const priority = [...grid.querySelectorAll('.library-cover img')].slice(0, columns + 2)
+                .map(img => img.fetchPriority);
+            pane.scrollTop = pane.clientHeight * 3;
+            // A swipe before the deferred controller arrives must leave distant covers untouched.
+            nativeLibraryCovers(new Event("scroll"));
+            const untouched = grid.querySelector('.book:last-child .library-cover img').hasAttribute('data-src');
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            const top = Math.max(pane.getBoundingClientRect().top,
+                document.querySelector('.library-toolbar').getBoundingClientRect().bottom);
+            const visible = [...grid.querySelectorAll('.library-cover img')].filter(img => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > top && rect.top < innerHeight;
+            });
+            return [priority, columns, visible.filter(img => img.hasAttribute('src')).length, untouched];
+        }""")
+        priority, columns, started, untouched = result
+        self.assertTrue(untouched)
+        self.assertEqual(priority, ["high"] * (columns + 1) + ["low"])
+        self.assertEqual(started, columns)
+        self.wait_for_covers(0)
+
     def test_filter_and_density_reveal_new_covers(self):
         page = self.open_grid(section="search")
         self.wait_for_covers(1)

@@ -93,7 +93,10 @@ body.blur > .container-fluid > .row-fluid > .col-sm-10 > .discover.library-resul
 }
 .library-density { font-weight: 500; }
 .library-density span { color: #bfc4ce; }
-.library-results:has(.ph-count) { --library-pad: max(0px, clamp(14px, 3.2cqw, 64px) - var(--library-safe)); }
+/* The editor precedes the results, even before the toolbar button is parsed. */
+#cover-editor ~ .library-results { --library-pad: max(0px, clamp(14px, 3.2cqw, 64px) - var(--library-safe)); }
+/* The last control reserves the right edge of a streamed search toolbar. */
+.search-results .library-adjust:not(:has(.library-density)) { visibility: hidden; }
 #library-feedback { color: #d0d3dc; font-size: 16px; text-align: center; }
 #library-feedback span:not([hidden]) { display: block; padding: 20px 0; }
 .library-results[aria-busy=true] #library-filter input { border-color: var(--library-gold); }
