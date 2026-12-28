@@ -1,6 +1,6 @@
 /* eslint-env es6 */
 /* global getElem, settings, totalImages, pageQueue, currentImage:true, getSpreadIndices,
-          readingPoint, createReaderControls, toggleReaderControls */
+          readingPoint, pageDisplayUpdate, createReaderControls, toggleReaderControls */
 /* exported createReaderNavigation */
 
 // Controls use 1-based page numbers. Only a confirmed jump touches the render queue.
@@ -65,16 +65,18 @@ function createReaderNavigation() {
         // has committed. There is then no previous page to return to.
         pending = shown ? {page, returning, point: readingPoint} : null;
         currentImage = page - 1;
-        pageQueue.request(false, returning ? history[history.length - 1].point : null);
+        pageDisplayUpdate();
     }
 
     function commit(index) {
         const page = index + 1;
         // A slow, failed or superseded request is never a return destination.
         const jumped = pending && page === pending.page;
+        let returnPoint;
         if (jumped) {
             if (pending.returning) {
-                history.pop();
+                // A retry or resize may have superseded the first render request.
+                returnPoint = history.pop().point;
             } else if (!getSpreadIndices(index).includes(shown - 1)) {
                 history.push({page: shown, point: pending.point});
             }
@@ -94,6 +96,7 @@ function createReaderNavigation() {
         const fraction = (page - 1) / Math.max(1, totalImages - 1);
         timeline.style.setProperty("--read", (fraction * 100) + "%");
         if (jumped) toggleReaderControls(true);
+        return returnPoint;
     }
 
     function goBack() {

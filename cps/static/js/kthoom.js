@@ -882,6 +882,7 @@ function rememberReadingPoint(content) {
 function onPageCommitted(fromScroll, point) {
     // The first layout can re-commit the same bitmap during a long press.
     if (savedPage !== currentImage) window.readerLens?.close();
+    point = readerNavigation.commit(currentImage) || point;
     const content = getElem("mainContent");
     if (point && point.page === currentImage && point.mode === settings.pageDisplay) {
         const box = pageSlots[currentImage].getBoundingClientRect();
@@ -900,7 +901,6 @@ function onPageCommitted(fromScroll, point) {
     }
     readerLeft = content.scrollLeft;
     updateProgress(100);
-    readerNavigation.commit(currentImage);
     window.readerContinuity?.commit();
     if (!readerTour && window.CalibreTour) mountReaderTour();
     if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);

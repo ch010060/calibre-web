@@ -64,6 +64,37 @@ class ReaderControlsTest(unittest.TestCase):
                 self.assertAlmostEqual(page.evaluate("mainContent.scrollTop"), 315, delta=1)
                 self.assertTrue(page.locator("#reader-jump-back").is_hidden())
 
+    def test_retry_or_resize_during_return_keeps_the_destination_offset(self):
+        for retry in (True, False):
+            with self.subTest(retry=retry):
+                page = self.open_reader(fitMode=87)
+                page.evaluate("mainContent.scrollTop = 315")
+                page.wait_for_function("prevScrollPosition === 315")
+                page.evaluate("readerNavigation.jump(7)")
+                self.wait_page(page, 7)
+                page.evaluate("""() => {
+                    const request = pageQueue.request;
+                    pageQueue.request = () => {
+                        pageQueue.request = request;
+                        document.getElementById('reader-retry').hidden = false;
+                    };
+                }""")
+                page.keyboard.press("Backspace")
+                if retry:
+                    page.locator("#reader-retry").click()
+                else:
+                    page.evaluate("window.dispatchEvent(new Event('resize'))")
+                self.wait_page(page, 1)
+                self.assertAlmostEqual(page.evaluate("mainContent.scrollTop"), 315, delta=1)
+
+    def test_tablet_arrow_turns_a_rotated_page(self):
+        page = self.open_reader(touch=True, arrow=1, pageDisplay=2)
+        page.evaluate("settings.rotateTimes = 1; updatePage(); toggleReaderControls(true)")
+        icon = page.locator("#right svg")
+        icon.wait_for()
+        icon.tap(timeout=1500)
+        self.assertEqual(page.evaluate("currentImage"), 1)
+
     def test_edge_arrows_are_quiet_until_hover_and_respect_direction(self):
         page = self.open_reader(arrow=1, direction=1)
         page.evaluate("toggleReaderControls(false)")
