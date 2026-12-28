@@ -115,6 +115,7 @@ class GalleryHubTest(unittest.TestCase):
         self.assertEqual(page.inner_text(".gh-author a"), "Writer")
         page.tap(".gh-locate")
         page.tap("#thumbs-grid a[aria-current=page]")
+        self.assertGreater(page.locator(".gh-preview").bounding_box()["width"], 195)
         page.keyboard.press("ArrowLeft")
         page.tap(".gh-controls [aria-pressed=false]")
         page.wait_for_selector(".gh-controls [aria-pressed=true]")

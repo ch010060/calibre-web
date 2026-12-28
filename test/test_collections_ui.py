@@ -106,8 +106,12 @@ class CollectionUITest(unittest.TestCase):
         for tab in ("favorite", "later"):
             page.goto(SITE + "/shelves?tab=" + tab)
             page.wait_for_selector("#collections article")
-            for w, h in ((1440, 960), (1024, 1366), (844, 390), (375, 812), (402, 874)):
+            for w, h in ((3840, 2160), (1440, 960), (1024, 1366), (844, 390), (375, 812), (402, 874)):
                 page.set_viewport_size(dict(width=w, height=h))
+                if w == 3840 and tab == "favorite":
+                    poster = page.locator(".co-cards .co-poster").first
+                    self.assertTrue(poster.evaluate("""p => p.clientWidth > 195 && p.clientWidth < 300 &&
+                        p.querySelector('img').clientWidth === p.clientWidth"""))
                 self.assertTrue(page.evaluate("""[document.documentElement, document.querySelector('#collections'),
                     ...document.querySelectorAll('#collections article')].every(n=>n.scrollWidth<=n.clientWidth+2)"""),
                                 (tab, w))

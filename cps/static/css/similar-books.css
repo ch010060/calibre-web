@@ -93,6 +93,7 @@ body.similar_books.blur > .container-fluid > .row-fluid > .col-sm-2::after { dis
 #similar-books .sb-grid img {
     display: block;
     width: 100%;
+    max-width: 100%;
     height: auto;
     aspect-ratio: 7/10;
     object-fit: contain;

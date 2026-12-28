@@ -197,7 +197,7 @@ html[lang^=zh] #gallery-hub .cf-star::after { content: "追蹤"; }
 .gh-more { font-weight: 600; }
 .gh-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .gh-cards a { min-width: 0; display: block; color: inherit; }
-.gh-cards img { width: 100%; aspect-ratio: 7/10; object-fit: cover; border-radius: 6px; }
+.gh-cards img { width: 100%; max-width: 100%; aspect-ratio: 7/10; object-fit: contain; border-radius: 6px; }
 .gh-cards span, .gh-cards small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gh-cards span { margin-top: 4px; }
 .gh-dialog, .gh-sheet {
@@ -217,7 +217,7 @@ html[lang^=zh] #gallery-hub .cf-star::after { content: "追蹤"; }
 .gh-dialog button { font-size: 24px; }
 .gh-dialog button:disabled { opacity: .4; }
 .gh-dialog button[aria-pressed=true] { color: var(--gold); }
-.gh-preview { display: block; width: 100%; height: min(65dvh, calc(92dvh - 146px)); object-fit: contain; margin-bottom: 10px; }
+.gh-dialog .gh-preview { display: block; width: 100%; max-width: 100%; height: min(65dvh, calc(92dvh - 146px)); object-fit: contain; margin-bottom: 10px; }
 .gh-dialog .gh-cards { grid-template-columns: repeat(auto-fill, minmax(min(128px, 43%), 1fr)); }
 .gh-dialog small { white-space: normal; }
 .gh-active .page-thumbnails { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -474,7 +474,6 @@ html[lang^=zh] #gallery-hub .cf-star::after { content: "追蹤"; }
     float: none;
     width: min(100%, var(--jacket-width));
     margin: 0 auto 6px;
-    object-fit: contain;
     background: #19191e;
     box-shadow: 0 2px 6px #0005;
 }
