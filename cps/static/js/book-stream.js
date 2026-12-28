@@ -127,6 +127,7 @@ window.bookStream = function (options) {
             if (!active.cards) select();
             else restore(saved);
             lastAnchor = anchor();
+            options.onExtend?.(before);
         } catch {
             if (controller.signal.aborted) return;
             failed = true;

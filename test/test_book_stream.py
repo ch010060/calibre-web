@@ -65,6 +65,53 @@ class BookStreamTest(unittest.TestCase):
         self.pane.evaluate("p => p.scrollTop = p.scrollHeight")
         self.page.wait_for_selector(f'#row-grid [data-book-id="{n*60}"]', state="attached")
 
+    def wait_for_covers(self, direction):
+        # Measure the actual covers, including the clipped row at the far edge.
+        self.page.wait_for_function("""direction => {
+            const grid = document.querySelector('#row-grid'), pane = grid.closest('.col-sm-10');
+            const top = Math.max(pane.getBoundingClientRect().top,
+                document.querySelector('.library-toolbar').getBoundingClientRect().bottom);
+            const bottom = pane.getBoundingClientRect().bottom;
+            const delta = pane.clientHeight * direction;
+            const windowImages = [...grid.querySelectorAll('.library-cover img')].filter(img => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > top + delta && rect.top < bottom + delta;
+            });
+            return windowImages.length && windowImages.every(img => img.naturalWidth);
+        }""", arg=direction)
+
+    def test_ranked_search_limits_preload_and_reverses_after_a_jump(self):
+        page = self.open_grid(section="search")
+        self.wait_for_covers(1)
+        self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
+        self.pane.evaluate("""async p => {
+            p.scrollTop = p.clientHeight * 4.5;
+            await new Promise(requestAnimationFrame);
+            p.scrollTop = p.clientHeight * 3;
+        }""")
+        self.wait_for_covers(0)
+        self.wait_for_covers(-1)
+        self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
+        self.advance(2)
+        self.wait_for_covers(1)
+        self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
+
+    def test_filter_and_density_reveal_new_covers(self):
+        page = self.open_grid(section="search")
+        self.wait_for_covers(1)
+        self.assertTrue(page.locator('#row-grid img[src][fetchpriority=low]').count())
+        self.assertFalse(page.locator("#row-grid img").last.get_attribute("src"))
+        page.fill("[name=quick]", "Book 59")
+        self.wait_for_covers(0)
+        self.assertTrue(page.locator("#row-grid img").last.evaluate("img => !!img.naturalWidth"))
+        self.assertFalse(page.locator("#row-grid img").nth(50).get_attribute("src"))
+        page.fill("[name=quick]", "")
+        count = page.locator("#row-grid img[src]").count()
+        page.locator(".ph-count").click()
+        page.locator(".ph-range input").press("End")
+        self.wait_for_covers(1)
+        self.assertGreater(page.locator("#row-grid img[src]").count(), count)
+
     def test_deep_jump_scroll_reverse_and_return(self):
         page = self.open_grid()
         baseline = page.evaluate("history.length")
@@ -132,6 +179,8 @@ class BookStreamTest(unittest.TestCase):
         for n in range(2, 6):
             self.advance(n)
         self.assertEqual(page.locator("#row-grid .book").count(), 180)
+        # Eviction rebases scrollTop upward while the reader is still going down.
+        self.wait_for_covers(1)
         page.wait_for_selector(".stream-floating:not(.stream-away)")
         self.assertEqual(toolbar.bounding_box()["height"], initial_height)
         rect = page.locator(".stream-floating").bounding_box()
@@ -170,9 +219,15 @@ class BookStreamTest(unittest.TestCase):
         launch = page.evaluate("JSON.parse(sessionStorage.getItem('comic-source-launch'))")
         self.assertEqual(launch["ids"], list(range(1, 181)))
         self.assertIn("/4?", launch["next"])
+        page.add_init_script("""window.addEventListener('pageshow', () => {
+            const book = document.querySelector('#row-grid [data-book-id="105"]');
+            window.beforeRestore = book?.getBoundingClientRect().top;
+        })""")
         page.go_back()
         card.wait_for()
         self.assertAlmostEqual(card.bounding_box()["y"], y, delta=2)
+        self.assertAlmostEqual(page.evaluate("window.beforeRestore"), y, delta=2)
+        self.assertFalse(page.locator("#row-grid img").first.get_attribute("src"))
 
     def test_ranked_page_local_filter_preserves_current_batch(self):
         page = self.open_grid(section="search")

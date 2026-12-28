@@ -5,6 +5,7 @@
     const root = document.getElementById("personal-home");
     const densityControl = window.CoverDensity;
     const content = root.querySelector("#ph-content");
+    const pane = root.closest(".col-sm-10") || document.scrollingElement;
     const dialog = root.querySelector("dialog");
     const toast = root.querySelector("#ph-toast");
     const {payload: data, words: t} = JSON.parse(document.getElementById("ph-state").textContent);
@@ -127,14 +128,79 @@
         }
     }
 
-    // Native lazy loading can fetch an entire 24-book horizontal rail.
-    const nearShelf = new IntersectionObserver((entries) => {
-        for (const {target, isIntersecting} of entries) {
-            if (!isIntersecting || !target.isConnected) continue;
-            target.src = target.dataset.cover;
-            nearShelf.unobserve(target);
+    function loadCover(img, priority) {
+        img.loading = priority === "low" ? "lazy" : "eager";
+        img.fetchPriority = priority;
+        if (img.dataset.cover) {
+            img.src = img.dataset.cover;
+            delete img.dataset.cover;
         }
-    }, {rootMargin: "350px 0px", scrollMargin: "180px"});
+    }
+
+    const directions = new WeakMap();
+    function forward(element, position) {
+        const last = directions.get(element);
+        if (last?.position === position) return last.forward;
+        const ahead = !last || position > last.position;
+        directions.set(element, {position, forward: ahead});
+        return ahead;
+    }
+
+    // Plan across all shelves after positioning. A native lazy image alone may
+    // fetch an entire 24-book rail, including the wrong end on a return visit.
+    let returning, coverFrame, nearby;
+    function scheduleCovers(event) {
+        if (event?.type === "scroll") {
+            const row = event.target;
+            if (row.classList?.contains("ph-rail")) forward(row, row.scrollLeft);
+            else forward(pane, pane.scrollTop);
+        }
+        clearTimeout(nearby);
+        if (coverFrame) return;
+        coverFrame = requestAnimationFrame(() => {
+            coverFrame = null;
+            if (root.style.visibility === "hidden" || returning) return;
+            const viewport = pane.getBoundingClientRect();
+            const top = Math.max(0, viewport.top);
+            const bottom = Math.min(window.innerHeight, viewport.bottom);
+            const down = forward(pane, pane.scrollTop);
+            const nearTop = down ? top : top - 350;
+            const nearBottom = down ? bottom + 350 : bottom;
+            const full = [], partial = [], next = [];
+            for (const row of content.querySelectorAll(".ph-rail, .ph-feature")) {
+                const box = row.getBoundingClientRect();
+                if (box.bottom <= nearTop || box.top >= nearBottom) continue;
+                const right = forward(row, row.scrollLeft);
+                const start = Math.max(0, viewport.left, box.left);
+                const end = Math.min(window.innerWidth, viewport.right, box.right);
+                const nearStart = right ? start : start - box.width;
+                const nearEnd = right ? end + box.width : end;
+                for (const img of row.querySelectorAll("img[data-cover]")) {
+                    const rect = img.getBoundingClientRect();
+                    if (!rect.width || !rect.height || rect.right <= nearStart || rect.left >= nearEnd ||
+                        rect.bottom <= nearTop || rect.top >= nearBottom) continue;
+                    const x = rect.right > start && rect.left < end;
+                    const y = rect.bottom > top && rect.top < bottom;
+                    if (x && y) {
+                        const inside = rect.left >= start && rect.right <= end &&
+                            rect.top >= top && rect.bottom <= bottom;
+                        (inside ? full : partial).push(img);
+                    } else if (x || y) {
+                        next.push(img);
+                    }
+                }
+            }
+            for (const img of full.concat(partial)) loadCover(img, img.fetchPriority);
+            // Let scroll reversals replace the speculative batch before it starts.
+            if (!next.length) return;
+            nearby = setTimeout(() => {
+                if (document.hidden || root.style.visibility === "hidden" || returning) return;
+                for (const img of next) {
+                    if (img.isConnected && img.dataset.cover) loadCover(img, "low");
+                }
+            }, 80);
+        });
+    }
 
     function cover(book, defer = false, leading = false) {
         const img = node("img");
@@ -142,12 +208,8 @@
         img.loading = leading ? "eager" : "lazy";
         if (leading) img.fetchPriority = "high";
         img.decoding = "async";
-        if (defer && !leading) {
-            img.dataset.cover = book.cover;
-            nearShelf.observe(img);
-        } else {
-            img.src = book.cover;
-        }
+        if (defer) img.dataset.cover = book.cover;
+        else img.src = book.cover;
         return img;
     }
 
@@ -258,7 +320,7 @@
         const image = previous?.querySelector(".ph-cover img");
         const kept = image?.getAttribute("src") === book.cover;
         const a = link((reading && book.reader) || book.gallery, "ph-cover",
-            kept ? image : cover(book, kind && !feature, leading));
+            kept ? image : cover(book, kind, leading));
         labelCover(a, book, reading && book.reader ? t.reading : t.gallery);
         a.append(icon(reading && book.reader ? "reading" : "gallery"));
         const title = node("div", "ph-title", titleLink(book));
@@ -409,6 +471,7 @@
             card.hidden = i >= limit;
         });
         content.querySelectorAll(".ph-rail").forEach(updateSteps);
+        scheduleCovers();
     }
 
     const rendered = new WeakMap();
@@ -534,7 +597,6 @@
             const rail = previous.querySelector(".ph-rail");
             if (rail) size.unobserve(rail);
             previous.querySelectorAll("[data-suggestion]").forEach((card) => exposures.unobserve(card));
-            previous.querySelectorAll("img[data-cover]").forEach((img) => nearShelf.unobserve(img));
             previous.remove();
         }
         next.forEach((section, i) => {
@@ -548,7 +610,6 @@
     }
 
     // Keep only book IDs and geometry in this history entry. Cards always come from the current account.
-    const pane = root.closest(".col-sm-10") || document.scrollingElement;
     function rememberBook(event) {
         const link = event.target.closest("a[href]:not([target], [download])");
         if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.shiftKey ||
@@ -604,11 +665,11 @@
         const y = saved.height === pane.clientHeight ? saved.y :
             Math.max(0, Math.min(saved.y, pane.clientHeight - box.height));
         pane.scrollBy({top: box.top - pane.getBoundingClientRect().top - y, behavior: "instant"});
+        loadCover(card.querySelector(".ph-cover img"), "high");
     }
 
     // Refill capped rails after a change, including the item after the preview limit.
     let updateHistory;
-    let returning;
     function displayHome() {
         if (returning?.kind === "suggested" && data.shelves.suggested) {
             keepThrough = Math.min(returning.index + 1, data.shelves.suggested.length);
@@ -630,6 +691,7 @@
             }
         }
         root.style.visibility = "";
+        scheduleCovers();
     }
 
     async function syncShelves() {
@@ -901,6 +963,9 @@
         showHistory();
     } else {
         root.addEventListener("click", rememberBook);
+        pane.addEventListener("scroll", scheduleCovers, true);
+        window.addEventListener("scroll", scheduleCovers);
+        window.addEventListener("resize", scheduleCovers);
         if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") returning = savedPosition();
         if (returning) {
             offset = returning.offset;

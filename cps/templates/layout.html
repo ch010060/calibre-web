@@ -25,6 +25,7 @@
     {% set library_nav = g.current_theme == 1 and (g.user.is_authenticated or g.allow_anonymous) %}
     {% set nav_tw = library_nav and g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') %}
     {% set search_account = g.user.is_authenticated and not g.user.is_anonymous %}
+    {% set upload_enabled = (g.user.is_authenticated or g.allow_anonymous) and g.user.role_upload() and g.allow_upload %}
     {% set avatar_url = profile_avatar_url() if search_account and profile_avatar_url is defined else none %}
     {% macro account_image(id, size) -%}
       {% if avatar_url or (search_account and page == 'me') %}
@@ -77,7 +78,9 @@
     {% endif %}
     {% block header %}{% endblock %}
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet" media="screen">
+    {% if upload_enabled %}
     <link href="{{ url_for('static', filename='css/upload.css') }}" rel="stylesheet" media="screen">
+    {% endif %}
     {% if library_controls %}
       <link href="{{ url_for('static', filename='css/library.css') }}" rel="stylesheet" media="screen">
       <script defer src="{{ url_for('static', filename='js/library.js') }}"></script>
@@ -235,7 +238,7 @@
           {% endif %}
           <ul class="nav navbar-nav navbar-right" id="main-nav">
             {% if g.user.is_authenticated or g.allow_anonymous %}
-              {% if g.user.role_upload() and g.allow_upload %}
+              {% if upload_enabled %}
                   <li class="form-upload">
                     <form id="form-upload" class="navbar-form" action="{{ url_for('edit-book.upload') }}" data-title="{{_('Uploading...')}}" data-footer="{{_('Close')}}" data-failed="{{_('Error')}}" data-message="{{_('Upload done, processing, please wait...')}}" method="post" enctype="multipart/form-data">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -432,15 +435,21 @@
     <script src="{{ url_for('static', filename='js/libs/context.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/jquery.form.min.js') }}"></script>
+    {% if upload_enabled %}
     <script src="{{ url_for('static', filename='js/uploadprogress.js') }}"> </script>
+    {% endif %}
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
     {% if g.user.is_authenticated or g.allow_anonymous %}
       <script src="{{ url_for('static', filename='js/search-history.js') }}"></script>
     {% endif %}
     {% if g.current_theme == 1 %}
       <script src="{{ url_for('static', filename='js/libs/jquery.visible.min.js') }}"></script>
+      {% if page == 'book' and entry and entry.comments and entry.comments[0].text %}
+      {% if not gallery_summary %}
       <script src="{{ url_for('static', filename='js/libs/compromise.min.js') }}"></script>
+      {% endif %}
       <script src="{{ url_for('static', filename='js/libs/readmore.min.js') }}"></script>
+      {% endif %}
       <script src="{{ url_for('static', filename='js/caliBlur.js') }}"></script>
       {% if library_nav %}
         <script src="{{ url_for('static', filename='js/library-nav.js') }}"></script>

@@ -47,6 +47,7 @@ body.blur > .container-fluid > .row-fluid > .col-sm-10 > .discover.library-resul
 .library-results #row-grid[hidden] {
   display: none !important;
 }
+.library-cover img[data-src] { opacity: 0; }
 .library-results #row-list { overflow-x: auto; }
 .library-results #row-list table { color: #eee; width: 100%; }
 .library-results #row-list td { vertical-align: middle; }

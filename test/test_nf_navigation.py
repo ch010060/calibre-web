@@ -81,6 +81,37 @@ class LibraryNavigationTest(unittest.TestCase):
         self.assertIn("quick=Writer", page.url)
         self.assertTrue(page.evaluate("window.originalToolbar === document.querySelector('.library-toolbar')"))
 
+    def test_return_requests_the_restored_window_before_other_covers(self):
+        page = self.open_list()
+        pane = page.locator(".col-sm-10:has(.library-results)")
+        pane.evaluate("p => p.scrollTop = p.clientHeight * 3")
+        page.locator(".library-toolbar a[rel=next]").evaluate("a => a.click()")
+        self.expect_page(page, 2)
+        # A restored image can hit the decoded image cache without a network request.
+        page.evaluate("""() => {
+            window.queued = [];
+            new MutationObserver(records => {
+                for (const {target} of records) {
+                    if (target.matches('.library-cover img')) queued.push(target.getAttribute('src'));
+                }
+            }).observe(document.body, {subtree: true, attributeFilter: ['src']});
+        }""")
+        page.go_back()
+        self.expect_page(page, 1)
+        visible = pane.evaluate("""p => {
+            const top = p.querySelector('.library-toolbar').getBoundingClientRect().bottom;
+            const bottom = p.getBoundingClientRect().bottom;
+            return [...p.querySelectorAll('.library-cover img')].filter(img => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > top && rect.top < bottom;
+            }).map(img => '/cover/1/' + img.closest('.book').dataset.bookId);
+        }""")
+        self.assertTrue(visible)
+        page.wait_for_function("n => queued.length >= n", arg=len(visible))
+        requests = page.evaluate("queued")
+        self.assertCountEqual(requests[:len(visible)], visible)
+        self.assertFalse(page.locator("#row-grid img").first.get_attribute("src"))
+
     def test_reload_after_paging_preserves_location_and_filters(self):
         page = self.open_list()
         page.locator(".library-toolbar a[rel=next]").click()
@@ -108,6 +139,16 @@ class LibraryNavigationTest(unittest.TestCase):
         page.locator("#grid-button").tap()
         page.locator("#row-grid img").first.evaluate("img => img.decode()")
         self.assertTrue(self.covers)
+
+    def test_missing_library_script_leaves_native_lazy_covers(self):
+        page = self.open_list()
+        page.route("**/static/js/library.js", lambda route: route.abort())
+        page.reload()
+        last = page.locator("#row-grid img").last
+        self.assertEqual(last.get_attribute("loading"), "lazy")
+        self.assertTrue(last.get_attribute("src"))
+        last.scroll_into_view_if_needed()
+        last.evaluate("img => img.decode()")
 
     def test_old_grid_until_ready_then_abort_stale_batch(self):
         page = self.open_list()

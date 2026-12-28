@@ -1,4 +1,4 @@
-/* global showLibraryView, preferredLibraryView */
+/* global showLibraryView, preferredLibraryView, loadLibraryCovers, nativeLibraryCovers, libraryReturn */
 (function () {
     "use strict";
     const toolbar = document.querySelector(".library-toolbar");
@@ -60,10 +60,12 @@
         showLibraryView(view);
         if (filter.hasAttribute("data-local")) filterPage();
         startStream();
+        loadLibraryCovers(grid);
     }));
     density.addEventListener("change", () => {
         remember("library.density." + view, density.value);
         (view === "list" ? list : grid).dataset.density = density.value;
+        queueCovers();
     });
     // Updating the ancestor during resize delivery can invalidate an earlier
     // grid measurement in WebKit. Coalesce writes at the next frame boundary.
@@ -170,28 +172,40 @@
         currentEntry = lastEntry;
     }
 
-    // Prioritize the incoming viewport, but commit the book titles and
-    // reserved cover slots in the same task, even on a stalled connection.
-    function prepareCovers(nextGrid, top) {
-        const images = nextGrid.querySelectorAll(".library-cover img[data-src]");
-        if (!images.length) return;
-        const columns = grid.offsetWidth ? getComputedStyle(grid).gridTemplateColumns.split(" ").length :
-            Math.max(1, Math.ceil(pane.clientWidth / 140));
-        const cards = grid.children;
-        const first = cards[0]?.getBoundingClientRect();
-        const stride = first && cards[columns] ? cards[columns].getBoundingClientRect().top - first.top : 0;
-        const height = pane.clientHeight || window.innerHeight;
-        const origin = first ? first.top - pane.getBoundingClientRect().top + pane.scrollTop : 0;
-        const start = stride > 0 ? Math.max(0, Math.floor((top - origin) / stride)) * columns : 0;
-        const rows = stride > 0 ? Math.ceil(height / stride) : 1;
-        const visible = Array.from(images).slice(start, start + (columns * Math.min(rows, 3)));
-        visible.forEach((image, i) => {
-            image.loading = "eager";
-            image.setAttribute("fetchpriority", i === 0 ? "high" : "auto");
-            image.src = image.dataset.src;
-            delete image.dataset.src;
+    // Read only the current grid after navigation, filtering or stream restoration.
+    // A fling needs its landing row first. Speculate again once the jump settles.
+    let coverFrame;
+    let settle;
+    let previousTop = pane.scrollTop;
+    let direction = 1;
+    function queueCovers() {
+        if (coverFrame) return;
+        coverFrame = requestAnimationFrame(() => {
+            coverFrame = null;
+            if (document.hidden || grid.hidden || !grid.isConnected) return;
+            loadLibraryCovers(grid, settle ? 0 : direction);
         });
     }
+    const coverSize = new ResizeObserver(queueCovers);
+    coverSize.observe(root);
+    coverSize.observe(pane);
+    pane.addEventListener("scroll", () => {
+        const delta = pane.scrollTop - previousTop;
+        previousTop = pane.scrollTop;
+        if (delta) direction = Math.sign(delta);
+        if (Math.abs(delta) > pane.clientHeight / 2) {
+            clearTimeout(settle);
+            settle = setTimeout(() => {
+                settle = null;
+                queueCovers();
+            }, 65);
+            if (!document.hidden && grid.isConnected) loadLibraryCovers(grid);
+            return;
+        }
+        queueCovers();
+    }, {passive: true});
+    window.addEventListener("pageshow", queueCovers);
+    document.addEventListener("visibilitychange", queueCovers);
 
     function navigate(url, saved = null, paging = true) {
         // The same URL can occur twice in history with different scroll offsets.
@@ -383,7 +397,6 @@
             const position = back ? positions.get(saved.entry) : null;
             const top = position?.top || 0;
             const nextView = section === collection ? view : preferredLibraryView(section);
-            if (nextGrid.dataset.pageOrder && nextView === "grid") prepareCovers(nextGrid, top);
             stopWarming();
             feedback.lastElementChild.hidden = true;
             if (account) window.PersonalShelves?.refreshTokens?.(next);
@@ -445,6 +458,7 @@
             if (!keepPage) pane.scrollTop = top;
             startStream();
             stream?.restore(position?.book);
+            loadLibraryCovers(grid);
             if (destination && !back) {
                 const heading = toolbar.querySelector("h2");
                 heading.tabIndex = -1;
@@ -509,12 +523,30 @@
     }
     initPager();
     startStream();
+    document.removeEventListener("DOMContentLoaded", nativeLibraryCovers);
+    pane.removeEventListener("scroll", nativeLibraryCovers);
+    if (libraryReturn) {
+        const saved = history.state?.libraryScroll;
+        if (saved?.account === account) pane.scrollTop = saved.top;
+        stream?.restore(history.state?.bookAnchor);
+        resetCoverWindow();
+        loadLibraryCovers(grid);
+    }
     window.addEventListener("library-continuous", () => {
         stream?.dispose(true);
         startStream();
     });
 
+    // Restoring the anchor after a prepend or eviction can move scrollTop
+    // opposite to the reading direction. Rebase before the next scroll event.
+    function resetCoverWindow(before = false) {
+        previousTop = pane.scrollTop;
+        direction = before ? -1 : 1;
+        queueCovers();
+    }
+
     function startStream() {
+        resetCoverWindow();
         stream = null;
         const pager = toolbar.querySelector(".library-pager");
         const order = grid.dataset.streamOrder;
@@ -555,12 +587,6 @@
             page.actions?.remove();
             rows.remove();
             window.PersonalShelves?.mount(nextGrid);
-            for (const img of nextGrid.querySelectorAll(".library-cover img[data-src]")) {
-                img.loading = "lazy";
-                img.setAttribute("fetchpriority", "low");
-                img.src = img.dataset.src;
-                delete img.dataset.src;
-            }
             page.cards = Array.from(nextGrid.children);
             return page;
         }
@@ -580,7 +606,8 @@
         }
         const initial = describe(pager, list, location.href);
         initial.actions = document.getElementById("shelf-actions");
-        stream = window.bookStream?.({pane, grid, account, initial, load, activate, status: pager});
+        stream = window.bookStream?.({pane, grid, account, initial, load, activate, status: pager,
+            onExtend: resetCoverWindow});
     }
 
     // A list stays text-only until the reader asks to preview a particular cover.

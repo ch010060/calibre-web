@@ -83,6 +83,14 @@ class GalleryScrollTest(unittest.TestCase):
             e.scrollTop = e.scrollHeight;
             return false;
         }""")
+        page.evaluate("""() => {
+            const scroll = Element.prototype.scrollIntoView;
+            window.moves = [];
+            Element.prototype.scrollIntoView = function (options) {
+                if (this.matches('.thumb-col')) moves.push(options.behavior);
+                scroll.call(this, options);
+            };
+        }""")
         page.tap(".gh-locate")
         page.wait_for_selector(".gh-retry")
         page.tap(".gh-retry")
@@ -92,6 +100,14 @@ class GalleryScrollTest(unittest.TestCase):
         self.assertFalse([n for n in requests if 200 < n < 500])
         self.assertTrue(page.evaluate("window.first === document.querySelector('#thumbs-grid img')"))
         self.assertLess(grid.locator("img").count(), 340)
+        located = pane.evaluate("e => e.scrollTop")
+        for motion in ("no-preference", "reduce"):
+            page.emulate_media(reduced_motion=motion)
+            page.evaluate("document.querySelector('.comic-pane').scrollBy(0, 160)")
+            page.tap(".gh-locate")
+            page.wait_for_function("y => Math.abs(document.querySelector('.comic-pane').scrollTop - y) < 3",
+                                   arg=located)
+        self.assertEqual(page.evaluate("moves"), ["instant", "smooth", "instant"])
 
         # Returning from another page preserves browsing, even if progress changed.
         current.tap()

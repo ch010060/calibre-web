@@ -85,7 +85,7 @@ if ($("body.book").length > 0 && !document.getElementById("gallery-hub")) {
         });
         $(".comments").fadeIn(100);
     }    //If still a wall of text create 3 sentence paragraphs.
-    if ($(".comments p").length === 1) {
+    if ($(".comments p").length === 1 && typeof nlp === "function") {
         if (description.context != undefined) {
             newdesc = description.text()
                 .replace(/^(?=\n)$|^\s*|\s*$|\n\n+/gm, "").split(/\n/);
@@ -469,13 +469,15 @@ $(document).on("click", ".dropdown-toggle", function () {
 });*/
 
 // Collapse long text into read-more
-$("div.comments").readmore({
-    collapsedHeight: 134,
-    heightMargin: 45,
-    speed: 300,
-    moreLink: '<a href="#">READ MORE</a>',    // ToDo: make translateable
-    lessLink: '<a href="#">READ LESS</a>',    // ToDo: make translateable
-});
+if ($.fn.readmore) {
+    $("div.comments").readmore({
+        collapsedHeight: 134,
+        heightMargin: 45,
+        speed: 300,
+        moreLink: '<a href="#">READ MORE</a>',
+        lessLink: '<a href="#">READ LESS</a>'
+    });
+}
 /////////////////////////////////
 //     End of Global Work     //
 ///////////////////////////////
