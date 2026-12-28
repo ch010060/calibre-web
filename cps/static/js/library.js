@@ -183,7 +183,8 @@
         coverFrame = requestAnimationFrame(() => {
             coverFrame = null;
             if (document.hidden || grid.hidden || !grid.isConnected) return;
-            loadLibraryCovers(grid, settle ? 0 : direction);
+            // Don't warm the outgoing grid while the destination is in flight.
+            loadLibraryCovers(grid, settle || pending ? 0 : direction);
         });
     }
     const coverSize = new ResizeObserver(queueCovers);
