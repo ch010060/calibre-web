@@ -91,7 +91,12 @@
         valid, savedWidth, measure, choice, applyGrid,
         initialGrid(grid) {
             const content = grid.closest(".library-results, .manual-shelf");
-            applyGrid(grid, choice(measure(content), savedWidth));
+            const paint = () => applyGrid(grid, choice(measure(content), savedWidth));
+            paint();
+            // Container gutters can settle after parsing, before the controls arrive.
+            requestAnimationFrame(() => {
+                if (!window.CoverDensity && grid.isConnected && !grid.hidden) paint();
+            });
         }
     };
 }(document.getElementById("cover-editor")));

@@ -22,12 +22,23 @@ class LibraryStabilityTest(unittest.TestCase):
                     for section, width, settings in cases:
                         with self.subTest(engine=engine.name, section=section, width=width):
                             self.check_layout(browser, section, width, settings)
+                    with self.subTest(engine=engine.name, late_padding=True):
+                        self.check_layout(browser, "search", 834, saved, late_padding=True)
                 finally:
                     browser.close()
 
-    def check_layout(self, browser, section, width, settings):
+    def check_layout(self, browser, section, width, settings, late_padding=False):
         html = library_page(section, relevance=section == "search", metadata=True,
                             user_settings={"personal_home": settings})
+        if late_padding:
+            # At 834px the final gutters change the card size from compact to tiny.
+            self.assertIn("showLibraryView();", html)
+            html = html.replace("showLibraryView();", """
+                const pane = document.querySelector(".library-results");
+                pane.style.setProperty("padding", "0", "important");
+                showLibraryView();
+                pane.style.removeProperty("padding");
+            """, 1)
         if section == "author":
             # The shared library fixture has no external author data.
             marker = '<div class="discover library-results">'
