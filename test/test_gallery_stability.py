@@ -108,3 +108,22 @@ class GalleryStabilityTest(unittest.TestCase):
         held["/related.svg"].fulfill(content_type="image/svg+xml", body=cover)
         page.wait_for_function("() => document.querySelector('.gh-discover img').naturalWidth > 0")
         self.assertEqual(before, positions())
+
+        # With an uncached count, the density buttons precede the first grid measurement.
+        html = html.replace('data-page-count="32"', 'data-page-count="0"')
+        page.set_viewport_size(dict(width=1366, height=1024))
+        page.route("**/web.page_count", lambda route: held.update(count=route))
+        page.route("**/favorites", lambda route: route.fulfill(status=503))
+        with page.expect_request("**/web.page_count"):
+            page.reload(wait_until="commit")
+        page.wait_for_selector("#favorite-pages [role=status]")
+
+        def controls():
+            return page.locator("#favorite-pages .gh-density, #favorite-pages [role=status]").evaluate_all(
+                "els => els.map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width]; })")
+
+        initial = controls()
+        held["count"].fulfill(json=dict(count=32))
+        held["/static/js/caliBlur.js"].fulfill(path=ROOT / "static/js/caliBlur.js")
+        page.wait_for_selector(".gh-continuous #thumbs-grid a")
+        self.assertEqual(initial, controls())
