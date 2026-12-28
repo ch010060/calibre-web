@@ -135,6 +135,50 @@ class BookStreamTest(unittest.TestCase):
         self.assertEqual(self.calls[-1], (35, "page"))
         self.assertEqual(page.evaluate("history.length"), baseline + 2)
 
+    def test_superseded_jump_preserves_the_stream_anchor(self):
+        page = self.open_grid()
+        # Seven columns do not divide the 60 books per page evenly.
+        page.set_viewport_size(dict(width=3840, height=2160))
+        self.advance(2)
+        self.advance(3)
+        card = page.locator('#row-grid [data-book-id="140"]')
+        card.evaluate("b => b.scrollIntoView({block:'center'})")
+        page.wait_for_url("**/3?*")
+        before = card.bounding_box()
+        # Keep the first response pending while a second click replaces its destination.
+        held = []
+        page.route("**/newest/new/7/6*", lambda route: held.append(route))
+        page.locator(".library-toolbar .library-jump").click()
+        page.fill("#library-page-number", "6")
+        with page.expect_request("**/newest/new/7/6*"):
+            page.press("#library-page-number", "Enter")
+        page.locator(".library-toolbar .library-numbers").get_by_text("4", exact=True).evaluate("a => a.click()")
+        page.wait_for_selector('.library-toolbar [data-page="4"]')
+        held[0].abort()
+        page.go_back()
+        page.wait_for_selector('.library-toolbar [data-page="3"]')
+        for axis in ("x", "y"):
+            self.assertAlmostEqual(card.bounding_box()[axis], before[axis], delta=2)
+
+    def test_missing_anchor_restores_a_visible_neighbor(self):
+        page = self.open_grid()
+        self.advance(2)
+        self.advance(3)
+        page.locator('#row-grid [data-book-id="140"]').evaluate("b => b.scrollIntoView({block:'center'})")
+        page.wait_for_url("**/3?*")
+        # Simulate a book visible in this stream but absent from the restored page.
+        neighbor, y = self.pane.evaluate("""pane => {
+            const line = pane.getBoundingClientRect().top + pane.clientHeight * 0.3;
+            const book = [...pane.querySelectorAll('#row-grid .book')].find(b => b.getBoundingClientRect().bottom > line);
+            book.dataset.bookId = '9001';
+            return [book.nextElementSibling.dataset.bookId, book.getBoundingClientRect().top];
+        }""")
+        self.jump(6)
+        page.go_back()
+        page.wait_for_selector('.library-toolbar [data-page="3"]')
+        card = page.locator(f'#row-grid [data-book-id="{neighbor}"]')
+        self.assertAlmostEqual(card.bounding_box()["y"], y, delta=2)
+
     def test_tablet_resize_keeps_deep_book(self):
         page = self.open_grid(tablet=True)
         portrait = dict(width=834, height=1194)

@@ -8,7 +8,9 @@ window.createDetailFavorites = function(bar, grid, render) {
     const standalone = !grid.closest("#bookDetailsModal");
     const state = {filtered: standalone && location.hash === "#favorite-pages", pages: [], decorate, load};
     let revision;
+    let snapshot;
     let busy = false;
+    let refreshPending = false;
     let byPage = new Map();
     let timer;
     bar.hidden = false;
@@ -58,9 +60,12 @@ window.createDetailFavorites = function(bar, grid, render) {
     }
 
     async function load(page, active, undo = false) {
-        if (busy || !bar.isConnected) return;
+        if (!bar.isConnected) return;
+        if (busy) {
+            if (!page) refreshPending = true;
+            return;
+        }
         busy = true;
-        clearTimeout(timer);
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
@@ -74,9 +79,18 @@ window.createDetailFavorites = function(bar, grid, render) {
             const response = await fetch(bar.dataset.url, options);
             if (!response.ok || response.redirected) throw new Error("Unavailable");
             const data = await response.json();
-            if (!bar.isConnected) return;
+            if (!bar.isConnected || (!page && refreshPending)) return;
+            // The archive revision alone doesn't track edits from another device.
+            const pages = data.items.sort((a, b) => a.page - b.page);
+            const next = JSON.stringify([data.revision, pages, data.unresolved]);
+            if (!page && next === snapshot) {
+                if (!status.querySelector("button")) sync();
+                grid.dispatchEvent(new Event("gallery-saved-pages"));
+                return;
+            }
+            clearTimeout(timer);
             revision = data.revision;
-            state.pages = data.items.sort((a, b) => a.page - b.page);
+            state.pages = pages;
             byPage = new Map(state.pages.map((item) => [item.page, item]));
             saved.textContent = zh ? "已收藏 " + state.pages.length + (bar.querySelector(".gh-locate") ? "" : " 頁") :
                 "Saved (" + state.pages.length + ")";
@@ -84,6 +98,7 @@ window.createDetailFavorites = function(bar, grid, render) {
             sync();
             if (state.filtered) render(false);
             else decorate();
+            snapshot = next;
             grid.dispatchEvent(new Event("gallery-saved-pages"));
             if (page) window.PersonalShelves?.refresh();
             if (page && !undo) {
@@ -96,10 +111,15 @@ window.createDetailFavorites = function(bar, grid, render) {
                 timer = setTimeout(sync, 5000);
             }
         } catch {
+            clearTimeout(timer);
             status.textContent = zh ? "收藏無法更新，請重新整理。" : "Saved pages unavailable. Please reload.";
         } finally {
             clearTimeout(timeout);
             busy = false;
+            if (refreshPending) {
+                refreshPending = false;
+                load();
+            }
         }
     }
 

@@ -65,6 +65,42 @@ class DetailPageFavoritesTest(unittest.TestCase):
         page.locator("#favorite-pages [role=group] button:enabled").nth(1).wait_for()
         return page
 
+    def test_unchanged_return_preserves_saved_thumbnails_but_same_count_swap_refreshes(self):
+        page = self.open_gallery("#favorite-pages")
+        star = page.locator(".wide-page .page-star")
+        star.focus()
+        page.evaluate("""() => {
+            const grid = document.querySelector('#thumbs-grid');
+            window.images = [...grid.querySelectorAll('img')];
+            window.refreshSaved = () => new Promise(resolve => {
+                grid.addEventListener('gallery-saved-pages', () => resolve(), {once: true});
+                dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            });
+        }""")
+        self.assertEqual(page.evaluate("images.length"), 2)
+        page.evaluate("refreshSaved()")
+        self.assertEqual(self.requests.count("/favorites"), 2)
+        self.assertTrue(page.evaluate("images.every(img => img.isConnected)"))
+        self.assertTrue(star.evaluate("el => el === document.activeElement"))
+        self.items.pop(31)
+        self.items[9] = dict(page=9, id=109, name="9.png", wide=False)
+        page.evaluate("refreshSaved()")
+        self.assertEqual(page.locator(".thumb-page-number").all_text_contents(), ["3", "9"])
+        self.assertEqual(self.writes, [])
+
+    def test_return_during_pending_query_rechecks_afterwards(self):
+        page = self.open_gallery("#favorite-pages")
+        held = []
+        page.route("**/favorites", lambda route: held.append(route), times=1)
+        with page.expect_request("**/favorites"):
+            page.evaluate("dispatchEvent(new Event('calibre-comic-return'))")
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+        stale = list(self.items.values())
+        self.items.pop(31)
+        held[0].fulfill(json={"items": stale, "revision": "one"})
+        page.locator(".thumb-page-number").nth(1).wait_for(state="detached")
+        self.assertEqual(page.locator(".thumb-page-number").all_text_contents(), ["3"])
+
     def test_deep_link_uses_original_ordinals_without_loading_other_previews(self):
         page = self.open_gallery("#favorite-pages")
         self.assertEqual(page.locator(".thumb-page-number").all_text_contents(), ["3", "31"])

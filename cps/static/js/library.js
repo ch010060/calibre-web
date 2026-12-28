@@ -162,6 +162,7 @@
     function recordPage(url, section, order, saved) {
         if (saved) {
             currentEntry = saved.entry;
+            positions.delete(currentEntry);
             return;
         }
         const current = {...history.state?.libraryPage, collection, entry: currentEntry,
@@ -212,16 +213,26 @@
     window.addEventListener("resize", queueCovers);
     document.addEventListener("visibilitychange", queueCovers);
 
+    function cardById(id) {
+        return id && grid.querySelector("[data-book-id=\"" + CSS.escape(id) + "\"]");
+    }
+
     function navigate(url, saved = null, paging = true) {
         // The same URL can occur twice in history with different scroll offsets.
-        positions.delete(currentEntry);
-        positions.set(currentEntry, {
-            top: pane.scrollTop,
-            book: stream?.anchor(),
-            initial: directory?.querySelector(".char.active")?.textContent,
-            sortedName: directory?.querySelector("#sort_name")?.classList.contains("active"),
-            ascending: directory?.querySelector("#asc")?.classList.contains("active")
-        });
+        // A superseding jump still leaves the same entry, but refresh already disposed its stream.
+        if (!pending || !positions.has(currentEntry)) {
+            const book = stream?.anchor();
+            const card = cardById(book?.id);
+            positions.set(currentEntry, {
+                top: pane.scrollTop,
+                book,
+                next: card?.nextElementSibling?.dataset.bookId,
+                previous: card?.previousElementSibling?.dataset.bookId,
+                initial: directory?.querySelector(".char.active")?.textContent,
+                sortedName: directory?.querySelector("#sort_name")?.classList.contains("active"),
+                ascending: directory?.querySelector("#asc")?.classList.contains("active")
+            });
+        }
         if (positions.size > 32) positions.delete(positions.keys().next().value);
         clearTimeout(timer);
         if (pending) pending.abort();
@@ -463,8 +474,11 @@
             }
             updateShelf();
             if (!keepPage) pane.scrollTop = top;
-            startStream();
-            stream?.restore(position?.book);
+            startStream(position?.book);
+            if (stream && position?.book) {
+                const id = [position.book.id, position.next, position.previous].find(cardById);
+                if (id) stream.restore({...position.book, id});
+            }
             loadLibraryCovers(grid);
             if (destination && !back) {
                 const heading = toolbar.querySelector("h2");
@@ -529,7 +543,7 @@
         });
     }
     initPager();
-    startStream();
+    startStream(libraryReturn && history.state?.bookAnchor);
     document.removeEventListener("DOMContentLoaded", nativeLibraryCovers);
     pane.removeEventListener("scroll", nativeLibraryCovers);
     if (libraryReturn) {
@@ -553,7 +567,7 @@
         queueCovers();
     }
 
-    function startStream() {
+    function startStream(saved) {
         resetCoverWindow();
         stream = null;
         const pager = toolbar.querySelector(".library-pager");
@@ -613,6 +627,8 @@
             list = page.rows;
         }
         const initial = describe(pager, list, location.href);
+        initial.origin = saved?.account === account && saved.page === initial.number && Number.isInteger(saved.origin)
+            ? saved.origin : initial.number;
         initial.actions = document.getElementById("shelf-actions");
         stream = window.bookStream?.({pane, grid, account, initial, load, activate, status: pager,
             onExtend: resetCoverWindow});
@@ -634,8 +650,7 @@
         return image;
     }
     function cardFor(link) {
-        const id = link.closest("[data-book-id]").dataset.bookId;
-        return grid.querySelector("[data-book-id=\"" + id + "\"]");
+        return cardById(link.closest("[data-book-id]").dataset.bookId);
     }
     function openPreview(link) {
         const book = cardFor(link);

@@ -119,10 +119,12 @@
     // Serialize state snapshots so an earlier GET can never overwrite a newer write.
     function request(change) {
         const result = queue.then(async () => {
+            const headers = change ? {"Content-Type": "application/json", "X-CSRFToken": api.dataset.csrf} : {};
+            if (api.dataset.account) headers["X-Library-Account"] = api.dataset.account;
             const response = await fetch(api.content, {
                 cache: "no-store",
                 method: change ? "POST" : "GET",
-                headers: change ? {"Content-Type": "application/json", "X-CSRFToken": api.dataset.csrf} : {},
+                headers,
                 body: change ? JSON.stringify(change) : null
             });
             if (!response.ok || response.redirected) throw new Error("Personal shelves unavailable");
@@ -183,12 +185,16 @@
             }
         });
     }
+    // Coalesce paired BFCache events only. Writes and explicit refreshes keep their queue order.
+    let restoreFrame;
+    function scheduleRefresh() {
+        cancelAnimationFrame(restoreFrame);
+        if (!document.hidden) restoreFrame = requestAnimationFrame(refresh);
+    }
     window.addEventListener("pageshow", (event) => {
-        if (event.persisted) refresh();
+        if (event.persisted) scheduleRefresh();
     });
-    document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) refresh();
-    });
+    document.addEventListener("visibilitychange", scheduleRefresh);
     // Call only after validating the refreshed document belongs to this account.
     function refreshTokens(fragment) {
         const token = fragment.querySelector("meta[name=personal-shelves-url]")?.dataset.csrf;

@@ -53,6 +53,7 @@
                             and g.user.role_viewer is defined and g.user.role_viewer() %}
     {% if personal_nav or follow_client %}
       <meta name="personal-shelves-url" content="{{ url_for('web.personal_shelves_api') }}"
+            data-account="{{ g.user.id }}"
             data-zh="{{ 1 if g.user.locale|default('') in ('zh_Hant_TW', 'zh_TW', 'zh-Hant-TW') else 0 }}" data-csrf="{{ csrf_token() }}">
     {% endif %}
     {% if personal_nav or (follow_client and page == 'creator_follows') %}
@@ -117,8 +118,16 @@
            document.getElementById("library-transitions").disabled =
              destination.origin !== location.origin || (path !== home && !library.test(path)) || /\/read\/\d+\//.test(path);
          });
-         window.addEventListener("pageshow", function () {
+         window.addEventListener("pageshow", function (event) {
            document.getElementById("library-transitions").disabled = false;
+           {% if page != 'book' %}
+           // The restored list is already interactive. A transition snapshot would swallow early clicks.
+           if (event.persisted && "onpagereveal" in window) {
+             window.addEventListener("pagereveal", function (reveal) {
+               reveal.viewTransition?.skipTransition();
+             }, {once: true});
+           }
+           {% endif %}
          });
        </script>
        {% endif %}

@@ -80,6 +80,15 @@ class PersonalShelvesTest(TestCase):
         self.change(1, "favorite", False)
         self.assertIsNone(self.session.query(ub.PersonalShelf).filter_by(user_id=1, book_id=1).first())
 
+    def test_stale_page_cannot_read_or_change_another_account(self):
+        headers = {"X-Account": "2", "X-Library-Account": "1"}
+        self.assertEqual(self.client.get("/", headers=headers).status_code, 409)
+        result = self.client.post("/", headers=headers, json=dict(id=1, kind="favorite", active=True))
+        self.assertEqual(result.status_code, 409)
+        self.assertFalse(self.session.query(ub.PersonalShelf).count())
+        headers["X-Library-Account"] = "2"
+        self.assertEqual(self.client.get("/", headers=headers).status_code, 200)
+
     def test_visibility_public_names_and_custom_counts(self):
         for shelf_id, owner, public in ((1, 1, 1), (2, 2, 0), (3, 1, 0)):
             shelf = ub.Shelf(id=shelf_id, user_id=owner, name="Favorites", is_public=public)
