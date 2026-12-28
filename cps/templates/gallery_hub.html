@@ -27,23 +27,15 @@
     <a hidden data-hub-book="previous">‹ {{ '上一本' if chinese else _('Previous') }}</a>
     <a hidden data-hub-book="next">{{ '下一本' if chinese else _('Next') }} ›</a>
   </nav>
-  <div class="gh-jacket">
-    {{ cover_markup }}
-    <div class="gh-line">
-      {% for language in entry.languages %}
-        <span class="gh-badge" data-lang="{{ language.lang_code|default('')|lower }}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h12M7 2l1 3m4 0C11 12 6 16 2 18M5 9l6 6m1 6 5-13 5 13m-8-5h6"/></svg>
-          {{ language.language_name }}
-        </span>
-      {% endfor %}
-      <span class="gh-badge gh-format">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h4"/></svg>
-        {{ gallery_reader|upper }}
-      </span>
-      {% for file in entry.data if file.format|lower == gallery_reader and file.uncompressed_size %}
-        <span class="gh-size">{{ file.uncompressed_size|filesizeformat }}</span>
-      {% endfor %}
-    </div>
+  {{ cover_markup }}
+  <div class="gh-line">
+    {% for language in entry.languages %}
+      <span class="gh-badge">{{ language.language_name }}</span>
+    {% endfor %}
+    <span class="gh-badge">{{ gallery_reader|upper }}</span>
+    {% for file in entry.data if file.format|lower == gallery_reader and file.uncompressed_size %}
+      <span class="gh-size">{{ file.uncompressed_size|filesizeformat }}</span>
+    {% endfor %}
   </div>
   <div class="gh-title">
     <h2 id="title">{{ entry.title }}</h2>
@@ -62,53 +54,73 @@
   <div class="gh-status">
     {% set names = {'new': ('未讀', 'Unread'), 'reading': ('閱讀中', 'Reading'), 'done': ('已讀', 'Finished'), 'again': ('待重讀', 'Read again'), 'rereading': ('重讀中', 'Rereading')} %}
     {% set percent = (100 * position / gallery_summary.total + 0.5)|int if gallery_summary.total else 0 %}
-    <div>
-      <strong>{{ names.get(gallery_summary.status, ('', ''))[0 if chinese else 1] }}{% if gallery_summary.total %}　{{ position }} / {{ gallery_summary.total }} {{ '頁' if chinese else 'pp.' }}{% endif %}</strong>
-      <time></time><b>{{ percent ~ '%' if gallery_summary.total }}</b>
-    </div>
+    <strong>{{ (position ~ ' / ' ~ gallery_summary.total ~ (' 頁' if chinese else ' pp.')) if gallery_summary.total else names.get(gallery_summary.status, ('', ''))[0 if chinese else 1] }}</strong>
     <progress{% if not gallery_summary.total %} hidden{% endif %} max="100" value="{{ percent }}" aria-label="{{ '閱讀進度' if chinese else _('Reading progress') }}"></progress>
+    <b>{{ percent ~ '%' if gallery_summary.total }}</b>
   </div>
   <div class="gh-buttons">
     <a id="readbtn" class="gh-primary" data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}{{ '?source=collection' if again }}">
       {{ icon('read') }}
-      {{ ('繼續第 ' ~ position ~ ' 頁' if resume else '重新閱讀' if again else '開始閱讀') if chinese else _('Read in Browser') }}
+      {{ ('繼續第 ' ~ position ~ ' 頁' if resume else '重新閱讀' if again else '開始閱讀') if chinese
+         else ('Resume p. ' ~ position if resume else 'Read again' if again else 'Start reading') }}
     </a>
-    <a class="gh-restart"{% if not resume %} hidden{% endif %} data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader, p=1) }}"
-     title="{{ '從頭閱讀' if chinese else _('Read from beginning') }}" aria-label="{{ '從頭閱讀' if chinese else _('Read from beginning') }}">
-    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
-  </a>
     {% if g.user.is_authenticated and not g.user.is_anonymous %}
     <span class="ps-gallery" data-ps-pair="{{ entry.id }}"></span>
     {% endif %}
+    {{ download_controls }}
+    <button type="button" class="gh-menu" aria-haspopup="dialog" aria-label="{{ '更多操作' if chinese else _('More') }}">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="17" cy="10" r="1.7"/></svg>
+    </button>
+    <dialog class="gh-sheet" aria-labelledby="gh-sheet-title">
+      <div class="gh-heading">
+        <strong id="gh-sheet-title">{{ '更多操作' if chinese else _('More') }}</strong>
+        <time></time>
+        <button type="button" aria-label="{{ _('Close') }}">×</button>
+      </div>
+      <a class="gh-restart"{% if not resume %} hidden{% endif %} data-comic-reader href="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader, p=1) }}">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>
+        {{ '從頭閱讀' if chinese else _('Read from beginning') }}
+      </a>
+      {{ toolbar }}
+    </dialog>
   </div>
   <div class="gh-tools">
-    {{ toolbar }}
     <div id="gallery-tags" data-tags="{{ gallery_tags|default([])|tojson|forceescape }}"
        data-options="{{ url_for('search.advanced_options', account=g.user.id) }}"
        data-search="{{ url_for('search.advanced_search', account=g.user.id) }}">
-      {%- if gallery_tags and gallery_tags.tags %}
-        {# Keep the compact rows in flow while the interactive tag menu loads. #}
+      {%- set visible = gallery_tags.tags if gallery_tags else [] -%}
+      {%- if visible and not gallery_tags.can_edit -%}
+        {%- set visible = visible|rejectattr('ai', 'equalto', 'pending')|list -%}
+      {%- endif -%}
+      {%- if visible %}
         <div class="gt-tools">
-          <button disabled><svg aria-hidden="true"></svg>{{ '標籤分組' if chinese else 'Group tags' }}</button>
-          <button disabled><svg aria-hidden="true"></svg>{{ '組合搜尋' if chinese else 'Combine tags' }}</button>
-        </div>
-        {% set visible = gallery_tags.tags|rejectattr('hidden')|list %}
-        {% set labels = visible|map(attribute='label')|list %}
-        {% for ai in (false, true) %}
-          {% set row = visible|selectattr('ai')|list if ai else visible|rejectattr('ai')|list %}
-          {% if row %}
-          <div class="{{ 'gt-suggestions' if ai else 'gt-chips' }}">
-            {% for tag in row if tag.ai != 'pending' or gallery_tags.can_edit %}
-              {% set label = tag.group ~ ':' ~ tag.label if labels.count(tag.label) > 1 else tag.label %}
-              {% if ai %}
-              <button disabled class="gt-tag gt-ai{{ ' gt-pending' if tag.ai == 'pending' }}">{{ label }}</button>
-              {% else %}
-              <a class="gt-tag" href="{{ url_for('web.books_list', data='category', sort_param='stored', book_id=tag.id) }}">{{ label }}</a>
-              {% endif %}
-            {% endfor %}
+          <strong>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><path d="M3 3h9l10 10-9 9L3 12Z"/><circle cx="8" cy="8" r="1"/></svg>
+            {{ '標籤' if chinese else _('Tags') }}
+          </strong>
+          <div class="gt-actions">
+            <button type="button" class="gt-all" disabled aria-haspopup="dialog" aria-label="{{ '標籤分組' if chinese else 'Group tags' }}">{{ '分組' if chinese else 'Group' }}</button>
+            <button type="button" class="gt-combine" disabled aria-haspopup="dialog">{{ '組合搜尋' if chinese else 'Combine tags' }}</button>
           </div>
-          {% endif %}
-        {% endfor %}
+        </div>
+        {% set labels = visible|map(attribute='label')|list %}
+        <div class="gt-list">
+          {% for ai in (false, true) %}
+            {% set row = visible|selectattr('ai')|list if ai else visible|rejectattr('ai')|list %}
+            {% if row %}
+            <div class="{{ 'gt-suggestions' if ai else 'gt-chips' }}">
+              {% for tag in row %}
+                {% set label = tag.group ~ ':' ~ tag.label if labels.count(tag.label) > 1 else tag.label %}
+                {% if ai %}
+                <button type="button" disabled class="gt-tag gt-ai{{ ' gt-pending' if tag.ai == 'pending' }}">{{ label }}</button>
+                {% else %}
+                <a class="gt-tag" href="{{ url_for('web.books_list', data='category', sort_param='stored', book_id=tag.id) }}">{{ label }}</a>
+                {% endif %}
+              {% endfor %}
+            </div>
+            {% endif %}
+          {% endfor %}
+        </div>
       {% endif -%}
     </div>
   </div>

@@ -78,7 +78,8 @@ window.createDetailFavorites = function(bar, grid, render) {
             revision = data.revision;
             state.pages = data.items.sort((a, b) => a.page - b.page);
             byPage = new Map(state.pages.map((item) => [item.page, item]));
-            saved.textContent = zh ? "已收藏 " + state.pages.length + " 頁" : "Saved (" + state.pages.length + ")";
+            saved.textContent = zh ? "已收藏 " + state.pages.length + (bar.querySelector(".gh-locate") ? "" : " 頁") :
+                "Saved (" + state.pages.length + ")";
             saved.disabled = false;
             sync();
             if (state.filtered) render(false);

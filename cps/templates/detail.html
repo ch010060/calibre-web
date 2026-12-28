@@ -108,6 +108,37 @@
       </div>
       {% endif %}
       {% endset %}
+      {% set download_controls %}
+          {% if g.user.role_download() %}
+            {% if entry.data|length %}
+            <div class="btn-group" role="group">
+                {% if entry.data|length < 2 %}
+                  {% if not hub_enabled %}
+                  <button id="Download" type="button" class="btn btn-primary">
+                    {{_('Download')}} :
+                  </button>
+                  {% endif %}
+                  {% for format in entry.data %}
+                  <a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}" id="btnGroupDrop1{{format.format|lower}}" class="btn btn-primary{% if hub_enabled %} gallery-action gallery-download{% endif %}" role="button">
+                    {% if hub_enabled %}{{ icon('download') }}<span>{{ '下載' if chinese else _('Download') }}</span>
+                    {% else %}<span class="glyphicon glyphicon-download"></span>{{format.format}} ({{ format.uncompressed_size|filesizeformat }}){% endif %}
+                  </a>
+                  {% endfor %}
+                {% else %}
+                  <button id="btnGroupDrop1" type="button" class="btn btn-primary dropdown-toggle{% if hub_enabled %} gallery-action gallery-download{% endif %}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                    {% if hub_enabled %}{{ icon('download') }}<span>{{ '下載' if chinese else _('Download') }}</span>
+                    {% else %}<span class="glyphicon glyphicon-download"></span> {{_('Download')}} <span class="caret"></span>{% endif %}
+                  </button>
+                  <ul class="dropdown-menu" aria-labelledby="btnGroupDrop1">
+                  {% for format in entry.data %}
+                    <li><a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}">{{format.format}} ({{ format.uncompressed_size|filesizeformat }})</a></li>
+                  {% endfor %}
+                  </ul>
+                {% endif %}
+            </div>
+            {% endif %}
+          {% endif %}
+      {% endset %}
       {% set toolbar %}
       <div {% if hub_enabled %}id="gallery-toolbar" {% endif %}class="btn-toolbar" role="toolbar"
            data-read-label="{{ '閱讀' if chinese else _('Read') }}"
@@ -121,35 +152,7 @@
           {% elif g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
             <span class="ps-gallery" data-ps-pair="{{ entry.id }}"></span>
           {% endif %}
-          {% if g.user.role_download() %}
-            {% if entry.data|length %}
-            <div class="btn-group" role="group">
-                {% if entry.data|length < 2 %}
-                  {% if not hub_enabled %}
-                  <button id="Download" type="button" class="btn btn-primary">
-                    {{_('Download')}} :
-                  </button>
-                  {% endif %}
-                  {% for format in entry.data %}
-                  <a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}" id="btnGroupDrop1{{format.format|lower}}" class="btn btn-primary{% if hub_enabled %} gallery-action gallery-download{% endif %}" role="button">
-                    {% if hub_enabled %}{{ icon('download') }}{{ '下載' if chinese else _('Download') }}
-                    {% else %}<span class="glyphicon glyphicon-download"></span>{{format.format}} ({{ format.uncompressed_size|filesizeformat }}){% endif %}
-                  </a>
-                  {% endfor %}
-                {% else %}
-                  <button id="btnGroupDrop1" type="button" class="btn btn-primary dropdown-toggle{% if hub_enabled %} gallery-action gallery-download{% endif %}" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                    {% if hub_enabled %}{{ icon('download') }}{{ '下載' if chinese else _('Download') }}
-                    {% else %}<span class="glyphicon glyphicon-download"></span> {{_('Download')}} <span class="caret"></span>{% endif %}
-                  </button>
-                  <ul class="dropdown-menu" aria-labelledby="btnGroupDrop1">
-                  {% for format in entry.data %}
-                    <li><a href="{{ url_for('web.download_link', book_id=entry.id, book_format=format.format|lower, anyname=entry.id|string+'.'+format.format|lower) }}">{{format.format}} ({{ format.uncompressed_size|filesizeformat }})</a></li>
-                  {% endfor %}
-                  </ul>
-                {% endif %}
-            </div>
-            {% endif %}
-          {% endif %}
+          {% if not hub_enabled %}{{ download_controls }}{% endif %}
             {% if g.user.kindle_mail and entry.email_share_list %}
               {% if entry.email_share_list.__len__() == 1 %}
                 <div id="sendbtn" data-action="{{url_for('web.send_to_ereader', book_id=entry.id, book_format=entry.email_share_list[0]['format'], convert=entry.email_share_list[0]['convert'])}}" data-text="{{_('Send to E-Reader')}}" class="btn btn-primary postAction" role="button"><span class="glyphicon glyphicon-send"></span> {{entry.email_share_list[0]['text']}}</div>
@@ -403,7 +406,7 @@
         {% if page_stars %}
         <div id="favorite-pages" hidden data-url="{{ page_favorites_url }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if chinese else 0 }}">
           <div role="group" aria-label="{{ '頁面篩選' if chinese else _('Filter pages') }}">
-            <button type="button" aria-pressed="true">{{ '全部頁面' if chinese else _('All pages') }}</button>
+            <button type="button" aria-pressed="true">{{ ('全部' if chinese else _('All')) if hub_enabled else ('全部頁面' if chinese else _('All pages')) }}</button>
             <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
           </div>
           {% if hub_enabled %}

@@ -36,6 +36,19 @@
     const primary = one(".gh-primary");
     const icon = primary.querySelector("svg");
     const restart = one(".gh-restart");
+    const sheet = one(".gh-sheet");
+    one(".gh-menu").onclick = (event) => {
+        event.currentTarget.focus({preventScroll: true});
+        sheet.showModal();
+    };
+    sheet.querySelector("button").onclick = () => sheet.close();
+    sheet.addEventListener("click", (event) => {
+        if (event.target.closest("a[href]")) sheet.close();
+        if (event.target !== sheet) return;
+        const rect = sheet.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) sheet.close();
+    });
     const locate = bar.querySelector(".gh-locate");
     locate.onclick = () => grid.dispatchEvent(new Event("gallery-locate"));
     for (const id of ["thumbs-prev", "thumbs-next"]) {
@@ -62,8 +75,9 @@
         grid.dispatchEvent(new Event("gallery-position"));
         locate.hidden = !page;
         locate.textContent = t("定位第 " + page + " 頁", "Locate p. " + page);
-        one(".gh-status strong").textContent = labels[status] + (total ?
-            "　" + (page || 0) + " / " + total + t(" 頁", " pp.") : page ? " · " + page : "");
+        one(".gh-status strong").textContent = total ? page + " / " + total + t(" 頁", " pp.") :
+            labels[status] + (page ? " · " + page : "");
+        one(".gh-status").title = labels[status];
         const time = one("time");
         time.textContent = when ? new Date(when).toLocaleDateString() : "";
         time.title = when ? new Date(when).toLocaleString() : "";

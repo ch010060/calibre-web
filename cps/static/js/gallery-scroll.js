@@ -241,7 +241,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             grid.replaceChildren(cards);
         }
         moved = false;
-        all.textContent = t("全部頁面", "All pages") + (pages.count() ? " " + pages.count() : "");
+        all.textContent = t("全部", "All") + (pages.count() ? " " + pages.count() : "");
         end.hidden = true;
         watch();
         if (switching && !positions[tab]) {

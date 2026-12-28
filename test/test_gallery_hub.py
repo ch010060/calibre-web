@@ -81,21 +81,32 @@ class GalleryHubTest(unittest.TestCase):
             page.wait_for_function("n => getComputedStyle(document.querySelector('#thumbs-grid'))"
                                    ".gridTemplateColumns.split(' ').length === n", arg=columns)
             self.assertLessEqual(page.locator("#gallery-hub").evaluate("e=>e.scrollWidth-e.clientWidth"), 1)
-            for button in ("#add-to-shelf", "#have_read_cb", ".gallery-download", "#edit_book", "#archived_cb"):
+            actions = page.locator(".gh-buttons").bounding_box()
+            for selector in (".gh-primary", ".gallery-download", ".gh-menu"):
+                button = page.locator(selector).bounding_box()
+                self.assertAlmostEqual(button["y"], actions["y"], delta=1)
+                self.assertGreaterEqual(button["height"], 44)
+            self.assertFalse(page.is_visible("#edit_book"))
+            page.tap(".gh-menu")
+            for button in ("#add-to-shelf", "#have_read_cb", ".gh-restart", "#edit_book", "#archived_cb"):
                 self.assertTrue(page.is_visible(button), button)
-            tools = page.locator(".gt-tools").bounding_box()
+            page.keyboard.press("Escape")
+            self.assertTrue(page.locator(".gh-menu").evaluate("e => document.activeElement === e"))
+            tags = page.locator("#gallery-tags").bounding_box()
             cover = page.locator("#detailcover").bounding_box()
             badges = page.locator(".gh-line").bounding_box()
+            title = page.locator("#title").bounding_box()
+            self.assertGreaterEqual(badges["x"], cover["x"] + cover["width"])
+            self.assertAlmostEqual(tags["x"], actions["x"], delta=1)
+            self.assertAlmostEqual(tags["width"], actions["width"], delta=1)
+            self.assertLessEqual(tags["y"] - actions["y"] - actions["height"], 12)
             if width >= 1024:
-                self.assertGreaterEqual(badges["y"], cover["y"] + cover["height"])
-                self.assertAlmostEqual(badges["x"], cover["x"], delta=1)
-                self.assertAlmostEqual(page.locator("#title").bounding_box()["y"], cover["y"], delta=1)
-                self.assertAlmostEqual(tools["y"], page.locator("#archived_cb").bounding_box()["y"], delta=1)
-            if width <= 390:
-                self.assertGreaterEqual(badges["x"], cover["x"] + cover["width"])
-                self.assertAlmostEqual(tools["width"], page.locator("#gallery-hub").bounding_box()["width"], delta=1)
-                self.assertAlmostEqual(page.locator(".gt-all").bounding_box()["width"],
-                                       page.locator(".gt-combine").bounding_box()["width"], delta=1)
+                self.assertGreater(badges["y"], title["y"])
+                self.assertAlmostEqual(title["y"], cover["y"], delta=1)
+                self.assertAlmostEqual(actions["x"], title["x"], delta=1)
+            else:
+                self.assertLess(badges["y"], title["y"])
+                self.assertAlmostEqual(actions["x"], cover["x"], delta=1)
         self.assertEqual(page.locator(".gh-options, #gallery-more, .gallery-facts:visible").count(), 0)
         self.assertEqual(page.locator(".gh-badge").all_inner_texts(), ["中文", "日文", "CBZ"])
         self.assertEqual(page.inner_text(".gh-series a"), "Coast")
