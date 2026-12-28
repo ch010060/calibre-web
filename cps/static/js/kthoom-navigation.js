@@ -1,6 +1,6 @@
 /* eslint-env es6 */
 /* global getElem, settings, totalImages, pageQueue, currentImage:true, getSpreadIndices,
-          pageDisplayUpdate, toggleReaderControls */
+          readingPoint, pageDisplayUpdate, createReaderControls, toggleReaderControls */
 /* exported createReaderNavigation */
 
 // Controls use 1-based page numbers. Only a confirmed jump touches the render queue.
@@ -19,6 +19,7 @@ function createReaderNavigation() {
     const next = getElem("reader-step-next");
     const timeline = getElem("reader-timeline");
     const history = [];
+    window.readerControls = createReaderControls();
     let shown = 0;
     let pending = null;
     let pointer = null;
@@ -31,7 +32,10 @@ function createReaderNavigation() {
     function updateBack() {
         back.hidden = !history.length;
         if (history.length) {
-            back.querySelector("span").textContent = back.dataset.label.replace("{page}", history[history.length - 1]);
+            back.dataset.page = history[history.length - 1].page;
+            back.title = back.dataset.label.replace("{page}", back.dataset.page);
+            back.setAttribute("aria-label", back.title);
+            back.querySelector("span").textContent = back.title;
         }
     }
 
@@ -59,7 +63,7 @@ function createReaderNavigation() {
         if (!returning && shown === page && currentImage === page - 1) return;
         // The TOC can rescue a slow or damaged initial page before any canvas
         // has committed. There is then no previous page to return to.
-        pending = shown ? {page, returning} : null;
+        pending = shown ? {page, returning, point: readingPoint} : null;
         currentImage = page - 1;
         pageDisplayUpdate();
     }
@@ -68,11 +72,13 @@ function createReaderNavigation() {
         const page = index + 1;
         // A slow, failed or superseded request is never a return destination.
         const jumped = pending && page === pending.page;
+        let returnPoint;
         if (jumped) {
             if (pending.returning) {
-                history.pop();
+                // A retry or resize may have superseded the first render request.
+                returnPoint = history.pop().point;
             } else if (!getSpreadIndices(index).includes(shown - 1)) {
-                history.push(shown);
+                history.push({page: shown, point: pending.point});
             }
         }
         pending = null;
@@ -90,10 +96,11 @@ function createReaderNavigation() {
         const fraction = (page - 1) / Math.max(1, totalImages - 1);
         timeline.style.setProperty("--read", (fraction * 100) + "%");
         if (jumped) toggleReaderControls(true);
+        return returnPoint;
     }
 
     function goBack() {
-        if (history.length) jump(history[history.length - 1], true);
+        if (history.length) jump(history[history.length - 1].page, true);
     }
 
     async function loadImages(neighbors) {

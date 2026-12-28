@@ -181,5 +181,5 @@ function createReaderToolbar() {
         return true;
     }
 
-    return {sync, handleKey, active: () => !!opener};
+    return {sync, handleKey, active: () => !!opener || window.readerControls.active()};
 }

@@ -1,0 +1,69 @@
+{% macro choice(key, value, label) -%}
+<button type="button" data-pref="{{ key }}" value="{{ value }}" aria-pressed="false">{{ label }}</button>
+{%- endmacro %}
+<dialog id="reader-sheet" closedby="any" aria-labelledby="reader-sheet-title" data-zh="{{ 1 if traditional else 0 }}">
+  <header><h2 id="reader-sheet-title"></h2>
+    <button type="button" data-close aria-label="{{ _('Close') }}">×</button>
+  </header>
+  <section id="sheet-jump" hidden>
+    <div class="sheet-row">
+      <div class="sheet-switch">
+        <button type="button" id="jump-all">{{ '全部頁面' if traditional else _('All pages') }}</button>
+        {% if page_favorites_config %}
+        <button type="button" id="jump-saved">{{ '已收藏' if traditional else _('Saved pages') }} <span></span></button>
+        {% endif %}
+      </div>
+      <div>
+        <button type="button" data-block="-1" aria-label="{{ _('Previous') }}">‹</button>
+        <button type="button" data-block="1" aria-label="{{ _('Next') }}">›</button>
+      </div>
+    </div>
+    <div id="jump-tiles"></div>
+    <form class="sheet-row">
+      <button type="button" data-step="-1" aria-label="{{ '上一頁' if traditional else _('Previous page') }}">−</button>
+      <input type="number" id="jump-number" min="1" required inputmode="numeric" aria-label="{{ jump_label }}">
+      <button type="button" data-step="1" aria-label="{{ '下一頁' if traditional else _('Next page') }}">＋</button>
+      <button type="submit" class="sheet-primary"></button>
+    </form>
+  </section>
+  <section id="sheet-gestures" hidden>
+    <div id="gesture-zones"><span></span><span>{{ '工具列' if traditional else _('Controls') }}</span><span></span></div>
+    <p id="gesture-hint"></p>
+    <dl>
+      <dt>{{ '長按' if traditional else _('Hold') }}</dt><dd id="gesture-hold"></dd>
+      <dt>{{ '雙指開合' if traditional else _('Pinch') }}</dt><dd>{{ '調整畫面倍率' if traditional else _('Zoom the view') }}</dd>
+      <dt>{{ '單指拖曳' if traditional else _('Drag') }}</dt><dd>{{ '移動放大後的畫面' if traditional else _('Pan while zoomed') }}</dd>
+    </dl>
+    <div class="sheet-row">
+      <button type="button" data-sheet="preferences">{{ '手勢設定' if traditional else _('Preferences') }}</button>
+      <button type="button" class="sheet-primary" data-close>{{ '知道了' if traditional else _('Done') }}</button>
+    </div>
+  </section>
+  <section id="sheet-preferences" hidden>
+    <div id="gesture-scope">
+      <h3>{{ '套用範圍' if traditional else _('Apply to') }}</h3>
+      <div class="sheet-switch">
+        {{ choice('scope', 'account', '帳號同步' if traditional else _('Account')) }}
+        {{ choice('scope', 'device', '此裝置' if traditional else _('This device')) }}
+      </div>
+      <p id="scope-hint"></p>
+    </div>
+    <h3>{{ '手勢配置' if traditional else _('Tap zones') }}</h3>
+    <div class="sheet-switch">
+      {{ choice('profile', 'standard', '標準' if traditional else _('Standard')) }}
+      {{ choice('profile', 'turn', '翻頁優先' if traditional else _('Page turns')) }}
+      {{ choice('profile', 'onehand', '單手' if traditional else _('One hand')) }}
+    </div>
+    <p id="profile-hint"></p>
+    {% for key, label in [('lens', '長按暫時放大' if traditional else _('Hold to magnify')),
+                          ('dense', '密集工具列' if traditional else _('Compact controls'))] %}
+    <div class="sheet-row"><label for="pref-{{ key }}">{{ label }}</label>
+      <button type="button" role="switch" id="pref-{{ key }}" data-pref="{{ key }}"></button>
+    </div>
+    {% endfor %}
+    <div class="sheet-row">
+      <button type="button" data-sheet="gestures">{{ '查看手勢' if traditional else _('Gestures') }}</button>
+      <button type="button" class="sheet-primary" data-close>{{ '完成' if traditional else _('Done') }}</button>
+    </div>
+  </section>
+</dialog>

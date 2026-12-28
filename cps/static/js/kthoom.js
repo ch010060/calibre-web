@@ -16,7 +16,8 @@
 
 */
 /* eslint-env es6 */
-/* global createPageFavorites, createReaderPreferences, updateArrows */
+/* global createReaderLens */
+/* global createPageFavorites, createReaderPreferences, createReaderDevice, updateArrows */
 /* global screenfull, opera, loadArchiveFormats, archiveOpenFile */
 /* global createPageQueue, createReaderNavigation, createReaderToolbar, createSpreadControls, spreadIndices, normalizeCacheMiB, ZipStream, calibre, setBookmark */
 /* exported init, imageFiles, getSafeCanvasLimits, applyCanvasBackingSize, recordRenderSample,
@@ -222,6 +223,7 @@ kthoom.loadSettings = function() {
         kthoom.setSettings();
         return;
     }
+    window.readerDevice = createReaderDevice();
     try {
         if (!localStorage.kthoomSettings) {
             return;
@@ -878,6 +880,9 @@ function rememberReadingPoint(content) {
 
 // Reading state belongs to the visible page, never to a cancelled request.
 function onPageCommitted(fromScroll, point) {
+    // The first layout can re-commit the same bitmap during a long press.
+    if (savedPage !== currentImage) window.readerLens?.close();
+    point = readerNavigation.commit(currentImage) || point;
     const content = getElem("mainContent");
     if (point && point.page === currentImage && point.mode === settings.pageDisplay) {
         const box = pageSlots[currentImage].getBoundingClientRect();
@@ -896,7 +901,6 @@ function onPageCommitted(fromScroll, point) {
     }
     readerLeft = content.scrollLeft;
     updateProgress(100);
-    readerNavigation.commit(currentImage);
     window.readerContinuity?.commit();
     if (!readerTour && window.CalibreTour) mountReaderTour();
     if (pageFavorites) pageFavorites.commit(kthoomRenderStats.displayed);
@@ -1296,7 +1300,7 @@ kthoom.syncReaderWheel = (() => {
     let consumedDirection = 0;
     let beganAtEnd = false;
     function onWheel(event) {
-        if (!pageQueue || event.defaultPrevented || event.ctrlKey || event.metaKey ||
+        if (!pageQueue || window.readerLens?.active() || event.defaultPrevented || event.ctrlKey || event.metaKey ||
             event.shiftKey || event.altKey || window.visualViewport?.scale > 1 ||
             window.readerEnd?.isOpen() || readerTour?.active() || readerToolbar.active() ||
             readerNavigation.active() || readerSpreads.active() || event.currentTarget.closest("[inert]") ||
@@ -1357,7 +1361,14 @@ kthoom.syncReaderWheel = (() => {
 
 function keyHandler(evt) {
     if (evt.defaultPrevented || evt.isComposing || evt.keyCode === 229 ||
-        evt.ctrlKey || evt.altKey || evt.metaKey || window.readerEnd?.isOpen()) return;
+        evt.ctrlKey || evt.altKey || evt.metaKey || window.readerEnd?.isOpen() || window.readerControls?.active()) return;
+    if (window.readerLens?.active()) {
+        if (evt.key === "Escape") {
+            evt.preventDefault();
+            window.readerLens.close();
+        }
+        return;
+    }
     if (readerTour?.active() || evt.target.closest?.("#operation-tour")) return;
     if (getElem("settings-modal").classList.contains("md-show")) {
         if (evt.key === "Escape" && !evt.shiftKey && !evt.repeat) {
@@ -1468,6 +1479,7 @@ async function init(filename) {
     let cancelled = false;
     // Helper to map a pointer (mouse/touch) location on the canvas to a flip action
     function flipByPointer(event, target) {
+        if (window.visualViewport?.scale > 1 || window.readerLens?.active()) return;
         var evt = event || window.event;
         var canvasEl = (target && target.tagName && target.tagName.toLowerCase() === 'canvas')
             ? target
@@ -1493,7 +1505,10 @@ async function init(filename) {
         if (end <= start) return;
         const fraction = ((vertical ? clientY : clientX) - start) / (end - start);
         const left = !strip && settings.rotateTimes >= 2 ? fraction > 0.5 : fraction < 0.5;
-        if (fraction >= 0.35 && fraction <= 0.65) {
+        const profile = window.readerControls?.profile();
+        const lower = clientY > viewport.top + (viewport.height * 0.75);
+        const edge = profile === "turn" || (profile === "onehand" && lower) ? 0.43 : 0.35;
+        if (fraction >= edge && fraction <= 1 - edge) {
             content.focus({preventScroll: true});
             toggleReaderControls();
         } else if (left) {
@@ -1741,10 +1756,16 @@ async function init(filename) {
 
 
     const surface = getElem("mainContent");
+    window.readerLens = createReaderLens(surface, () => {
+        cancelled = true;
+    }, () =>
+        !pageQueue || pageQueue.pendingJump() || readerTour?.active() || readerNavigation.active() ||
+        readerToolbar.active() || readerSpreads.active() ||
+        getElem("settings-modal").classList.contains("md-show") || window.readerEnd?.isOpen());
     surface.addEventListener("touchstart", (event) => {
         const point = event.touches[0];
         touchStart = {x: point.clientX, y: point.clientY, time: event.timeStamp};
-        cancelled = event.touches.length !== 1;
+        cancelled = event.touches.length !== 1 || window.readerLens.active();
     }, {passive: true});
     surface.addEventListener("touchmove", (event) => {
         const point = event.touches[0];
@@ -1761,7 +1782,7 @@ async function init(filename) {
         if (!cancelled && !(window.visualViewport?.scale > 1)) swipe();
     }
     $("#mainContent").on("pointerdown touchstart", function(event) {
-        if (event.type === "pointerdown") cancelled = false;
+        if (event.type === "pointerdown") cancelled = event.originalEvent.isPrimary === false || window.readerLens.active();
         tapHandled = false;
     }).swipe({
         swipeRight: function() { turn(showLeftPage); },
