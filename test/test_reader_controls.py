@@ -40,9 +40,12 @@ class ReaderControlsTest(unittest.TestCase):
         page.locator("#jump-saved").tap()
         page.locator("#sheet-jump [type=submit]").tap()
         self.wait_page(page, 11)
-        page.locator("#reader-jump-back").tap()
+        # The document can already be idle while the return bookmark is in flight.
+        with page.expect_response(lambda r: r.url.endswith("/web.set_bookmark") and
+                                  "bookmark=0" in r.request.post_data.split("&")) as saved:
+            page.locator("#reader-jump-back").tap()
         self.wait_page(page, 1)
-        page.wait_for_load_state("networkidle")
+        self.assertEqual(saved.value.status, 204)
         self.assertEqual(self.bookmarks, [0, 10, 0])
         self.assertFalse(self.writes)
 
