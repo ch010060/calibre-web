@@ -585,17 +585,7 @@
             return cards;
           }
 
-          function showBatch(first, cards) {
-            start = first;
-            var length = listLength();
-            var end = Math.min(length, start + perPage - 1);
-            rangeEl.textContent = length ? start + '–' + end + ' / ' + length : '0 / 0';
-            updateButtons(first);
-            grid.replaceChildren(cards);
-            // Start visible thumbnails before the deferred gallery scripts run.
-            var restoring = (history.state && history.state.galleryScroll) ||
-                            (window.frameElement && window.frameElement.savedPosition);
-            if (grid.galleryPages && (!restoring || !grid.galleryPages.layout)) {
+          function startVisible() {
               Array.from(grid.querySelectorAll('img[data-thumbnail]')).filter(function(image) {
                 if (!grid.galleryPages.layout) return true;
                 var rect = image.closest('.thumb-col').getBoundingClientRect();
@@ -608,7 +598,18 @@
                 image.src = image.dataset.thumbnail;
                 delete image.dataset.thumbnail;
               });
-            }
+          }
+
+          function showBatch(first, cards) {
+            start = first;
+            var length = listLength();
+            var end = Math.min(length, start + perPage - 1);
+            rangeEl.textContent = length ? start + '–' + end + ' / ' + length : '0 / 0';
+            updateButtons(first);
+            grid.replaceChildren(cards);
+            var restoring = (history.state && history.state.galleryScroll) ||
+                            (window.frameElement && window.frameElement.savedPosition);
+            if (grid.galleryPages && (!restoring || !grid.galleryPages.layout)) startVisible();
             if (favorites) favorites.decorate();
             markProgress();
             if (saved && length) {
@@ -715,6 +716,7 @@
             grid.galleryPages = {
               length: listLength,
               build: buildCards,
+              startVisible: startVisible,
               batch: perPage,
               count: function() { return total; },
               favorites: favorites,

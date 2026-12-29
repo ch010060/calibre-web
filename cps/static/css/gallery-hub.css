@@ -277,6 +277,10 @@ html[lang^=zh] #gallery-hub .cf-star::after { content: "追蹤"; }
 .gh-active #favorite-pages [role=group] { border: 0; padding: 0; background: none; gap: 8px; }
 .gh-active #favorite-pages :is([aria-pressed], fieldset button) { padding: 0 6px; border-radius: 0; border: 0; background: none; }
 .gh-active #favorite-pages [aria-pressed=true] { box-shadow: inset 0 -3px #ffd16b; color: #ffda82; }
+@container (width > 740px) {
+    /* Reserve four digits before the archive count arrives. */
+    .gh-fluid #favorite-pages [role=group] button:first-child { min-width: calc(2em + 5ch + 12px); }
+}
 .gh-density select { display: none; }
 .gh-fluid .page-thumbnails #thumbs-grid {
     grid-template-columns: repeat(var(--gh-columns), minmax(0, 1fr)) !important;

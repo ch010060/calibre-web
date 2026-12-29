@@ -94,8 +94,23 @@ class GalleryFirstPaintTest(unittest.TestCase):
         page.wait_for_function("""document.querySelector('#thumbs-grid [data-page="220"] img')?.naturalWidth > 0""")
         self.assertFalse([n for n in requests if n <= 28])
 
+        # A rejected cache revision defers the count until after hub startup.
+        original = html
+        html = book_page(["cbz"], pages=0, thumbnails=True, hub=state)
+        page.set_viewport_size(dict(width=1920, height=879))
+        counts = []
+        page.route("**/web.page_count", lambda route: counts.append(route))
+        with page.expect_request("**/web.page_count"):
+            page.goto("http://gallery.test/book/7?late", wait_until="domcontentloaded")
+        page.wait_for_function("!!document.querySelector('#thumbs-grid').galleryPages.render")
+        saved_x = tabs.nth(1).bounding_box()["x"]
+        counts.pop().fulfill(json={"count": 320})
+        page.wait_for_selector("#thumbs-grid img[src]")
+        self.assertAlmostEqual(tabs.nth(1).bounding_box()["x"], saved_x, delta=1)
+        self.assertEqual(grid.locator("img").first.get_attribute("fetchpriority"), "high")
+
         # Without measured slots the original paged fallback must remain usable.
-        html = html.replace('<script src="/static/js/gallery-scroll.js"></script>', '')
+        html = original.replace('<script src="/static/js/gallery-scroll.js"></script>', '')
         page.goto("http://gallery.test/book/7?fallback")
         self.assertFalse(page.evaluate("!!window.prepareGalleryGrid"))
         self.assertEqual(grid.locator("img[src][loading=eager]").count(), 8)
