@@ -301,7 +301,8 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             String(saved.filtered ? saved.pages[0]?.page : 1))) {
             waiting.clear();
             active.forEach(cancel);
-            const cards = pages.build(1, 8);
+            // The observer starts the visible rows after restoring this tab's position.
+            const cards = pages.build(1, 0);
             saved.decorate(cards);
             grid.replaceChildren(cards);
         }

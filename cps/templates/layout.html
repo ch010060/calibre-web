@@ -447,8 +447,10 @@
     <!-- Include all compiled plugins (below), or include individual files as needed -->
     <script src="{{ url_for('static', filename='js/libs/bootstrap.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/underscore-umd-min.js') }}"></script>
+    {% if not hub_enabled %}
     <script src="{{ url_for('static', filename='js/libs/intention.min.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/context.min.js') }}"></script>
+    {% endif %}
     {% if not (native_grid or page in ('personal_home', 'reading_history', 'collections', 'page_favorites', 'creator_follows', 'similar_books')) %}
     {# Warm TouchSwipe for the reader without blocking the gallery parser. #}
     <script{% if hub_enabled %} defer fetchpriority="low"{% endif %} src="{{ url_for('static', filename='js/libs/plugins.js') }}"></script>

@@ -191,7 +191,8 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
     def test_detail_content_thumbnails_prioritize_initial_visible_batch(self):
         detail = DETAIL.read_text(encoding="utf-8")
 
-        self.assertIn("var eagerCount = 8;", detail)
+        self.assertIn("var eagerCount = grid.galleryPages && grid.galleryPages.layout ? 0 : 8;", detail)
+        self.assertIn("if (!index) image.fetchPriority = 'high';", detail)
         self.assertIn("img.fetchPriority = 'high';", detail)
         self.assertNotIn("[thumbs]", detail)
 

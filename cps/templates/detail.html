@@ -527,7 +527,9 @@
             // The first batch can be parsed before caliBlur finishes the layout.
             if (grid.galleryPages && grid.galleryPages.render) return grid.galleryPages.render();
             if (grid.galleryPages && grid.galleryPages.layout) grid.galleryPages.layout.measure();
-            var eagerCount = 8;
+            // In continuous mode wait for the reserved slots to be measurable.
+            // A short viewport or a deep return may not show any of pages 1–8.
+            var eagerCount = grid.galleryPages && grid.galleryPages.layout ? 0 : 8;
             showBatch(start, buildCards(start, eagerCount));
           }
 
@@ -595,9 +597,13 @@
             if (grid.galleryPages && (!restoring || !grid.galleryPages.layout)) {
               Array.from(grid.querySelectorAll('img[data-thumbnail]')).filter(function(image) {
                 if (!grid.galleryPages.layout) return true;
-                var rect = image.getBoundingClientRect();
+                var rect = image.closest('.thumb-col').getBoundingClientRect();
                 return rect.top < window.innerHeight && rect.bottom > 0 && rect.height > 0;
-              }).forEach(function(image) {
+              }).forEach(function(image, index) {
+                if (grid.galleryPages.layout && index < 8) {
+                  image.loading = 'eager';
+                  if (!index) image.fetchPriority = 'high';
+                }
                 image.src = image.dataset.thumbnail;
                 delete image.dataset.thumbnail;
               });

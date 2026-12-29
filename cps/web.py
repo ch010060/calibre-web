@@ -26,12 +26,13 @@ import mimetypes
 import secrets
 import chardet  # dependency of requests
 from collections import namedtuple
+from time import perf_counter
 try:
     import gevent
 except ImportError:
     gevent = None
 
-from flask import Blueprint, current_app, g, jsonify
+from flask import Blueprint, after_this_request, current_app, g, jsonify
 from flask import request, redirect, send_from_directory, make_response, flash, abort, url_for
 from flask_babel import gettext as _
 from flask_babel import lazy_gettext as N_
@@ -98,6 +99,38 @@ except ImportError:
     register_user_with_oauth = logout_oauth_user = get_oauth_status = None
 
 from functools import wraps
+
+
+@app.before_request
+def time_book_request():
+    """Measure the Flask portion only. No proxy, queue or network time."""
+    if request.endpoint not in ("web.books_list", "web.show_book") or request.method != "GET":
+        return
+    if request.endpoint == "web.books_list" and (request.view_args.get("data") != "newest"
+                                                 or request.headers.get("X-Library-Prefetch")):
+        return
+    start = perf_counter()
+    marks = request.environ["calibre.book_timing"] = []
+
+    @after_this_request
+    def finish(response):
+        if (response.status_code == 200 and marks and current_user.is_authenticated
+                and not current_user.is_anonymous):
+            fields = ["app;dur=%.2f" % ((perf_counter() - start) * 1000)]
+            previous = start
+            for name, end in marks:
+                fields.append("%s;dur=%.2f" % (name, (end - previous) * 1000))
+                previous = end
+            if "Server-Timing" in response.headers:
+                fields.append(response.headers["Server-Timing"])
+            response.headers["Server-Timing"] = ", ".join(fields)
+        return response
+
+
+def _book_phase(name):
+    marks = request.environ.get("calibre.book_timing")
+    if marks is not None:
+        marks.append((name, perf_counter()))
 
 
 @app.before_request
@@ -1179,6 +1212,7 @@ def render_books_list(data, sort_param, book_id, page):
                                                                 True, config.config_read_column,
                                                                 refresh_rows=website == "newest",
                                                                 include_random=not blur_latest)
+        _book_phase("query")
         # Only the two unfiltered sidebar links may negotiate row reuse.
         # Always resolve saved sorting and run the authorized query first.
         if (data == "newest" and page == 1 and sort_param in ("stored", "new")
@@ -1189,8 +1223,10 @@ def render_books_list(data, sort_param, book_id, page):
                 and blur_latest and current_user.is_authenticated and not current_user.is_anonymous):
             from .library_revisit import render_latest
             return render_latest(entries, pagination, _(u"Books"))
-        return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
+        result = render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                      title=_(u"Books"), page=website, order=order[1])
+        _book_phase("render")
+        return result
 
 
 def _personal_list(data, page, order):
@@ -1716,6 +1752,8 @@ def books_list(data, sort_param, book_id, page):
         response = make_response(render_books_list(data, sort_param, book_id, page))
         response.headers["Cache-Control"] = "private, no-store"
         return response
+    if data == "newest":
+        _book_phase("before")
     return render_books_list(data, sort_param, book_id, page)
 
 
@@ -2799,8 +2837,10 @@ def similar_books(book_id):
 @web.route("/book/<int:book_id>")
 @login_required_if_no_ano
 def show_book(book_id):
+    _book_phase("before")
     entries = calibre_db.get_book_read_archived(book_id, config.config_read_column, allow_show_archived=True)
     if entries:
+        _book_phase("query")
         read_book = entries[1]
         archived_book = entries[2]
         entry = entries[0]
@@ -2840,10 +2880,13 @@ def show_book(book_id):
             warm = dict(account=current_user.id, count=settings.get("prefetch", 5))
         is_xhr = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
         summary, tags = None, []
+        _book_phase("meta")
         if favorites_url and not is_xhr and g.current_theme == 1 and config.config_content_thumbs_enabled:
             from . import ai_tags, gallery_context
             summary = gallery_context.summary(entry, fmt)
+            _book_phase("progress")
             tags = ai_tags.gallery(entry)
+            _book_phase("tags")
         result = render_title_template('detail.html',
                                      discovery_enabled=bool(summary and _discovery_path()),
                                      gallery_summary=summary, gallery_tags=tags,
@@ -2858,6 +2901,7 @@ def show_book(book_id):
                                      books_shelfs=book_in_shelves,
                                      page="book",
                                      config=config)
+        _book_phase("render")
         if summary:
             result = make_response(result)
             result.headers["Cache-Control"] = "private, no-store"

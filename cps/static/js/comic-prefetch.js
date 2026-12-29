@@ -194,9 +194,11 @@
             if (signal.aborted || document.hidden || performance.now() > deadline) return;
             // Later rows have a separate, bounded queue. Waiting for those
             // requests would make reader warm-up depend on gallery density.
-            const images = grid.querySelectorAll("img:not([data-thumbnail])");
+            // The initial slots exist even when all of them are below the fold.
+            // Count visible ones still waiting for the observer to assign src.
+            const images = grid.querySelectorAll(".thumb-col:not([data-index]) img, img:not([data-thumbnail])");
             if (!images.length || Array.from(images).some((image) => {
-                if (image.complete) return false;
+                if (image.complete && image.hasAttribute("src")) return false;
                 const rect = image.getBoundingClientRect();
                 return rect.top < innerHeight && rect.bottom > 0;
             })) {
