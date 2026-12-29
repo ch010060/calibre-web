@@ -211,6 +211,43 @@ class LibraryNavigationTest(unittest.TestCase):
         pending[0].abort()
         self.assertEqual(len(self.docs), 1)
 
+    def test_sidebar_rows_are_inert_and_revalidated_before_reuse(self):
+        page = self.open_list()
+        html = library_page(current=1, endpoint="web.books_list", books=[("Fresh", "Writer")])
+        fragment = page.evaluate("""html => {
+            const result = document.createElement("template");
+            result.innerHTML = html;
+            const doc = result.content;
+            const marker = document.createElement("template");
+            marker.id = "reuse-library-rows";
+            doc.querySelector("#row-grid").replaceWith(marker);
+            doc.querySelector("#row-list").remove();
+            return result.innerHTML;
+        }""", html)
+        requests = []
+
+        def reply(route):
+            if route.request.is_navigation_request():
+                return route.fulfill(content_type="text/html", body=(
+                    "<!doctype html><style>@view-transition { navigation: auto; }</style><p>Sign in</p>"))
+            requests.append(route.request.headers.get("x-library-rows"))
+            body = html if len(requests) == 1 else fragment
+            if len(requests) == 3:
+                body = body.replace('data-account="1"', 'data-account="2"')
+            route.fulfill(content_type="text/html", headers={"X-Library-Rows": "verified"}, body=body)
+
+        page.route("**/newest/*/1", reply)
+        page.locator("#nav_new > a").click()
+        title = page.locator("#row-grid .library-title-link").first
+        page.wait_for_function("document.querySelector('#row-grid .library-title-link').textContent === 'Fresh'")
+        title.evaluate("el => el.textContent = 'Changed in live grid'")
+        page.locator("#nav_recent > a").click()
+        page.wait_for_function("document.querySelector('#row-grid .library-title-link').textContent === 'Fresh'")
+        self.assertEqual(requests, ["initial", "verified"])
+        with page.expect_navigation():
+            page.locator("#nav_new > a").click()
+        self.assertEqual(page.locator("body").inner_text(), "Sign in")
+
     def test_mismatched_account_falls_back_to_full_navigation(self):
         page = self.open_list()
 

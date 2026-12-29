@@ -108,6 +108,69 @@ class LibraryQueryTest(unittest.TestCase):
             ctx = web.render_books_list(section, sort, "1", page)
         return [row.Books.id for row in ctx["entries"]], ctx["pagination"].total_count
 
+    def test_loaded_entities_do_not_override_new_permissions_or_titles(self):
+        from sqlalchemy.orm.attributes import set_committed_value
+        from cps import usermanagement
+
+        # Keep old instances strongly referenced across requests like the running service.
+        reader = self.library.session.query(ub.User).filter_by(id=7).one()
+        original = reader.denied_tags
+        set_committed_value(reader, "denied_tags", "stale")
+        self.assertEqual(usermanagement.load_user("7").denied_tags, original)
+        set_committed_value(reader, "denied_tags", "stale")
+        self.assertEqual(usermanagement._fetch_user_by_name("Reader").denied_tags, original)
+        book = self.library.session.query(db.Books).filter_by(id=1).one()
+        author = book.authors[0]
+        set_committed_value(book, "title", "stale")
+        set_committed_value(author, "name", "stale")
+        with self.app.test_request_context("/"):
+            rows = web.render_books_list("newest", "new", 1, 1)["entries"]
+        item = next(entry.Books for entry in rows if entry.Books.id == 1)
+        self.assertEqual(item.title, "海 10")
+        self.assertEqual(item.authors[0].name, "南川|澪")
+
+    def test_latest_rows_require_fresh_permissions_data_and_sort(self):
+        from flask import g
+        from cps import library_revisit as revisit
+
+        user = web.current_user
+        user.role, user.allowed_column_value, user.denied_column_value = 1, "", ""
+        cfg = self.library.config
+        cfg.config_calibre_uuid, cfg.config_calibre_web_title = "test", "Library"
+        cfg.config_books_per_page = 4
+        with patch.object(revisit, "current_user", user), patch.object(revisit, "config", cfg), \
+                patch.object(revisit, "get_locale", return_value="en"), \
+                patch.object(revisit, "book_last_modified", return_value="original") as cover, \
+                patch.object(revisit, "cover_languages", return_value={}) as languages, \
+                patch.object(revisit, "library_progress", return_value={}) as progress, \
+                patch.object(revisit, "render_template", return_value="rows") as html:
+            def visit(key="initial", sort="stored", url="/"):
+                with self.app.test_request_context(url, headers={"X-Library-Rows": key}):
+                    g.current_theme, g.user = 1, user
+                    return web.render_books_list("newest", sort, 1, 1)
+
+            initial = visit()
+            self.assertIn("no-store", initial.cache_control.to_header())
+            self.assertFalse(html.call_args.kwargs["reuse_rows"])
+            key = initial.headers["X-Library-Rows"]
+            self.assertEqual(visit(key, "new").headers["X-Library-Rows"], key)
+            self.assertTrue(html.call_args.kwargs["reuse_rows"])
+            for field, value in (("id", 8), ("role", 2), ("denied_column_value", "blocked"),
+                                 ("list_denied_tags", lambda: ["Hidden", "水_%"])):
+                with self.subTest(field=field), patch.object(user, field, value):
+                    self.assertNotEqual(visit(key).headers["X-Library-Rows"], key)
+                    self.assertFalse(html.call_args.kwargs["reuse_rows"])
+            for mock, value in ((cover, "replacement"), (languages, {1: "zh"}), (progress, {1: dict(page=3)})):
+                original = mock.return_value
+                mock.return_value = value
+                self.assertNotEqual(visit(key).headers["X-Library-Rows"], key)
+                mock.return_value = original
+            with patch.object(user, "get_view_property", return_value="abc"):
+                self.assertEqual(visit(key)["order"], "abc")
+            self.assertIn("entries", visit(key, url="/?quick=海"))
+            with patch.object(user, "is_anonymous", True):
+                self.assertIn("entries", visit(key))
+
     def test_natural_title_order_before_pagination(self):
         self.library.config.config_books_per_page = 2
         for section in ("newest", "author"):

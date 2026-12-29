@@ -1,0 +1,18 @@
+{# Inert navigation fragment. Controls, tokens and pager URLs are never reused. #}
+<title>{{ instance }} | {{ title }}</title>
+<meta name="personal-shelves-url" data-csrf="{{ csrf_token() }}">
+<template id="cover-editor" data-account="{{ g.user.id }}"></template>
+<nav id="scnd-nav"><ul><li id="nav_new"><a aria-current="page"></a></li></ul></nav>
+{% include 'library_controls.html' %}
+{% if reuse_rows %}
+  <template id="reuse-library-rows"></template>
+{% else %}
+  {% include 'library_books.html' %}
+{% endif %}
+<div id="library-end">
+  {% if pagination.pages > 1 %}
+    {% from 'library_pager.html' import pager, jump_dialog with context %}
+    {{ pager(true) }}
+    {{ jump_dialog() }}
+  {% endif %}
+</div>

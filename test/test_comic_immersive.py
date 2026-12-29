@@ -110,6 +110,37 @@ class ComicImmersiveTest(unittest.TestCase):
     def test_native_fullscreen(self):
         self.roundtrip(self.library())
 
+    def test_gallery_requests_only_the_selected_versioned_cover_on_click(self):
+        page = self.library()
+        covers = []
+        page.on("request", lambda req: covers.append(req.url) if "/cover/" in req.url else None)
+        book = page.locator("[data-comic-gallery]")
+        for src, save_data, warm in [
+            (SITE + "/cover/7/md?c=revision", False, True),
+            (SITE + "/cover/7/sm?c=mobile", True, False),
+            (SITE + "/cover/8/md?c=other", False, False),
+            (SITE + "/cover/7/md", False, False),
+            ("https://other.test/cover/7/md?c=foreign", False, False),
+            (SITE + "/cover/7/lg?c=large", False, False),
+        ]:
+            with self.subTest(src=src):
+                covers.clear()
+                book.evaluate("""(a, [src, saveData]) => {
+                    Object.defineProperty(navigator, "connection", {value: {saveData}, configurable: true});
+                    const img = new Image(80, 120);
+                    img.src = src;
+                    a.replaceChildren(img);
+                }""", [src, save_data])
+                book.hover()
+                page.wait_for_function("document.querySelector('[data-comic-gallery] img').complete")
+                self.assertEqual(covers, [src])
+                book.click()
+                page.frame_locator(GALLERY).locator("#state").wait_for()
+                self.assertEqual(covers, [src, SITE + "/cover/7/lg?c=revision"] if warm else [src])
+                page.go_back()
+                page.locator(GALLERY).wait_for(state="detached")
+        self.assertEqual(self.errors, [])
+
     def check_home_link(self, browser=None):
         page = self.library(browser)
         page.evaluate("""() => {

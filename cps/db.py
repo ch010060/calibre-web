@@ -775,12 +775,13 @@ class CalibreDB:
 
     # Fill indexpage with all requested data from database
     def fill_indexpage(self, page, pagesize, database, db_filter, order,
-                       join_archive_read=False, config_read_column=0, *join):
+                       join_archive_read=False, config_read_column=0, *join, refresh_rows=False):
         return self.fill_indexpage_with_archived_books(page, database, pagesize, db_filter, order, False,
-                                                       join_archive_read, config_read_column, *join)
+                                                       join_archive_read, config_read_column, *join,
+                                                       refresh_rows=refresh_rows)
 
     def fill_indexpage_with_archived_books(self, page, database, pagesize, db_filter, order, allow_show_archived,
-                                           join_archive_read, config_read_column, *join):
+                                           join_archive_read, config_read_column, *join, refresh_rows=False):
         from .library_query import apply_filters
 
         pagesize = pagesize or self.config.config_books_per_page
@@ -833,6 +834,9 @@ class CalibreDB:
                     selectinload(Books.data)
                 )
             pagination = Pagination(page, pagesize, count_query.distinct().count())
+            if refresh_rows:
+                # Re-read selected books and eager relationships after external Calibre edits.
+                query = query.populate_existing()
             entries = query.order_by(*order).offset(off).limit(pagesize).all()
         except Exception as ex:
             log.error_or_exception(ex)
