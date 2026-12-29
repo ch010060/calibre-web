@@ -1,13 +1,69 @@
 """CBZ moves and replacements share metadata but must not share unrelated pages."""
 import os
+import sys
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 import test_archive_replacement as fixtures
 from cps import content_thumbs as thumbs
+from scripts import volume_identity
+
+
+class VolumeIdentityTest(TestCase):
+    def test_binding_requires_unique_valid_uuids_and_devices(self):
+        key = '12345678-1234-1234-1234-123456789abc'
+        other = '22345678-1234-1234-1234-123456789abc'
+        for invalid in ({key: 3, other: 3}, {key: False}, {key: -1}, {'bad': 2}, {}):
+            with self.assertRaises(ValueError):
+                volume_identity.parse_bindings(invalid)
+
+    def test_same_device_number_is_not_authority(self):
+        stamp = SimpleNamespace(st_dev=7, st_ino=8, st_mtime_ns=9, st_size=10, st_ctime_ns=11)
+        first, second = bytes(range(16)), bytes(range(1, 17))
+        with patch.object(volume_identity, '_BINDINGS', {first: 5}), \
+                patch.object(volume_identity, '_volume_uuid', side_effect=[first, second, OSError]):
+            self.assertEqual(volume_identity.file_revision('book', stamp), (5, 8, 9, 10, 11))
+            stamp.st_dev = 5
+            self.assertNotEqual(volume_identity.file_revision('book', stamp)[0], 5)
+            with self.assertRaises(OSError):
+                volume_identity.file_revision('book', stamp)
+
+    def test_real_file_and_directory_volume(self):
+        device = os.stat(__file__).st_dev
+        if sys.platform != 'darwin':
+            self.assertEqual(thumbs.source_revision(__file__)[0], device)
+            return
+        self.assertEqual(volume_identity._volume_uuid(__file__, device),
+                         volume_identity._volume_uuid(os.path.dirname(__file__), device))
+        with self.assertRaises(OSError):
+            volume_identity._volume_uuid(__file__, device + 1)
 
 
 class ArchiveIdentityTest(TestCase):
+    def test_remount_reuses_layout_pages_and_proof_but_not_a_replacement(self):
+        c = self.case
+        before = thumbs.archive_version(c.path)
+        previous = thumbs.source_revision(c.path)[0]
+        key = bytes(range(16))
+        original = volume_identity.file_revision
+
+        def remounted(path, entry):
+            stamp = SimpleNamespace(st_dev=entry.st_dev + 1, st_ino=entry.st_ino, st_size=entry.st_size,
+                                    st_mtime_ns=entry.st_mtime_ns, st_ctime_ns=entry.st_ctime_ns)
+            return original(path, stamp)
+
+        with patch.object(volume_identity, '_BINDINGS', {key: previous}), \
+                patch.object(volume_identity, '_volume_uuid', return_value=key), \
+                patch.object(thumbs, 'file_revision', side_effect=remounted):
+            with patch.object(thumbs, '_archive_digest', side_effect=AssertionError('rehash')):
+                self.assertEqual(thumbs.archive_version(c.path), before)
+                self.assertEqual(thumbs.read_cached_page_layout(c.task.cache, 17, c.path), '00')
+                self.assertEqual(c.generate(), (0, 2, 0))
+            c.replace(['lime', 'red'], True)
+            self.assertNotEqual(thumbs.archive_version(c.path), before)
+            self.assertEqual(c.generate(), (2, 0, 0))
+
     def setUp(self):
         self.case = c = fixtures.ArchiveReplacementTest()
         self.addCleanup(c.doCleanups)

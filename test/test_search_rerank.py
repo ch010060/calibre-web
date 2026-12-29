@@ -47,6 +47,36 @@ class SearchRerankTest(TestCase):
             with self.subTest(term=term):
                 self.assertEqual(self.search._ai_rerank_ids(term, ids), [3, 1, 2, 4])
 
+    def test_warm_vocabulary_matches_sql_and_excludes_hidden_and_out_of_window_tags(self):
+        search = self.search
+        ids = [8, 2, 5, 1, 3]
+        terms = ("海岸 晴天 夏日", "天氣：晴天 中文", "海岸線夏日", "語言：漢語")
+        cold = [search._ai_rerank_ids(term, ids) for term in terms]
+        self.assertIsNone(search._recall_catalog(cached_only=True))
+        search._recall_catalog()
+        with patch.object(search, "search_tags", side_effect=AssertionError("redundant SQL")), \
+                patch.object(search, "_query_tag_groups", wraps=search._query_tag_groups) as parse:
+            self.assertEqual([search._ai_rerank_ids(term, ids) for term in terms], cold)
+            for call in parse.call_args_list:
+                self.assertTrue({"hidden", "海岸線", "廣場"}.isdisjoint(call.args[1]))
+            with patch.object(fixture.db.current_user, "list_denied_tags", return_value=[""]):
+                self.assertIn(8, search._ai_rerank_ids("中文", ids))
+            self.assertNotIn(8, search._ai_rerank_ids("中文", ids))
+
+    def test_uncommitted_or_stale_catalog_uses_bounded_tag_query_without_rebuilding(self):
+        search = self.search
+        session = self.library.session
+        search._recall_catalog()
+        session.execute(text("PRAGMA query_only=OFF"))
+        session.execute(self.db.books_tags_link.insert(), dict(book=2, tag=8))
+        with patch.object(search, "search_tags", wraps=search.search_tags) as tags:
+            for i in range(2):
+                if i:
+                    session.commit()
+                self.assertEqual(search._ai_rerank_ids("廣場", [1, 2]), [2, 1])
+                self.assertIsNone(search._recall_catalog(cached_only=True))
+            self.assertEqual([set(call.args[1]) for call in tags.call_args_list], [{1, 2}] * 2)
+
     def test_preserve_semantics_for_incidental_substrings_and_no_match(self):
         ids = [4, 2, 3, 1]
         for term in ("在海岸邊散步", "一次平靜的旅行", "海岸不要晴天", "夏日 海岸 排除晴天", "  "):

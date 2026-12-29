@@ -537,20 +537,27 @@ def _ai_rerank_ids(term, ids):
         return []
 
     visible = list(titles)
-    # Group integer IDs only. This keeps each tag string in Python just once
-    # and avoids parsing IDs for metadata unrelated to this query.
-    link = search_tags(session, visible)
-    rows = session.query(link.name, func.group_concat(link.book)).group_by(link.name)
-    labels = {}
-    for tag, bids in rows:
-        full = search_aliases.normalize(tag or "")
-        if ":" in full:
-            full = re.sub(r"\s*:\s*", ":", full)
-        concept = search_aliases.ranking_label(full)
-        if concept:
-            labels.setdefault(concept, []).append(bids)
-        if ":" in full and ":" in query:
-            labels.setdefault(full, []).append(bids)
+    # Recall normally built this on the same connection. Restrict the vocabulary
+    # as well as the matches: an invisible tag can affect longest-match parsing.
+    catalog = _recall_catalog(cached_only=True)
+    if catalog is not None:
+        allowed = set(visible)
+        labels = {tag: bids for tag, bids in catalog[1].items()
+                  if (":" in query or ":" not in tag) and not bids.isdisjoint(allowed)}
+    else:
+        # A cold or stale catalog must never trigger a full scan just to rank a page.
+        link = search_tags(session, visible)
+        rows = session.query(link.name, func.group_concat(link.book)).group_by(link.name)
+        labels = {}
+        for tag, bids in rows:
+            full = search_aliases.normalize(tag or "")
+            if ":" in full:
+                full = re.sub(r"\s*:\s*", ":", full)
+            concept = search_aliases.ranking_label(full)
+            if concept:
+                labels.setdefault(concept, []).append(bids)
+            if ":" in full and ":" in query:
+                labels.setdefault(full, []).append(bids)
     # Keep titles and quoted phrases literal even when they contain an alias.
     quoted, unquoted = [], query
     if len(query) <= 256:
@@ -561,7 +568,10 @@ def _ai_rerank_ids(term, ids):
     matches = dict.fromkeys(visible, 0)
     generic = set()
     for group in groups:
-        books = {int(i) for tag in group for bids in labels[tag] for i in bids.split(",")}
+        if catalog is not None:
+            books = {bid for tag in group for bid in labels[tag] if bid in allowed}
+        else:
+            books = {int(i) for tag in group for bids in labels[tag] for i in bids.split(",")}
         # "Manga" is often the medium in a request, not its subject.
         if len(groups) > 1 and group == {"漫畫"}:
             generic = books
@@ -680,16 +690,20 @@ def _visible_ranked_ids(ids):
     return [key for key in ids if key in visible]
 
 
-def _recall_catalog():
+def _recall_catalog(*, cached_only=False):
     """Cache only book metadata on the SQLite connection, never account visibility."""
     conn = calibre_db.session.connection()
+    cached = conn.info.get("search_recall")
+    if cached_only and (not cached or conn.connection.in_transaction):
+        return None
     # data_version is connection-local and changes on external commits.
     # total_changes also detects writes through this connection.
     stamp = (conn.execute(text("PRAGMA calibre.data_version")).scalar(),
              conn.execute(text("SELECT total_changes()")).scalar())
-    cached = conn.info.get("search_recall")
     if not conn.connection.in_transaction and cached and cached[0] == stamp:
         return cached[1:]
+    if cached_only:
+        return None
     books = calibre_db.session.query(db.Books.id, db.Books.title).order_by(db.Books.id)
     titles = {bid: search_aliases.normalize(title or "") for bid, title in conn.execute(books.statement)}
     link = search_tags(calibre_db.session)

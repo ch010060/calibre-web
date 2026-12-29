@@ -9,8 +9,10 @@ import sqlite3
 import time
 
 if __package__:
+    from .volume_identity import file_revision
     from . import intake_status, local_tags_batch as batch, local_tags_plan, local_tags_stage, maintenance_events
 else:
+    from volume_identity import file_revision
     import intake_status
     import local_tags_batch as batch
     import local_tags_plan
@@ -68,8 +70,7 @@ def _eligible(store, root, book):
         return False
     try:
         path, _ = batch.revision(root.resolve(), book)
-        st = path.stat()
-        return signature['revision'] == [st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size, st.st_ctime_ns]
+        return signature['revision'] == list(file_revision(path, path.stat()))
     except (OSError, ValueError):
         return False
 
