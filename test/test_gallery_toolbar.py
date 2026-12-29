@@ -137,6 +137,22 @@ class GalleryToolbarTest(unittest.TestCase):
         self.assertEqual(self.errors, [])
         return page
 
+    def test_epub_cover_recovers_from_two_busy_responses_without_gallery(self):
+        page = self.gallery(("epub",), full_page=True)
+        requests = []
+
+        def cover(route):
+            requests.append(route.request.url)
+            if len(requests) <= 2:
+                return route.fulfill(status=503, headers={"Cache-Control": "private, no-store"})
+            route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="460"/>')
+
+        page.route("**/cover/7/lg*", cover)
+        page.locator("#detailcover").evaluate("img => img.src = '/cover/7/lg?c=abc'")
+        page.wait_for_function("document.querySelector('#detailcover').naturalWidth === 320", timeout=6000)
+        self.assertEqual(requests, ["http://gallery.test/cover/7/lg?c=abc"] * 3)
+        self.assertEqual(self.errors, [])
+
     def test_hub_actions_match_permissions_and_keep_format_menus(self):
         state = dict(status="new", page=0, total=32, when=None)
         page = self.gallery(("cbz", "epub"), thumbnails=True, hub=state, title="Summer", editor=False)
