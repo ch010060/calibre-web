@@ -3,10 +3,12 @@
     // requests alone, and only retry the same URL when it is on screen.
     const coverRetries = new WeakMap();
     document.addEventListener("error", ({target: image}) => {
-        if (!(image instanceof HTMLImageElement) || !image.src || image.srcset) return;
-        const url = image.src;
+        if (!(image instanceof HTMLImageElement) || !image.src) return;
+        const url = image.currentSrc || image.src;
+        const src = image.getAttribute("src");
+        const srcset = image.srcset;
         const source = new URL(url);
-        if (source.origin !== location.origin || !/\/cover\/\d+\/(sm|md|lg)$/.test(source.pathname)) return;
+        if (source.origin !== location.origin || !/\/(?:series_)?cover\/\d+\/(sm|md|lg)$/.test(source.pathname)) return;
         const entries = performance.getEntriesByName(url, "resource");
         const status = entries[entries.length - 1]?.responseStatus;
         if (status && status !== 503) return;
@@ -14,7 +16,8 @@
         const attempt = previous?.url === url ? previous.attempt + 1 : 1;
         if (attempt > 2) return;
         coverRetries.set(image, {url, attempt});
-        const failed = () => image.isConnected && image.src === url && image.complete && !image.naturalWidth;
+        const failed = () => image.isConnected && image.complete && !image.naturalWidth &&
+            image.getAttribute("src") === src && image.srcset === srcset && (image.currentSrc || image.src) === url;
         setTimeout(() => {
             if (!failed()) return;
             const visible = new IntersectionObserver(([entry]) => {
@@ -23,7 +26,11 @@
                 if (!failed()) return;
                 // Clear WebKit's failed lazy image before reusing the same cache key.
                 image.removeAttribute("src");
-                image.src = url;
+                if (srcset) {
+                    image.removeAttribute("srcset");
+                    image.srcset = srcset;
+                }
+                image.src = src;
             });
             visible.observe(image);
         }, attempt * 1000 + Math.random() * 300);

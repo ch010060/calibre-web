@@ -112,6 +112,28 @@ class LibraryPrefetchTest(unittest.TestCase):
         self.assertEqual(requests, {'/cover/9901/lg': 2, '/cover/9902/lg': 1,
                                     '/cover/9903/sm': 2, '/cover/9904/og': 1})
 
+    def test_busy_series_retries_only_the_responsive_thumbnail(self):
+        page = self.open()
+        requests = []
+
+        def cover(route):
+            requests.append(urlsplit(route.request.url).path)
+            if len(requests) == 1:
+                return route.fulfill(status=503, headers={"Cache-Control": "private, no-store"})
+            route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"/>')
+
+        page.route("**/series_cover/**", cover)
+        page.evaluate("""() => {
+            const img = new Image(60, 80);
+            img.id = "series";
+            img.style = "position:fixed;top:80px;left:40px";
+            img.srcset = "/series_cover/7/md 1x, /series_cover/7/lg 2x";
+            img.src = "/series_cover/7/sm";
+            document.body.append(img);
+        }""")
+        page.wait_for_function("() => document.querySelector('#series').naturalWidth > 0")
+        self.assertEqual(requests, ['/series_cover/7/md'] * 2)
+
     def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
         page = self.open()
         tier = page.locator("#row-grid img").first.evaluate("""image => {
