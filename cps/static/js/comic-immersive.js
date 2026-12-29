@@ -234,10 +234,8 @@
             return;
         }
         if (!state.reader && closedReader) exit();
-        if (!dialog.open) {
-            document.body.append(dialog);
-            dialog.showModal();
-        }
+        if (!dialog.open) document.body.append(dialog);
+        // Start the selected gallery's navigation before showModal forces layout.
         if (state.gallery && !gallery && !state.reader) {
             gallery = create("gallery", state.gallery);
             gallery.entry = state.entry;
@@ -247,6 +245,7 @@
             }
         }
         if (gallery) gallery.hidden = !!state.reader;
+        if (!dialog.open) dialog.showModal();
         if (state.reader && !reader) {
             reader = create("reader", state.reader);
             if (state.detail) reader.dataset.detail = state.detail;

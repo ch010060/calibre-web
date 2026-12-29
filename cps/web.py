@@ -1173,9 +1173,12 @@ def render_books_list(data, sort_param, book_id, page):
         return render_adv_search_results(term, offset, order, config.config_books_per_page)
     else:
         website = data or "newest"
+        # CaliBlur hides the discovery row. Sampling it also prevents in-place navigation.
+        blur_latest = website == "newest" and g.get("current_theme") == 1
         entries, random, pagination = calibre_db.fill_indexpage(page, 0, db.Books, True, order[0],
                                                                 True, config.config_read_column,
-                                                                refresh_rows=website == "newest")
+                                                                refresh_rows=website == "newest",
+                                                                include_random=not blur_latest)
         # Only the two unfiltered sidebar links may negotiate row reuse.
         # Always resolve saved sorting and run the authorized query first.
         if (data == "newest" and page == 1 and sort_param in ("stored", "new")
@@ -1183,8 +1186,7 @@ def render_books_list(data, sort_param, book_id, page):
                 and request.endpoint == "web.books_list" and request.headers.get("X-Library-Rows")
                 and not request.headers.get("X-Library-Prefetch")
                 and not request.headers.get("X-Library-Restore-Order")
-                and g.get("current_theme") == 1 and current_user.is_authenticated
-                and not current_user.is_anonymous and not current_user.show_detail_random()):
+                and blur_latest and current_user.is_authenticated and not current_user.is_anonymous):
             from .library_revisit import render_latest
             return render_latest(entries, pagination, _(u"Books"))
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,

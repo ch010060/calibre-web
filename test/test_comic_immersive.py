@@ -112,6 +112,13 @@ class ComicImmersiveTest(unittest.TestCase):
 
     def test_gallery_requests_only_the_selected_versioned_cover_on_click(self):
         page = self.library()
+        page.evaluate("""() => {
+            const show = HTMLDialogElement.prototype.showModal;
+            HTMLDialogElement.prototype.showModal = function () {
+                window.openingGallery = this.isConnected && this.querySelector('iframe[data-view="gallery"][src]');
+                return show.call(this);
+            };
+        }""")
         covers = []
         page.on("request", lambda req: covers.append(req.url) if "/cover/" in req.url else None)
         book = page.locator("[data-comic-gallery]")
@@ -136,6 +143,8 @@ class ComicImmersiveTest(unittest.TestCase):
                 self.assertEqual(covers, [src])
                 book.click()
                 page.frame_locator(GALLERY).locator("#state").wait_for()
+                self.assertTrue(page.locator(GALLERY).evaluate(
+                    "frame => frame === window.openingGallery && frame === document.activeElement"))
                 self.assertEqual(covers, [src, SITE + "/cover/7/lg?c=revision"] if warm else [src])
                 page.go_back()
                 page.locator(GALLERY).wait_for(state="detached")
