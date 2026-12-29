@@ -24,6 +24,7 @@ vendor/
 .household-profiles.json
 .household-origin
 .admin-health.json
+.cache-volume-ids.json
 .venv-pk/
 *.db
 *.log

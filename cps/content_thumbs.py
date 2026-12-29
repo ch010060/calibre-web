@@ -15,6 +15,7 @@ from collections import OrderedDict
 from functools import lru_cache
 from pathlib import Path
 
+from scripts.volume_identity import file_revision
 from . import constants
 
 try:
@@ -166,8 +167,7 @@ def content_page_count_path(cache, book_id):
 
 def source_revision(path):
     """Detect a replacement, including a renamed file, during expensive conversion."""
-    entry = os.stat(path)
-    return entry.st_dev, entry.st_ino, entry.st_mtime_ns, entry.st_size, entry.st_ctime_ns
+    return file_revision(path, os.stat(path))
 
 
 def archive_version(path):
@@ -235,8 +235,7 @@ def cache_file_is_current(path, archive_path=None):
             return fresh and revision[4] > proof['published']
         if '_w160.' in name:
             # An HTTP request may have replaced one page between two selections.
-            return proof['pages'].get(name) == [entry.st_dev, entry.st_ino, entry.st_mtime_ns,
-                                                entry.st_size, entry.st_ctime_ns]
+            return proof['pages'].get(name) == list(file_revision(path, entry))
         return fresh
     except OSError:
         return False
