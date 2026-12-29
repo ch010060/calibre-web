@@ -23,7 +23,7 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True, degraded=False, offset=0, rank=None, search_panel=None):
+                 ai_enabled=True, degraded=False, offset=0, rank=None, search_panel=None, show_random=False):
     def url_for(endpoint, **values):
         if endpoint == "static":
             return "/static/" + values["filename"]
@@ -63,7 +63,7 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
     user = dict(id=account, view_settings=user_settings or {},
                 is_authenticated=True, is_anonymous=False, locale=locale, role_upload=lambda: False,
                 role_download=lambda: admin, role_edit_shelfs=lambda: admin, role_viewer=lambda: True,
-                role_admin=lambda: admin, show_detail_random=lambda: False,
+                role_admin=lambda: admin, show_detail_random=lambda: show_random,
                 check_visibility=lambda _: True, name="Reader", shelf=dict(all=lambda: []))
     sidebar = [dict(text=text, public=True, id=key, link="web.books_list", page=key,
                     glyph="glyphicon-" + icon, visibility=0)

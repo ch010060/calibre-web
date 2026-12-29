@@ -775,17 +775,18 @@ class CalibreDB:
 
     # Fill indexpage with all requested data from database
     def fill_indexpage(self, page, pagesize, database, db_filter, order,
-                       join_archive_read=False, config_read_column=0, *join, refresh_rows=False):
+                       join_archive_read=False, config_read_column=0, *join, refresh_rows=False, include_random=True):
         return self.fill_indexpage_with_archived_books(page, database, pagesize, db_filter, order, False,
                                                        join_archive_read, config_read_column, *join,
-                                                       refresh_rows=refresh_rows)
+                                                       refresh_rows=refresh_rows, include_random=include_random)
 
     def fill_indexpage_with_archived_books(self, page, database, pagesize, db_filter, order, allow_show_archived,
-                                           join_archive_read, config_read_column, *join, refresh_rows=False):
+                                           join_archive_read, config_read_column, *join, refresh_rows=False,
+                                           include_random=True):
         from .library_query import apply_filters
 
         pagesize = pagesize or self.config.config_books_per_page
-        if current_user.show_detail_random():
+        if include_random and current_user.show_detail_random():
             random_query = self.generate_linked_query(config_read_column, database)
             randm = (random_query.filter(self.common_filters(allow_show_archived))
                      .order_by(func.random())

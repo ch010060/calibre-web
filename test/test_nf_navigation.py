@@ -14,7 +14,7 @@ class LibraryNavigationTest(unittest.TestCase):
         cls.browser = pw.chromium.launch(channel="chrome", headless=True)
         cls.addClassCleanup(cls.browser.close)
 
-    def open_list(self, view="grid", touch=False, order="new"):
+    def open_list(self, view="grid", touch=False, order="new", show_random=False):
         page = self.browser.new_page(viewport={"width": 834 if touch else 1440, "height": 900}, has_touch=touch)
         self.addCleanup(page.close)
         page.set_default_timeout(4000)
@@ -34,7 +34,7 @@ class LibraryNavigationTest(unittest.TestCase):
                 return serve_library(route, "")
             n = int(url.path.rsplit("/", 1)[1]) if url.path.count("/") == 4 else 1
             params = {key: val[0] for key, val in parse_qs(url.query).items()}
-            html = library_page(order=order, current=n, endpoint="web.books_list", params=params,
+            html = library_page(order=order, current=n, endpoint="web.books_list", params=params, show_random=show_random,
                                 books=[(f"Page {n} Book {i}", "Writer") for i in range(60)])
             html = html.replace("/cover/", f"/cover/{n}/")
             route.fulfill(content_type="text/html", body=html)
@@ -212,8 +212,9 @@ class LibraryNavigationTest(unittest.TestCase):
         self.assertEqual(len(self.docs), 1)
 
     def test_sidebar_rows_are_inert_and_revalidated_before_reuse(self):
-        page = self.open_list()
-        html = library_page(current=1, endpoint="web.books_list", books=[("Fresh", "Writer")])
+        page = self.open_list(show_random=True)
+        self.assertEqual(page.locator(".discover.random-books").count(), 0)
+        html = library_page(current=1, endpoint="web.books_list", show_random=True, books=[("Fresh", "Writer")])
         fragment = page.evaluate("""html => {
             const result = document.createElement("template");
             result.innerHTML = html;

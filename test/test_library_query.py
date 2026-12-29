@@ -129,6 +129,20 @@ class LibraryQueryTest(unittest.TestCase):
         self.assertEqual(item.title, "海 10")
         self.assertEqual(item.authors[0].name, "南川|澪")
 
+    def test_hidden_random_row_skips_sampling_only_in_the_blur_library(self):
+        from flask import g
+
+        web.current_user.show_detail_random = lambda: True
+        self.library.config.config_random_books = 4
+        with self.app.test_request_context("/"):
+            g.current_theme = 0
+            classic = web.render_books_list("newest", "new", 1, 1)
+            self.assertEqual(len(classic["random"]), 4)
+            g.current_theme = 1
+            blur = web.render_books_list("newest", "new", 1, 1)
+            self.assertNotIsInstance(blur["random"], list)
+            self.assertEqual([x.Books.id for x in classic["entries"]], [x.Books.id for x in blur["entries"]])
+
     def test_latest_rows_require_fresh_permissions_data_and_sort(self):
         from flask import g
         from cps import library_revisit as revisit
@@ -153,6 +167,8 @@ class LibraryQueryTest(unittest.TestCase):
             self.assertIn("no-store", initial.cache_control.to_header())
             self.assertFalse(html.call_args.kwargs["reuse_rows"])
             key = initial.headers["X-Library-Rows"]
+            user.show_detail_random = lambda: True
+            cfg.config_random_books = 4
             self.assertEqual(visit(key, "new").headers["X-Library-Rows"], key)
             self.assertTrue(html.call_args.kwargs["reuse_rows"])
             for field, value in (("id", 8), ("role", 2), ("denied_column_value", "blocked"),
