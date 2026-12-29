@@ -267,7 +267,7 @@
     // The first paint and subsequent windows use the same geometry. Row heights
     // vary with titles and density, so seek by position rather than card count.
     function loadLibraryCovers(grid, direction = 0, landingOnly = false) {
-        if (!grid.offsetWidth) return;
+        if (!grid.offsetWidth || document.querySelector("#comic-immersive[open]")) return;
         const pane = grid.closest(".col-sm-10");
         const bounds = pane.getBoundingClientRect();
         const top = Math.max(bounds.top, pane.querySelector(".library-toolbar").getBoundingClientRect().bottom);
@@ -301,11 +301,6 @@
             } else ahead.push([images[i], rect.height]);
         }
         if (direction < 0) ahead.reverse();
-        // Limit large speculative downloads to the adjacent row.
-        const large = ahead.length && ahead[0][1] * devicePixelRatio > 450;
-        if (large) {
-            ahead.length = Math.min(ahead.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
-        }
         for (const [image, height, leading] of visible) {
             if (!landingOnly && leading && image.fetchPriority !== "high") image.fetchPriority = "high";
             if (image.loading !== "eager") image.loading = "eager";
@@ -318,15 +313,19 @@
             }
         }
         // Only speculation waits. A scroll immediately replans the visible rows.
-        if (!ahead.length) return;
+        if (!ahead.length || net?.saveData || /^(slow-)?2g$/.test(net?.effectiveType)) return;
         const waiting = visible.find(([image]) => !image.complete);
         if (waiting) return waiting[0];
-        // Keep connection slots free for navigation on a slow link.
+        // Even small covers compete with opening a book after a stream append.
+        const limit = net?.effectiveType === "3g" ? 1 : 2;
+        if (limit === 1 || ahead[0][1] * devicePixelRatio > 450) {
+            ahead.length = Math.min(ahead.length, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+        }
         let pending = 0;
         for (const [image, height] of ahead) {
             fitCover(image, image.dataset.src || image.getAttribute("src"), height);
             if (image.hasAttribute("src")) delete image.dataset.src;
-            if (large && !image.complete && ++pending === 2) return image;
+            if (!image.complete && ++pending === limit) return image;
         }
     }
     // On a cold return the restored book can be several screens down. Wait

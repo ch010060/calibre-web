@@ -218,10 +218,13 @@
         const delta = pane.scrollTop - previousTop;
         previousTop = pane.scrollTop;
         if (delta) direction = Math.sign(delta);
-        if (delta && (flinging || Math.abs(delta) > pane.clientHeight / 8)) deferAhead(true);
+        // Row-sized steps still overlap the viewport. Only skip rows on long jumps.
+        const distance = Math.abs(delta) / pane.clientHeight;
+        if (delta && (flinging || distance > 0.125)) deferAhead(flinging || distance > 0.5);
         queueCovers();
     }, {passive: true});
     window.addEventListener("pageshow", queueCovers);
+    window.addEventListener("calibre-comic-return", queueCovers);
     window.addEventListener("resize", queueCovers);
     document.addEventListener("visibilitychange", queueCovers);
 
@@ -283,7 +286,7 @@
     }
 
     async function warmPage(link) {
-        if (stream?.loading(link.href)) return;
+        if (stream?.loading(link.href) || document.querySelector("#comic-immersive[open]")) return;
         const connection = navigator.connection;
         const order = grid.dataset.pageOrder;
         if (!link.isConnected || pending || directory || !account || !order || view !== "grid" ||
@@ -311,7 +314,7 @@
             const height = grid.querySelector(".book:not([hidden]) .library-cover img")?.getBoundingClientRect().height;
             if (!height) return;
             for (const src of data.covers.slice(0, Math.min(6, columns))) {
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted || document.querySelector("#comic-immersive[open]")) return;
                 const address = new URL(src, location.href);
                 if (address.origin !== location.origin || !/\/cover\/\d+\/sm$/.test(address.pathname) ||
                     !address.searchParams.get("c")) continue;

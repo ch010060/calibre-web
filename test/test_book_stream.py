@@ -131,6 +131,22 @@ class BookStreamTest(unittest.TestCase):
         self.assertEqual(started, columns)
         self.wait_for_covers(0)
 
+    def test_overlapping_scroll_promotes_every_visible_row_before_settling(self):
+        self.open_grid()
+        self.wait_for_covers(0)
+        promoted = self.pane.evaluate("""async pane => {
+            const top = pane.querySelector('.library-toolbar').getBoundingClientRect().bottom;
+            pane.scrollTop += Math.floor(pane.clientHeight * 0.45);
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+            return [...pane.querySelectorAll('#row-grid .library-cover img')].filter(img => {
+                const rect = img.getBoundingClientRect();
+                return rect.bottom > top && rect.top < innerHeight;
+            }).map(img => img.loading);
+        }""")
+        self.assertTrue(promoted)
+        self.assertEqual(set(promoted), {"eager"})
+
     def test_small_reversal_extends_active_fling_only(self):
         page = self.open_grid(phone=True)
         self.wait_for_covers(0)
@@ -165,14 +181,15 @@ class BookStreamTest(unittest.TestCase):
         }""")
         self.assertEqual(timers, [0, 1, 2, 3, 4])
 
-    def test_large_speculative_covers_leave_room_for_navigation(self):
+    def test_speculative_covers_leave_room_for_navigation(self):
         page = self.open_grid()
         self.wait_for_covers(0)
-        counts = page.evaluate("""() => {
+        probe = """([ratio, connection]) => {
             const grid = document.querySelector('#row-grid');
             const images = [...grid.querySelectorAll('.library-cover img')];
             const ahead = images.filter(img => img.getBoundingClientRect().top >= innerHeight);
-            Object.defineProperty(window, 'devicePixelRatio', {value: 3});
+            Object.defineProperty(window, 'devicePixelRatio', {value: ratio, configurable: true});
+            Object.defineProperty(navigator, 'connection', {value: connection, configurable: true});
             for (const img of images) {
                 Object.defineProperty(img, 'complete', {value: !ahead.includes(img), configurable: true});
             }
@@ -186,8 +203,39 @@ class BookStreamTest(unittest.TestCase):
             if (next) Object.defineProperty(next, 'complete', {value: true});
             loadLibraryCovers(grid, 1);
             return [first, started()];
+        }"""
+        for ratio in (1, 2, 3):
+            self.assertEqual(page.evaluate(probe, [ratio, {"effectiveType": "4g"}]), [2, 3])
+        self.assertEqual(page.evaluate(probe, [1, {"effectiveType": "3g"}]), [1, 2])
+        for connection in ({"effectiveType": "2g"}, {"saveData": True}):
+            self.assertEqual(page.evaluate(probe, [1, connection]), [0, 0])
+
+    def test_return_replans_covers_after_stream_append_behind_gallery(self):
+        page = self.open_grid()
+        self.wait_for_covers(0)
+        page.evaluate("""() => {
+            const fetchPage = window.fetch;
+            window.fetch = async (...args) => {
+                const response = await fetchPage(...args);
+                if (args[1]?.headers?.['X-Library-Prefetch'] === 'page') {
+                    const dialog = document.createElement('dialog');
+                    dialog.id = 'comic-immersive';
+                    document.body.append(dialog);
+                    dialog.showModal();
+                }
+                return response;
+            };
         }""")
-        self.assertEqual(counts, [2, 3])
+        self.advance(2)
+        page.wait_for_selector('#comic-immersive[open]')
+        page.wait_for_timeout(350)
+        self.assertFalse(page.locator('#row-grid [data-book-id="61"] .library-cover img').get_attribute("src"))
+        page.evaluate("""() => {
+            document.getElementById('comic-immersive').remove();
+            window.dispatchEvent(new Event('calibre-comic-return'));
+        }""")
+        self.wait_for_covers(0)
+        self.wait_for_covers(1)
 
     def test_filter_and_density_reveal_new_covers(self):
         page = self.open_grid(section="search")
