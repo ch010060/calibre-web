@@ -1174,7 +1174,19 @@ def render_books_list(data, sort_param, book_id, page):
     else:
         website = data or "newest"
         entries, random, pagination = calibre_db.fill_indexpage(page, 0, db.Books, True, order[0],
-                                                                True, config.config_read_column)
+                                                                True, config.config_read_column,
+                                                                refresh_rows=website == "newest")
+        # Only the two unfiltered sidebar links may negotiate row reuse.
+        # Always resolve saved sorting and run the authorized query first.
+        if (data == "newest" and page == 1 and sort_param in ("stored", "new")
+                and order[1] == "new" and 0 < len(entries) <= 100 and not request.args
+                and request.endpoint == "web.books_list" and request.headers.get("X-Library-Rows")
+                and not request.headers.get("X-Library-Prefetch")
+                and not request.headers.get("X-Library-Restore-Order")
+                and g.get("current_theme") == 1 and current_user.is_authenticated
+                and not current_user.is_anonymous and not current_user.show_detail_random()):
+            from .library_revisit import render_latest
+            return render_latest(entries, pagination, _(u"Books"))
         return render_title_template('index.html', random=random, entries=entries, pagination=pagination,
                                      title=_(u"Books"), page=website, order=order[1])
 

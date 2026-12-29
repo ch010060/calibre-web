@@ -38,12 +38,13 @@ def login_required_if_no_ano(func):
 
 
 def _fetch_user_by_name(username):
-    return ub.session.query(ub.User).filter(func.lower(ub.User.name) == username.lower()).first()
+    return ub.session.query(ub.User).populate_existing().filter(func.lower(ub.User.name) == username.lower()).first()
 
 
 @lm.user_loader
 def load_user(user_id):
-    return ub.session.query(ub.User).filter(ub.User.id == int(user_id)).first()
+    # A retained ORM instance must not mask a permission change on another connection.
+    return ub.session.query(ub.User).populate_existing().filter(ub.User.id == int(user_id)).first()
 
 
 @lm.request_loader

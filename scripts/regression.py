@@ -37,7 +37,8 @@ PR = (
     "creator_discovery creator_sources creator_maintenance creator_merges creator_console creator_backup creator_restore "
     "archive_identity archive_check intake intake_search intake_processing intake_creators creator_registration "
     "intake_dashboard maintenance_events tag_telemetry maintenance_center maintenance_controls maintenance_retry "
-    "nf_return nf_home nf_navigation nf5_library external_library_changes "
+    "nf_return nf_home nf_navigation nf5_library library_query external_library_changes "
+    "comic_immersive.ComicImmersiveTest.test_gallery_requests_only_the_selected_versioned_cover_on_click "
     "cover_replacement.CoverReplacementTest archive_replacement.ArchiveReplacementTest"
 )
 # Keep native codec checks strict without requiring host libraries on the PR runner.

@@ -299,6 +299,19 @@
         const state = {session, depth, entry: ++entry, gallery: book ? url.href : gallery?.src, reader: read ? url.href : null};
         history.pushState({comicImmersive: state}, "", url.href);
         render(state);
+        // Overlap the selected cover with the gallery document, never a hover or a cancelled tap.
+        const src = book && link.querySelector("img")?.currentSrc;
+        if (src && !navigator.connection?.saveData) {
+            const cover = new URL(src);
+            const prefix = url.pathname.replace(/\/book\/(\d+)\/?$/, "/cover/$1/");
+            if (cover.origin === url.origin && cover.searchParams.get("c") &&
+                (cover.pathname === prefix + "sm" || cover.pathname === prefix + "md")) {
+                cover.pathname = prefix + "lg";
+                const image = new Image();
+                image.fetchPriority = "high";
+                image.src = cover.href;
+            }
+        }
     }
 
     // Bootstrap delegates modal clicks to document. Other clicks bubble normally

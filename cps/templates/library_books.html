@@ -5,7 +5,8 @@
 {% set series_label = '類型／系列' if zh else _('Series') %}
 {% set sortable = not relevance_order and page != 'hot' %}
 {% set personal = g.current_theme == 1 and g.user.is_authenticated and not g.user.is_anonymous %}
-{% set badges = cover_languages(entries|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
+{% set badges = row_badges if row_badges is defined else
+                cover_languages(entries|map(attribute='Books.id'), g.user) if cover_languages is defined else {} %}
 
 {# Only emphasize an explicit volume marker or a short, space-separated numeric
    suffix. The book title is the source of truth, never the series index. #}

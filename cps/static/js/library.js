@@ -127,6 +127,12 @@
     let lastEntry = currentEntry;
     let pending;
     let timer;
+    // One inert, never-mounted pair per document. A fresh authorized response
+    // is required even on a hit. Never snapshot streamed rows or live actions.
+    let latest;
+    window.addEventListener("pagehide", () => {
+        latest = null;
+    });
     if (directory) root.remove();
 
     function syncNavigation(next, section) {
@@ -190,11 +196,11 @@
             waitingCover = loadLibraryCovers(grid, settle || pending ? 0 : direction, flinging);
         });
     }
-    for (const event of ["load", "error"]) {
-        root.addEventListener(event, e => {
-            if (e.target === waitingCover) queueCovers();
-        }, true);
+    function checkWaitingCover(event) {
+        if (event.target === waitingCover) queueCovers();
     }
+    root.addEventListener("load", checkWaitingCover, true);
+    root.addEventListener("error", checkWaitingCover, true);
     const coverSize = new ResizeObserver(queueCovers);
     coverSize.observe(root);
     coverSize.observe(pane);
@@ -394,12 +400,27 @@
         try {
             const order = paging ? grid.dataset.pageOrder : saved?.order;
             const headers = order ? {"X-Library-Restore-Order": order} : {};
+            const revisit = account && destination && !paging && !back && !url.search &&
+                (url.href === sidebar?.querySelector("#nav_new > a")?.href ||
+                 url.href === sidebar?.querySelector("#nav_recent > a")?.href);
+            if (latest && performance.now() - latest.time > 30000) latest = null;
+            if (revisit) headers["X-Library-Rows"] = latest?.revision || "initial";
             const response = await fetch(url, {signal: request.signal, headers, cache: "no-store"});
             if (!response.ok || (destination && response.redirected)) throw new Error("Library query failed");
             const result = document.createElement("template");
             result.innerHTML = await response.text();
             if (pending !== request || request.signal.aborted) return;
             const next = result.content;
+            const revision = revisit && response.headers.get("X-Library-Rows");
+            const reuse = next.getElementById("reuse-library-rows");
+            if (reuse) {
+                if (!revision || revision !== latest?.revision ||
+                    account !== next.getElementById("cover-editor")?.dataset.account) {
+                    latest = null;
+                    throw new Error("Unverified library rows");
+                }
+                reuse.replaceWith(latest.grid.cloneNode(true), latest.list.cloneNode(true));
+            }
             const nextGrid = next.querySelector("#row-grid");
             const nextList = next.querySelector("#row-list");
             const nextFilter = next.querySelector("#library-filter");
@@ -419,6 +440,9 @@
                 return;
             }
             const position = back ? positions.get(saved.entry) : null;
+            if (revision && !reuse && section === "newest" && nextGrid.dataset.pageOrder === "new") {
+                latest = {revision, time: performance.now(), grid: nextGrid.cloneNode(true), list: nextList.cloneNode(true)};
+            }
             const top = position?.top || 0;
             const nextView = section === collection ? view : preferredLibraryView(section);
             stopWarming();
