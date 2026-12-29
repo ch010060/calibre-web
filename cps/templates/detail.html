@@ -404,10 +404,11 @@
               data-original="{{ url_for('web.page_original', book_id=entry.id, page=1) }}"></script>
       {% endif %}
       <div class="page-thumbnails">
+        {% set cached_pages = entry|content_page_count %}
         {% if page_stars %}
         <div id="favorite-pages" hidden data-url="{{ page_favorites_url }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if chinese else 0 }}">
           <div role="group" aria-label="{{ '頁面篩選' if chinese else _('Filter pages') }}">
-            <button type="button" aria-pressed="true">{{ ('全部' if chinese else _('All')) if hub_enabled else ('全部頁面' if chinese else _('All pages')) }}</button>
+            <button type="button" aria-pressed="true">{{ ('全部' if chinese else _('All')) if hub_enabled else ('全部頁面' if chinese else _('All pages')) }}{% if hub_enabled and cached_pages|int > 0 %} {{ cached_pages }}{% endif %}</button>
             <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
           </div>
           {% if hub_enabled %}
@@ -425,7 +426,7 @@
           <div role="status"></div>
         </div>
         {% endif %}
-        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}"
+        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ cached_pages }}"
              {% if hub_enabled and gallery_page_layout is defined %}data-page-layout="{{ gallery_page_layout(entry) }}"{% endif %}
              data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">
@@ -527,7 +528,9 @@
             // The first batch can be parsed before caliBlur finishes the layout.
             if (grid.galleryPages && grid.galleryPages.render) return grid.galleryPages.render();
             if (grid.galleryPages && grid.galleryPages.layout) grid.galleryPages.layout.measure();
-            var eagerCount = 8;
+            // In continuous mode wait for the reserved slots to be measurable.
+            // A short viewport or a deep return may not show any of pages 1–8.
+            var eagerCount = grid.galleryPages && grid.galleryPages.layout ? 0 : 8;
             showBatch(start, buildCards(start, eagerCount));
           }
 
@@ -595,9 +598,13 @@
             if (grid.galleryPages && (!restoring || !grid.galleryPages.layout)) {
               Array.from(grid.querySelectorAll('img[data-thumbnail]')).filter(function(image) {
                 if (!grid.galleryPages.layout) return true;
-                var rect = image.getBoundingClientRect();
+                var rect = image.closest('.thumb-col').getBoundingClientRect();
                 return rect.top < window.innerHeight && rect.bottom > 0 && rect.height > 0;
-              }).forEach(function(image) {
+              }).forEach(function(image, index) {
+                if (grid.galleryPages.layout && index < 8) {
+                  image.loading = 'eager';
+                  if (!index) image.fetchPriority = 'high';
+                }
                 image.src = image.dataset.thumbnail;
                 delete image.dataset.thumbnail;
               });

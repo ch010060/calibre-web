@@ -50,7 +50,8 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
         detail = DETAIL.read_text(encoding="utf-8")
         jinjia = (REPO_ROOT / "cps" / "jinjia.py").read_text(encoding="utf-8")
 
-        self.assertIn('data-page-count="{{ entry|content_page_count }}"', detail)
+        self.assertEqual(detail.count("entry|content_page_count"), 1)
+        self.assertIn('data-page-count="{{ cached_pages }}"', detail)
         self.assertIn("var cachedTotal = parseInt", detail)
         self.assertIn("if (cachedTotal > 0)", detail)
         self.assertIn("@jinjia.app_template_filter('content_page_count')", jinjia)
@@ -191,7 +192,8 @@ class InterfaceImageCacheStaticTest(unittest.TestCase):
     def test_detail_content_thumbnails_prioritize_initial_visible_batch(self):
         detail = DETAIL.read_text(encoding="utf-8")
 
-        self.assertIn("var eagerCount = 8;", detail)
+        self.assertIn("var eagerCount = grid.galleryPages && grid.galleryPages.layout ? 0 : 8;", detail)
+        self.assertIn("if (!index) image.fetchPriority = 'high';", detail)
         self.assertIn("img.fetchPriority = 'high';", detail)
         self.assertNotIn("[thumbs]", detail)
 

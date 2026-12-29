@@ -30,7 +30,7 @@ PR = (
     "reader_rendering.ReaderRenderingTest.test_toc_opens_at_current_page_and_preserves_manual_scroll "
     "reader_rendering.ReaderRenderingTest.test_bad_thumbnail_does_not_starve_later_pages "
     "favorite_gallery_ui favorite_preview "
-    "navigation_stability library_stability home_stability gallery_stability "
+    "navigation_stability library_stability home_stability gallery_stability gallery_first_paint "
     "gallery_context gallery_tags gallery_hub gallery_scroll gallery_density gallery_layout book_stream ai_tags ai_advanced "
     "discovery_rank discovery_input discovery_endpoint gallery_discovery similar_books gallery_refresh "
     "creator_directory creator_follows creator_center_ui creator_banners creator_backdrops creator_composition creator_vision creator_pixiv unsigned_templates "

@@ -28,6 +28,7 @@ def render_latest(entries, pagination, title):
     start = perf_counter()
     user = current_user
     progress = library_progress(entries, user.id)
+    progress_ms = (perf_counter() - start) * 1000
     badges = cover_languages([entry.Books.id for entry in entries], user)
     scope = (user.id, user.role, user.locale, str(get_locale()), request.script_root,
              config.config_calibre_uuid, user.filter_language(), user.list_allowed_tags(),
@@ -43,6 +44,7 @@ def render_latest(entries, pagination, title):
         nav_tw=g.user.locale in ("zh_Hant_TW", "zh_TW", "zh-Hant-TW")))
     response.headers["X-Library-Rows"] = revision
     response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Server-Timing"] = "rows;dur=%.2f, render;dur=%.2f" % (
-        (checked - start) * 1000, (perf_counter() - checked) * 1000)
+    # Keep the original rows interval intact. Progress is a subinterval.
+    response.headers["Server-Timing"] = "rows;dur=%.2f, render;dur=%.2f, progress;dur=%.2f" % (
+        (checked - start) * 1000, (perf_counter() - checked) * 1000, progress_ms)
     return response

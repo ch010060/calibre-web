@@ -26,7 +26,7 @@ class LibraryQueryTest(unittest.TestCase):
         with engine.begin() as con:
             con.execute(text("ATTACH ':memory:' AS calibre"))
             db.Base.metadata.create_all(con)
-            for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads, ub.PersonalShelf):
+            for model in (ub.User, ub.ReadBook, ub.ArchivedBook, ub.Bookmark, ub.Downloads, ub.PersonalShelf, ub.BookShelf):
                 model.__table__.create(con)
             con.execute(ub.User.__table__.insert(), dict(id=7, name="Reader"))
             names = ["海 10", "海 ２", "海 01", "海 2", "海 11", "海 12", "海 13", "海 14"]
@@ -186,6 +186,87 @@ class LibraryQueryTest(unittest.TestCase):
             self.assertIn("entries", visit(key, url="/?quick=海"))
             with patch.object(user, "is_anonymous", True):
                 self.assertIn("entries", visit(key))
+
+    def assert_timing(self, response, names):
+        fields = response.headers["Server-Timing"].split(", ")
+        self.assertEqual([field.split(";")[0] for field in fields], names.split())
+        for field in fields:
+            self.assertRegex(field, r"^[a-z]+;dur=\d+\.\d{2}$")
+        values = dict(field.split(";dur=") for field in fields)
+        self.assertGreaterEqual(float(values["app"]), max(map(float, values.values())))
+
+    def test_list_timing_is_scoped_to_authorized_interactive_requests(self):
+        from flask import g
+        from cps import library_revisit as revisit
+
+        self.app.before_request(web.time_book_request)
+
+        @self.app.before_request
+        def signed_in():
+            g.current_theme, g.user = 1, web.current_user
+
+        self.app.add_url_rule("/<data>/new/", "web.books_list", web.books_list.__wrapped__,
+                              defaults={"sort_param": "new", "book_id": 1, "page": 1})
+        client = self.app.test_client()
+        with patch.object(web, "render_title_template", return_value="ok"):
+            response = client.get("/newest/new/")
+            self.assertEqual(response.data, b"ok")
+            self.assert_timing(response, "app before query render")
+            self.assertNotIn("Server-Timing", client.get("/newest/new/", headers={
+                "X-Library-Prefetch": "covers", "X-Library-Restore-Order": "new"}).headers)
+            self.assertNotIn("Server-Timing", client.head("/newest/new/").headers)
+            with patch.object(web.current_user, "is_anonymous", True):
+                self.assertNotIn("Server-Timing", client.get("/newest/new/").headers)
+
+        user = web.current_user
+        user.role, user.allowed_column_value, user.denied_column_value = 1, "", ""
+        cfg = self.library.config
+        cfg.config_calibre_uuid, cfg.config_calibre_web_title = "test", "Library"
+        with patch.object(revisit, "current_user", user), patch.object(revisit, "config", cfg), \
+                patch.object(revisit, "get_locale", return_value="en"), \
+                patch.object(revisit, "book_last_modified", return_value="original"), \
+                patch.object(revisit, "cover_languages", return_value={}), \
+                patch.object(revisit, "library_progress", return_value={}), \
+                patch.object(revisit, "render_template", return_value="rows"):
+            response = client.get("/newest/new/", headers={"X-Library-Rows": "untrusted"})
+            self.assertTrue(response.cache_control.private and response.cache_control.no_store)
+            self.assert_timing(response, "app before query rows render progress")
+
+    def test_gallery_timing_preserves_cache_policy_and_excludes_denials(self):
+        from flask import g
+        from cps import ai_tags, gallery_context
+
+        self.app.secret_key = "synthetic-test"
+        self.app.add_url_rule("/", "web.index")
+        self.app.add_url_rule("/fav/<book_id>/<book_format>", "web.page_favorites_api")
+        self.app.before_request(web.time_book_request)
+        self.app.before_request(lambda: setattr(g, "current_theme", 1))
+        self.app.add_url_rule("/book/<int:book_id>", "web.show_book", web.show_book.__wrapped__)
+        web.current_user.role_viewer = lambda: True
+        self.library.config.config_content_thumbs_enabled = True
+        self.library.config.config_use_google_drive = False
+        client = self.app.test_client()
+        with patch.object(self.library, "get_cc_columns", return_value=[]), \
+                patch.object(web, "check_send_to_ereader", return_value=[]), \
+                patch.object(web, "check_read_formats", return_value=[]), \
+                patch.object(web, "_first_reader_format", return_value=None), \
+                patch.object(web, "render_title_template", return_value="ok"):
+            response = client.get("/book/1")
+            self.assertEqual(response.data, b"ok")
+            self.assert_timing(response, "app before query meta render")
+            self.assertNotIn("Cache-Control", response.headers)
+            denied = client.get("/book/8")
+            self.assertEqual(denied.status_code, 302)
+            self.assertNotIn("Server-Timing", denied.headers)
+            with patch.object(web, "_first_reader_format", return_value="cbr"), \
+                    patch.object(web, "check_read_formats", return_value=["cbr"]), \
+                    patch.object(web, "_comic_archive_path", return_value=None), \
+                    patch.object(web, "_discovery_path", return_value=None), \
+                    patch.object(gallery_context, "summary", return_value={"page": 3}), \
+                    patch.object(ai_tags, "gallery", return_value=[]):
+                gallery = client.get("/book/1")
+                self.assert_timing(gallery, "app before query meta progress tags render")
+                self.assertTrue(gallery.cache_control.private and gallery.cache_control.no_store)
 
     def test_natural_title_order_before_pagination(self):
         self.library.config.config_books_per_page = 2
