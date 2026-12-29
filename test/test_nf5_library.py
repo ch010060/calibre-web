@@ -84,6 +84,56 @@ class LibraryPrefetchTest(unittest.TestCase):
         self.next_link = page.locator(".library-toolbar a[rel=next]")
         return page
 
+    def test_busy_visible_cover_retries_same_version_without_touching_detached_images(self):
+        page = self.open()
+        requests = Counter()
+
+        def busy(route):
+            path = urlsplit(route.request.url).path
+            requests[path] += 1
+            if requests[path] == 1:
+                route.fulfill(status=503, headers={"Retry-After": "1", "Cache-Control": "private, no-store"})
+            else:
+                route.continue_()
+
+        page.route("**/cover/99*/**", busy)
+        page.evaluate("""() => {
+            for (const id of [9901, 9902, 9903, 9904]) {
+                const img = new Image(60, 80);
+                img.id = "probe" + id;
+                img.style = "position:fixed;top:80px;left:40px";
+                if (id === 9902) img.onerror = () => img.remove();
+                document.body.append(img);
+                img.src = "/cover/" + id + (id === 9903 ? "/sm" : id === 9904 ? "/og" : "/lg?c=abc");
+            }
+        }""")
+        page.wait_for_function("() => document.querySelector('#probe9901').naturalWidth > 0")
+        page.wait_for_function("() => document.querySelector('#probe9903').naturalWidth > 0")
+        self.assertEqual(requests, {'/cover/9901/lg': 2, '/cover/9902/lg': 1,
+                                    '/cover/9903/sm': 2, '/cover/9904/og': 1})
+
+    def test_busy_series_retries_only_the_responsive_thumbnail(self):
+        page = self.open()
+        requests = []
+
+        def cover(route):
+            requests.append(urlsplit(route.request.url).path)
+            if len(requests) == 1:
+                return route.fulfill(status=503, headers={"Cache-Control": "private, no-store"})
+            route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="60" height="80"/>')
+
+        page.route("**/series_cover/**", cover)
+        page.evaluate("""() => {
+            const img = new Image(60, 80);
+            img.id = "series";
+            img.style = "position:fixed;top:80px;left:40px";
+            img.srcset = "/series_cover/7/md 1x, /series_cover/7/lg 2x";
+            img.src = "/series_cover/7/sm";
+            document.body.append(img);
+        }""")
+        page.wait_for_function("() => document.querySelector('#series').naturalWidth > 0")
+        self.assertEqual(requests, ['/series_cover/7/md'] * 2)
+
     def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
         page = self.open()
         tier = page.locator("#row-grid img").first.evaluate("""image => {

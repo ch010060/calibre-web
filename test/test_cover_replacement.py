@@ -68,6 +68,123 @@ class WandCoverReplacementTest(_CoverFixture):
 
 
 class CoverReplacementTest(_CoverFixture):
+    def _cover_workers(self):
+        import gevent
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+        from cps import cover_jobs
+
+        engine = create_engine('sqlite:///' + str(self.setup.root / 'covers.db'))
+        fixture.ub.Thumbnail.__table__.create(engine)
+        self.addCleanup(engine.dispose)
+        session = Session(bind=engine)
+        self.addCleanup(session.close)
+        for change in (patch.object(fixture.ub, 'session', session),
+                       patch.object(cover_jobs, 'config', self.config)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.replace('blue')
+        return gevent, cover_jobs
+
+    def test_gevent_misses_share_one_worker_and_reject_excess_without_an_original(self):
+        from threading import Event, get_ident
+        gevent, jobs = self._cover_workers()
+        encode = fixture.thumbnail._encode_cover
+        threads = []
+        release = Event()
+
+        def hold(*args):
+            threads.append(get_ident())
+            release.wait(5)
+            return encode(*args)
+
+        with patch.object(fixture.thumbnail, '_encode_cover', hold), patch.object(jobs, '_MAX_JOBS', 1):
+            first = gevent.spawn(self.request, 1)
+            second = gevent.spawn(self.request, 1)
+            try:
+                with gevent.Timeout(3):
+                    while not threads:
+                        gevent.sleep(.001)
+                queued = gevent.spawn(self.request, 2)
+                gevent.sleep(0)
+                self.assertFalse(queued.ready())
+                self.assertEqual(len(jobs._state.covers.jobs), 1)
+                with patch.object(jobs, '_MAX_REQUESTS', 3):
+                    status, headers, body = gevent.spawn(self.request, 1).get(timeout=2)
+                self.assertEqual((status, body, headers['Retry-After']), (503, b'', '1'))
+                self.assertIn('no-store', headers['Cache-Control'])
+                self.assertNotIn('ETag', headers)
+            finally:
+                release.set()
+            responses = [task.get(timeout=3) for task in (first, second)]
+            self.assertEqual([r[0] for r in responses], [200, 200])
+            self.assertEqual(responses[0][2], responses[1][2])
+            self.assertEqual(queued.get(timeout=3)[0], 200)
+            self.assertEqual(gevent.spawn(self.request, 1).get(timeout=3)[2], responses[0][2])
+        self.assertEqual(len(threads), 2)
+        self.assertNotIn(get_ident(), threads)
+
+    def test_gevent_retries_replaced_source_once_without_caching_the_old_url(self):
+        gevent, _ = self._cover_workers()
+        encode = fixture.thumbnail._encode_cover
+        self.replace('red')
+        version = jinjia.book_last_modified(self.book)
+
+        def replace_once(*args):
+            data = encode(*args)
+            if worker.call_count == 1:
+                self.replace('blue')
+            return data
+
+        with patch.object(fixture.thumbnail, '_encode_cover', side_effect=replace_once) as worker:
+            status, headers, body = gevent.spawn(self.request, 1, '?c=' + version).get(timeout=3)
+            self.assertEqual((worker.call_count, status), (2, 200))
+            self.assertIn('no-store', headers['Cache-Control'])
+            self.assertNotIn('ETag', headers)
+            self.assertNotIn('Last-Modified', headers)
+            self.assertNotEqual(body, self.source.read_bytes())
+
+    def test_gevent_error_recovers_and_small_original_still_works(self):
+        gevent, _ = self._cover_workers()
+        with patch.object(fixture.thumbnail, '_encode_cover', side_effect=OSError()):
+            status, headers, body = gevent.spawn(self.request, 1).get(timeout=3)
+            self.assertEqual((status, body), (503, b''))
+            self.assertIn('no-store', headers['Cache-Control'])
+        self.assertEqual(gevent.spawn(self.request, 1).get(timeout=3)[0], 200)
+        self.replace('blue', (80, 120))
+        self.assertEqual(gevent.spawn(self.request, 2).get(timeout=3)[2], self.source.read_bytes())
+
+    def test_missing_source_keeps_generic_cover_and_kobo_404(self):
+        from werkzeug.exceptions import NotFound
+        gevent, _ = self._cover_workers()
+        self.book.path = 'missing'
+
+        def missing():
+            with self.app.test_request_context('/cover/9'):
+                response = fixture.helper.get_book_cover_internal(self.book, True, 1)
+                self.assertEqual(response.status_code, 200)
+                response.close()
+                with self.assertRaises(NotFound):
+                    fixture.helper.get_book_cover_internal(self.book, False, 1)
+
+        gevent.spawn(missing).get(timeout=3)
+
+    def test_gevent_cover_read_is_pinned_to_the_library_even_during_a_temporary_switch(self):
+        gevent, _ = self._cover_workers()
+        alternate = self.setup.root / 'other'
+        alternate.mkdir()
+        Image.new('RGB', (600, 850), 'red').save(alternate / 'cover.jpg')
+        encode = fixture.thumbnail._encode_cover
+
+        def switch_for_open(*args):
+            with patch.object(self.config, 'config_calibre_dir', str(alternate)):
+                return encode(*args)
+
+        with patch.object(fixture.thumbnail, '_encode_cover', switch_for_open):
+            first = gevent.spawn(self.request, 1).get(timeout=3)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.request(1)[2], first[2])
+
     def test_swap_after_freshness_check_never_gives_old_bytes_a_new_etag(self):
         version = jinjia.book_last_modified(self.book)
         send = fixture.helper._send_book_cover
