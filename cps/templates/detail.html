@@ -404,10 +404,11 @@
               data-original="{{ url_for('web.page_original', book_id=entry.id, page=1) }}"></script>
       {% endif %}
       <div class="page-thumbnails">
+        {% set cached_pages = entry|content_page_count %}
         {% if page_stars %}
         <div id="favorite-pages" hidden data-url="{{ page_favorites_url }}" data-csrf="{{ csrf_token() }}" data-zh="{{ 1 if chinese else 0 }}">
           <div role="group" aria-label="{{ '頁面篩選' if chinese else _('Filter pages') }}">
-            <button type="button" aria-pressed="true">{{ ('全部' if chinese else _('All')) if hub_enabled else ('全部頁面' if chinese else _('All pages')) }}</button>
+            <button type="button" aria-pressed="true">{{ ('全部' if chinese else _('All')) if hub_enabled else ('全部頁面' if chinese else _('All pages')) }}{% if hub_enabled and cached_pages|int > 0 %} {{ cached_pages }}{% endif %}</button>
             <button type="button" aria-pressed="false" disabled>{{ '已收藏' if chinese else _('Saved') }}</button>
           </div>
           {% if hub_enabled %}
@@ -425,7 +426,7 @@
           <div role="status"></div>
         </div>
         {% endif %}
-        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ entry|content_page_count }}"
+        <div id="thumbs-grid" class="thumbs-row" data-book-id="{{ entry.id }}" data-page-count="{{ cached_pages }}"
              {% if hub_enabled and gallery_page_layout is defined %}data-page-layout="{{ gallery_page_layout(entry) }}"{% endif %}
              data-read-url-base="{{ url_for('web.read_book', book_id=entry.id, book_format=gallery_reader) }}"></div>
         <div class="text-center" id="thumbs-nav" style="margin:10px 0;">

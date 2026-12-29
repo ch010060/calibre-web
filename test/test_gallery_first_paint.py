@@ -67,6 +67,9 @@ class GalleryFirstPaintTest(unittest.TestCase):
             with page.expect_request("**/gallery-hub.js"):
                 page.goto(f"http://gallery.test/book/7?h={height}", wait_until="commit")
             page.wait_for_selector("#thumbs-grid a")
+            tabs = page.locator("#favorite-pages [role=group] button")
+            self.assertTrue(tabs.first.inner_text().endswith(" 320"))
+            saved_x = tabs.nth(1).bounding_box()["x"]
             visible = grid.evaluate("""g => Array.from(g.querySelectorAll('a')).filter(a =>
                 a.getBoundingClientRect().top < innerHeight).map(a => Number(a.dataset.page))""")
             self.assertEqual(bool(visible), height > 240)
@@ -74,6 +77,7 @@ class GalleryFirstPaintTest(unittest.TestCase):
                 i => Number(i.closest('a').dataset.page))"""))
             with page.expect_request("**/original/1?*"):
                 held.pop().fulfill(path=ROOT / "static/js/gallery-hub.js")
+            self.assertAlmostEqual(tabs.nth(1).bounding_box()["x"], saved_x, delta=1)
             if not visible:
                 self.assertEqual(requests, [])
                 grid.locator("a").first.scroll_into_view_if_needed()
