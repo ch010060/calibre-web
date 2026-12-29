@@ -1,5 +1,6 @@
 """A short gallery must not download invisible pages ahead of the cover or NF."""
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 if __package__:
@@ -9,6 +10,32 @@ else:
 
 
 class GalleryFirstPaintTest(unittest.TestCase):
+    def test_startup_compiles_once_without_a_request(self):
+        from flask import Flask
+        from cps.main import jinjia, preload_gallery_templates
+
+        app = Flask("cps")
+        app.register_blueprint(jinjia)
+        env = app.jinja_env
+        with patch.object(env, "compile", wraps=env.compile) as compile_template:
+            preload_gallery_templates(app)
+            self.assertEqual(compile_template.call_count, 3)
+            for name in ("detail.html", "gallery_controls.html", "gallery_hub.html"):
+                env.get_template(name)
+            self.assertEqual(compile_template.call_count, 3)
+
+    def test_missing_template_does_not_block_startup_or_other_templates(self):
+        from flask import Flask
+        from jinja2 import DictLoader
+        from cps.main import preload_gallery_templates
+
+        app = Flask("cps")
+        app.jinja_loader = DictLoader({"gallery_controls.html": "", "gallery_hub.html": ""})
+        with self.assertLogs(app.logger, level="WARNING") as logs:
+            preload_gallery_templates(app)
+        self.assertIn("detail.html", logs.output[0])
+        self.assertEqual(len(app.jinja_env.cache), 2)
+
     def test_only_legacy_pages_load_legacy_layout_helpers(self):
         state = dict(status="new", page=0, total=32, when=None)
         gallery = book_page(["cbz"], thumbnails=True, hub=state, full_page=True)

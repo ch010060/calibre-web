@@ -68,6 +68,45 @@ class WandCoverReplacementTest(_CoverFixture):
 
 
 class CoverReplacementTest(_CoverFixture):
+    def test_swap_after_freshness_check_never_gives_old_bytes_a_new_etag(self):
+        version = jinjia.book_last_modified(self.book)
+        send = fixture.helper._send_book_cover
+
+        def swap(*args, **kwargs):
+            self.replace('blue')
+            return send(*args, **kwargs)
+
+        with patch.object(fixture.helper, '_send_book_cover', swap):
+            status, headers, data = self.request(3, '?c=' + version)
+        self.assertEqual((status, data), (200, self.source.read_bytes()))
+        self.assertIn('no-store', headers['Cache-Control'])
+        self.assertNotIn('ETag', headers)
+        current = jinjia.book_last_modified(self.book)
+        self.assertNotEqual(version, current)
+        self.assertEqual(self.request(3, '?c=' + current)[0], 200)
+
+    def test_replaced_webp_decision_cannot_serve_the_jpeg_marker_or_a_304(self):
+        art = Image.effect_mandelbrot((600, 850), (-3, -2, 2, 1), 32)
+        ImageOps.colorize(art, 'blue', 'white').save(self.source)
+        self.setup.covers()
+        url = '?c=' + jinjia.book_last_modified(self.book)
+        accept = {'Accept': 'image/webp,image/jpeg'}
+        _, prior, _ = self.request(3, url, accept)
+        self.assertEqual(prior['Content-Type'], 'image/webp')
+        choice = fixture.helper.cover_webp_choice
+
+        def change_decision(path):
+            self.assertTrue(choice(path))
+            with open(path + '.webp', 'wb') as marker:
+                marker.write(b'JPEG')
+            return True
+
+        with patch.object(fixture.helper, 'cover_webp_choice', change_decision):
+            status, headers, data = self.request(3, url, {**accept, 'If-None-Match': prior['ETag']})
+        self.assertEqual((status, headers['Content-Type'], data), (200, 'image/jpeg', self.source.read_bytes()))
+        self.assertIn('no-store', headers['Cache-Control'])
+        self.assertNotIn('ETag', headers)
+
     def test_worker_negotiates_webp_only_for_current_medium_and_large_covers(self):
         art = Image.effect_mandelbrot((600, 850), (-3, -2, 2, 1), 32)
         ImageOps.colorize(art, 'blue', 'white').save(self.source)
