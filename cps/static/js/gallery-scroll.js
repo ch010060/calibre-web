@@ -301,7 +301,6 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             String(saved.filtered ? saved.pages[0]?.page : 1))) {
             waiting.clear();
             active.forEach(cancel);
-            // The observer starts the visible rows after restoring this tab's position.
             const cards = pages.build(1, 0);
             saved.decorate(cards);
             grid.replaceChildren(cards);
@@ -314,6 +313,8 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         } else {
             restore();
         }
+        // A late page count creates the first slots here, after hub startup.
+        if (!initial && !positions[tab]) pages.startVisible?.();
     }
 
     pages.render = () => render(false);
