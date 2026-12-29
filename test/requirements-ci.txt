@@ -7,6 +7,8 @@ Flask-Babel==2.0.0
 Flask-Login==0.6.1
 Flask-Principal==0.4.0
 Flask-WTF==1.0.1
+# Exercise gevent requests alongside Playwright's greenlet 3 dependency.
+gevent==25.5.1
 SQLAlchemy==1.4.54
 fido2==2.2.1
 chardet==4.0.0

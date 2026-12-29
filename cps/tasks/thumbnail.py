@@ -134,10 +134,10 @@ def cover_is_current(cache, book, thumbnail):
         return False
 
 
-def _encode_cover(book, resolution):
+def _encode_cover(book, resolution, source_path):
     """Return JPEG bytes, or None when the original already fits."""
     height = get_resize_height(resolution)
-    if config.config_use_google_drive:
+    if source_path is None:
         if not gdriveutils.is_gdrive_ready():
             raise RuntimeError('Google Drive is not ready')
         link = gdriveutils.get_cover_via_gdrive(book.path)
@@ -146,7 +146,7 @@ def _encode_cover(book, resolution):
         with urlopen(link, timeout=30) as source:
             stream = BytesIO(source.read())
     else:
-        stream = open(os.path.join(config.config_calibre_dir, book.path, 'cover.jpg'), 'rb')
+        stream = open(source_path, 'rb')
     with stream:
         if use_PIL:
             with PILImage.open(stream) as image:
@@ -225,9 +225,14 @@ def ensure_cover_webp(source, jpeg):
         publish_thumbnail(jpeg + '.webp', data, source=jpeg, revision=revision)
 
 
-def ensure_cover_thumbnail(session, cache, book, resolution):
+def ensure_cover_thumbnail(session, cache, book, resolution, library=None):
     """Serialize misses from HTTP and worker threads and publish only completed files."""
+    if library is None and not config.config_use_google_drive:
+        library = config.config_calibre_dir
+    source = os.path.join(library, book.path, 'cover.jpg') if library is not None else None
     with thumbnail_lock(book.id, 0, resolution):
+        if library is not None and (config.config_use_google_drive or library != config.config_calibre_dir):
+            raise OSError('Library changed while waiting for cover')
         thumbnail = session.query(ub.Thumbnail).filter(
             ub.Thumbnail.type == constants.THUMBNAIL_TYPE_COVER,
             ub.Thumbnail.entity_id == book.id,
@@ -238,11 +243,10 @@ def ensure_cover_thumbnail(session, cache, book, resolution):
                 cover_is_current(cache, book, thumbnail):
             return thumbnail, False
 
-        source = None if config.config_use_google_drive else os.path.join(
-            config.config_calibre_dir, book.path, 'cover.jpg')
         revision = source_revision(source) if source else None
-        data = _encode_cover(book, resolution)
-        if source and source_revision(source) != revision:
+        data = _encode_cover(book, resolution, source)
+        if source and (config.config_use_google_drive or library != config.config_calibre_dir
+                       or source_revision(source) != revision):
             raise OSError('Cover changed during thumbnail generation')
         if data is None:
             return None, False

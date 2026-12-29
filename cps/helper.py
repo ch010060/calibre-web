@@ -63,6 +63,7 @@ from .tasks.mail import TaskEmail
 from .tasks.thumbnail import TaskClearCoverThumbnailCache, TaskGenerateCoverThumbnails, TaskGenerateContentThumbnails, \
     TaskMigrateContentThumbnailCache, cover_is_current, cover_webp_choice, ensure_cover_thumbnail
 from .tasks.metadata_backup import TaskBackupMetadata
+from . import cover_jobs
 
 log = logger.create()
 
@@ -754,7 +755,7 @@ def get_book_cover_with_uuid(book_uuid, resolution=None):
     return get_book_cover_internal(book, use_generic_cover_on_failure=False, resolution=resolution)
 
 
-def _send_book_cover(book, directory, filename, resolution=None, revision=None):
+def _send_book_cover(book, directory, filename, resolution=None, revision=None, transient=False):
     revision = revision or cover_version(config, book.path, book.last_modified)
     current = request.args.get('c') == revision
     negotiate = (current and not config.config_use_google_drive and
@@ -786,6 +787,8 @@ def _send_book_cover(book, directory, filename, resolution=None, revision=None):
             response.close()
         original = os.path.join(config.config_calibre_dir, book.path)
         response = send_from_directory(original, 'cover.jpg', conditional=False)
+        transient = True
+    if transient:
         response.headers.pop('ETag', None)
         response.headers.pop('Last-Modified', None)
         response.headers['Cache-Control'] = 'private, no-store'
@@ -803,6 +806,7 @@ def _send_book_cover(book, directory, filename, resolution=None, revision=None):
 
 def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None):
     if book and book.has_cover:
+        transient = False
 
         # Send the book cover thumbnail if it exists in cache
         if resolution:
@@ -810,13 +814,23 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
             revision = cover_version(config, book.path, book.last_modified)
             thumbnail = get_book_cover_thumbnail(book, resolution)
             if not cover_is_current(cache, book, thumbnail):
-                thumbnail = create_missing_book_cover_thumbnail(book, resolution)
-                if not cover_is_current(cache, book, thumbnail):
-                    thumbnail = None
+                if (config.schedule_generate_book_covers and not config.config_use_google_drive
+                        and cover_jobs.enabled()):
+                    initial = revision
+                    thumbnail, revision = cover_jobs.generate(ub.session.bind, book, resolution, revision)
+                    transient = initial != revision
+                    if thumbnail is cover_jobs.BUSY or (thumbnail and not cover_is_current(cache, book, thumbnail)):
+                        if not os.path.isfile(os.path.join(config.config_calibre_dir, book.path, 'cover.jpg')):
+                            return get_cover_on_failure(use_generic_cover_on_failure)
+                        return make_response('', 503, {'Cache-Control': 'private, no-store', 'Retry-After': '1'})
+                else:
+                    thumbnail = create_missing_book_cover_thumbnail(book, resolution)
+                    if not cover_is_current(cache, book, thumbnail):
+                        thumbnail = None
             if thumbnail:
                 return _send_book_cover(
                     book, cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                    thumbnail.filename, resolution, revision
+                    thumbnail.filename, resolution, revision, transient
                 )
 
         # Send the book cover from Google Drive if configured
@@ -838,7 +852,7 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
         else:
             cover_file_path = os.path.join(config.config_calibre_dir, book.path)
             if os.path.isfile(os.path.join(cover_file_path, "cover.jpg")):
-                return _send_book_cover(book, cover_file_path, "cover.jpg")
+                return _send_book_cover(book, cover_file_path, "cover.jpg", transient=transient)
             else:
                 return get_cover_on_failure(use_generic_cover_on_failure)
     else:

@@ -1,4 +1,30 @@
 <script>
+    // An img does not retry a busy response on its own. Leave successful
+    // requests alone, and only retry the same version when it is on screen.
+    const coverRetries = new WeakMap();
+    document.addEventListener("error", ({target: image}) => {
+        if (!(image instanceof HTMLImageElement) || !image.src || image.srcset) return;
+        const url = image.src;
+        if (new URL(url).origin !== location.origin || !/\/cover\/\d+\/(sm|md|lg)\?c=[\da-f]+$/.test(url)) return;
+        const entries = performance.getEntriesByName(url, "resource");
+        const status = entries[entries.length - 1]?.responseStatus;
+        if (status && status !== 503) return;
+        const previous = coverRetries.get(image);
+        const attempt = previous?.url === url ? previous.attempt + 1 : 1;
+        if (attempt > 2) return;
+        coverRetries.set(image, {url, attempt});
+        const failed = () => image.isConnected && image.src === url && image.complete && !image.naturalWidth;
+        setTimeout(() => {
+            if (!failed()) return;
+            const visible = new IntersectionObserver(([entry]) => {
+                if (!entry.isIntersecting) return;
+                visible.disconnect();
+                if (failed()) image.src = url;
+            });
+            visible.observe(image);
+        }, attempt * 1000 + Math.random() * 300);
+    }, true);
+
     // Thumbnail tiers are heights. Keep the revision and any application prefix intact.
     function coverSource(src, height) {
         const net = navigator.connection;

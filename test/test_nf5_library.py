@@ -84,6 +84,32 @@ class LibraryPrefetchTest(unittest.TestCase):
         self.next_link = page.locator(".library-toolbar a[rel=next]")
         return page
 
+    def test_busy_visible_cover_retries_same_version_without_touching_detached_images(self):
+        page = self.open()
+        requests = Counter()
+
+        def busy(route):
+            path = urlsplit(route.request.url).path
+            requests[path] += 1
+            if requests[path] == 1:
+                route.fulfill(status=503, headers={"Retry-After": "1", "Cache-Control": "private, no-store"})
+            else:
+                route.continue_()
+
+        page.route("**/cover/99*/lg?c=abc", busy)
+        page.evaluate("""() => {
+            for (const id of [9901, 9902]) {
+                const img = new Image(60, 80);
+                img.id = "probe" + id;
+                img.style = "position:fixed;top:80px;left:40px";
+                if (id === 9902) img.onerror = () => img.remove();
+                document.body.append(img);
+                img.src = "/cover/" + id + "/lg?c=abc";
+            }
+        }""")
+        page.wait_for_function("() => document.querySelector('#probe9901').naturalWidth > 0")
+        self.assertEqual(requests, {'/cover/9901/lg': 2, '/cover/9902/lg': 1})
+
     def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
         page = self.open()
         tier = page.locator("#row-grid img").first.evaluate("""image => {
