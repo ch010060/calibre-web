@@ -40,6 +40,12 @@ class LibraryStabilityTest(unittest.TestCase):
             html = html.replace("showLibraryView();", f"""
                 const pane = document.querySelector(".library-results");
                 pane.style.setProperty("padding", "0", "important");
+                const layout = document.getElementById("cover-editor").layout;
+                const initial = layout.initialGrid;
+                layout.initialGrid = grid => {{
+                    window.gridWidthBeforeSizing = grid.offsetWidth;
+                    initial(grid);
+                }};
                 showLibraryView();
                 {restore}
             """, 1)
@@ -83,6 +89,9 @@ class LibraryStabilityTest(unittest.TestCase):
                 page.goto(SITE, wait_until="commit")
             page.wait_for_function("document.readyState === 'interactive' || document.readyState === 'complete'")
             before = positions()
+            if late_padding:
+                # Measuring the pane must not lay out the cards at a provisional density.
+                self.assertEqual(page.evaluate("window.gridWidthBeforeSizing"), 0)
             if section == "author":
                 self.assertTrue(page.locator("#row-list").is_visible())
                 self.assertFalse(page.locator("#row-grid img[src]").count())

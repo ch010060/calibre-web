@@ -217,7 +217,6 @@
         const size = tabular || !document.getElementById("cover-editor") ? saved("density." + view) : null;
         density.querySelector("[value=wide]").hidden = tabular;
         density.value = size === "tight" || (!tabular && size === "wide") ? size : "standard";
-        (tabular ? list : grid).dataset.density = density.value;
         toolbar.querySelectorAll(".library-view button").forEach((button) => {
             button.setAttribute("aria-pressed", String(button.id === view + "-button"));
         });
@@ -233,6 +232,8 @@
             if (window.CoverDensity) window.CoverDensity.mountGrid();
             else if (!tabular) editor.layout.initialGrid(grid);
         }
+        // Keep the grid hidden while measuring the pane to avoid laying out every card twice.
+        (tabular ? list : grid).dataset.density = density.value;
         window.PersonalShelves?.mount(tabular ? list : grid);
     }
     // Only the browser's private HTTP cache may supply the temporary image.

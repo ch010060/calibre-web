@@ -15,6 +15,46 @@ def response(ids):
 
 
 class VisibleSearchTest(unittest.TestCase):
+    def test_probe_records_only_timings_and_result_bucket_and_restores_hooks(self):
+        import gc
+        from scripts.search_perf_probe import measure_search
+
+        callbacks = gc.callbacks[:]
+        original = fixture.search.render_title_template
+        with patch.object(self.engine, "search", return_value=response([4, 3])), measure_search() as sample:
+            self.assertEqual(self.page(), ([4, 3], 2))
+        self.assertEqual(sample.pop("hits"), "1-60")
+        self.assertTrue(all(isinstance(t, float) and t >= 0 for t in sample.values()))
+        self.assertGreater(sample["total"], sample["keyword"])
+        self.assertGreater(sample["template"], 0)
+        self.assertEqual(gc.callbacks, callbacks)
+        self.assertIs(fixture.search.render_title_template, original)
+
+    def test_revision_and_keyword_share_only_connection_pool(self):
+        from threading import local
+
+        sessions = []
+        cfg = SimpleNamespace(config_meilisearch_host="http://index.invalid", config_meilisearch_api_key="first")
+
+        def fake_send(session, prepared, **kwargs):
+            self.assertNotIn("Cookie", prepared.headers)
+            self.assertEqual(prepared.headers["X-Meili-API-Key"], cfg.config_meilisearch_api_key)
+            self.assertFalse(kwargs["allow_redirects"])
+            sessions.append(session)
+            session.cookies.set("private", "discard")
+            reply = Mock(status_code=200)
+            reply.json.return_value = dict(uid="books", primaryKey="id", createdAt="a", updatedAt=str(len(sessions)))
+            return reply
+
+        with patch.object(self.engine, "app_config", cfg), patch.object(self.engine, "_transport", local()), \
+                patch.object(self.engine.requests.Session, "send", fake_send):
+            self.assertEqual(self.engine._index_revision(), ("a", "1"))
+            cfg.config_meilisearch_api_key = "second"
+            self.engine._keyword_request("a", 0, 1, 1)
+            self.assertEqual(self.engine._index_revision(), ("a", "3"))
+        self.assertEqual(len(set(sessions)), 1)
+        self.assertFalse(sessions[0].cookies)
+
     def setUp(self):
         # Share the synthetic book, series, read and permission records.
         fixture.LibraryQueryTest.setUp(self)
