@@ -18,9 +18,21 @@
 
 import sys
 
+from jinja2 import TemplateError
+
 from . import create_app
 from .jinjia import jinjia
 from .remotelogin import remotelogin
+
+
+def preload_gallery_templates(app):
+    # Compile after blueprint filters are registered, without rendering any user data.
+    for name in ("detail.html", "gallery_controls.html", "gallery_hub.html"):
+        try:
+            app.jinja_env.get_template(name)
+        except (TemplateError, OSError) as exc:
+            app.logger.warning("Could not preload %s: %s", name, exc)
+
 
 def main():
     app = create_app()
@@ -76,5 +88,6 @@ def main():
         app.register_blueprint(kobo_auth)
     if oauth_available:
         app.register_blueprint(oauth)
+    preload_gallery_templates(app)
     success = web_server.start()
     sys.exit(0 if success else 1)

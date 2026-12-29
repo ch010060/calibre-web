@@ -36,6 +36,7 @@ from flask_login import current_user
 from sqlalchemy.sql.expression import true, false, and_, or_, text, func
 from sqlalchemy.exc import InvalidRequestError, OperationalError
 from werkzeug.datastructures import Headers
+from werkzeug.exceptions import NotFound
 from werkzeug.security import generate_password_hash
 from markupsafe import escape
 from urllib.parse import quote
@@ -753,8 +754,8 @@ def get_book_cover_with_uuid(book_uuid, resolution=None):
     return get_book_cover_internal(book, use_generic_cover_on_failure=False, resolution=resolution)
 
 
-def _send_book_cover(book, directory, filename, resolution=None):
-    revision = cover_version(config, book.path, book.last_modified)
+def _send_book_cover(book, directory, filename, resolution=None, revision=None):
+    revision = revision or cover_version(config, book.path, book.last_modified)
     current = request.args.get('c') == revision
     negotiate = (current and not config.config_use_google_drive and
                  resolution in (COVER_THUMBNAIL_MEDIUM, COVER_THUMBNAIL_LARGE))
@@ -766,8 +767,29 @@ def _send_book_cover(book, directory, filename, resolution=None):
     # Older clients pass a timestamp or no version. A sync may preserve the
     # original JPEG size and mtime, invalidating date-only HTTP validators.
     webp = filename.endswith('.webp')
-    response = send_cached_image_from_directory(directory, filename, conditional=False, cacheable=current,
-                                                mimetype='image/webp' if webp else None)
+    # The worker atomically replaces .webp with either an image or a four-byte JPEG marker.
+    response = None
+    try:
+        if webp:
+            alternate = os.path.join(directory, filename)
+            before = os.lstat(alternate)
+        response = send_cached_image_from_directory(directory, filename, conditional=False, cacheable=current,
+                                                    mimetype='image/webp' if webp else None)
+        changed = webp and (before.st_size < 12 or not os.path.samestat(before, os.lstat(alternate)))
+    except (FileNotFoundError, NotFound):
+        if config.config_use_google_drive:
+            raise
+        changed = True
+    # Check after opening the file but before accepting a conditional request.
+    if not config.config_use_google_drive and (changed or revision != cover_version(config, book.path, book.last_modified)):
+        if response is not None:
+            response.close()
+        original = os.path.join(config.config_calibre_dir, book.path)
+        response = send_from_directory(original, 'cover.jpg', conditional=False)
+        response.headers.pop('ETag', None)
+        response.headers.pop('Last-Modified', None)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
     if current:
         response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
     if negotiate:
@@ -785,6 +807,7 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
         # Send the book cover thumbnail if it exists in cache
         if resolution:
             cache = fs.FileSystem()
+            revision = cover_version(config, book.path, book.last_modified)
             thumbnail = get_book_cover_thumbnail(book, resolution)
             if not cover_is_current(cache, book, thumbnail):
                 thumbnail = create_missing_book_cover_thumbnail(book, resolution)
@@ -793,7 +816,7 @@ def get_book_cover_internal(book, use_generic_cover_on_failure, resolution=None)
             if thumbnail:
                 return _send_book_cover(
                     book, cache.get_cache_file_dir(thumbnail.filename, CACHE_TYPE_THUMBNAILS),
-                    thumbnail.filename, resolution
+                    thumbnail.filename, resolution, revision
                 )
 
         # Send the book cover from Google Drive if configured
