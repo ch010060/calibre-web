@@ -96,19 +96,21 @@ class LibraryPrefetchTest(unittest.TestCase):
             else:
                 route.continue_()
 
-        page.route("**/cover/99*/lg?c=abc", busy)
+        page.route("**/cover/99*/**", busy)
         page.evaluate("""() => {
-            for (const id of [9901, 9902]) {
+            for (const id of [9901, 9902, 9903, 9904]) {
                 const img = new Image(60, 80);
                 img.id = "probe" + id;
                 img.style = "position:fixed;top:80px;left:40px";
                 if (id === 9902) img.onerror = () => img.remove();
                 document.body.append(img);
-                img.src = "/cover/" + id + "/lg?c=abc";
+                img.src = "/cover/" + id + (id === 9903 ? "/sm" : id === 9904 ? "/og" : "/lg?c=abc");
             }
         }""")
         page.wait_for_function("() => document.querySelector('#probe9901').naturalWidth > 0")
-        self.assertEqual(requests, {'/cover/9901/lg': 2, '/cover/9902/lg': 1})
+        page.wait_for_function("() => document.querySelector('#probe9903').naturalWidth > 0")
+        self.assertEqual(requests, {'/cover/9901/lg': 2, '/cover/9902/lg': 1,
+                                    '/cover/9903/sm': 2, '/cover/9904/og': 1})
 
     def test_hover_warms_versioned_images_but_requests_a_fresh_page(self):
         page = self.open()
