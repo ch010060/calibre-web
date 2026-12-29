@@ -23,8 +23,11 @@ SITE = "http://library.test"
 def library_page(section="newest", order="new", current=36, total=6928, theme=1,
                  admin=True, locale="zh_Hant_TW", title="書籍", books=None, relevance=False,
                  params=None, metadata=False, user_settings=None, account=1, endpoint="web.index", collection_id=7,
-                 ai_enabled=True, degraded=False, offset=0, rank=None, search_panel=None, show_random=False):
+                 ai_enabled=True, degraded=False, offset=0, rank=None, search_panel=None, show_random=False,
+                 url_calls=None):
     def url_for(endpoint, **values):
+        if url_calls is not None:
+            url_calls.append((endpoint, values.get("data"), values.get("book_id")))
         if endpoint == "static":
             return "/static/" + values["filename"]
         if endpoint == "web.get_cover":
@@ -110,6 +113,23 @@ def library_page(section="newest", order="new", current=36, total=6928, theme=1,
         pagination=None if directory else Pagination(current, 60, total),
         **search_context,
     )
+
+
+class LibraryRowTest(unittest.TestCase):
+    def test_search_grid_and_table_share_links_only_within_one_render(self):
+        for author in ("A <B>", "C & D"):
+            calls = []
+            html = library_page(section="search", current=1, total=1, books=[("Book", author)],
+                                metadata=True, relevance=True, url_calls=calls)
+            for link in [("web.show_book", None, 1), ("web.books_list", "author", 1),
+                         ("web.books_list", "publisher", 32), ("web.books_list", "series", 8)]:
+                self.assertEqual(calls.count(link), 1, link)
+            grid, table = html.split('<template id="row-list-template">')
+            for view in (grid, table):
+                self.assertIn("A &lt;B&gt;" if author.startswith("A") else "C &amp; D", view)
+                self.assertIn('href="/book/1"', view)
+                self.assertIn('href="/publisher/stored/32"', view)
+                self.assertIn("data-comic-gallery", view)
 
 
 def serve_library(route, html):

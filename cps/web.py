@@ -1056,6 +1056,10 @@ def page_original(book_id, page, original=None):
 def page_thumb(book_id, page):
     if not config.config_content_thumbs_enabled:
         abort(404)
+    # A delayed gallery retry can outlive its login or archive revision.
+    retry_account = request.args.get("account")
+    if retry_account is not None and retry_account != str(current_user.id):
+        abort(404)
     book = calibre_db.get_filtered_book(book_id, allow_show_archived=True)
     if not book:
         abort(404)
@@ -1064,16 +1068,28 @@ def page_thumb(book_id, page):
     except Exception:
         thumb_width = 160
     thumb_width = max(40, min(512, thumb_width))
-    from .fs import FileSystem
-    fs = FileSystem()
     fmt = _first_reader_format(book)
     if not fmt or page < 1:
         abort(404)
     archive_path = _comic_archive_path(book, fmt)
+    if retry_account is not None:
+        version = archive_version(archive_path)
+        if not version or request.args.get("c") != f"{version}-{PAGE_ORDER_VERSION}":
+            abort(404)
+    response = _page_thumbnail_response(book_id, page, thumb_width, archive_path, book, fmt)
+    if retry_account is not None and archive_version(archive_path) != version:
+        response.close()
+        abort(404)
+    return response
+
+
+def _page_thumbnail_response(book_id, page, thumb_width, archive_path, book, fmt):
+    from .fs import FileSystem
     preview = preview_key(archive_path, book_id, page, thumb_width)
     hit = cached_preview(preview)
     if hit:
         return _preview_response(*hit)
+    fs = FileSystem()
     try:
         cached_thumb = _send_cached_content_thumbnail_if_available(fs, book_id, page, thumb_width, archive_path)
         if cached_thumb:
