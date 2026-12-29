@@ -1,6 +1,6 @@
 """Continuous thumbnail navigation in the actual standalone gallery."""
 import unittest
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .test_gallery_toolbar import ROOT, book_page, sync_playwright
@@ -10,6 +10,113 @@ else:
 
 @unittest.skipUnless(sync_playwright, "Browser probes need Playwright")
 class GalleryScrollTest(unittest.TestCase):
+    def test_visible_thumbnail_recovery(self):
+        with sync_playwright() as pw:
+            for engine in (pw.chromium, pw.webkit):
+                with self.subTest(engine=engine.name):
+                    browser = engine.launch(**({"channel": "chrome"} if engine.name == "chromium" else {}))
+                    try:
+                        self.recovery(browser)
+                    finally:
+                        browser.close()
+
+    def recovery(self, browser):
+        page = browser.new_page(viewport=dict(width=2560, height=1800))
+        page.set_default_timeout(5000)
+        state = dict(status="reading", page=1, total=64, when=None)
+        html = book_page(["cbz"], title="Recovery", pages=64, thumbnails=True, hub=state)
+        attempts, held, errors, favorites = {}, [], [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        hold = True
+
+        def success(route):
+            route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="230"/>')
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            if url.path == "/book/7":
+                return route.fulfill(content_type="text/html", body=html)
+            if url.path.startswith("/static/"):
+                return route.fulfill(path=ROOT / url.path[1:])
+            if url.path == "/favorites":
+                return route.fulfill(json=dict(items=[dict(id=35, page=3, name="3", wide=False)], revision="1"))
+            if url.path == "/web.favorite_thumb":
+                favorites.append(parse_qs(url.query))
+                if len(favorites) == 1:
+                    return route.fulfill(status=503)
+            if url.path == "/web.gallery_status":
+                return route.fulfill(json=state)
+            if url.path == "/web.gallery_related":
+                return route.fulfill(json=dict(authors=[], similar=[]))
+            query = parse_qs(url.query)
+            if url.path.startswith("/web.page_thumb/") and query.get("w") == ["160"]:
+                number = int(url.path.split("/")[-1])
+                calls = attempts.setdefault(number, [])
+                calls.append(query)
+                if number in (*range(1, 9), 29):
+                    if len(calls) == 1:
+                        return route.abort() if number == 6 else route.fulfill(status=503)
+                    if hold:
+                        held.append(route)
+                        return
+                    if number == 29 and len(calls) == 2:
+                        return route.fulfill(status=503)
+            success(route)
+
+        page.route("**/*", serve)
+        page.goto("http://gallery.test/book/7", wait_until="domcontentloaded")
+        page.wait_for_selector("#thumbs-grid [data-page='29']")
+        page.wait_for_function("""() => document.querySelectorAll('#thumbs-grid img[src*="retry="]').length >= 6""")
+        page.wait_for_timeout(300)
+        self.assertEqual(len(held), 6)
+        hold = False
+        for route in held:
+            if urlsplit(route.request.url).path.endswith("/29"):
+                route.fulfill(status=503)
+            else:
+                success(route)
+        page.wait_for_function("""() => [...document.querySelectorAll('#thumbs-grid img')].slice(0,8)
+            .every(i => i.naturalWidth > 0) && document.querySelector('[data-page="29"] img').src.includes('retry=')""")
+        page.wait_for_timeout(1200)
+        for number in (*range(1, 9), 29):
+            first, retry = attempts[number]
+            self.assertEqual(retry["c"], first["c"])
+            self.assertEqual(retry["account"], ["1"])
+        self.assertEqual(page.locator(".gh-retry").count(), 1)
+        page.locator(".gh-retry").click()
+        page.wait_for_function("""document.querySelector('[data-page="29"] img').naturalWidth > 0""")
+        self.assertEqual(len(attempts[29]), 3)
+        self.assertEqual(attempts[29][-1]["account"], ["1"])
+
+        # No timer from a previous page lifetime may fire after a history return.
+        attempts.clear()
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_function("document.querySelectorAll('.gh-retry').length === 9")
+        page.evaluate("""() => {
+            window.dispatchEvent(new Event("pagehide"));
+            window.dispatchEvent(new Event("pageshow"));
+            const button = document.querySelector(".gh-retry");
+            button.click();
+            button.click();
+        }""")
+        page.wait_for_timeout(1100)
+        self.assertEqual(len(attempts[1]), 2)
+        self.assertEqual(attempts[1][-1]["account"], ["1"])
+        self.assertEqual(sum("retry" in q for calls in attempts.values() for q in calls), 1)
+        # Saved snapshots have their own identity and remain manual-only.
+        tabs = page.locator("#favorite-pages [role=group] button")
+        tabs.last.click()
+        page.wait_for_selector("#thumbs-grid a[href*='favorite=35']")
+        page.wait_for_selector(".gh-retry")
+        page.wait_for_timeout(1000)
+        self.assertEqual(favorites, [{}])
+        page.locator(".gh-retry").click()
+        page.wait_for_function("""document.querySelector('[data-page="3"] img').naturalWidth > 0""")
+        self.assertEqual(set(favorites[1]), {"retry"})
+        tabs.first.click()
+        page.wait_for_function("""document.querySelector('[data-page="1"] img')?.naturalWidth > 0""")
+        self.assertEqual(errors, [])
+
     def test_long_gallery(self):
         with sync_playwright() as pw:
             for engine in (pw.chromium, pw.webkit):

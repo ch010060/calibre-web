@@ -92,6 +92,8 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
 
     const book = grid.dataset.bookId;
     const account = document.querySelector("nav.navigation")?.dataset.account;
+    const density = bar.querySelector(".gh-density");
+    const user = density.dataset.account;
     // Immersive navigation recreates the gallery frame when going back a book.
     const owner = window.frameElement && window.parent.CalibreImmersive?.owns(window) ? window.parent : window;
     const previous = window.frameElement?.savedPosition || owner.history.state?.galleryScroll;
@@ -105,6 +107,14 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     // Extra requests must not hold up the load event that starts reader prefetch.
     const waiting = new Set();
     const active = new Set();
+    const retries = new Map();
+    let retryEpoch = 0;
+    function stopRetries() {
+        retries.clear();
+        retryEpoch++;
+    }
+    window.addEventListener("pagehide", stopRetries);
+    document.addEventListener("visibilitychange", stopRetries);
     const limit = 6;
     window.addEventListener("load", drain, {once: true});
     function loaded(event) {
@@ -113,9 +123,12 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         drain();
     }
     function cancel(image) {
+        retries.delete(image);
         waiting.delete(image);
         if (!active.delete(image)) return;
         image.onload = image.onerror = null;
+        // An interrupted retry on a retained card still needs a manual action.
+        if (!image.dataset.thumbnail) failed(image);
         image.removeAttribute("src");
     }
     function settle(delay = 120) {
@@ -126,7 +139,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         }, delay);
     }
     function drain() {
-        if (!waiting.size && !active.size) return;
+        if (!waiting.size && !active.size && !retries.size) return;
         const complete = document.readyState === "complete";
         const start = top();
         const bottom = start + height();
@@ -140,6 +153,10 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
             if (inView(image)) visible.push(image);
             else if (complete && !idle) nearby.push(image);
         }
+        for (const image of retries.keys()) {
+            if (inView(image)) visible.push(image);
+            else retries.delete(image);
+        }
         // A short reversal can leave all six slow requests inside the observer
         // margin. Free their slots before starting the newly visible row.
         for (const image of active) {
@@ -147,13 +164,14 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
                 if (image.fetchPriority === "low") image.fetchPriority = "auto";
             } else if (active.size + visible.length > limit) {
                 cancel(image);
+                if (!image.dataset.thumbnail) continue;
                 waiting.add(image);
                 if (!idle) nearby.push(image);
             }
         }
         // The visible part of the first batch remains the reader's warm-up gate.
         for (const image of visible) {
-            if (image.closest(".thumb-col").dataset.index) continue;
+            if (retries.has(image) || image.closest(".thumb-col").dataset.index) continue;
             if (complete) image.removeAttribute("loading");
             image.src = image.dataset.thumbnail;
             delete image.dataset.thumbnail;
@@ -161,13 +179,18 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         }
         for (const image of visible.concat(nearby)) {
             if (active.size >= limit) break;
-            if (!image.dataset.thumbnail) continue;
+            let src = image.dataset.thumbnail;
+            if (retries.has(image)) {
+                src = retries.get(image)();
+                retries.delete(image);
+            }
+            if (!src) continue;
             waiting.delete(image);
             active.add(image);
             image.onload = image.onerror = loaded;
             image.fetchPriority = nearby.includes(image) ? "low" : "auto";
             if (complete) image.removeAttribute("loading");
-            image.src = image.dataset.thumbnail;
+            image.src = src;
         }
     }
     function mount(cell) {
@@ -300,6 +323,7 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
         if (!initial || (cells.length && cells[0].querySelector("a")?.dataset.page !==
             String(saved.filtered ? saved.pages[0]?.page : 1))) {
             waiting.clear();
+            stopRetries();
             active.forEach(cancel);
             const cards = pages.build(1, 0);
             saved.decorate(cards);
@@ -351,27 +375,45 @@ window.initGalleryScroll = function(grid, meta, bar, t) {
     });
     function failed(image) {
         const cell = image.closest(".thumb-col");
-        if (!cell || cell.querySelector(".gh-retry")) return;
+        if (!cell || !image.src || cell.querySelector(".gh-retry")) return;
         const retry = document.createElement("button");
         retry.type = "button";
         retry.className = "gh-retry";
         retry.textContent = t("重試", "Retry");
         retry.setAttribute("aria-label", retry.textContent + " · " + image.alt);
-        retry.onclick = () => {
-            retry.remove();
-            cell.firstChild.focus({preventScroll: true});
-            // WebKit can reuse a failed response for an unchanged URL.
-            const url = new URL(image.src);
-            url.searchParams.set("retry", Date.now());
-            if (image.dataset.thumbnail) {
-                image.dataset.thumbnail = url.href;
-                waiting.add(image);
-                drain();
-            } else {
-                image.src = url.href;
-            }
-        };
         cell.append(retry);
+        const src = image.src;
+        const url = new URL(src);
+        const thumbnail = !saved.filtered && url.origin === location.origin &&
+            url.searchParams.get("w") === "160" && url.searchParams.has("c");
+        function attempt() {
+            if (document.hidden || !retry.isConnected || !grid.contains(image) ||
+                window.frameElement?.hidden || owner.location.pathname !== location.pathname ||
+                grid.dataset.bookId !== book || density.dataset.account !== user ||
+                document.querySelector("nav.navigation")?.dataset.account !== account ||
+                (image.src && image.src !== src) || !image.complete || image.naturalWidth) return;
+            retry.remove();
+            // WebKit can reuse a failed response for an unchanged URL.
+            url.searchParams.set("retry", Date.now());
+            if (thumbnail && user) url.searchParams.set("account", user);
+            delete image.dataset.thumbnail;
+            return url.href;
+        }
+        retry.onclick = () => {
+            cell.firstChild.focus({preventScroll: true});
+            retries.set(image, attempt);
+            drain();
+        };
+        if (!thumbnail || !user || url.searchParams.has("retry")) return;
+        const entries = performance.getEntriesByName(src, "resource");
+        const status = entries[entries.length - 1]?.responseStatus;
+        if (status >= 400 && status < 500) return;
+        const epoch = retryEpoch;
+        setTimeout(() => {
+            if (retryEpoch !== epoch || !retry.isConnected) return;
+            retries.set(image, attempt);
+            drain();
+        }, 800);
     }
     grid.addEventListener("error", (event) => failed(event.target), true);
     grid.querySelectorAll("img").forEach((image) => {

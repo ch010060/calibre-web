@@ -78,6 +78,35 @@ class _ArchiveFixture(TestCase):
 
 
 class ArchiveReplacementTest(_ArchiveFixture):
+    def test_gallery_retry_revalidates_account_access_and_archive(self):
+        self.replace(["red"])
+        web.current_user.id = 17
+        revision = web.archive_version(self.path)
+        url = f"/thumb/1?w=160&retry=1&c={revision}-{web.PAGE_ORDER_VERSION}&account="
+        self.assertEqual(self.client.get(url + "23").status_code, 404)
+        web.calibre_db.get_filtered_book.assert_not_called()
+        self.assertEqual(self.client.get("/thumb/1?w=160&retry=1&account=17").status_code, 404)
+        with self.client.get(url + "17") as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.cache_control.private)
+        # Older clients omit the account field. Guest browsing uses its own user ID.
+        web.current_user.is_anonymous = True
+        web.current_user.id = 23
+        with self.client.get("/thumb/1?w=160&retry=1") as response:
+            self.assertEqual(response.status_code, 200)
+        with self.client.get(url + "23") as response:
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(url + "17").status_code, 404)
+        web.current_user.id = 17
+        web.current_user.is_anonymous = False
+        with patch.object(web.calibre_db, "get_filtered_book", return_value=None):
+            self.assertEqual(self.client.get(url + "17").status_code, 404)
+        with patch.object(web, "archive_version", side_effect=[revision, "changed"]):
+            self.assertEqual(self.client.get(url + "17").status_code, 404)
+        self.replace(["blue"])
+        self.assertEqual(self.client.get(url + "17").status_code, 404)
+        self.assertGreater(self.color(160)[2], 240)
+
     def test_same_length_same_mtime_in_place_and_atomic_replacement(self):
         self.replace(["red"])
         size = self.path.stat().st_size
